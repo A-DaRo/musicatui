@@ -733,6 +733,12 @@ pub fn spawn_history_collector(app: Arc<Mutex<App>>) -> HistoryCollectorHandle {
               app.lock().await.listening_streaks = Some(streaks_from_day_totals(totals));
             }
           }
+          // Mirror the listen onto the other platform in the background when the
+          // history cross-feed is on (a no-op otherwise).
+          #[cfg(feature = "youtube")]
+          if let Some(pending) = crate::infra::youtube::crossfeed::prepare(&app, &record).await {
+            network_tasks.spawn(pending.run(app.clone()));
+          }
           // Push the finished listen to the cloud right away instead of only
           // at startup/exit; long sessions otherwise pile up records that
           // stall the exit sync.

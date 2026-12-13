@@ -39,6 +39,7 @@ use crate::infra::audio::LocalPlayer;
 use crate::infra::queue::ResumePoint;
 
 pub mod cross;
+pub(crate) mod crossfeed;
 pub mod dispatch;
 pub(crate) mod mix;
 mod music;
@@ -486,6 +487,40 @@ impl YouTubeSource {
     Ok(track_from_download_output(&stdout, target))
   }
 
+  /// Whether YouTube calls carry the signed-in cookies file.
+  pub(crate) fn youtube_signed_in(&self) -> bool {
+    self.creds.youtube_signed_in()
+  }
+
+  /// The SoundCloud OAuth token from the environment, when set.
+  pub(crate) fn soundcloud_token(&self) -> Option<&str> {
+    self.creds.soundcloud_token()
+  }
+
+  /// Marks a YouTube video watched on the signed-in account. yt-dlp's
+  /// `--mark-watched` with `--simulate` downloads nothing. The YouTube
+  /// cookies file must be configured: the call is not made without it.
+  pub(crate) async fn mark_watched(&self, video_id: &str) -> Result<()> {
+    if !self.creds.youtube_signed_in() {
+      bail!("no youtube sign-in");
+    }
+    let url = Site::YouTube.watch_url(video_id)?;
+    self
+      .run(
+        Site::YouTube,
+        &[
+          "--mark-watched",
+          "--simulate",
+          "--no-playlist",
+          "--no-warnings",
+          &url,
+        ],
+        Duration::from_secs(60),
+      )
+      .await?;
+    Ok(())
+  }
+
   /// Run `yt-dlp` for `site`. The argv is `--ignore-config`, the site's extra
   /// arguments, `--no-download-archive`, then `args`.
   async fn run(&self, site: Site, args: &[&str], timeout: Duration) -> Result<String> {
@@ -596,6 +631,19 @@ impl YouTubeSource {
       return Err(error);
     }
     Ok(stdout)
+  }
+}
+
+#[cfg(test)]
+impl YouTubeSource {
+  /// A source with an explicit yt-dlp binary, credentials and music search.
+  pub(crate) fn for_tests(ytdlp: &str, creds: SiteCredentials, music: Arc<MusicSearch>) -> Self {
+    YouTubeSource {
+      ytdlp: ytdlp.to_string(),
+      extra_args: None,
+      creds,
+      music,
+    }
   }
 }
 

@@ -155,6 +155,16 @@ impl SiteCredentials {
     }
   }
 
+  /// Whether a YouTube cookies file is configured: the YouTube sign-in.
+  pub fn youtube_signed_in(&self) -> bool {
+    self.youtube_cookies.is_some()
+  }
+
+  /// The SoundCloud OAuth token, when one is configured.
+  pub fn soundcloud_token(&self) -> Option<&str> {
+    self.soundcloud_token.as_deref()
+  }
+
   /// The secret values that must never reach an error message.
   pub fn secrets(&self) -> Vec<&str> {
     self.soundcloud_token.as_deref().into_iter().collect()

@@ -66,42 +66,62 @@ fn entry_track(entry: &CrossEntry, uri: &str) -> TrackInfo {
   queue_track(uri, &entry.title, &entry.artist, entry.duration_ms)
 }
 
+/// The first YouTube Music hit that is the same recording as the given
+/// artist, title and duration (see [`is_confident_match`]).
+pub(crate) fn confident_youtube_hit<'a>(
+  artist: &str,
+  title: &str,
+  duration_ms: Option<u64>,
+  hits: &'a [MusicTrack],
+) -> Option<&'a MusicTrack> {
+  hits.iter().find(|hit| {
+    let hit_artist = hit.artists.first().map(String::as_str).unwrap_or_default();
+    is_confident_match(
+      artist,
+      title,
+      duration_ms,
+      hit_artist,
+      &hit.title,
+      (hit.duration_ms > 0).then_some(hit.duration_ms),
+    )
+  })
+}
+
 /// Whether a YouTube Music hit list has a confident match for `entry`.
 /// Returns the `youtube:` URI of the first such hit.
 pub(crate) fn youtube_match(entry: &CrossEntry, hits: &[MusicTrack]) -> Option<String> {
-  hits
-    .iter()
-    .find(|hit| {
-      let artist = hit.artists.first().map(String::as_str).unwrap_or_default();
-      is_confident_match(
-        &entry.artist,
-        &entry.title,
-        entry.duration_ms,
-        artist,
-        &hit.title,
-        (hit.duration_ms > 0).then_some(hit.duration_ms),
-      )
-    })
+  confident_youtube_hit(&entry.artist, &entry.title, entry.duration_ms, hits)
     .map(|hit| uri_for_video_id(&hit.video_id))
 }
 
 /// Whether a SoundCloud search has a confident match for `entry`. Returns the
 /// `soundcloud:` URI of the first such hit.
 pub(crate) fn soundcloud_match(entry: &CrossEntry, hits: &[SiteHit]) -> Option<String> {
+  confident_soundcloud_hit(&entry.artist, &entry.title, entry.duration_ms, hits)
+    .and_then(|hit| Site::SoundCloud.page_uri(&hit.page_url).ok())
+}
+
+/// The first SoundCloud hit that is the same recording as the given artist,
+/// title and duration (see [`is_confident_match`]).
+pub(crate) fn confident_soundcloud_hit<'a>(
+  artist: &str,
+  title: &str,
+  duration_ms: Option<u64>,
+  hits: &'a [SiteHit],
+) -> Option<&'a SiteHit> {
   hits
     .iter()
     .filter(|hit| hit.site == Site::SoundCloud)
     .find(|hit| {
       is_confident_match(
-        &entry.artist,
-        &entry.title,
-        entry.duration_ms,
+        artist,
+        title,
+        duration_ms,
         &hit.artist,
         &hit.title,
         (hit.duration_ms > 0).then_some(hit.duration_ms),
       )
     })
-    .and_then(|hit| Site::SoundCloud.page_uri(&hit.page_url).ok())
 }
 
 /// The name of a track from its Bandcamp or SoundCloud page address, for a
