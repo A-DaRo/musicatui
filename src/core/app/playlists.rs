@@ -9,6 +9,8 @@ pub struct PendingPlaylistTrackAdd {
   /// Track id/URI passed through to `AddTrackToPlaylist`.
   pub track_id: String,
   pub track_name: String,
+  /// The destinations are the local YouTube playlists, whatever the active source.
+  pub youtube_destination: bool,
 }
 
 #[derive(Clone)]
@@ -190,7 +192,7 @@ impl App {
       .split_whitespace()
       .collect();
     if !terms.is_empty() {
-      let candidates = if self.active_source == Source::YouTube {
+      let candidates = if self.picker_lists_youtube_playlists() {
         self.youtube_playlists.iter().collect()
       } else {
         self.editable_playlists()
@@ -202,7 +204,7 @@ impl App {
         .collect();
     }
 
-    if self.active_source == Source::YouTube {
+    if self.picker_lists_youtube_playlists() {
       return self
         .youtube_playlists
         .iter()
@@ -245,6 +247,56 @@ impl App {
     rows
   }
 
+  /// Open the add-to-playlist picker for a row of the combined search. Only a
+  /// YouTube Music row has a destination here: the local YouTube playlists.
+  pub(crate) fn begin_multi_search_playlist_add(&mut self, track: &TrackInfo) {
+    let is_youtube = track
+      .uri
+      .as_deref()
+      .is_some_and(|uri| uri.starts_with("youtube:"));
+    match (is_youtube, track.id.clone()) {
+      (true, Some(track_id)) => {
+        self.begin_youtube_playlist_picker(track_id, track.name.clone());
+      }
+      _ => self.set_status_message(self.strings().status.app.track_cannot_add.to_string(), 4),
+    }
+  }
+
+  /// Open the picker over the local YouTube playlists for `track_id`. The picker's
+  /// Enter routes by the playlist's URI, so the active source does not matter here.
+  fn begin_youtube_playlist_picker(&mut self, track_id: String, track_name: String) {
+    if self.youtube_playlists.is_empty() {
+      // Kick a (re)load in case the file changed on disk; if it is
+      // genuinely empty the user needs to create a playlist first.
+      self.dispatch(IoEvent::GetYouTubePlaylists);
+      self.set_status_message(
+        self.strings().status.app.youtube_no_playlists.to_string(),
+        4,
+      );
+      return;
+    }
+    self.clear_dialog_state();
+    self.pending_playlist_track_add = Some(PendingPlaylistTrackAdd {
+      track_id,
+      track_name,
+      youtube_destination: true,
+    });
+    self.push_navigation_stack(
+      RouteId::Dialog,
+      ActiveBlock::Dialog(DialogContext::AddTrackToPlaylistPicker),
+    );
+  }
+
+  /// Whether the picker lists the local YouTube playlists: under the YouTube
+  /// source, or for a YouTube destination chosen elsewhere.
+  fn picker_lists_youtube_playlists(&self) -> bool {
+    self.active_source == Source::YouTube
+      || self
+        .pending_playlist_track_add
+        .as_ref()
+        .is_some_and(|pending| pending.youtube_destination)
+  }
+
   pub fn begin_add_track_to_playlist_flow(&mut self, track_id: Option<String>, track_name: String) {
     let Some(track_id) = track_id else {
       self.set_status_message(self.strings().status.app.track_cannot_add.to_string(), 4);
@@ -255,25 +307,7 @@ impl App {
     // (youtube_playlists.yml), not the Spotify ones — no user/playlist
     // fetches apply. The picker's Enter routes by source too.
     if self.active_source == Source::YouTube {
-      if self.youtube_playlists.is_empty() {
-        // Kick a (re)load in case the file changed on disk; if it is
-        // genuinely empty the user needs to create a playlist first.
-        self.dispatch(IoEvent::GetYouTubePlaylists);
-        self.set_status_message(
-          self.strings().status.app.youtube_no_playlists.to_string(),
-          4,
-        );
-        return;
-      }
-      self.clear_dialog_state();
-      self.pending_playlist_track_add = Some(PendingPlaylistTrackAdd {
-        track_id,
-        track_name,
-      });
-      self.push_navigation_stack(
-        RouteId::Dialog,
-        ActiveBlock::Dialog(DialogContext::AddTrackToPlaylistPicker),
-      );
+      self.begin_youtube_playlist_picker(track_id, track_name);
       return;
     }
 
@@ -311,6 +345,7 @@ impl App {
     self.pending_playlist_track_add = Some(PendingPlaylistTrackAdd {
       track_id,
       track_name,
+      youtube_destination: false,
     });
     self.push_navigation_stack(
       RouteId::Dialog,

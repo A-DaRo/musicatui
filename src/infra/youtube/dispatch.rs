@@ -73,6 +73,14 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       });
       true
     }
+    IoEvent::GetMultiSourceSearch(site, query, generation) => {
+      let task_app = Arc::clone(app);
+      let (site, query, generation) = (*site, query.clone(), *generation);
+      tokio::spawn(async move {
+        run_multi_source_search(&task_app, site, &query, generation).await;
+      });
+      true
+    }
     IoEvent::GetYouTubePlaylists => {
       load_playlists(app).await;
       // The sidebar's cross playlists come from a file the CLI and the browser
@@ -189,6 +197,65 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
 /// Bandcamp and SoundCloud URIs, which play only through the native queue.
 fn is_direct_only_site_uri(uri: &str) -> bool {
   matches!(Site::from_uri(uri), Some(Site::Bandcamp | Site::SoundCloud))
+}
+
+/// How long one source may take in the combined search. The source's own timeouts
+/// are shorter in most cases; this one bounds the rest, so one slow source never
+/// holds its box open for the others.
+const MULTI_SEARCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Run one source's part of the combined search and report its outcome under
+/// `generation`. A failure or a timeout becomes that box's text, not an error
+/// status, so the other boxes are unaffected.
+async fn run_multi_source_search(
+  app: &Arc<Mutex<App>>,
+  site: crate::core::app::SearchSite,
+  query: &str,
+  generation: u64,
+) {
+  use crate::core::app::SearchSite;
+  let search = async {
+    match site {
+      SearchSite::YouTubeMusic => build_source(app).await.search_music_tracks(query).await,
+      SearchSite::SoundCloud => {
+        build_source(app)
+          .await
+          .search_soundcloud(query)
+          .await
+          .map(|hits| {
+            hits
+              .iter()
+              .filter_map(|hit| hit.track_info().ok())
+              .collect::<Vec<TrackInfo>>()
+          })
+      }
+      SearchSite::Bandcamp => super::site_search::BandcampSearch::live()
+        .search_tracks(query)
+        .await
+        .map(|hits| {
+          hits
+            .iter()
+            .filter_map(|hit| hit.track_info().ok())
+            .collect::<Vec<TrackInfo>>()
+        }),
+    }
+  };
+  let outcome = match tokio::time::timeout(MULTI_SEARCH_TIMEOUT, search).await {
+    Ok(Ok(tracks)) => Ok(tracks),
+    Ok(Err(error)) => {
+      let guard = app.lock().await;
+      Err(super::error_detail(&guard.strings().status.infra, &error))
+    }
+    Err(_) => Err(format!(
+      "{} did not answer within {} seconds",
+      site.title(),
+      MULTI_SEARCH_TIMEOUT.as_secs()
+    )),
+  };
+  app
+    .lock()
+    .await
+    .set_multi_source_results(generation, site, outcome);
 }
 
 /// Search SoundCloud or Bandcamp and publish the tracks if this search is still
@@ -480,6 +547,7 @@ fn find_video_row(app: &App, video_ref: &str) -> Option<TrackInfo> {
     .as_ref()
     .and_then(|p| p.items.iter().find(matches))
     .or_else(|| app.track_table.tracks.iter().find(matches))
+    .or_else(|| app.multi_search_rows().into_iter().find(|t| matches(t)))
     .cloned()
 }
 
@@ -735,11 +803,14 @@ async fn start_youtube_queue(app: &Arc<Mutex<App>>, uris: &[String], start_idx: 
   // view the request came from.
   let mut tracks = {
     let guard = app.lock().await;
-    let search = guard
+    let mut rows: Vec<TrackInfo> = guard
       .search_results()
       .tracks
       .as_ref()
-      .map(|p| p.items.as_slice());
+      .map(|p| p.items.clone())
+      .unwrap_or_default();
+    rows.extend(guard.multi_search_rows().into_iter().cloned());
+    let search = (!rows.is_empty()).then_some(rows.as_slice());
     snapshot_tracks(&guard.track_table.tracks, search, uris)
   };
   if tracks.is_empty() {

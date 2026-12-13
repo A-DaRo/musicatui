@@ -322,6 +322,7 @@ mod tests {
     app.pending_playlist_track_add = Some(PendingPlaylistTrackAdd {
       track_id: "0000000000000000000001".to_string(),
       track_name: "Track".to_string(),
+      youtube_destination: false,
     });
     app.push_navigation_stack(
       RouteId::Dialog,
@@ -374,6 +375,7 @@ mod tests {
     app.pending_playlist_track_add = Some(PendingPlaylistTrackAdd {
       track_id: "0000000000000000000001".to_string(),
       track_name: "Track".to_string(),
+      youtube_destination: false,
     });
     app.push_navigation_stack(
       RouteId::Dialog,

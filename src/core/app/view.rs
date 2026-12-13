@@ -87,6 +87,10 @@ pub struct ViewState {
   pub search_selected_shows_index: Option<usize>,
   pub search_hovered_block: SearchResultBlock,
   pub search_selected_block: SearchResultBlock,
+  /// The combined search: the box that has focus (its index in `SearchSite::ALL`)...
+  pub multi_search_focus: usize,
+  /// ...and each box's cursor, the track under the highlight.
+  pub multi_search_cursor: [Option<usize>; 3],
 
   // The `d` device/source picker
   pub selected_device_index: Option<usize>,

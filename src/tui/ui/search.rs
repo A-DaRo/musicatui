@@ -1,11 +1,15 @@
-use crate::core::app::{ActiveBlock, App, InputContext, SearchResultBlock};
+use crate::core::app::{
+  ActiveBlock, App, InputContext, MultiSourceSearch, SearchResultBlock, SearchSite, SiteResults,
+};
+use crate::core::format::millis_to_minutes;
+use crate::core::plugin_api::TrackInfo;
 use crate::tui::layout::COMPACT_TOP_ROW_THRESHOLD;
 use crate::tui::theme::ThemeExt;
 use ratatui::{
   layout::{Constraint, Layout, Rect},
-  style::Style,
+  style::{Color, Modifier, Style},
   text::{Span, Text},
-  widgets::{Block, BorderType, Borders, Paragraph, Wrap},
+  widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap},
   Frame,
 };
 
@@ -173,7 +177,151 @@ fn draw_radio_station_results(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) 
   );
 }
 
+/// The terminal width from which the three source boxes sit side by side;
+/// narrower terminals stack them, one above the next.
+pub const MULTI_SEARCH_SIDE_BY_SIDE_MIN_WIDTH: u16 = 120;
+
+/// How the three source boxes are arranged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MultiSearchLayout {
+  SideBySide,
+  Stacked,
+}
+
+/// The arrangement for an area `width` columns wide.
+pub fn multi_search_layout(width: u16) -> MultiSearchLayout {
+  if width >= MULTI_SEARCH_SIDE_BY_SIDE_MIN_WIDTH {
+    MultiSearchLayout::SideBySide
+  } else {
+    MultiSearchLayout::Stacked
+  }
+}
+
+/// The border and title colour of one source's box.
+fn multi_search_accent(site: SearchSite) -> Color {
+  match site {
+    SearchSite::YouTubeMusic => Color::Rgb(255, 59, 48),
+    SearchSite::SoundCloud => Color::Rgb(255, 119, 0),
+    SearchSite::Bandcamp => Color::Rgb(98, 196, 245),
+  }
+}
+
+/// One track row of a box: title, artists and duration.
+fn multi_search_row(track: &TrackInfo) -> String {
+  let duration = millis_to_minutes(u128::from(track.duration_ms));
+  let artists = track.artists.join(", ");
+  if artists.is_empty() {
+    format!("{}  {}", track.name, duration)
+  } else {
+    format!("{} - {}  {}", track.name, artists, duration)
+  }
+}
+
+/// The combined search: one box per source, side by side or stacked.
+fn draw_multi_search_results(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
+  let Some(search) = app.multi_search() else {
+    return;
+  };
+  let boxes: [Rect; 3] = match multi_search_layout(layout_chunk.width) {
+    MultiSearchLayout::SideBySide => {
+      layout_chunk.layout(&Layout::horizontal([Constraint::Ratio(1, 3); 3]))
+    }
+    MultiSearchLayout::Stacked => {
+      layout_chunk.layout(&Layout::vertical([Constraint::Ratio(1, 3); 3]))
+    }
+  };
+  for site in SearchSite::ALL {
+    let focused = app.view.multi_search_focus == site.index();
+    draw_multi_search_box(f, app, search, site, boxes[site.index()], focused);
+  }
+}
+
+/// One source's box: its tracks, or what its search reported while or instead of them.
+fn draw_multi_search_box(
+  f: &mut Frame<'_>,
+  app: &App,
+  search: &MultiSourceSearch,
+  site: SearchSite,
+  area: Rect,
+  focused: bool,
+) {
+  let accent = multi_search_accent(site);
+  let results = search.results(site);
+  let strings = &app.strings().screens;
+  let title = match results {
+    SiteResults::Loading => format!(" {} - {} ", site.title(), strings.multi_search_searching),
+    SiteResults::Ready(tracks) => format!(" {} ({}) ", site.title(), tracks.len()),
+    SiteResults::Unavailable(_) => {
+      format!(" {} - {} ", site.title(), strings.multi_search_unavailable)
+    }
+  };
+  let mut title_style = Style::default().fg(accent);
+  if focused {
+    title_style = title_style.add_modifier(Modifier::BOLD);
+  }
+  let block = Block::default()
+    .borders(Borders::ALL)
+    .border_type(if focused {
+      BorderType::Thick
+    } else {
+      BorderType::Rounded
+    })
+    .border_style(Style::default().fg(accent))
+    .title(Span::styled(title, title_style))
+    .style(app.user_config.theme.base_style());
+  let muted = Style::default().fg(app.user_config.theme.inactive.into());
+  match results {
+    SiteResults::Loading => {
+      f.render_widget(
+        Paragraph::new(strings.multi_search_searching)
+          .style(muted)
+          .block(block),
+        area,
+      );
+    }
+    SiteResults::Unavailable(reason) => {
+      f.render_widget(
+        Paragraph::new(reason.as_str())
+          .style(muted)
+          .wrap(Wrap { trim: true })
+          .block(block),
+        area,
+      );
+    }
+    SiteResults::Ready(tracks) if tracks.is_empty() => {
+      f.render_widget(
+        Paragraph::new(strings.multi_search_no_results)
+          .style(muted)
+          .block(block),
+        area,
+      );
+    }
+    SiteResults::Ready(tracks) => {
+      let rows: Vec<ListItem> = tracks
+        .iter()
+        .map(|track| ListItem::new(multi_search_row(track)))
+        .collect();
+      let highlight = if focused {
+        Style::default().add_modifier(Modifier::REVERSED)
+      } else {
+        Style::default().add_modifier(Modifier::BOLD)
+      };
+      let list = List::new(rows)
+        .block(block)
+        .highlight_style(highlight)
+        .highlight_symbol(if focused { "> " } else { "  " });
+      let mut state =
+        ListState::default().with_selected(app.view.multi_search_cursor[site.index()]);
+      f.render_stateful_widget(list, area, &mut state);
+    }
+  }
+}
+
 pub fn draw_search_results(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
+  if app.multi_search().is_some() {
+    draw_multi_search_results(f, app, layout_chunk);
+    return;
+  }
   if app.active_source == crate::core::source::Source::Radio {
     draw_radio_station_results(f, app, layout_chunk);
     return;
@@ -388,6 +536,76 @@ mod tests {
   use crate::core::plugin_api::TrackInfo;
   use crate::core::source::Source;
   use ratatui::{backend::TestBackend, Terminal};
+
+  fn multi_track(name: &str) -> TrackInfo {
+    TrackInfo {
+      generated_name: None,
+      uri: Some(format!("youtube:{name}")),
+      name: name.to_string(),
+      artists: vec!["Artist".to_string()],
+      album: String::new(),
+      duration_ms: 185_000,
+      id: Some(name.to_string()),
+      album_id: None,
+      artist_refs: vec![],
+      is_playable: true,
+      is_local: false,
+      track_number: 0,
+      explicit: false,
+      image_url: None,
+      release_date: None,
+    }
+  }
+
+  /// A combined search where YouTube Music found one track, SoundCloud failed
+  /// and Bandcamp found nothing.
+  fn multi_app() -> App {
+    let mut app = App::default();
+    app.start_multi_source_search("kygo".to_string());
+    app.set_multi_source_results(
+      1,
+      SearchSite::YouTubeMusic,
+      Ok(vec![multi_track("Firestone")]),
+    );
+    app.set_multi_source_results(1, SearchSite::SoundCloud, Err("yt-dlp failed".to_string()));
+    app.set_multi_source_results(1, SearchSite::Bandcamp, Ok(vec![]));
+    app
+  }
+
+  #[test]
+  fn multi_search_sits_side_by_side_from_120_columns_and_stacks_below() {
+    assert_eq!(multi_search_layout(119), MultiSearchLayout::Stacked);
+    assert_eq!(multi_search_layout(120), MultiSearchLayout::SideBySide);
+  }
+
+  #[test]
+  fn multi_search_draws_three_boxes_and_a_failed_source_does_not_hide_the_others() {
+    let app = multi_app();
+
+    let content = rendered(&app, Rect::new(0, 0, 130, 20));
+
+    assert!(content.contains("YouTube Music (1)"), "{content}");
+    assert!(content.contains("Firestone - Artist"), "{content}");
+    assert!(content.contains("SoundCloud - unavailable"), "{content}");
+    assert!(content.contains("yt-dlp failed"), "{content}");
+    assert!(content.contains("Bandcamp (0)"), "{content}");
+    assert!(content.contains("No results"), "{content}");
+  }
+
+  #[test]
+  fn multi_search_stacks_its_boxes_in_a_narrow_terminal() {
+    let app = multi_app();
+
+    let content = rendered(&app, Rect::new(0, 0, 100, 40));
+
+    for title in [
+      "YouTube Music (1)",
+      "SoundCloud - unavailable",
+      "Bandcamp (0)",
+    ] {
+      assert!(content.contains(title), "{title} missing: {content}");
+    }
+  }
 
   fn rendered(app: &App, area: Rect) -> String {
     let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();

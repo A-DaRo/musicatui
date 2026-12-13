@@ -106,6 +106,8 @@ impl Default for App {
       radio_epoch: None,
       source_track_table_load_epoch: None,
       search_results: SearchResult::default(),
+      multi_search: None,
+      multi_search_generation: 0,
       song_progress_ms: 0,
       last_tick_at: Instant::now(),
       seek_ms: None,

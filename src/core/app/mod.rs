@@ -115,6 +115,7 @@ mod library;
 mod localization;
 mod lyrics;
 mod models;
+mod multi_search;
 mod native_backend;
 mod native_recovery;
 mod native_shuffle;
@@ -163,6 +164,7 @@ pub use keybindings::*;
 pub use library::*;
 pub use lyrics::*;
 pub use models::*;
+pub use multi_search::*;
 pub use native_backend::*;
 #[cfg(feature = "streaming")]
 pub use native_recovery::*;
@@ -342,6 +344,10 @@ pub struct App {
   source_track_table_load_epoch: Option<u64>,
   pub recommendations_context: Option<RecommendationsContext>,
   search_results: SearchResult,
+  /// The combined three-source search on screen, when one was submitted.
+  multi_search: Option<MultiSourceSearch>,
+  /// The number of the newest combined search submitted.
+  multi_search_generation: u64,
   pub selected_album_simplified: Option<SelectedAlbum>,
   pub selected_album_full: Option<SelectedFullAlbum>,
   pub song_progress_ms: u128,

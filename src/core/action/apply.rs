@@ -94,6 +94,7 @@ impl App {
       Action::RefreshDevices => self.dispatch_without_spinner(IoEvent::GetDevicesSilent),
       Action::ReconnectNativeStreaming => self.reconnect_native_streaming(),
       Action::Search(query) => {
+        self.clear_multi_source_search();
         let country = self.get_user_country();
         let source_rev = self.source_revision();
         // A YouTube search writes the same results, so it must not publish after this one.
@@ -101,6 +102,7 @@ impl App {
         self.dispatch(IoEvent::GetSearchResults(query, country, source_rev));
       }
       Action::SearchActiveSource(query) => {
+        self.clear_multi_source_search();
         let source_rev = self.source_revision();
         match self.active_source {
           crate::core::source::Source::Subsonic => {

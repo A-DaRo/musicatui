@@ -382,6 +382,20 @@ impl YouTubeSource {
     )
   }
 
+  /// Song rows from YouTube Music's own search alone. Unlike [`Self::search_tracks`]
+  /// there is no yt-dlp fallback, so a failure is this source's failure.
+  pub async fn search_music_tracks(&self, query: &str) -> Result<Vec<TrackInfo>> {
+    Ok(
+      self
+        .music
+        .search_songs(query)
+        .await?
+        .into_iter()
+        .map(song_to_track_info)
+        .collect(),
+    )
+  }
+
   /// Search YouTube by keywords, returning up to [`SEARCH_LIMIT`] videos.
   ///
   /// Flat extraction (`--flat-playlist`) returns one JSON object per line

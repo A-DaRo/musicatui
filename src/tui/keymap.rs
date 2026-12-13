@@ -212,6 +212,7 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       help.context_general_playlist_search,
     ),
     row(help.list_top, Literal("H"), help.context_general),
+    row(help.add_to_inbox, Literal("i"), help.context_general),
     row(help.list_bottom, Literal("L"), help.context_general),
     row(help.search, Binding(|k| k.search), help.context_general).needs(SEARCH),
     row(help.filter_help, Binding(|k| k.search), help.context_help),

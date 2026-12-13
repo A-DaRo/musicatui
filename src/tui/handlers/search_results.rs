@@ -1,6 +1,8 @@
 use super::common_key_events;
 use crate::core::action::{Action, OpenTarget};
-use crate::core::app::{ActiveBlock, App, DialogContext, RouteId, SearchResultBlock};
+use crate::core::app::{
+  next_focus, step_focus, ActiveBlock, App, DialogContext, RouteId, SearchResultBlock, SearchSite,
+};
 use crate::core::plugin_api::{ShowInfo, TrackInfo};
 use crate::core::source::Source;
 use crate::tui::event::Key;
@@ -474,7 +476,96 @@ fn handle_radio_key(key: Key, app: &mut App) {
   }
 }
 
+/// The track under the cursor of one box of the combined search.
+fn selected_multi_track(app: &App, site: SearchSite) -> Option<TrackInfo> {
+  let index = app.view.multi_search_cursor[site.index()]?;
+  app.multi_search_items(site).get(index).cloned()
+}
+
+/// Keys while the combined three-source search is on screen. Left and Right move
+/// between boxes, Tab moves on and wraps. Up and Down move the cursor in the
+/// focused box, and Enter plays from its highlighted track.
+fn handle_multi_search_key(key: Key, app: &mut App) {
+  let last = SearchSite::ALL.len() - 1;
+  let focus = app.view.multi_search_focus.min(last);
+  let site = SearchSite::ALL[focus];
+  let index = site.index();
+  match key {
+    k if common_key_events::left_event(k, &app.user_config.keys) && focus > 0 => {
+      app.view.multi_search_focus = step_focus(focus, false);
+    }
+    k if common_key_events::right_event(k, &app.user_config.keys) && focus < last => {
+      app.view.multi_search_focus = step_focus(focus, true);
+    }
+    Key::Tab => app.view.multi_search_focus = next_focus(focus),
+    k if common_key_events::toward_sidebar_event(k, &app.user_config) => {
+      common_key_events::focus_sidebar(app);
+    }
+    k if common_key_events::down_event(k, &app.user_config.keys) => {
+      let items = app.multi_search_items(site);
+      if !items.is_empty() {
+        let next =
+          common_key_events::on_down_press_handler(items, app.view.multi_search_cursor[index]);
+        app.view.multi_search_cursor[index] = Some(next);
+      }
+    }
+    k if common_key_events::up_event(k, &app.user_config.keys) => {
+      let items = app.multi_search_items(site);
+      if !items.is_empty() {
+        let next =
+          common_key_events::on_up_press_handler(items, app.view.multi_search_cursor[index]);
+        app.view.multi_search_cursor[index] = Some(next);
+      }
+    }
+    k if common_key_events::high_event(k) => {
+      if !app.multi_search_items(site).is_empty() {
+        app.view.multi_search_cursor[index] = Some(common_key_events::on_high_press_handler());
+      }
+    }
+    k if common_key_events::low_event(k) => {
+      let items = app.multi_search_items(site);
+      if !items.is_empty() {
+        let next = common_key_events::on_low_press_handler(items);
+        app.view.multi_search_cursor[index] = Some(next);
+      }
+    }
+    Key::Enter => {
+      let (uris, offset) = {
+        let items = app.multi_search_items(site);
+        let selected = app.view.multi_search_cursor[index].unwrap_or(items.len());
+        common_key_events::uri_playback_request(
+          items.iter().map(|track| track.uri.clone()),
+          selected,
+        )
+      };
+      if !uris.is_empty() {
+        app.apply(Action::PlayUris { uris, offset });
+      }
+    }
+    Key::Char('w') => {
+      if let Some(track) = selected_multi_track(app, site) {
+        app.begin_multi_search_playlist_add(&track);
+      }
+    }
+    Key::Char('i') => {
+      if let Some(track) = selected_multi_track(app, site) {
+        app.add_multi_search_track_to_inbox(&track);
+      }
+    }
+    _ if key == app.user_config.keys.add_item_to_queue => {
+      if let Some(track) = selected_multi_track(app, site) {
+        app.apply(Action::QueueTrack(track));
+      }
+    }
+    _ => {}
+  }
+}
+
 pub fn handler(key: Key, app: &mut App) {
+  if app.multi_search().is_some() {
+    handle_multi_search_key(key, app);
+    return;
+  }
   if app.active_source == Source::Radio {
     handle_radio_key(key, app);
     return;
@@ -901,6 +992,63 @@ mod tests {
     // Out-of-range index: the dialog is not opened (no-op), matching sibling
     // `.get()`-guarded handlers elsewhere in this file.
     assert!(app.view.dialog.is_none());
+  }
+
+  #[test]
+  fn right_and_tab_move_focus_between_the_three_source_boxes() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    app.start_multi_source_search("kygo".to_string());
+    assert_eq!(app.view.multi_search_focus, 0);
+
+    handler(Key::Right, &mut app);
+    assert_eq!(app.view.multi_search_focus, 1);
+    handler(Key::Right, &mut app);
+    assert_eq!(app.view.multi_search_focus, 2);
+    handler(Key::Right, &mut app);
+    assert_eq!(
+      app.view.multi_search_focus, 2,
+      "arrows stop at the last box"
+    );
+    handler(Key::Tab, &mut app);
+    assert_eq!(app.view.multi_search_focus, 0, "Tab wraps to the first box");
+  }
+
+  #[test]
+  fn down_moves_the_cursor_within_the_focused_box_only() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    app.start_multi_source_search("kygo".to_string());
+    let track = |name: &str| TrackInfo {
+      generated_name: None,
+      uri: Some(format!("youtube:{name}")),
+      name: name.to_string(),
+      artists: vec![],
+      album: String::new(),
+      duration_ms: 1000,
+      id: Some(name.to_string()),
+      album_id: None,
+      artist_refs: vec![],
+      is_playable: true,
+      is_local: false,
+      track_number: 0,
+      explicit: false,
+      image_url: None,
+      release_date: None,
+    };
+    app.set_multi_source_results(
+      1,
+      SearchSite::YouTubeMusic,
+      Ok(vec![track("one"), track("two")]),
+    );
+
+    handler(Key::Down, &mut app);
+
+    assert_eq!(
+      app.view.multi_search_cursor,
+      [Some(1), None, None],
+      "Down moves the cursor of the focused box, not the others"
+    );
   }
 
   #[test]

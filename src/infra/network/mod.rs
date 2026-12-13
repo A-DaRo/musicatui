@@ -330,6 +330,11 @@ pub enum IoEvent {
   /// a no-op on the Spotify network): the site, the query and the source revision.
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
   GetSiteSearchResults(Source, String, u64),
+  /// Search one source for the combined three-source search: the source, the
+  /// query and the search's generation. Handled by `infra::youtube::dispatch`,
+  /// which reports the outcome back under that generation.
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  GetMultiSourceSearch(crate::core::app::SearchSite, String, u64),
   /// Load the local YouTube playlists file into the sidebar (handled by
   /// `infra::youtube::dispatch`; a no-op on the Spotify network).
   GetYouTubePlaylists,
@@ -640,6 +645,7 @@ impl Network {
         | IoEvent::GetRadioSearchResults(..)
         | IoEvent::GetYouTubeSearchResults(..)
         | IoEvent::GetSiteSearchResults(..)
+        | IoEvent::GetMultiSourceSearch(..)
         | IoEvent::GetYouTubePlaylists
         | IoEvent::GetYouTubeTracks(..)
         | IoEvent::CreateYouTubePlaylist(_)
@@ -1269,6 +1275,7 @@ impl Network {
       // off.
       IoEvent::GetYouTubeSearchResults(..)
       | IoEvent::GetSiteSearchResults(..)
+      | IoEvent::GetMultiSourceSearch(..)
       | IoEvent::GetYouTubePlaylists
       | IoEvent::GetYouTubeTracks(..)
       | IoEvent::CreateYouTubePlaylist(_)

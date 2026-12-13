@@ -127,8 +127,21 @@ fn process_input(app: &mut App, input: String) {
     return;
   }
 
-  // Default fallback behavior: treat the input as a raw search phrase, routed
-  // to the active source's catalog.
+  // A source with its own catalog searches that catalog. The music sources
+  // search together, one box each, when the YouTube sources are built in.
+  #[cfg(feature = "youtube")]
+  {
+    use crate::core::source::Source;
+    if matches!(
+      app.active_source,
+      Source::Subsonic | Source::Qobuz | Source::Radio | Source::Local | Source::AppleMusic
+    ) {
+      app.apply(Action::SearchActiveSource(input));
+    } else {
+      app.start_multi_source_search(input);
+    }
+  }
+  #[cfg(not(feature = "youtube"))]
   app.apply(Action::SearchActiveSource(input));
   app.push_navigation_stack(RouteId::Search, ActiveBlock::SearchResultBlock);
   // push_navigation_stack is a no-op when the Search route is already on top, which
@@ -564,6 +577,12 @@ mod tests {
 
     handler(Key::Enter, &mut app);
 
+    #[cfg(feature = "youtube")]
+    assert_eq!(
+      app.multi_search().map(|search| search.query()),
+      Some("daft punk")
+    );
+    #[cfg(not(feature = "youtube"))]
     match rx.recv().unwrap() {
       IoEvent::GetSearchResults(query, _, _) => assert_eq!(query, "daft punk"),
       _ => panic!("unexpected event"),
