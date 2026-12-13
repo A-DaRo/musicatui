@@ -128,6 +128,11 @@ pub enum Action {
     uri: String,
     position: usize,
   },
+  /// Play a cross-playlist from entry `start` (see `IoEvent::PlayCrossPlaylist`).
+  PlayCrossPlaylist {
+    name: String,
+    start: usize,
+  },
   /// Addressed like [`Action::PlayQueueItem`].
   RemoveFromQueue {
     uri: String,

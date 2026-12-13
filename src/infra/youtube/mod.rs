@@ -38,6 +38,7 @@ use crate::core::source::Searcher;
 use crate::infra::audio::LocalPlayer;
 use crate::infra::queue::ResumePoint;
 
+pub mod cross;
 pub mod dispatch;
 mod music;
 pub mod playlists;

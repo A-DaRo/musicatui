@@ -1,0 +1,449 @@
+//! Playing cross-playlist entries (`cross_playlists.yml`) through the native
+//! queue.
+//!
+//! An entry has copies of one recording on several sites. [`resolver::play_order`]
+//! says which copy to try first. When the copy that should play is missing,
+//! the copy is looked up when the entry is queued: a YouTube Music search,
+//! then a SoundCloud search when that finds nothing. Only a confident match
+//! (same normalised artist and title, durations within three seconds) is
+//! kept, and it is written back to the file, so the next play needs no search.
+//!
+//! A Bandcamp copy that cannot be streamed is marked `streamable: false` in
+//! the file, and the same entry continues with its next copy, so the queue
+//! does not skip the track.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::Result;
+use tokio::sync::Mutex;
+
+use super::dispatch::build_source;
+use super::music::{MusicSearch, MusicTrack};
+use super::site::Site;
+use super::site_search::SiteHit;
+use super::uri_for_video_id;
+use crate::core::app::App;
+use crate::core::cross_playlists::resolver;
+use crate::core::cross_playlists::store;
+use crate::core::cross_playlists::{
+  is_confident_match, Candidate, CandidateSite, CrossEntry, CrossFile,
+};
+use crate::core::plugin_api::TrackInfo;
+
+/// A queue item for `uri`, with the metadata the queue and history show.
+pub(crate) fn queue_track(
+  uri: &str,
+  name: &str,
+  artist: &str,
+  duration_ms: Option<u64>,
+) -> TrackInfo {
+  TrackInfo {
+    generated_name: None,
+    uri: Some(uri.to_string()),
+    name: name.to_string(),
+    artists: if artist.is_empty() {
+      Vec::new()
+    } else {
+      vec![artist.to_string()]
+    },
+    album: String::new(),
+    duration_ms: duration_ms.unwrap_or(0),
+    id: None,
+    album_id: None,
+    artist_refs: vec![],
+    is_playable: true,
+    is_local: false,
+    track_number: 0,
+    explicit: false,
+    image_url: None,
+    release_date: None,
+  }
+}
+
+/// The queue item of an entry playing through `uri`.
+fn entry_track(entry: &CrossEntry, uri: &str) -> TrackInfo {
+  queue_track(uri, &entry.title, &entry.artist, entry.duration_ms)
+}
+
+/// Whether a YouTube Music hit list has a confident match for `entry`.
+/// Returns the `youtube:` URI of the first such hit.
+pub(crate) fn youtube_match(entry: &CrossEntry, hits: &[MusicTrack]) -> Option<String> {
+  hits
+    .iter()
+    .find(|hit| {
+      let artist = hit.artists.first().map(String::as_str).unwrap_or_default();
+      is_confident_match(
+        &entry.artist,
+        &entry.title,
+        entry.duration_ms,
+        artist,
+        &hit.title,
+        (hit.duration_ms > 0).then_some(hit.duration_ms),
+      )
+    })
+    .map(|hit| uri_for_video_id(&hit.video_id))
+}
+
+/// Whether a SoundCloud search has a confident match for `entry`. Returns the
+/// `soundcloud:` URI of the first such hit.
+pub(crate) fn soundcloud_match(entry: &CrossEntry, hits: &[SiteHit]) -> Option<String> {
+  hits
+    .iter()
+    .filter(|hit| hit.site == Site::SoundCloud)
+    .find(|hit| {
+      is_confident_match(
+        &entry.artist,
+        &entry.title,
+        entry.duration_ms,
+        &hit.artist,
+        &hit.title,
+        (hit.duration_ms > 0).then_some(hit.duration_ms),
+      )
+    })
+    .and_then(|hit| Site::SoundCloud.page_uri(&hit.page_url).ok())
+}
+
+/// The name of a track from its Bandcamp or SoundCloud page address, for a
+/// direct start where the page's metadata is not known: the last path segment
+/// with dashes as spaces.
+pub(crate) fn title_from_page_uri(uri: &str) -> String {
+  Site::target_from_uri(uri)
+    .ok()
+    .and_then(|(_, page)| {
+      url::Url::parse(&page)
+        .ok()?
+        .path_segments()?
+        .next_back()
+        .map(|slug| slug.replace(['-', '_'], " "))
+    })
+    .filter(|title| !title.trim().is_empty())
+    .unwrap_or_else(|| uri.to_string())
+}
+
+fn cross_path() -> Result<PathBuf> {
+  store::default_path()
+}
+
+/// Finds the copies an entry lacks, when its preferred copy is missing. A
+/// verified Bandcamp copy that is still streamable is preferred and needs no
+/// lookup. Otherwise a missing YouTube copy is searched for on YouTube Music,
+/// and a missing SoundCloud copy is searched for only when YouTube has none.
+/// The found copies are set on `entry` and returned for the write-back.
+async fn complete_entry(
+  app: &Arc<Mutex<App>>,
+  entry: &mut CrossEntry,
+) -> Vec<(CandidateSite, Candidate)> {
+  let mut found = Vec::new();
+  let bandcamp_preferred = entry
+    .candidates
+    .bandcamp
+    .as_ref()
+    .is_some_and(|c| c.verified && c.streamable != Some(false));
+  if bandcamp_preferred {
+    return found;
+  }
+  let query = format!("{} {}", entry.artist, entry.title);
+  if entry.candidates.youtube.is_none() {
+    let hits = MusicSearch::shared().search_songs(&query).await;
+    if let Ok(hits) = hits {
+      if let Some(uri) = youtube_match(entry, &hits) {
+        found.push((CandidateSite::YouTube, unverified(uri)));
+      }
+    }
+  }
+  let youtube_known = entry.candidates.youtube.is_some() || !found.is_empty();
+  if !youtube_known && entry.candidates.soundcloud.is_none() {
+    let source = build_source(app).await;
+    if let Ok(hits) = source.search_soundcloud(&query).await {
+      if let Some(uri) = soundcloud_match(entry, &hits) {
+        found.push((CandidateSite::SoundCloud, unverified(uri)));
+      }
+    }
+  }
+  for (site, candidate) in &found {
+    entry.candidates.set(*site, candidate.clone());
+  }
+  found
+}
+
+/// Copies found for one entry, keyed by the site they belong to.
+type FoundCopies = Vec<(CandidateSite, Candidate)>;
+/// One entry's identity (artist, title) with the copies found for it.
+type FoundEntry = (String, String, FoundCopies);
+
+fn unverified(uri: String) -> Candidate {
+  Candidate {
+    uri,
+    verified: false,
+    streamable: None,
+  }
+}
+
+/// Writes looked-up copies back to the file, each under its entry's identity.
+/// A failed write only costs the next play a repeated search, so it is logged.
+async fn write_back(playlist: String, found: Vec<FoundEntry>) {
+  if found.iter().all(|(_, _, copies)| copies.is_empty()) {
+    return;
+  }
+  let result = tokio::task::spawn_blocking(move || -> Result<()> {
+    let path = cross_path()?;
+    store::update(&path, |file: &mut CrossFile| {
+      let Some(list) = file.playlists.iter_mut().find(|p| p.name == playlist) else {
+        return Ok(());
+      };
+      for (artist, title, copies) in found {
+        let Some(index) = list.find_same_track(&artist, &title) else {
+          continue;
+        };
+        for (site, candidate) in copies {
+          list.entries[index].candidates.set(site, candidate);
+        }
+      }
+      Ok(())
+    })
+  })
+  .await;
+  match result {
+    Ok(Ok(())) => {}
+    Ok(Err(error)) => log::info!("cross playlists: write-back skipped: {error:#}"),
+    Err(error) => log::info!("cross playlists: write-back task failed: {error}"),
+  }
+}
+
+/// Loads the file on the blocking pool.
+async fn load_file() -> Result<CrossFile> {
+  tokio::task::spawn_blocking(|| store::load(&cross_path()?))
+    .await
+    .map_err(anyhow::Error::from)?
+}
+
+/// Play cross-playlist `name` from entry `start` (0-based): every entry from
+/// there on is resolved to its first playable copy (looking up missing copies),
+/// the native queue is replaced by them, and the first one starts.
+pub(crate) async fn play_cross_playlist(app: &Arc<Mutex<App>>, name: &str, start: usize) {
+  let file = match load_file().await {
+    Ok(file) => file,
+    Err(error) => return set_status(app, format!("Cannot load cross playlists: {error:#}")).await,
+  };
+  let Some(playlist) = file.playlist(name).cloned() else {
+    return set_status(app, format!("No cross playlist named \"{name}\"")).await;
+  };
+  let mut tracks = Vec::new();
+  let mut without_copy = 0usize;
+  let mut found_all = Vec::new();
+  for mut entry in playlist.entries.iter().skip(start).cloned() {
+    let found = complete_entry(app, &mut entry).await;
+    if !found.is_empty() {
+      found_all.push((entry.artist.clone(), entry.title.clone(), found));
+    }
+    match resolver::play_order(&entry).first() {
+      Some(planned) => tracks.push(entry_track(&entry, planned.uri)),
+      None => without_copy += 1,
+    }
+  }
+  write_back(name.to_string(), found_all).await;
+  let Some(first) = tracks.first().and_then(|t| t.uri.clone()) else {
+    return set_status(
+      app,
+      format!("Cross playlist \"{name}\" has no playable entries from here on"),
+    )
+    .await;
+  };
+  let count = tracks.len();
+  let mut guard = app.lock().await;
+  guard.clear_native_queue();
+  for track in tracks {
+    guard.add_track_to_native_queue(track);
+  }
+  guard.play_queue_item(&first, 0);
+  guard.set_status_message(
+    format!("Playing \"{name}\": {count} tracks, {without_copy} without a copy"),
+    6,
+  );
+}
+
+/// Play direct Bandcamp or SoundCloud URIs (a start that names them, not a
+/// cross-playlist entry) through the native queue, from `offset`.
+pub(crate) async fn play_direct_site(app: &Arc<Mutex<App>>, uris: &[String], offset: usize) {
+  let mut guard = app.lock().await;
+  guard.clear_native_queue();
+  for uri in uris {
+    let track = queue_track(uri, &title_from_page_uri(uri), "", None);
+    guard.add_track_to_native_queue(track);
+  }
+  if let Some(uri) = uris.get(offset) {
+    guard.play_queue_item(uri, offset);
+  }
+}
+
+/// The next copy for a Bandcamp track that cannot be streamed. The failed copy
+/// is marked `streamable: false` in the file, the entry's remaining copies are
+/// searched for when none is left, and the track is returned with the next
+/// copy's URI. `None` when the URI is not in the file or no other copy exists.
+pub(crate) async fn bandcamp_fallback(
+  app: &Arc<Mutex<App>>,
+  failed_uri: &str,
+  track: &TrackInfo,
+) -> Option<TrackInfo> {
+  let failed = failed_uri.to_string();
+  let marked = tokio::task::spawn_blocking(move || -> Result<Option<(String, CrossEntry)>> {
+    let path = cross_path()?;
+    store::update(&path, |file: &mut CrossFile| {
+      Ok(mark_copy_not_streamable(file, &failed))
+    })
+  })
+  .await
+  .ok()?
+  .ok()??;
+  let (playlist, mut entry) = marked;
+  let found = complete_entry(app, &mut entry).await;
+  let next = resolver::play_order(&entry).first()?.uri.to_string();
+  if !found.is_empty() {
+    write_back(
+      playlist,
+      vec![(entry.artist.clone(), entry.title.clone(), found)],
+    )
+    .await;
+  }
+  Some(TrackInfo {
+    uri: Some(next),
+    ..track.clone()
+  })
+}
+
+/// Marks the Bandcamp copy with URI `failed` as not streamable. Returns the
+/// playlist name and the entry, as it now stands, or `None` when no entry has
+/// that copy.
+fn mark_copy_not_streamable(file: &mut CrossFile, failed: &str) -> Option<(String, CrossEntry)> {
+  for list in file.playlists.iter_mut() {
+    let Some(entry) = list.entries.iter_mut().find(|entry| {
+      entry
+        .candidates
+        .bandcamp
+        .as_ref()
+        .is_some_and(|c| c.uri == failed)
+    }) else {
+      continue;
+    };
+    if let Some(copy) = entry.candidates.bandcamp.as_mut() {
+      copy.streamable = Some(false);
+    }
+    return Some((list.name.clone(), entry.clone()));
+  }
+  None
+}
+
+async fn set_status(app: &Arc<Mutex<App>>, message: String) {
+  app.lock().await.set_status_message(message, 6);
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::core::cross_playlists::Candidates;
+  use crate::infra::youtube::music::MusicTrack;
+
+  fn entry() -> CrossEntry {
+    CrossEntry {
+      artist: "Daft Punk".into(),
+      title: "Get Lucky".into(),
+      duration_ms: Some(249_000),
+      added: "2026-12-13T12:00:00Z".into(),
+      candidates: Candidates::default(),
+    }
+  }
+
+  fn music(id: &str, artist: &str, title: &str, duration_ms: u64) -> MusicTrack {
+    MusicTrack {
+      video_id: id.into(),
+      title: title.into(),
+      artists: vec![artist.into()],
+      album: None,
+      duration_ms,
+      cover_url: None,
+    }
+  }
+
+  #[test]
+  fn a_youtube_hit_is_kept_only_when_it_is_a_confident_match() {
+    let hits = [
+      music("wrong1", "Someone Else", "Get Lucky", 249_000),
+      music("wrong2", "Daft Punk", "Get Lucky", 300_000),
+      music("good01", "Daft Punk", "Get Lucky (Official Video)", 251_000),
+    ];
+    assert_eq!(
+      youtube_match(&entry(), &hits).as_deref(),
+      Some("youtube:good01")
+    );
+    assert_eq!(youtube_match(&entry(), &hits[..2]), None);
+  }
+
+  #[test]
+  fn a_hit_without_a_duration_is_never_confident() {
+    let hits = [music("abc", "Daft Punk", "Get Lucky", 0)];
+    assert_eq!(youtube_match(&entry(), &hits), None);
+  }
+
+  #[test]
+  fn a_soundcloud_hit_maps_to_its_site_uri_and_other_sites_are_ignored() {
+    let hit = SiteHit {
+      site: Site::SoundCloud,
+      page_url: "https://soundcloud.com/daft/get-lucky".into(),
+      title: "Get Lucky".into(),
+      artist: "Daft Punk".into(),
+      album: String::new(),
+      duration_ms: 250_000,
+      id: None,
+    };
+    let other = SiteHit {
+      site: Site::Bandcamp,
+      page_url: "https://daftpunk.bandcamp.com/track/get-lucky".into(),
+      ..hit.clone()
+    };
+    let uri = soundcloud_match(&entry(), &[other.clone(), hit.clone()]).unwrap();
+    assert!(uri.starts_with("soundcloud:"), "{uri}");
+    assert_eq!(soundcloud_match(&entry(), &[other]), None);
+  }
+
+  #[test]
+  fn a_direct_page_uri_names_the_track_from_its_slug() {
+    let uri = Site::Bandcamp
+      .page_uri("https://artist.bandcamp.com/track/song-name")
+      .unwrap();
+    assert_eq!(title_from_page_uri(&uri), "song name");
+  }
+
+  #[test]
+  fn marking_a_failed_copy_keeps_the_entrys_other_copies() {
+    let mut file = CrossFile::default();
+    let mut tracked = entry();
+    tracked.candidates.bandcamp = Some(Candidate {
+      uri: "bandcamp:bc".into(),
+      verified: true,
+      streamable: None,
+    });
+    tracked.candidates.youtube = Some(unverified("youtube:yt".into()));
+    file.playlist_or_create("Inbox").entries.push(tracked);
+    let (playlist, marked) = mark_copy_not_streamable(&mut file, "bandcamp:bc").unwrap();
+    assert_eq!(playlist, "Inbox");
+    assert_eq!(marked.candidates.bandcamp.unwrap().streamable, Some(false));
+    assert_eq!(
+      file.playlist("Inbox").unwrap().entries[0]
+        .candidates
+        .youtube
+        .as_ref()
+        .unwrap()
+        .uri,
+      "youtube:yt"
+    );
+    assert!(mark_copy_not_streamable(&mut file, "bandcamp:other").is_none());
+  }
+
+  #[test]
+  fn a_looked_up_copy_is_stored_unverified_and_streamable_unknown() {
+    let copy = unverified("youtube:abc".into());
+    assert!(!copy.verified);
+    assert_eq!(copy.streamable, None);
+  }
+}

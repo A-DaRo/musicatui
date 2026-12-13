@@ -109,15 +109,22 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       start_youtube_queue(app, std::slice::from_ref(uri), 0).await;
       true
     }
-    // Bandcamp and SoundCloud tracks play from the native queue only, for now.
-    // Refused here, so a direct start never reaches the Spotify fallback.
+    // Bandcamp and SoundCloud tracks play through the native queue, the same
+    // decoded path as a queued item. Handled here so a direct start never
+    // reaches the Spotify fallback.
     IoEvent::StartPlayback(Some(uri), _, _) if is_direct_only_site_uri(uri) => {
-      refuse_direct_site_playback(app, uri).await
+      super::cross::play_direct_site(app, std::slice::from_ref(uri), 0).await;
+      true
     }
-    IoEvent::StartPlayback(None, Some(uris), _)
+    IoEvent::StartPlayback(None, Some(uris), offset)
       if uris.first().is_some_and(|u| is_direct_only_site_uri(u)) =>
     {
-      refuse_direct_site_playback(app, &uris[0]).await
+      super::cross::play_direct_site(app, uris, offset.unwrap_or(0)).await;
+      true
+    }
+    IoEvent::PlayCrossPlaylist(name, start) => {
+      super::cross::play_cross_playlist(app, name, *start).await;
+      true
     }
     // Bare "resume current" — ours only while YouTube owns the session.
     IoEvent::StartPlayback(None, None, None) => set_paused(app, false).await,
@@ -179,21 +186,6 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
 /// Bandcamp and SoundCloud URIs, which play only through the native queue.
 fn is_direct_only_site_uri(uri: &str) -> bool {
   matches!(Site::from_uri(uri), Some(Site::Bandcamp | Site::SoundCloud))
-}
-
-/// Says a direct start of a Bandcamp or SoundCloud track is not available yet.
-async fn refuse_direct_site_playback(app: &Arc<Mutex<App>>, uri: &str) -> bool {
-  let source_name = match Site::from_uri(uri) {
-    Some(Site::Bandcamp) => "Bandcamp",
-    _ => "SoundCloud",
-  };
-  let message = crate::infra::app_strings(app)
-    .await
-    .status
-    .infra
-    .source_playback_unavailable(source_name);
-  app.lock().await.set_error_status_message(message, 8);
-  true
 }
 
 /// Search SoundCloud or Bandcamp and publish the tracks if this search is still

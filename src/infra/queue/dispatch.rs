@@ -488,7 +488,7 @@ async fn play_queued_subsonic(app: &Arc<Mutex<App>>, track: &TrackInfo, uri: &st
     let result = crate::infra::subsonic::dispatch::download_for_queue(&source, &uri)
       .await
       .map(|tmp| (tmp, None));
-    finish_decoded_fetch(&app_for_spawn, fetch_id, result, &name).await;
+    finish_decoded_fetch(&app_for_spawn, fetch_id, result, &name, None).await;
   });
 
   attach_abort_handle(app, fetch_id, handle.abort_handle()).await;
@@ -514,7 +514,7 @@ async fn play_queued_qobuz(app: &Arc<Mutex<App>>, track: &TrackInfo, uri: &str) 
     let result = crate::infra::qobuz::dispatch::download_for_queue(&source, &uri, quality)
       .await
       .map(|(tmp, label)| (tmp, Some(label)));
-    finish_decoded_fetch(&app_for_spawn, fetch_id, result, &name).await;
+    finish_decoded_fetch(&app_for_spawn, fetch_id, result, &name, None).await;
   });
 
   attach_abort_handle(app, fetch_id, handle.abort_handle()).await;
@@ -548,11 +548,21 @@ async fn play_queued_ytdlp(
   let app_for_spawn = Arc::clone(app);
   let uri = uri.to_string();
   let name = track.name.clone();
+  let track_for_fallback = track.clone();
   let handle = tokio::spawn(async move {
     let result = crate::infra::youtube::dispatch::download_for_queue(&source, &uri)
       .await
       .map(|tmp| (tmp, None));
-    finish_decoded_fetch(&app_for_spawn, fetch_id, result, &name).await;
+    // A Bandcamp copy with no streamable audio hands the track to its next copy
+    // in the cross-playlist file, instead of ending the track.
+    let fallback = match &result {
+      Err(error) if is_not_streamable(error) => {
+        crate::infra::youtube::cross::bandcamp_fallback(&app_for_spawn, &uri, &track_for_fallback)
+          .await
+      }
+      _ => None,
+    };
+    finish_decoded_fetch(&app_for_spawn, fetch_id, result, &name, fallback).await;
   });
 
   attach_abort_handle(app, fetch_id, handle.abort_handle()).await;
@@ -781,6 +791,15 @@ async fn publish_pending_decoded(
 /// yt-dlp failure is an error for the same reason: it carries the
 /// `SPOTATUI_YTDLP_ARGS` hint the user needs to act on.
 #[cfg(feature = "queue-download")]
+/// Whether a download failed because a Bandcamp copy has no streamable audio.
+#[cfg(feature = "youtube")]
+fn is_not_streamable(error: &anyhow::Error) -> bool {
+  matches!(
+    error.downcast_ref::<crate::infra::youtube::YtdlpError>(),
+    Some(crate::infra::youtube::YtdlpError::NotStreamable)
+  )
+}
+
 fn report_fetch_failure(app: &mut App, track_name: &str, err: &anyhow::Error) {
   let strings = app.strings();
   #[cfg(feature = "qobuz")]
@@ -823,6 +842,7 @@ async fn finish_decoded_fetch(
   fetch_id: u64,
   result: anyhow::Result<(tempfile::NamedTempFile, Option<String>)>,
   track_name: &str,
+  fallback: Option<TrackInfo>,
 ) {
   use crate::infra::queue::QueueNowPlaying;
   let mut guard = app.lock().await;
@@ -833,7 +853,10 @@ async fn finish_decoded_fetch(
   let (tmp, quality) = match result {
     Ok(fetched) => fetched,
     Err(e) => {
-      report_fetch_failure(&mut guard, track_name, &e);
+      match fallback {
+        Some(next) => guard.native_queue.insert(0, next),
+        None => report_fetch_failure(&mut guard, track_name, &e),
+      }
       guard.dispatch(IoEvent::AdvanceNativeQueueAfterFetchFailure(fetch_id));
       return;
     }
@@ -1645,6 +1668,7 @@ mod tests {
       fetch_id,
       Err(anyhow::anyhow!("download failed")),
       "Failed",
+      None,
     )
     .await;
     let failure = rx.try_recv().expect("the fetch was current when it failed");
