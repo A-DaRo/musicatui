@@ -180,6 +180,26 @@ pub const TOOLS: &[ToolSpec] = &[
     },
   },
   ToolSpec {
+    name: "play_cross_playlist",
+    title: "Play cross playlist",
+    description: "Start one of the user's cross-source playlists in the player, from its first entry, replacing what is queued. Each entry plays from its first copy that can be streamed, on Bandcamp, YouTube or SoundCloud. Use this when the user asks for a playlist they keep in spotatui; use queue_tracks to add a few tracks instead. An unknown name is an error that lists the playlists that exist. Otherwise the reply only means the start was requested, so call get_now_playing to confirm.",
+    read_only: false,
+    needs_network: false,
+    dj: false,
+    destructive: false,
+    schema: || {
+      json!({
+        "type": "object",
+        "properties": {
+          "name": {"type": "string", "description": "The playlist's name. Matched exactly first, then ignoring case."},
+          "shuffle": {"type": "boolean", "description": "Play the entries in a random order. Defaults to false."}
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      })
+    },
+  },
+  ToolSpec {
     name: "skip_track",
     title: "Skip track",
     description: "Skip to the next track.",
@@ -431,6 +451,11 @@ pub enum DjToolCall {
   },
   PlayNow {
     uri: String,
+  },
+  /// Start a cross-source playlist, by the name the file gives it.
+  PlayCrossPlaylist {
+    name: String,
+    shuffle: bool,
   },
   SkipTrack,
   SetDjVibe {
@@ -722,6 +747,20 @@ pub fn parse_call(name: &str, args: &Value) -> Result<DjToolCall, ToolCallError>
       }
       Ok(DjToolCall::PlayNow { uri })
     }
+    "play_cross_playlist" => {
+      let name = get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| invalid("name is required and must be a non-empty string"))?
+        .to_string();
+      let shuffle = match get("shuffle") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => return Err(invalid("shuffle must be a boolean")),
+      };
+      Ok(DjToolCall::PlayCrossPlaylist { name, shuffle })
+    }
     "skip_track" => Ok(DjToolCall::SkipTrack),
     "set_dj_vibe" => {
       let vibe = match get("vibe") {
@@ -885,6 +924,7 @@ impl DjToolCall {
       Self::GetListeningHistory { .. }
       | Self::GetNowPlaying
       | Self::GetQueue
+      | Self::PlayCrossPlaylist { .. }
       | Self::SkipTrack
       | Self::SetDjVibe { .. }
       | Self::ListPlaylists
@@ -917,6 +957,7 @@ impl DjToolCall {
       Self::SearchTracks { .. } => "search_tracks",
       Self::QueueTracks { .. } => "queue_tracks",
       Self::PlayNow { .. } => "play_now",
+      Self::PlayCrossPlaylist { .. } => "play_cross_playlist",
       Self::SkipTrack => "skip_track",
       Self::SetDjVibe { .. } => "set_dj_vibe",
       Self::ListPlaylists => "list_playlists",
@@ -956,6 +997,9 @@ pub async fn execute_app_only(
     DjToolCall::GetListeningHistory { period } => Some(history_outcome(app, *period).await),
     DjToolCall::GetNowPlaying => Some(now_playing_outcome(app).await),
     DjToolCall::GetQueue => Some(queue_outcome(app).await),
+    DjToolCall::PlayCrossPlaylist { name, shuffle } => {
+      Some(play_cross_playlist_outcome(app, name, *shuffle).await)
+    }
     DjToolCall::SkipTrack => {
       let mut app = app.lock().await;
       if turn.is_some_and(|turn| !turn.is_current(&app)) {
@@ -1072,6 +1116,60 @@ pub async fn execute_app_only(
     | DjToolCall::TransferPlayback { .. }
     | DjToolCall::LikeTracks { .. } => None,
   }
+}
+
+/// Starts a cross playlist through the same action the TUI's Enter key applies.
+async fn play_cross_playlist_outcome(
+  app: &Arc<Mutex<App>>,
+  name: &str,
+  shuffle: bool,
+) -> ToolOutcome {
+  if !cfg!(feature = "youtube") {
+    return ToolOutcome::error("cross playlists need a spotatui build with the YouTube source");
+  }
+  let loaded = tokio::task::spawn_blocking(|| {
+    crate::core::cross_playlists::store::default_path()
+      .and_then(|path| crate::core::cross_playlists::store::load(&path))
+  })
+  .await;
+  let file = match loaded {
+    Ok(Ok(file)) => file,
+    Ok(Err(error)) => return ToolOutcome::error(format!("Cannot load cross playlists: {error:#}")),
+    Err(error) => return ToolOutcome::error(format!("Cannot load cross playlists: {error}")),
+  };
+  let canonical = match resolve_cross_playlist(&file, name) {
+    Ok(canonical) => canonical,
+    Err(text) => return ToolOutcome::error(text),
+  };
+  app.lock().await.apply(Action::PlayCrossPlaylist {
+    name: canonical.clone(),
+    start: 0,
+    shuffle,
+  });
+  let order = if shuffle { " in a random order" } else { "" };
+  ToolOutcome::ok(format!(
+    "Starting \"{canonical}\"{order}. Call get_now_playing to confirm it is playing."
+  ))
+}
+
+/// The file's own spelling of the playlist a call names, or the error the agent
+/// sees. The error lists the names that exist, so the model can retry in one step.
+fn resolve_cross_playlist(
+  file: &crate::core::cross_playlists::CrossFile,
+  name: &str,
+) -> Result<String, String> {
+  if let Some(playlist) = file.playlist_matching(name) {
+    return Ok(playlist.name.clone());
+  }
+  let names: Vec<&str> = file.playlists.iter().map(|p| p.name.as_str()).collect();
+  Err(if names.is_empty() {
+    format!("No cross playlist named \"{name}\". There are no cross playlists yet.")
+  } else {
+    format!(
+      "No cross playlist named \"{name}\". Cross playlists: {}.",
+      names.join(", ")
+    )
+  })
 }
 
 fn not_connected() -> ToolOutcome {
@@ -1832,6 +1930,7 @@ mod tests {
         "search_tracks" => json!({"query": "x"}),
         "queue_tracks" => json!({"tracks": [{"uri": "spotify:track:x"}]}),
         "play_now" => json!({"uri": "spotify:track:x"}),
+        "play_cross_playlist" => json!({"name": "Inbox"}),
         "get_album" => json!({"album": ALBUM}),
         "get_artist" | "follow_artist" => json!({"artist": ARTIST}),
         "transfer_playback" => json!({"device": "Kitchen"}),
@@ -1870,6 +1969,89 @@ mod tests {
       parse_dj_call("skip_track", &json!({})),
       Ok(DjToolCall::SkipTrack)
     );
+  }
+
+  #[test]
+  fn play_cross_playlist_takes_a_name_and_an_optional_shuffle_flag() {
+    assert_eq!(
+      parse_call("play_cross_playlist", &json!({"name": "  Inbox  "})),
+      Ok(DjToolCall::PlayCrossPlaylist {
+        name: "Inbox".into(),
+        shuffle: false,
+      })
+    );
+    assert_eq!(
+      parse_call(
+        "play_cross_playlist",
+        &json!({"name": "Inbox", "shuffle": true})
+      ),
+      Ok(DjToolCall::PlayCrossPlaylist {
+        name: "Inbox".into(),
+        shuffle: true,
+      })
+    );
+  }
+
+  #[test]
+  fn play_cross_playlist_refuses_a_missing_name_a_bad_flag_or_extra_fields() {
+    for args in [
+      json!({}),
+      json!({"name": ""}),
+      json!({"name": "   "}),
+      json!({"name": 3}),
+      json!({"name": "Inbox", "shuffle": "yes"}),
+      json!({"name": "Inbox", "start": 2}),
+    ] {
+      assert!(
+        matches!(
+          parse_call("play_cross_playlist", &args),
+          Err(ToolCallError::InvalidArguments(_))
+        ),
+        "{args} must be an argument error"
+      );
+    }
+  }
+
+  #[test]
+  fn play_cross_playlist_is_mcp_only_and_takes_no_network() {
+    assert!(spec("play_cross_playlist").is_some_and(|tool| !tool.dj));
+    assert_eq!(
+      parse_dj_call("play_cross_playlist", &json!({"name": "Inbox"})),
+      Err(ToolCallError::UnknownTool(
+        "play_cross_playlist".to_string()
+      ))
+    );
+    let call = parse_call("play_cross_playlist", &json!({"name": "Inbox"})).unwrap();
+    assert!(!call.needs_network());
+  }
+
+  #[test]
+  fn a_cross_playlist_name_matches_exactly_then_ignoring_case() {
+    use crate::core::cross_playlists::CrossFile;
+    let mut file = CrossFile::default();
+    file.playlist_or_create("Night Drive");
+    file.playlist_or_create("Inbox");
+    assert_eq!(
+      resolve_cross_playlist(&file, "Night Drive").unwrap(),
+      "Night Drive"
+    );
+    assert_eq!(
+      resolve_cross_playlist(&file, "NIGHT DRIVE").unwrap(),
+      "Night Drive"
+    );
+  }
+
+  #[test]
+  fn an_unknown_cross_playlist_name_lists_the_ones_that_exist() {
+    use crate::core::cross_playlists::CrossFile;
+    let mut file = CrossFile::default();
+    file.playlist_or_create("Night Drive");
+    file.playlist_or_create("Inbox");
+    let listed = resolve_cross_playlist(&file, "Morning").unwrap_err();
+    assert!(listed.contains("Night Drive, Inbox"), "{listed}");
+
+    let empty = resolve_cross_playlist(&CrossFile::default(), "Morning").unwrap_err();
+    assert!(empty.contains("no cross playlists yet"), "{empty}");
   }
 
   #[test]

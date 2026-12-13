@@ -197,6 +197,7 @@ a plugin's tools carry its name too):
 | `search_tracks` | Find tracks and their URIs, each marked `owned` or `new` |
 | `queue_tracks` | Add tracks by URI, or by title + artist; `exclude_owned` skips ones they already have |
 | `play_now` | Start a track immediately |
+| `play_cross_playlist` | Start one of your cross-source playlists by name, optionally shuffled; an unknown name lists the ones that exist |
 | `skip_track` | Skip to the next track |
 | `set_dj_vibe` | Record a standing direction for the built-in auto-queue DJ (does not start it) |
 | `list_playlists` | Your playlists with their URIs, track counts and whether you own them |

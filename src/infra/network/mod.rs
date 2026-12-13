@@ -138,9 +138,10 @@ pub enum IoEvent {
   AddItemToQueue(String),
   GetQueue,
   /// Play a cross-playlist from entry `start`: resolve its entries into the
-  /// native queue and start it. Consumed by `infra::youtube::dispatch::route_youtube_event`.
+  /// native queue and start it, in a random order when the flag is set. Consumed by
+  /// `infra::youtube::dispatch::route_youtube_event`.
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
-  PlayCrossPlaylist(String, usize),
+  PlayCrossPlaylist(String, usize, bool),
   /// Advance the native cross-source queue: play the next queued item, or resume
   /// the suspended per-source context when the queue drains. Consumed by
   /// `infra::queue::dispatch::route_queue_event` (wired first in the pump); it

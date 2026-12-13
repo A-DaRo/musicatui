@@ -253,8 +253,14 @@ pub(crate) async fn load_summaries(app: &Arc<Mutex<App>>) {
 
 /// Play cross-playlist `name` from entry `start` (0-based): every entry from
 /// there on is resolved to its first playable copy (looking up missing copies),
-/// the native queue is replaced by them, and the first one starts.
-pub(crate) async fn play_cross_playlist(app: &Arc<Mutex<App>>, name: &str, start: usize) {
+/// the native queue is replaced by them, and the first one starts. With
+/// `shuffle`, those entries are dealt in a random order instead of file order.
+pub(crate) async fn play_cross_playlist(
+  app: &Arc<Mutex<App>>,
+  name: &str,
+  start: usize,
+  shuffle: bool,
+) {
   let file = match load_file().await {
     Ok(file) => file,
     Err(error) => return set_status(app, format!("Cannot load cross playlists: {error:#}")).await,
@@ -276,6 +282,10 @@ pub(crate) async fn play_cross_playlist(app: &Arc<Mutex<App>>, name: &str, start
     }
   }
   write_back(name.to_string(), found_all).await;
+  if shuffle {
+    use rand::seq::SliceRandom;
+    tracks.shuffle(&mut rand::rng());
+  }
   let Some(first) = tracks.first().and_then(|t| t.uri.clone()) else {
     return set_status(
       app,

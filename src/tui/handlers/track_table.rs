@@ -313,7 +313,11 @@ fn on_enter(app: &mut App) {
         // Start the queue from the selected entry; the rest follow in file order.
         let name = name.clone();
         let start = *selected_index;
-        app.apply(Action::PlayCrossPlaylist { name, start });
+        app.apply(Action::PlayCrossPlaylist {
+          name,
+          start,
+          shuffle: false,
+        });
       }
       TrackTableContext::AlbumSearch => {}
       TrackTableContext::AppleMusicPlaylist

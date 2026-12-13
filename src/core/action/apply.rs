@@ -76,8 +76,12 @@ impl App {
         self.add_track_to_native_queue(track);
       }
       Action::PlayQueueItem { uri, position } => self.play_queue_item(&uri, position),
-      Action::PlayCrossPlaylist { name, start } => {
-        self.dispatch(IoEvent::PlayCrossPlaylist(name, start));
+      Action::PlayCrossPlaylist {
+        name,
+        start,
+        shuffle,
+      } => {
+        self.dispatch(IoEvent::PlayCrossPlaylist(name, start, shuffle));
       }
       Action::RemoveFromQueue { uri, position } => {
         self.remove_queue_item(&uri, position);

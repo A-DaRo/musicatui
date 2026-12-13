@@ -125,8 +125,8 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       super::cross::play_direct_site(app, uris, offset.unwrap_or(0)).await;
       true
     }
-    IoEvent::PlayCrossPlaylist(name, start) => {
-      super::cross::play_cross_playlist(app, name, *start).await;
+    IoEvent::PlayCrossPlaylist(name, start, shuffle) => {
+      super::cross::play_cross_playlist(app, name, *start, *shuffle).await;
       true
     }
     // Bare "resume current" — ours only while YouTube owns the session.

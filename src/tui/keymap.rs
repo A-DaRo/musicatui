@@ -1632,6 +1632,7 @@ mod tests {
       Action::PlayCrossPlaylist {
         name: text(),
         start: 0,
+        shuffle: false,
       },
       Action::RemoveFromQueue {
         uri: text(),

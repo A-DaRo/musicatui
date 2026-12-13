@@ -129,9 +129,11 @@ pub enum Action {
     position: usize,
   },
   /// Play a cross-playlist from entry `start` (see `IoEvent::PlayCrossPlaylist`).
+  /// `shuffle` deals the remaining entries in a random order.
   PlayCrossPlaylist {
     name: String,
     start: usize,
+    shuffle: bool,
   },
   /// Addressed like [`Action::PlayQueueItem`].
   RemoveFromQueue {

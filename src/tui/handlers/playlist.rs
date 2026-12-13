@@ -94,7 +94,11 @@ fn open_youtube_playlist(app: &mut App) {
       .get(idx - local)
       .map(|p| p.name.clone())
     {
-      app.apply(Action::PlayCrossPlaylist { name, start: 0 });
+      app.apply(Action::PlayCrossPlaylist {
+        name,
+        start: 0,
+        shuffle: false,
+      });
     }
     return;
   }

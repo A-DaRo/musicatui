@@ -189,6 +189,19 @@ impl CrossFile {
     self.playlists.iter().find(|playlist| playlist.name == name)
   }
 
+  /// The playlist called `name`, or failing an exact match, the first one whose
+  /// name equals it ignoring case. For a caller that types the name.
+  #[cfg_attr(not(feature = "dj-core"), allow(dead_code))]
+  pub fn playlist_matching(&self, name: &str) -> Option<&CrossPlaylist> {
+    self.playlist(name).or_else(|| {
+      let wanted = name.trim().to_lowercase();
+      self
+        .playlists
+        .iter()
+        .find(|playlist| playlist.name.to_lowercase() == wanted)
+    })
+  }
+
   /// The playlist called `name`, created at the end when it does not exist.
   pub fn playlist_or_create(&mut self, name: &str) -> &mut CrossPlaylist {
     let index = match self.playlists.iter().position(|p| p.name == name) {
