@@ -41,9 +41,11 @@ use crate::infra::queue::ResumePoint;
 pub mod dispatch;
 mod music;
 pub mod playlists;
+pub mod site;
 mod types;
 
 use music::{MusicSearch, MusicTrack};
+use site::{redact, Site, SiteCredentials};
 use types::YtVideo;
 
 // ---------------------------------------------------------------------------
@@ -298,6 +300,8 @@ pub fn uri_for_video_id(id: &str) -> String {
 pub(super) enum YtdlpError {
   InvalidArgs,
   NoAudioFile,
+  /// A Bandcamp track with no audio yt-dlp can download (no formats, or a preview only).
+  NotStreamable,
   WithConfigHint(String),
 }
 
@@ -307,6 +311,7 @@ impl YtdlpError {
       Self::InvalidArgs => strings.youtube_invalid_ytdlp_args.to_string(),
       Self::NoAudioFile => strings.youtube_no_audio_file.to_string(),
       Self::WithConfigHint(error) => strings.youtube_config_ignored(error),
+      Self::NotStreamable => strings.bandcamp_not_streamable.to_string(),
     }
   }
 }
@@ -337,7 +342,10 @@ pub(super) fn ytdlp_error_detail(
 pub struct YouTubeSource {
   /// Path or name of the `yt-dlp` binary (name is resolved via `$PATH`).
   ytdlp: String,
+  /// The raw `SPOTATUI_YTDLP_ARGS`; applied to YouTube calls only.
   extra_args: Option<OsString>,
+  /// Per-site credentials from the environment (see [`site`]).
+  creds: SiteCredentials,
   music: Arc<MusicSearch>,
 }
 
@@ -347,6 +355,7 @@ impl YouTubeSource {
     YouTubeSource {
       ytdlp: ytdlp_path.unwrap_or_else(|| DEFAULT_YTDLP.to_string()),
       extra_args: std::env::var_os(YTDLP_ARGS_ENV),
+      creds: SiteCredentials::from_env(),
       music: MusicSearch::shared(),
     }
   }
@@ -375,13 +384,17 @@ impl YouTubeSource {
   /// without resolving each video page, keeping the search to one remote
   /// round-trip.
   pub async fn search_videos(&self, query: &str) -> Result<Vec<YtVideo>> {
+    let prefix = Site::YouTube
+      .search_prefix()
+      .expect("YouTube has a yt-dlp search prefix");
     let stdout = self
       .run(
+        Site::YouTube,
         &[
           "--flat-playlist",
           "--dump-json",
           "--no-warnings",
-          &format!("ytsearch{SEARCH_LIMIT}:{query}"),
+          &format!("{prefix}{SEARCH_LIMIT}:{query}"),
         ],
         SEARCH_TIMEOUT,
       )
@@ -419,24 +432,38 @@ impl YouTubeSource {
   /// which the bundled decoder may reject — the dispatch surfaces an
   /// install-ffmpeg hint on decode failure for that case.
   pub async fn download_audio(&self, video_id: &str, dest: &Path) -> Result<Option<TrackInfo>> {
-    // Belt-and-braces: the dispatch already validated the id, but this method
-    // is also callable directly (tests, future callers).
-    if !is_valid_video_id(video_id) {
-      bail!("Invalid YouTube video id: {video_id:?}");
-    }
+    self
+      .download_site_audio(Site::YouTube, video_id, dest)
+      .await
+  }
+
+  /// Download a track's audio for `site` to `dest`. `target` is what
+  /// [`Site::watch_url`] takes: a video id for YouTube, a track page URL for
+  /// Bandcamp and SoundCloud. A Bandcamp track with no streamable audio fails
+  /// with [`YtdlpError::NotStreamable`].
+  pub async fn download_site_audio(
+    &self,
+    site: Site,
+    target: &str,
+    dest: &Path,
+  ) -> Result<Option<TrackInfo>> {
+    // Validates the target (ids and URLs are placed in argv) before anything runs.
+    let url = site.watch_url(target)?;
     let dest = dest
       .to_str()
       .ok_or_else(|| anyhow!("Non-UTF-8 tempfile path"))?;
-    let url = format!("https://www.youtube.com/watch?v={video_id}");
 
-    let stdout = run_with_embedded_fallback(|embedded| {
-      let args = download_args(dest, &url, embedded);
+    let stdout = run_with_embedded_fallback(site.embedded_retry(), |embedded| {
+      let args = download_args(site, dest, &url, embedded);
       async move {
         // `--no-part` writes into `dest` directly, so a failed attempt can
         // leave a fragment there. Start every attempt from an empty file, so
         // only the attempt that succeeds can supply the audio.
         discard_partial_download(dest).await?;
-        let stdout = self.run(&args, DOWNLOAD_TIMEOUT).await?;
+        let stdout = match self.run(site, &args, DOWNLOAD_TIMEOUT).await {
+          Ok(stdout) => stdout,
+          Err(error) => return Err(classify_download_error(site, error)),
+        };
         // yt-dlp can exit successfully without writing the requested audio.
         let has_audio = match tokio::fs::metadata(dest).await {
           Ok(metadata) => metadata.is_file() && metadata.len() > 0,
@@ -444,34 +471,52 @@ impl YouTubeSource {
           Err(error) => return Err(error.into()),
         };
         if !has_audio {
-          return Err(YtdlpError::NoAudioFile.into());
+          return Err(match site {
+            Site::Bandcamp => YtdlpError::NotStreamable.into(),
+            _ => YtdlpError::NoAudioFile.into(),
+          });
         }
         Ok(stdout)
       }
     })
     .await?;
-    Ok(track_from_download_output(&stdout, video_id))
+    Ok(track_from_download_output(&stdout, target))
   }
 
-  async fn run(&self, args: &[&str], timeout: Duration) -> Result<String> {
-    let extra_args = if let Some(value) = &self.extra_args {
-      let json = value.to_str().ok_or(YtdlpError::InvalidArgs)?;
-      let args: Vec<String> = serde_json::from_str(json).map_err(|_| YtdlpError::InvalidArgs)?;
-      if args.iter().any(|arg| arg == "--" || arg.contains('\0')) {
-        return Err(YtdlpError::InvalidArgs.into());
-      }
-      args
+  /// Run `yt-dlp` for `site`. The argv is `--ignore-config`, the site's extra
+  /// arguments, `--no-download-archive`, then `args`.
+  async fn run(&self, site: Site, args: &[&str], timeout: Duration) -> Result<String> {
+    // The global options are read for YouTube only. Other sites never see them.
+    let global = if site == Site::YouTube {
+      self.global_extra_args()?
     } else {
       Vec::new()
     };
-    self.run_command(args, &extra_args, timeout).await
+    self.creds.validate(site)?;
+    let extra_args = site.extra_args(&global, &self.creds)?;
+    self.run_command(site, args, &extra_args, timeout).await
+  }
+
+  /// The parsed `SPOTATUI_YTDLP_ARGS`, or nothing when it is unset.
+  fn global_extra_args(&self) -> Result<Vec<String>> {
+    let Some(value) = &self.extra_args else {
+      return Ok(Vec::new());
+    };
+    let json = value.to_str().ok_or(YtdlpError::InvalidArgs)?;
+    let args: Vec<String> = serde_json::from_str(json).map_err(|_| YtdlpError::InvalidArgs)?;
+    if args.iter().any(|arg| arg == "--" || arg.contains('\0')) {
+      return Err(YtdlpError::InvalidArgs.into());
+    }
+    Ok(args)
   }
 
   /// Run `yt-dlp` with `args`, returning stdout. Fails with the tail of
   /// stderr on a non-zero exit, a clear hint when the binary is missing, and
-  /// kills the process on timeout (so a wedged extractor can't leak).
+  /// kills the process on timeout (so a wedged extractor can't leak). Every
+  /// secret of the credentials is redacted from the error text.
   async fn run_command(
     &self,
+    site: Site,
     args: &[&str],
     extra_args: &[String],
     timeout: Duration,
@@ -530,6 +575,7 @@ impl YouTubeSource {
         .rev()
         .collect::<Vec<_>>()
         .join(" | ");
+      let tail = redact(&tail, &self.creds.secrets());
       let error = anyhow!(
         "yt-dlp failed ({}): {}",
         status,
@@ -539,7 +585,8 @@ impl YouTubeSource {
           tail.as_str()
         }
       );
-      if status.code().is_some() {
+      // The config hint names SPOTATUI_YTDLP_ARGS, which only YouTube calls read.
+      if site == Site::YouTube && status.code().is_some() {
         let hint = YtdlpError::WithConfigHint(error.to_string());
         return Err(error.context(hint));
       }
@@ -554,13 +601,14 @@ impl YouTubeSource {
 /// a double failure the *primary* error surfaces: it names the canonical
 /// problem (403, missing binary, dead network), where the fallback's usually
 /// degenerates to a less useful "format not available".
-async fn run_with_embedded_fallback<T, F, Fut>(mut attempt: F) -> Result<T>
+async fn run_with_embedded_fallback<T, F, Fut>(retry: bool, mut attempt: F) -> Result<T>
 where
   F: FnMut(bool) -> Fut,
   Fut: std::future::Future<Output = Result<T>>,
 {
   match attempt(false).await {
     Ok(out) => Ok(out),
+    Err(primary) if !retry => Err(primary),
     Err(primary) => match attempt(true).await {
       Ok(out) => Ok(out),
       Err(fallback) => {
@@ -568,6 +616,27 @@ where
         Err(primary)
       }
     },
+  }
+}
+
+/// Maps a Bandcamp download failure that means "no streamable audio" (no
+/// formats at all, or only a preview) to [`YtdlpError::NotStreamable`], so the
+/// queue can fall back to another source. Any other error passes through.
+fn classify_download_error(site: Site, error: anyhow::Error) -> anyhow::Error {
+  if site != Site::Bandcamp {
+    return error;
+  }
+  let text = format!("{error:#}").to_lowercase();
+  const MARKERS: [&str; 4] = [
+    "requested format is not available",
+    "no video formats",
+    "no formats",
+    "preview",
+  ];
+  if MARKERS.iter().any(|marker| text.contains(marker)) {
+    YtdlpError::NotStreamable.into()
+  } else {
+    error
   }
 }
 
@@ -588,9 +657,14 @@ async fn discard_partial_download(dest: &str) -> Result<()> {
 
 /// Arguments for one download attempt; the retry differs from the first try
 /// only by the embedded-client extractor override.
-fn download_args<'a>(dest: &'a str, url: &'a str, embedded_fallback: bool) -> Vec<&'a str> {
+fn download_args<'a>(
+  site: Site,
+  dest: &'a str,
+  url: &'a str,
+  embedded_fallback: bool,
+) -> Vec<&'a str> {
   let mut args: Vec<&str> = Vec::new();
-  if embedded_fallback {
+  if embedded_fallback && site.embedded_retry() {
     args.extend_from_slice(&["--extractor-args", EMBEDDED_PLAYER_CLIENTS]);
   }
   args.extend_from_slice(&[
@@ -598,7 +672,7 @@ fn download_args<'a>(dest: &'a str, url: &'a str, embedded_fallback: bool) -> Ve
     "--print",
     METADATA_TEMPLATE,
     "-f",
-    FORMAT_SELECTOR,
+    site.format_selector(),
     "--no-playlist",
     // The NamedTempFile already exists (0 bytes); overwrite it.
     "--force-overwrites",
@@ -869,8 +943,8 @@ mod tests {
   #[test]
   fn download_retry_only_prepends_the_embedded_client_override() {
     let url = "https://www.youtube.com/watch?v=5NV6Rdv1a3I";
-    let first_try = download_args("dest.m4a", url, false);
-    let retry = download_args("dest.m4a", url, true);
+    let first_try = download_args(Site::YouTube, "dest.m4a", url, false);
+    let retry = download_args(Site::YouTube, "dest.m4a", url, true);
 
     assert!(!first_try.contains(&"--extractor-args"));
     assert_eq!(retry[..2], ["--extractor-args", EMBEDDED_PLAYER_CLIENTS]);
@@ -881,7 +955,7 @@ mod tests {
   fn every_download_attempt_prints_the_metadata_and_still_downloads() {
     let url = "https://www.youtube.com/watch?v=5NV6Rdv1a3I";
     for embedded in [false, true] {
-      let args = download_args("dest.m4a", url, embedded);
+      let args = download_args(Site::YouTube, "dest.m4a", url, embedded);
       let print = args.iter().position(|a| *a == "--print").unwrap();
       assert_eq!(args[print + 1], METADATA_TEMPLATE);
       // Without it `--print` turns the download into a dry run.
@@ -937,7 +1011,7 @@ mod tests {
   #[tokio::test]
   async fn download_fallback_never_runs_after_a_primary_success() {
     let mut attempts = Vec::new();
-    run_with_embedded_fallback(|embedded| {
+    run_with_embedded_fallback(true, |embedded| {
       attempts.push(embedded);
       async { Ok(()) }
     })
@@ -949,7 +1023,7 @@ mod tests {
   #[tokio::test]
   async fn download_retries_exactly_once_through_the_embedded_clients() {
     let mut attempts = Vec::new();
-    run_with_embedded_fallback(|embedded| {
+    run_with_embedded_fallback(true, |embedded| {
       attempts.push(embedded);
       async move {
         if embedded {
@@ -966,7 +1040,7 @@ mod tests {
 
   #[tokio::test]
   async fn double_download_failure_surfaces_the_primary_error() {
-    let err = run_with_embedded_fallback::<(), _, _>(|embedded| async move {
+    let err = run_with_embedded_fallback::<(), _, _>(true, |embedded| async move {
       Err(anyhow!(if embedded {
         "format not available"
       } else {
@@ -984,6 +1058,7 @@ mod tests {
     let source = YouTubeSource {
       ytdlp: dir.path().join("yt-dlp").to_str().unwrap().into(),
       extra_args: None,
+      creds: SiteCredentials::default(),
       music: MusicSearch::shared(),
     };
     let err = source
@@ -1000,6 +1075,7 @@ mod tests {
     let source = YouTubeSource {
       ytdlp: dir.path().join("yt-dlp").to_str().unwrap().into(),
       extra_args: None,
+      creds: SiteCredentials::default(),
       music: Arc::new(MusicSearch::new(music_url)),
     };
     (dir, source)
@@ -1063,6 +1139,7 @@ mod tests {
       let source = YouTubeSource {
         ytdlp: script.to_str().unwrap().into(),
         extra_args: None,
+        creds: SiteCredentials::default(),
         music: MusicSearch::shared(),
       };
       (dir, source)
@@ -1083,7 +1160,7 @@ printf '%s\n' '{"id":"5NV6Rdv1a3I","title":"Song","duration":1}'
     async fn a_timeout_does_not_include_the_configuration_hint() {
       let (_dir, source) = fake_ytdlp("exec sleep 60");
       let error = source
-        .run(&[], Duration::from_millis(10))
+        .run(Site::YouTube, &[], Duration::from_millis(10))
         .await
         .unwrap_err();
       let message = error_detail(&status_infra::EN, &error);
@@ -1230,6 +1307,137 @@ exit 1
         ));
         assert!(!dir.path().join("yt-dlp.args").exists());
       }
+    }
+
+    fn args_of(dir: &tempfile::TempDir) -> Vec<String> {
+      std::fs::read_to_string(dir.path().join("yt-dlp.args"))
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect()
+    }
+
+    #[tokio::test]
+    async fn bandcamp_calls_are_logged_out_and_ignore_the_global_options() {
+      let (dir, mut source) = fake_ytdlp(WRITE_AUDIO);
+      source.extra_args = Some(r#"["--cookies-from-browser","firefox"]"#.into());
+      source.creds =
+        SiteCredentials::from_values(Some("/cfg/yt.txt".into()), Some("tok-123".into()));
+      let dest = dir.path().join("audio.m4a");
+      source
+        .download_site_audio(
+          Site::Bandcamp,
+          "https://artist.bandcamp.com/track/song",
+          &dest,
+        )
+        .await
+        .unwrap();
+      let args = args_of(&dir);
+      assert_eq!(args[0], "--ignore-config");
+      assert_eq!(&args[1..3], ["--no-cookies", "--no-cache-dir"]);
+      for forbidden in [
+        "--cookies",
+        "--cookies-from-browser",
+        "firefox",
+        "--username",
+        "tok-123",
+        "/cfg/yt.txt",
+      ] {
+        assert!(
+          !args.iter().any(|a| a == forbidden),
+          "{forbidden} in {args:?}"
+        );
+      }
+      assert!(args.contains(&"bestaudio".to_string()));
+    }
+
+    #[tokio::test]
+    async fn soundcloud_calls_carry_the_oauth_form_and_never_leak_the_token_in_errors() {
+      // The fake echoes its argv to stderr and fails, the way a rejected login would.
+      let (dir, mut source) = fake_ytdlp(r#"printf 'ERROR: rejected %s\n' "$*" >&2; exit 1"#);
+      source.creds = SiteCredentials::from_values(None, Some("tok-SECRET-123".into()));
+      let error = source
+        .download_site_audio(
+          Site::SoundCloud,
+          "https://soundcloud.com/user/slug",
+          &dir.path().join("audio.m4a"),
+        )
+        .await
+        .unwrap_err();
+      let argv = args_of(&dir);
+      assert!(
+        argv.windows(2).any(|w| w == ["--username", "oauth"]),
+        "{argv:?}"
+      );
+      assert!(
+        argv
+          .windows(2)
+          .any(|w| w == ["--password", "tok-SECRET-123"]),
+        "{argv:?}"
+      );
+      let message = error_detail(&status_infra::EN, &error);
+      assert!(!message.contains("tok-SECRET-123"), "{message}");
+      assert!(message.contains(site::REDACTED), "{message}");
+    }
+
+    #[tokio::test]
+    async fn youtube_calls_pass_the_cookies_file_then_the_global_options() {
+      let (dir, mut source) = fake_ytdlp(WRITE_AUDIO);
+      source.creds = SiteCredentials::from_values(Some("/cfg/yt.txt".into()), Some("tok".into()));
+      source.search_videos("song").await.unwrap();
+      let args = args_of(&dir);
+      assert_eq!(&args[1..3], ["--cookies", "/cfg/yt.txt"]);
+      assert!(!args.iter().any(|a| a == "--username" || a == "tok"));
+    }
+
+    #[tokio::test]
+    async fn a_bandcamp_track_without_formats_is_not_streamable() {
+      let (dir, source) = fake_ytdlp(
+        "printf 'ERROR: [Bandcamp] x: Requested format is not available\\n' >&2\nexit 1",
+      );
+      let error = source
+        .download_site_audio(
+          Site::Bandcamp,
+          "https://artist.bandcamp.com/track/song",
+          &dir.path().join("audio.m4a"),
+        )
+        .await
+        .unwrap_err();
+      assert!(matches!(
+        error.downcast_ref::<YtdlpError>(),
+        Some(YtdlpError::NotStreamable)
+      ));
+    }
+
+    #[tokio::test]
+    async fn a_bandcamp_success_without_audio_is_not_streamable() {
+      let (dir, source) = fake_ytdlp("exit 0");
+      let error = source
+        .download_site_audio(
+          Site::Bandcamp,
+          "https://artist.bandcamp.com/track/song",
+          &dir.path().join("audio.m4a"),
+        )
+        .await
+        .unwrap_err();
+      assert!(matches!(
+        error.downcast_ref::<YtdlpError>(),
+        Some(YtdlpError::NotStreamable)
+      ));
+    }
+
+    #[tokio::test]
+    async fn a_soundcloud_failure_is_not_reclassified_as_not_streamable() {
+      let (dir, source) = fake_ytdlp("printf 'ERROR: no formats found\\n' >&2\nexit 1");
+      let error = source
+        .download_site_audio(
+          Site::SoundCloud,
+          "https://soundcloud.com/user/slug",
+          &dir.path().join("audio.m4a"),
+        )
+        .await
+        .unwrap_err();
+      assert!(error.downcast_ref::<YtdlpError>().is_none());
     }
   }
 
