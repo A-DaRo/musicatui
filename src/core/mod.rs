@@ -36,6 +36,7 @@ pub mod i18n;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod input;
 pub mod limits;
+pub mod mix;
 pub mod migrations;
 pub mod onboarding;
 pub mod pagination;

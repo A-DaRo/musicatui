@@ -1,0 +1,459 @@
+//! Fetching autoplay mixes: the recommendations of the last few qualified
+//! listens, from YouTube Music (InnerTube `next`) and SoundCloud (the
+//! `/recommended` list of a track). The de-duplication and interleave are in
+//! [`crate::core::mix`].
+//!
+//! Bandcamp has no mix source: its album pages' "you may also like" block is
+//! not a stable structure, so Bandcamp seeds are skipped and logged.
+//!
+//! Every request is anonymous. YouTube Music's `next` is called without
+//! cookies, and SoundCloud's list goes through the site's own credential
+//! rules (see [`super::site`]).
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{anyhow, Result};
+use serde_json::{json, Value};
+use tokio::sync::Mutex;
+
+use super::cross::queue_track;
+use super::dispatch::build_source;
+use super::site::Site;
+use super::{is_valid_video_id, uri_for_video_id, video_id_from_uri, YouTubeSource};
+use crate::core::app::App;
+use crate::core::cross_playlists::{resolver, store, CrossFile};
+use crate::core::mix::{
+  dedupe, identity_key, interleave, MixCandidate, MixSource, MixWeights, HISTORY_WINDOW,
+  MIX_SIZE,
+};
+use crate::infra::history::{load_listens, ListenRecord};
+
+/// How many of the most recent qualified listens seed a mix.
+const SEED_COUNT: usize = 5;
+
+const INNERTUBE_BASE: &str = "https://music.youtube.com";
+const CLIENT_VERSION: &str = "1.20261206.14.00";
+const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+const NEXT_TIMEOUT: Duration = Duration::from_secs(15);
+const RELATED_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// A listen whose recommendations seed a mix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Seed {
+  /// A YouTube video id.
+  YouTube(String),
+  /// A SoundCloud track page URL.
+  SoundCloud(String),
+}
+
+/// The seeds of the last [`SEED_COUNT`] qualified listens, newest first, and
+/// how many of those were Bandcamp listens (which have no mix source).
+pub(crate) fn seeds(records: &[ListenRecord]) -> (Vec<Seed>, usize) {
+  let mut seeds = Vec::new();
+  let mut bandcamp = 0;
+  for record in records
+    .iter()
+    .rev()
+    .filter(|record| record.qualified)
+    .take(SEED_COUNT)
+  {
+    let Some(uri) = record.item_uri.as_deref() else {
+      continue;
+    };
+    match Site::from_uri(uri) {
+      Some(Site::YouTube) => {
+        if let Ok(id) = video_id_from_uri(uri) {
+          seeds.push(Seed::YouTube(id.to_string()));
+        }
+      }
+      Some(Site::SoundCloud) => {
+        if let Ok((_, page)) = Site::target_from_uri(uri) {
+          seeds.push(Seed::SoundCloud(page));
+        }
+      }
+      Some(Site::Bandcamp) => bandcamp += 1,
+      None => {}
+    }
+  }
+  (seeds, bandcamp)
+}
+
+/// Identities of the last [`HISTORY_WINDOW`] plays, for de-duplication.
+pub(crate) fn recent_identities(records: &[ListenRecord]) -> HashSet<String> {
+  records
+    .iter()
+    .rev()
+    .take(HISTORY_WINDOW)
+    .map(|record| {
+      let artist = record.artists.first().map(String::as_str).unwrap_or_default();
+      identity_key(artist, &record.title)
+    })
+    .collect()
+}
+
+/// Reads the track rows of a YouTube Music `next` response: the queue panel
+/// of the watch-next tab. The seed's own row is skipped.
+pub(crate) fn parse_next(body: &Value, seed_id: &str) -> Vec<MixCandidate> {
+  let panel = body
+    .pointer("/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content/musicQueueRenderer/content/playlistPanelRenderer/contents")
+    .and_then(Value::as_array);
+  let Some(rows) = panel else {
+    return Vec::new();
+  };
+  rows
+    .iter()
+    .filter_map(|row| row.get("playlistPanelVideoRenderer"))
+    .filter_map(|renderer| {
+      let id = renderer.get("videoId")?.as_str()?;
+      if id == seed_id || !is_valid_video_id(id) {
+        return None;
+      }
+      Some(MixCandidate {
+        uri: uri_for_video_id(id),
+        title: first_run(renderer.get("title")?)?,
+        artist: first_run(renderer.get("longBylineText")?)?,
+        duration_ms: renderer.get("lengthText").and_then(first_run).and_then(|t| clock_ms(&t)),
+      })
+    })
+    .collect()
+}
+
+/// The text of the first run of a `{ "runs": [{ "text": ... }] }` node.
+fn first_run(node: &Value) -> Option<String> {
+  node
+    .pointer("/runs/0/text")
+    .and_then(Value::as_str)
+    .map(str::to_string)
+}
+
+/// `m:ss` or `h:mm:ss` as milliseconds.
+fn clock_ms(text: &str) -> Option<u64> {
+  let parts: Vec<u64> = text
+    .split(':')
+    .map(|part| part.trim().parse::<u64>().ok())
+    .collect::<Option<_>>()?;
+  let seconds = match parts.as_slice() {
+    [m, s] => m * 60 + s,
+    [h, m, s] => h * 3600 + m * 60 + s,
+    _ => return None,
+  };
+  Some(seconds * 1000)
+}
+
+/// Calls the InnerTube `next` endpoint for `video_id`, with the radio playlist
+/// of that video (`RDAMVM<id>`). Anonymous: no cookies are sent.
+pub(crate) async fn fetch_youtube_next(base: &str, video_id: &str) -> Result<Vec<MixCandidate>> {
+  if !is_valid_video_id(video_id) {
+    return Err(anyhow!("Invalid YouTube video id for a mix seed"));
+  }
+  let body = json!({
+    "context": { "client": {
+      "clientName": "WEB_REMIX",
+      "clientVersion": CLIENT_VERSION,
+      "hl": "en",
+    } },
+    "videoId": video_id,
+    "playlistId": format!("RDAMVM{video_id}"),
+  });
+  let client = reqwest::Client::builder()
+    .user_agent(USER_AGENT)
+    .timeout(NEXT_TIMEOUT)
+    .build()?;
+  let response = client
+    .post(format!("{base}/youtubei/v1/next?prettyPrint=false"))
+    .header("Origin", INNERTUBE_BASE)
+    .json(&body)
+    .send()
+    .await?
+    .error_for_status()?;
+  let value: Value = response.json().await?;
+  Ok(parse_next(&value, video_id))
+}
+
+/// Reads the entries of a SoundCloud `/recommended` flat listing. An entry
+/// without a `soundcloud.com` page address is skipped.
+pub(crate) fn parse_related(stdout: &str) -> Vec<MixCandidate> {
+  let Ok(value) = serde_json::from_str::<Value>(stdout) else {
+    return Vec::new();
+  };
+  let Some(entries) = value.get("entries").and_then(Value::as_array) else {
+    return Vec::new();
+  };
+  entries
+    .iter()
+    .filter_map(|entry| {
+      let page = entry
+        .get("webpage_url")
+        .or_else(|| entry.get("url"))
+        .and_then(Value::as_str)?;
+      if !is_site_page(page) {
+        return None;
+      }
+      let uri = Site::SoundCloud.page_uri(page).ok()?;
+      let title = entry.get("title").and_then(Value::as_str)?.to_string();
+      let artist = entry
+        .get("uploader")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+      let duration_ms = entry
+        .get("duration")
+        .and_then(Value::as_f64)
+        .map(|seconds| (seconds * 1000.0) as u64);
+      Some(MixCandidate {
+        uri,
+        artist,
+        title,
+        duration_ms,
+      })
+    })
+    .collect()
+}
+
+/// Whether `page` is on the public site host, not the API host, which lists
+/// tracks by id rather than by page.
+fn is_site_page(page: &str) -> bool {
+  url::Url::parse(page)
+    .ok()
+    .and_then(|url| url.host_str().map(|host| host == "soundcloud.com" || host == "www.soundcloud.com" || host == "m.soundcloud.com"))
+    .unwrap_or(false)
+}
+
+/// The SoundCloud recommendations of a track page.
+pub(crate) async fn fetch_soundcloud_related(
+  source: &YouTubeSource,
+  page: &str,
+) -> Result<Vec<MixCandidate>> {
+  let url = Site::SoundCloud.watch_url(&format!("{page}/recommended"))?;
+  let stdout = source
+    .run(
+      Site::SoundCloud,
+      &["--flat-playlist", "--dump-single-json", "--no-warnings", &url],
+      RELATED_TIMEOUT,
+    )
+    .await?;
+  Ok(parse_related(&stdout))
+}
+
+/// The cross-playlist copy of a suggestion, when its recording is in the
+/// cross playlists file: the copy the resolver plays first. Otherwise the
+/// suggestion's own URI.
+fn resolve_copy(file: &CrossFile, candidate: &MixCandidate) -> String {
+  let wanted = identity_key(&candidate.artist, &candidate.title);
+  file
+    .playlists
+    .iter()
+    .flat_map(|list| list.entries.iter())
+    .find(|entry| identity_key(&entry.artist, &entry.title) == wanted)
+    .and_then(|entry| resolver::play_order(entry).first().map(|p| p.uri.to_string()))
+    .unwrap_or_else(|| candidate.uri.clone())
+}
+
+/// Builds the next mix from the listen history and appends it to the native
+/// queue. Returns how many tracks were added.
+pub(crate) async fn fill_native_queue(app: &Arc<Mutex<App>>) -> usize {
+  let weights: MixWeights = app.lock().await.user_config.behavior.mix_weights;
+  let records = tokio::task::spawn_blocking(load_listens)
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or_default();
+  let (seeds, bandcamp_seeds) = seeds(&records);
+  if bandcamp_seeds > 0 {
+    log::info!("autoplay mix: {bandcamp_seeds} Bandcamp seed(s) skipped, no Bandcamp mix source");
+  }
+  let source = build_source(app).await;
+  let mut youtube = Vec::new();
+  let mut soundcloud = Vec::new();
+  for seed in seeds {
+    match seed {
+      Seed::YouTube(id) => match fetch_youtube_next(INNERTUBE_BASE, &id).await {
+        Ok(found) => youtube.extend(found),
+        Err(error) => log::info!("autoplay mix: YouTube Music next failed: {error}"),
+      },
+      Seed::SoundCloud(page) => match fetch_soundcloud_related(&source, &page).await {
+        Ok(found) => soundcloud.extend(found),
+        Err(error) => log::info!("autoplay mix: SoundCloud related failed: {error:#}"),
+      },
+    }
+  }
+  let mut seen = recent_identities(&records);
+  let youtube = dedupe(youtube, &seen);
+  seen.extend(youtube.iter().map(|c| identity_key(&c.artist, &c.title)));
+  let soundcloud = dedupe(soundcloud, &seen);
+  let mixed = interleave(
+    vec![
+      (MixSource::YouTube, youtube),
+      (MixSource::SoundCloud, soundcloud),
+    ],
+    &weights,
+    MIX_SIZE,
+  );
+  if mixed.is_empty() {
+    return 0;
+  }
+  let file = tokio::task::spawn_blocking(|| store::load(&store::default_path()?))
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or_default();
+  let tracks: Vec<_> = mixed
+    .iter()
+    .map(|candidate| {
+      let uri = resolve_copy(&file, candidate);
+      queue_track(&uri, &candidate.title, &candidate.artist, candidate.duration_ms)
+    })
+    .collect();
+  let added = tracks.len();
+  let mut guard = app.lock().await;
+  for track in tracks {
+    guard.add_track_to_native_queue(track);
+  }
+  added
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn row(id: &str, title: &str, artist: &str, length: &str) -> Value {
+    json!({ "playlistPanelVideoRenderer": {
+      "videoId": id,
+      "title": { "runs": [{ "text": title }] },
+      "longBylineText": { "runs": [{ "text": artist }] },
+      "lengthText": { "runs": [{ "text": length }] },
+    } })
+  }
+
+  fn next_body(rows: Vec<Value>) -> Value {
+    json!({ "contents": { "singleColumnMusicWatchNextResultsRenderer": {
+      "tabbedRenderer": { "watchNextTabbedResultsRenderer": { "tabs": [
+        { "tabRenderer": { "content": { "musicQueueRenderer": { "content": {
+          "playlistPanelRenderer": { "contents": rows }
+        } } } } }
+      ] } }
+    } } })
+  }
+
+  #[test]
+  fn the_watch_next_queue_gives_its_rows_without_the_seed() {
+    let body = next_body(vec![
+      row("seed00000aa", "Seed", "Artist", "3:00"),
+      row("aaaaaaaaaaa", "First", "Band", "1:02:03"),
+      json!({ "automixPreviewVideoRenderer": {} }),
+      row("bbbbbbbbbbb", "Second", "Band", "4:05"),
+    ]);
+    let rows = parse_next(&body, "seed00000aa");
+    let got: Vec<_> = rows
+      .iter()
+      .map(|c| (c.uri.as_str(), c.title.as_str(), c.duration_ms))
+      .collect();
+    assert_eq!(
+      got,
+      [
+        ("youtube:aaaaaaaaaaa", "First", Some(3_723_000)),
+        ("youtube:bbbbbbbbbbb", "Second", Some(245_000)),
+      ]
+    );
+    assert_eq!(rows[0].artist, "Band");
+  }
+
+
+  #[tokio::test]
+  async fn the_next_endpoint_reply_becomes_candidates_and_no_cookie_is_sent() {
+    let reply: &'static str = Box::leak(
+      next_body(vec![row("aaaaaaaaaaa", "First", "Band", "3:00")])
+        .to_string()
+        .into_boxed_str(),
+    );
+    let (base, handle) =
+      crate::infra::youtube::music::tests::serve(vec![("200 OK", "application/json", reply)]).await;
+    let rows = fetch_youtube_next(&base, "seed00000aa").await.unwrap();
+    let heads = handle.await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].uri, "youtube:aaaaaaaaaaa");
+    assert!(heads[0].starts_with("POST /youtubei/v1/next"), "{}", heads[0]);
+    assert!(!heads[0].to_ascii_lowercase().contains("cookie:"));
+  }
+
+  #[test]
+  fn a_next_response_without_the_queue_panel_gives_nothing() {
+    assert!(parse_next(&json!({ "contents": {} }), "x").is_empty());
+  }
+
+  #[test]
+  fn a_row_with_an_invalid_id_is_dropped() {
+    let body = next_body(vec![row("bad id!!!!", "T", "A", "1:00")]);
+    assert!(parse_next(&body, "seed").is_empty());
+  }
+
+  #[test]
+  fn clock_text_reads_minutes_and_hours() {
+    assert_eq!(clock_ms("3:34"), Some(214_000));
+    assert_eq!(clock_ms("1:00:00"), Some(3_600_000));
+    assert_eq!(clock_ms("live"), None);
+  }
+
+  #[test]
+  fn soundcloud_recommended_entries_map_to_their_page_uris() {
+    let stdout = r#"{"entries":[
+      {"url":"https://soundcloud.com/a/one","title":"One","uploader":"A","duration":200.5},
+      {"url":"https://api.soundcloud.com/tracks/123","title":"No page"},
+      {"webpage_url":"https://soundcloud.com/b/two","title":"Two"}
+    ]}"#;
+    let rows = parse_related(stdout);
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].uri.starts_with("soundcloud:"));
+    assert_eq!(rows[0].duration_ms, Some(200_500));
+    assert_eq!(rows[1].title, "Two");
+    assert!(parse_related("not json").is_empty());
+  }
+
+  #[test]
+  fn seeds_come_from_the_last_five_qualified_listens_and_skip_bandcamp() {
+    use crate::infra::history::{HistoryItemKind, HistoryPlaybackSource};
+    use chrono::Utc;
+    let record = |uri: &str, qualified: bool| ListenRecord {
+      started_at: Utc::now(),
+      ended_at: Utc::now(),
+      listened_ms: 0,
+      duration_ms: 0,
+      qualified,
+      title: "T".into(),
+      artists: vec!["A".into()],
+      album: String::new(),
+      item_kind: HistoryItemKind::Track,
+      item_id: None,
+      item_uri: Some(uri.to_string()),
+      context_uri: None,
+      source: HistoryPlaybackSource::ExternalDevice,
+      image_url: None,
+    };
+    let yt = Site::YouTube.page_uri("aaaaaaaaaaa").unwrap();
+    let sc = Site::SoundCloud
+      .page_uri("https://soundcloud.com/a/one")
+      .unwrap();
+    let bc = Site::Bandcamp
+      .page_uri("https://a.bandcamp.com/track/x")
+      .unwrap();
+    let records = vec![
+      record("youtube:oldest0000", true),
+      record(&yt, true),
+      record(&bc, true),
+      record(&sc, false),
+      record(&sc, true),
+    ];
+    let (found, bandcamp) = seeds(&records);
+    assert_eq!(bandcamp, 1);
+    assert_eq!(
+      found,
+      [
+        Seed::SoundCloud("https://soundcloud.com/a/one".into()),
+        Seed::YouTube("aaaaaaaaaaa".into()),
+        Seed::YouTube("oldest0000".into()),
+      ]
+    );
+  }
+}

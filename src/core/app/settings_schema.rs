@@ -112,6 +112,7 @@ pub(crate) fn setting_requirement(id: &str) -> Requirement {
     | "behavior.streaming_audio_cache"
     | "behavior.streaming_audio_cache_limit"
     | "behavior.streaming_autoplay"
+    | "behavior.mix_autoplay"
     | "behavior.playback_engine"
     | "behavior.soloist_path"
     | "behavior.soloist_api_key"
@@ -559,6 +560,13 @@ impl App {
         name: strings.behavior_streaming_autoplay_name.to_string(),
         description: strings.behavior_streaming_autoplay_description.to_string(),
         value: SettingValue::Bool(self.user_config.behavior.streaming_autoplay),
+      },
+      #[cfg(feature = "youtube")]
+      SettingItem {
+        id: "behavior.mix_autoplay".to_string(),
+        name: strings.behavior_mix_autoplay_name.to_string(),
+        description: strings.behavior_mix_autoplay_description.to_string(),
+        value: SettingValue::Bool(self.user_config.behavior.mix_autoplay),
       },
       // Soloist has no build for Intel Macs.
       #[cfg(all(

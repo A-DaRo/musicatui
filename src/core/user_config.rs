@@ -876,6 +876,8 @@ pub struct BehaviorConfigString {
   pub streaming_audio_cache: Option<bool>,
   pub streaming_audio_cache_limit: Option<String>,
   pub streaming_autoplay: Option<bool>,
+  pub mix_autoplay: Option<bool>,
+  pub mix_weights: Option<crate::core::mix::MixWeights>,
   pub sync_token: Option<String>,
   pub local_music_path: Option<String>,
   pub subsonic_url: Option<String>,
@@ -1082,6 +1084,11 @@ pub struct BehaviorConfig {
   /// Play related songs when a list ends. Spotify keeps this per device,
   /// so librespot cannot read it from the account.
   pub streaming_autoplay: bool,
+  /// Keep playing when the native queue runs out: fetch a mix of related
+  /// tracks from the recent listens. Off by default.
+  pub mix_autoplay: bool,
+  /// Interleave weights of the sources in an autoplay mix.
+  pub mix_weights: crate::core::mix::MixWeights,
   pub sync_token: Option<String>,
   /// Filesystem path to the local music library root (browsed by the Local
   /// Files screen). Defaults to the OS music directory; `None` if unavailable.
@@ -1592,6 +1599,8 @@ impl UserConfig {
         streaming_audio_cache: false,
         streaming_audio_cache_limit: String::new(),
         streaming_autoplay: true,
+        mix_autoplay: false,
+        mix_weights: crate::core::mix::MixWeights::default(),
         sync_token: None,
         local_music_path: dirs::audio_dir().map(|p| p.to_string_lossy().to_string()),
         subsonic_url: None,
@@ -2244,6 +2253,12 @@ impl UserConfig {
     if let Some(autoplay) = behavior_config.streaming_autoplay {
       self.behavior.streaming_autoplay = autoplay;
     }
+    if let Some(mix_autoplay) = behavior_config.mix_autoplay {
+      self.behavior.mix_autoplay = mix_autoplay;
+    }
+    if let Some(mix_weights) = behavior_config.mix_weights {
+      self.behavior.mix_weights = mix_weights;
+    }
     if let Some(local_music_path) = behavior_config.local_music_path {
       let trimmed = local_music_path.trim();
       self.behavior.local_music_path = if trimmed.is_empty() {
@@ -2886,6 +2901,8 @@ impl UserConfig {
       streaming_audio_cache: Some(self.behavior.streaming_audio_cache),
       streaming_audio_cache_limit: Some(self.behavior.streaming_audio_cache_limit.clone()),
       streaming_autoplay: Some(self.behavior.streaming_autoplay),
+      mix_autoplay: Some(self.behavior.mix_autoplay),
+      mix_weights: Some(self.behavior.mix_weights),
       // --- Phase 2/3/6 new fields (persist whatever the user set) ---
       gauge_filled_icon: Some(self.behavior.gauge_filled_icon.clone()),
       gauge_unfilled_icon: Some(self.behavior.gauge_unfilled_icon.clone()),

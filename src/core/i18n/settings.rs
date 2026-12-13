@@ -83,6 +83,8 @@ pub struct SettingsStrings {
   pub behavior_streaming_audio_cache_limit_description: &'static str,
   pub behavior_streaming_autoplay_name: &'static str,
   pub behavior_streaming_autoplay_description: &'static str,
+  pub behavior_mix_autoplay_name: &'static str,
+  pub behavior_mix_autoplay_description: &'static str,
   pub behavior_startup_behavior_name: &'static str,
   pub behavior_startup_behavior_description: &'static str,
   pub behavior_player_bar_visualizer_name: &'static str,
@@ -542,6 +544,10 @@ impl SettingsStrings {
       "behavior.streaming_autoplay" => (
         self.behavior_streaming_autoplay_name,
         self.behavior_streaming_autoplay_description,
+      ),
+      "behavior.mix_autoplay" => (
+        self.behavior_mix_autoplay_name,
+        self.behavior_mix_autoplay_description,
       ),
       "behavior.startup_behavior" => (
         self.behavior_startup_behavior_name,

@@ -343,16 +343,48 @@ async fn clear_queue_playback(app: &Arc<Mutex<App>>) {
 /// a status message (bounded by the queue length — never unbounded recursion).
 /// When the queue drains, resume the suspended context (or finish).
 async fn advance_native_queue<'a>(app: &'a Arc<Mutex<App>>, mut guard: MutexGuard<'a, App>) {
-  while !guard.native_queue.is_empty() {
-    let track = guard.native_queue.remove(0);
-    drop(guard);
-    if try_play_queued(app, &track).await {
-      return; // now playing this track
+  // One mix per drain: if the mix's tracks all fail to play, the drain ends
+  // as it would without autoplay.
+  let mut mix_tried = false;
+  loop {
+    while !guard.native_queue.is_empty() {
+      let track = guard.native_queue.remove(0);
+      drop(guard);
+      if try_play_queued(app, &track).await {
+        return; // now playing this track
+      }
+      guard = app.lock().await;
     }
+    // A suspended context resumes on drain, so a mix only follows a queue that
+    // ran on its own.
+    let mix_wanted = !mix_tried
+      && guard.user_config.behavior.mix_autoplay
+      && guard.queue_suspended.is_none();
+    if !mix_wanted {
+      break;
+    }
+    mix_tried = true;
+    drop(guard);
+    let added = mix_into_queue(app).await;
     guard = app.lock().await;
+    if added == 0 {
+      break;
+    }
   }
   drop(guard);
   resume_or_finish(app, QueueEnd::Drained).await;
+}
+
+/// Adds an autoplay mix to the native queue. Returns how many tracks it added.
+#[cfg(feature = "youtube")]
+async fn mix_into_queue(app: &Arc<Mutex<App>>) -> usize {
+  crate::infra::youtube::mix::fill_native_queue(app).await
+}
+
+/// Without a queueable source there are no mix sources to draw on.
+#[cfg(not(feature = "youtube"))]
+async fn mix_into_queue(_app: &Arc<Mutex<App>>) -> usize {
+  0
 }
 
 /// Try to play one queued track. Returns `true` if it is now playing, `false`

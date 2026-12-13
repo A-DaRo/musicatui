@@ -1327,6 +1327,8 @@
       "behavior_streaming_audio_cache_limit_name": "Streaming Audio Cache Limit",
       "behavior_streaming_audio_cache_name": "Streaming Audio Cache",
       "behavior_streaming_autoplay_description": "Play related songs when a list ends (applies on restart)",
+      "behavior_mix_autoplay_description": "When the queue runs out, add a mix of tracks related to your recent listens",
+      "behavior_mix_autoplay_name": "Autoplay mixes",
       "behavior_streaming_autoplay_name": "Autoplay",
       "behavior_streaming_bitrate_description": "Native streaming quality in kbps (applies on restart)",
       "behavior_streaming_bitrate_name": "Streaming Bitrate",

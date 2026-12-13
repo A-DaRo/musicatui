@@ -74,6 +74,8 @@ pub const EN: SettingsStrings = SettingsStrings {
   behavior_streaming_audio_cache_limit_description: "Maximum size of the streaming audio cache, e.g. 1G or 512M. Empty or 0 means unlimited. Applies when audio caching is enabled; restart required",
   behavior_streaming_autoplay_name: "Autoplay",
   behavior_streaming_autoplay_description: "Play related songs when a list ends (applies on restart)",
+  behavior_mix_autoplay_name: "Autoplay mixes",
+  behavior_mix_autoplay_description: "When the queue runs out, add a mix of tracks related to your recent listens",
   behavior_startup_behavior_name: "Startup Behavior",
   behavior_startup_behavior_description: "Playback state when spotatui starts. Continue resumes your last session (including a saved non-Spotify track) exactly as it was; Play always starts; Pause always pauses.",
   behavior_player_bar_visualizer_name: "Player Bar Visualizer",
