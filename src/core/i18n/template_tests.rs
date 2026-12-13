@@ -1354,6 +1354,14 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_SOURCE_中"]
     );
     check!(
+      "status_infra.site_search_failed",
+      strings
+        .status
+        .infra
+        .site_search_failed("SENTINEL_SOURCE_中", "SENTINEL_ERROR_中"),
+      ["SENTINEL_SOURCE_中", "SENTINEL_ERROR_中"]
+    );
+    check!(
       "status_infra.queue_skip_disconnected",
       strings
         .status

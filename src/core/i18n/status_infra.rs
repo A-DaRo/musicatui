@@ -72,6 +72,7 @@ pub struct InfraStatusStrings {
   pub youtube_invalid_ytdlp_args: &'static str,
   pub youtube_no_audio_file: &'static str,
   pub bandcamp_not_streamable: &'static str,
+  pub site_search_failed: &'static str,
   pub youtube_task_failed: &'static str,
   pub youtube_created: &'static str,
   pub youtube_deleted: &'static str,
@@ -638,6 +639,12 @@ impl InfraStatusStrings {
   pub fn music_status_unavailable(&self, error: &str) -> String {
     super::format_template(self.music_status_unavailable, &[("error", error)])
   }
+  pub fn site_search_failed(&self, source: &str, error: &str) -> String {
+    super::format_template(
+      self.site_search_failed,
+      &[("source", source), ("error", error)],
+    )
+  }
   pub fn source_playback_unavailable(&self, source: &str) -> String {
     super::format_template(self.source_playback_unavailable, &[("source", source)])
   }
@@ -994,6 +1001,7 @@ pub const EN: InfraStatusStrings = InfraStatusStrings {
   youtube_invalid_ytdlp_args: "Set SPOTATUI_YTDLP_ARGS to a JSON array of yt-dlp option names and values.",
   youtube_no_audio_file: "yt-dlp exited successfully, but the audio file is missing or empty. Check SPOTATUI_YTDLP_ARGS and any wrapper options.",
   bandcamp_not_streamable: "This Bandcamp track has no streamable audio, so spotatui can try another source.",
+  site_search_failed: "{source} search failed: {error}",
   youtube_task_failed: "YouTube playback task failed: {error}",
   youtube_created: "Created YouTube playlist \"{name}\"",
   youtube_deleted: "Deleted YouTube playlist \"{name}\"",

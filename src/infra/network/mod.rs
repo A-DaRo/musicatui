@@ -321,6 +321,10 @@ pub enum IoEvent {
   /// `youtube` feature.
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
   GetYouTubeSearchResults(String, u64, u64),
+  /// Search SoundCloud or Bandcamp tracks (handled by `infra::youtube::dispatch`;
+  /// a no-op on the Spotify network): the site, the query and the source revision.
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  GetSiteSearchResults(Source, String, u64),
   /// Load the local YouTube playlists file into the sidebar (handled by
   /// `infra::youtube::dispatch`; a no-op on the Spotify network).
   GetYouTubePlaylists,
@@ -630,6 +634,7 @@ impl Network {
         | IoEvent::GetRadioStations
         | IoEvent::GetRadioSearchResults(..)
         | IoEvent::GetYouTubeSearchResults(..)
+        | IoEvent::GetSiteSearchResults(..)
         | IoEvent::GetYouTubePlaylists
         | IoEvent::GetYouTubeTracks(..)
         | IoEvent::CreateYouTubePlaylist(_)
@@ -1257,6 +1262,7 @@ impl Network {
       // before reaching the network; they only arrive here when the feature is
       // off.
       IoEvent::GetYouTubeSearchResults(..)
+      | IoEvent::GetSiteSearchResults(..)
       | IoEvent::GetYouTubePlaylists
       | IoEvent::GetYouTubeTracks(..)
       | IoEvent::CreateYouTubePlaylist(_)

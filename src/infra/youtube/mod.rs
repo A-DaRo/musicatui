@@ -42,6 +42,7 @@ pub mod dispatch;
 mod music;
 pub mod playlists;
 pub mod site;
+mod site_search;
 mod types;
 
 use music::{MusicSearch, MusicTrack};

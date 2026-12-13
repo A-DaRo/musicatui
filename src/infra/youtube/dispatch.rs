@@ -65,6 +65,14 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       .await;
       true
     }
+    IoEvent::GetSiteSearchResults(source, query, source_rev) => {
+      let task_app = Arc::clone(app);
+      let (source, query, source_rev) = (*source, query.clone(), *source_rev);
+      tokio::spawn(async move {
+        run_site_search(&task_app, source, &query, source_rev).await;
+      });
+      true
+    }
     IoEvent::GetYouTubePlaylists => {
       load_playlists(app).await;
       true
@@ -186,6 +194,41 @@ async fn refuse_direct_site_playback(app: &Arc<Mutex<App>>, uri: &str) -> bool {
     .source_playback_unavailable(source_name);
   app.lock().await.set_error_status_message(message, 8);
   true
+}
+
+/// Search SoundCloud or Bandcamp and publish the tracks if this search is still
+/// the current one. The source revision decides that, as for the other searches.
+async fn run_site_search(app: &Arc<Mutex<App>>, source: Source, query: &str, source_rev: u64) {
+  let hits = match source {
+    Source::SoundCloud => build_source(app).await.search_soundcloud(query).await,
+    Source::Bandcamp => {
+      super::site_search::BandcampSearch::live()
+        .search_tracks(query)
+        .await
+    }
+    _ => return,
+  };
+  let mut guard = app.lock().await;
+  match hits {
+    Ok(hits) => {
+      let tracks: Vec<TrackInfo> = hits
+        .iter()
+        .filter_map(|hit| hit.track_info().ok())
+        .collect();
+      guard.show_source_search_tracks_if_current(source_rev, query, tracks);
+    }
+    Err(error) => {
+      let name = source.label();
+      let message = {
+        let strings = guard.strings();
+        strings
+          .status
+          .infra
+          .site_search_failed(name, &super::error_detail(&strings.status.infra, &error))
+      };
+      guard.set_status_message(message, 6);
+    }
+  }
 }
 
 /// Build a [`YouTubeSource`] from the user config (`behavior.ytdlp_path`
