@@ -54,20 +54,26 @@
             cargoLock = {
               lockFile = ./Cargo.lock;
             };
-            # The release binaries' features (cd.yml) on top of `default`.
+            # Plays YouTube Music, SoundCloud and Bandcamp only. Spotify is out:
+            # no `streaming` and no `spotify-session`, so this build has no
+            # librespot, no Spotify login and no first-run source picker. The
+            # `youtube` feature carries all three sites through yt-dlp.
+            buildNoDefaultFeatures = true;
             buildFeatures = [
+              "telemetry"
+              "tui"
+              "self-update"
+              "discord-rpc"
+              "scripting"
+              "audio-viz-cpal"
               "cover-art"
               "mcp-server"
-              "ai-dj"
-              "local-files"
-              "subsonic"
-              "internet-radio"
               "youtube"
-              "qobuz"
-              "soloist"
             ]
-            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ "audio-viz" ]
-            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ "apple-music" ];
+            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+              "mpris"
+              "audio-viz"
+            ];
             inherit nativeBuildInputs buildInputs;
             # The radio tests build an HTTP client, which loads the CA store.
             nativeCheckInputs = [ pkgs.cacert ];
