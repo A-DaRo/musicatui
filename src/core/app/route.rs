@@ -311,7 +311,7 @@ impl App {
         self.browse_apple_music(crate::infra::apple_music::Browse::Playlists);
         return;
       }
-      Source::Spotify => return,
+      Source::Spotify | Source::Bandcamp | Source::SoundCloud => return,
     };
     self.dispatch(event);
   }

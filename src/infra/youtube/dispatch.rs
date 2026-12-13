@@ -29,6 +29,7 @@ use anyhow::{Context, Result};
 use tempfile::NamedTempFile;
 use tokio::sync::Mutex;
 
+use super::site::Site;
 use super::{
   is_youtube_uri, next_fetch_id, uri_for_video_id, video_id_from_uri, YouTubePlaybackState,
   YouTubeSource,
@@ -100,6 +101,16 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       start_youtube_queue(app, std::slice::from_ref(uri), 0).await;
       true
     }
+    // Bandcamp and SoundCloud tracks play from the native queue only, for now.
+    // Refused here, so a direct start never reaches the Spotify fallback.
+    IoEvent::StartPlayback(Some(uri), _, _) if is_direct_only_site_uri(uri) => {
+      refuse_direct_site_playback(app, uri).await
+    }
+    IoEvent::StartPlayback(None, Some(uris), _)
+      if uris.first().is_some_and(|u| is_direct_only_site_uri(u)) =>
+    {
+      refuse_direct_site_playback(app, &uris[0]).await
+    }
     // Bare "resume current" — ours only while YouTube owns the session.
     IoEvent::StartPlayback(None, None, None) => set_paused(app, false).await,
     // Any other start is a local/Subsonic/radio/Spotify play: relinquish the
@@ -156,6 +167,26 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
 // ---------------------------------------------------------------------------
 // Search
 // ---------------------------------------------------------------------------
+
+/// Bandcamp and SoundCloud URIs, which play only through the native queue.
+fn is_direct_only_site_uri(uri: &str) -> bool {
+  matches!(Site::from_uri(uri), Some(Site::Bandcamp | Site::SoundCloud))
+}
+
+/// Says a direct start of a Bandcamp or SoundCloud track is not available yet.
+async fn refuse_direct_site_playback(app: &Arc<Mutex<App>>, uri: &str) -> bool {
+  let source_name = match Site::from_uri(uri) {
+    Some(Site::Bandcamp) => "Bandcamp",
+    _ => "SoundCloud",
+  };
+  let message = crate::infra::app_strings(app)
+    .await
+    .status
+    .infra
+    .source_playback_unavailable(source_name);
+  app.lock().await.set_error_status_message(message, 8);
+  true
+}
 
 /// Build a [`YouTubeSource`] from the user config (`behavior.ytdlp_path`
 /// override, else `yt-dlp` on `$PATH`). Unlike Subsonic there is nothing that
@@ -640,8 +671,13 @@ fn download_error_message(
 /// off-pump fetch (playing is the queue's job — it re-checks that the queue
 /// slot is still current before touching the shared player).
 pub(crate) async fn download_for_queue(source: &YouTubeSource, uri: &str) -> Result<NamedTempFile> {
-  let video_id = video_id_from_uri(uri)?.to_string();
-  download_audio(source, &video_id).await.map(|(tmp, _)| tmp)
+  // Any yt-dlp site URI: `youtube:<id>`, `bandcamp:<id>` or `soundcloud:<id>`.
+  let (site, target) = Site::target_from_uri(uri)?;
+  let tmp = NamedTempFile::with_suffix(".m4a").context("creating temp file for queued audio")?;
+  source
+    .download_site_audio(site, &target, tmp.path())
+    .await?;
+  Ok(tmp)
 }
 
 /// Decode-failure hint: without ffmpeg on `$PATH`, yt-dlp leaves the download

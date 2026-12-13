@@ -579,6 +579,8 @@ impl GuiStrings {
       Source::Subsonic => self.source_subsonic_note,
       Source::Qobuz => self.source_qobuz_note,
       Source::AppleMusic => self.source_apple_note,
+      // Both run through yt-dlp, the same binary the YouTube note names.
+      Source::Bandcamp | Source::SoundCloud => self.source_youtube_note,
       Source::Radio | Source::Local => self.source_free,
     }
   }

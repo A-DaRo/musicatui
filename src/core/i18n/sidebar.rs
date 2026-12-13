@@ -38,6 +38,8 @@ pub struct SidebarStrings {
   pub youtube: &'static str,
   pub qobuz: &'static str,
   pub apple_music: &'static str,
+  pub bandcamp: &'static str,
+  pub soundcloud: &'static str,
 }
 
 pub const EN: SidebarStrings = SidebarStrings {
@@ -72,6 +74,8 @@ pub const EN: SidebarStrings = SidebarStrings {
   subsonic: "Subsonic",
   internet_radio: "Internet Radio",
   youtube: "YouTube",
+  bandcamp: "Bandcamp",
+  soundcloud: "SoundCloud",
   qobuz: "Qobuz",
   apple_music: "Apple Music",
 };
@@ -156,7 +160,9 @@ impl SidebarStrings {
       | Source::Radio
       | Source::YouTube
       | Source::Qobuz
-      | Source::AppleMusic => name,
+      | Source::AppleMusic
+      | Source::Bandcamp
+      | Source::SoundCloud => name,
     }
   }
 
@@ -170,6 +176,8 @@ impl SidebarStrings {
       Source::YouTube => self.youtube,
       Source::Qobuz => self.qobuz,
       Source::AppleMusic => self.apple_music,
+      Source::Bandcamp => self.bandcamp,
+      Source::SoundCloud => self.soundcloud,
     }
   }
 

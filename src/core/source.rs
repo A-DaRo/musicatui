@@ -52,11 +52,16 @@ pub enum Source {
   Qobuz,
   /// macOS only: a remote for the Music app (feature `apple-music`).
   AppleMusic,
+  /// Bandcamp tracks through yt-dlp (feature `youtube`). Search only: no
+  /// library, no playlists, no browse screen yet.
+  Bandcamp,
+  /// SoundCloud tracks through yt-dlp (feature `youtube`). Search only.
+  SoundCloud,
 }
 
 impl Source {
   /// Every source, in display order. Add new sources here.
-  pub const ALL: [Source; 7] = [
+  pub const ALL: [Source; 9] = [
     Source::Spotify,
     Source::Local,
     Source::Subsonic,
@@ -64,6 +69,8 @@ impl Source {
     Source::YouTube,
     Source::Qobuz,
     Source::AppleMusic,
+    Source::Bandcamp,
+    Source::SoundCloud,
   ];
 
   /// The sources the `d` picker offers. Apple Music is listed only in a macOS
@@ -110,6 +117,8 @@ impl Source {
       Source::YouTube => "YouTube",
       Source::Qobuz => "Qobuz",
       Source::AppleMusic => "AppleMusic",
+      Source::Bandcamp => "Bandcamp",
+      Source::SoundCloud => "SoundCloud",
     }
   }
 
@@ -124,6 +133,8 @@ impl Source {
       "YouTube" => Source::YouTube,
       "Qobuz" => Source::Qobuz,
       "AppleMusic" => Source::AppleMusic,
+      "Bandcamp" => Source::Bandcamp,
+      "SoundCloud" => Source::SoundCloud,
       _ => Source::Spotify,
     }
   }
@@ -138,6 +149,8 @@ impl Source {
         | Source::YouTube
         | Source::Qobuz
         | Source::AppleMusic
+        | Source::Bandcamp
+        | Source::SoundCloud
     )
   }
 
@@ -222,10 +235,12 @@ mod tests {
   fn apple_music_is_offered_only_where_it_builds_and_only_searches() {
     let apple_music = cfg!(all(feature = "apple-music", target_os = "macos"));
     // The picker is every source, in order, minus Apple Music where it
-    // cannot work: never a source dropped by position.
+    // cannot work: never a source dropped by position. Bandcamp and SoundCloud
+    // are searchable but have no browse screen yet, so the picker leaves them out.
     let expected: Vec<Source> = Source::ALL
       .into_iter()
       .filter(|s| apple_music || *s != Source::AppleMusic)
+      .filter(|s| !matches!(s, Source::Bandcamp | Source::SoundCloud))
       .collect();
     assert_eq!(Source::picker_sources(), expected.as_slice());
     assert!(Source::AppleMusic.supports_search());

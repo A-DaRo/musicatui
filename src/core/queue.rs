@@ -12,6 +12,10 @@ pub enum QueueItemSource {
   LocalFile,
   Subsonic,
   YouTube,
+  /// A Bandcamp track, played through yt-dlp like YouTube.
+  Bandcamp,
+  /// A SoundCloud track, played through yt-dlp like YouTube.
+  SoundCloud,
   Qobuz,
   /// A Music.app track. Recognised so it never falls through to Spotify, but
   /// never queued: the first Apple Music version has no cross-source queue.
@@ -35,6 +39,10 @@ pub fn queue_item_source(uri: &str) -> QueueItemSource {
     QueueItemSource::Subsonic
   } else if uri.starts_with("youtube:") {
     QueueItemSource::YouTube
+  } else if uri.starts_with("bandcamp:") {
+    QueueItemSource::Bandcamp
+  } else if uri.starts_with("soundcloud:") {
+    QueueItemSource::SoundCloud
   } else if uri.starts_with("qobuz:") {
     QueueItemSource::Qobuz
   } else {
@@ -63,13 +71,21 @@ pub fn queue_item_source(uri: &str) -> QueueItemSource {
 /// than have an empty handle queued for it.
 #[cfg_attr(not(any(feature = "mcp-server", feature = "ai-dj")), allow(dead_code))]
 pub fn is_playable_track_uri(uri: &str) -> bool {
-  ["spotify:track:", "file:", "subsonic:", "youtube:", "qobuz:"]
-    .iter()
-    .any(|prefix| {
-      uri
-        .strip_prefix(prefix)
-        .is_some_and(|rest| !rest.trim().is_empty())
-    })
+  [
+    "spotify:track:",
+    "file:",
+    "subsonic:",
+    "youtube:",
+    "bandcamp:",
+    "soundcloud:",
+    "qobuz:",
+  ]
+  .iter()
+  .any(|prefix| {
+    uri
+      .strip_prefix(prefix)
+      .is_some_and(|rest| !rest.trim().is_empty())
+  })
 }
 
 /// The Cargo feature that would make `uri`'s source playable, if this build is
@@ -96,6 +112,8 @@ pub fn missing_source_feature(uri: &str) -> Option<&'static str> {
     QueueItemSource::LocalFile => "local-files",
     QueueItemSource::Subsonic => "subsonic",
     QueueItemSource::YouTube => "youtube",
+    QueueItemSource::Bandcamp => "youtube",
+    QueueItemSource::SoundCloud => "youtube",
     QueueItemSource::Qobuz => "qobuz",
     QueueItemSource::AppleMusic => "apple-music",
     QueueItemSource::Spotify => unreachable!("returned above"),
@@ -110,6 +128,8 @@ pub fn source_label(source: QueueItemSource) -> &'static str {
     QueueItemSource::LocalFile => "Local",
     QueueItemSource::Subsonic => "Subsonic",
     QueueItemSource::YouTube => "YouTube",
+    QueueItemSource::Bandcamp => "Bandcamp",
+    QueueItemSource::SoundCloud => "SoundCloud",
     QueueItemSource::Qobuz => "Qobuz",
     QueueItemSource::AppleMusic => "Apple Music",
   }
@@ -125,7 +145,9 @@ pub fn source_available(source: QueueItemSource) -> bool {
     QueueItemSource::Spotify => cfg!(feature = "streaming"),
     QueueItemSource::LocalFile => cfg!(feature = "local-files"),
     QueueItemSource::Subsonic => cfg!(feature = "subsonic"),
-    QueueItemSource::YouTube => cfg!(feature = "youtube"),
+    QueueItemSource::YouTube | QueueItemSource::Bandcamp | QueueItemSource::SoundCloud => {
+      cfg!(feature = "youtube")
+    }
     QueueItemSource::Qobuz => cfg!(feature = "qobuz"),
     // Whether a start can be routed at all; the queue refuses Apple Music
     // items separately (see `App::add_track_to_native_queue`).
@@ -268,6 +290,24 @@ mod tests {
     ] {
       assert!(!is_playable_track_uri(uri), "{uri} should not be playable");
     }
+  }
+
+  #[test]
+  fn bandcamp_and_soundcloud_uris_never_fall_through_to_spotify() {
+    for (uri, expected) in [
+      ("bandcamp:Zm9v", QueueItemSource::Bandcamp),
+      ("soundcloud:Zm9v", QueueItemSource::SoundCloud),
+    ] {
+      assert_eq!(queue_item_source(uri), expected, "{uri}");
+      assert!(is_playable_track_uri(uri), "{uri}");
+      assert_eq!(
+        missing_source_feature(uri),
+        (!cfg!(feature = "youtube")).then_some("youtube")
+      );
+    }
+    // Nothing after the scheme means no track.
+    assert!(!is_playable_track_uri("bandcamp:"));
+    assert!(!is_playable_track_uri("soundcloud:  "));
   }
 
   #[test]

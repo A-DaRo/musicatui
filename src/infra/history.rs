@@ -1408,6 +1408,8 @@ fn listen_source(record: &ListenRecord) -> Option<Source> {
     "subsonic" => Source::Subsonic,
     "radio" => Source::Radio,
     "youtube" => Source::YouTube,
+    "bandcamp" => Source::Bandcamp,
+    "soundcloud" => Source::SoundCloud,
     "qobuz" => Source::Qobuz,
     "applemusic" => Source::AppleMusic,
     _ => return None,
@@ -3135,6 +3137,23 @@ pub async fn sync_history_to_cloud(sync_token: &str) -> Result<()> {
 mod tests {
   use super::*;
   use chrono::{FixedOffset, TimeZone};
+
+  #[test]
+  fn listens_from_bandcamp_and_soundcloud_are_attributed_to_their_own_sources() {
+    let with_uri = |uri: &str| ListenRecord {
+      item_uri: Some(uri.to_string()),
+      ..record_at(1, 1_000, false)
+    };
+    assert_eq!(
+      listen_source(&with_uri("bandcamp:Zm9v")),
+      Some(Source::Bandcamp)
+    );
+    assert_eq!(
+      listen_source(&with_uri("soundcloud:Zm9v")),
+      Some(Source::SoundCloud)
+    );
+    assert_eq!(listen_source(&with_uri("unknown:x")), None);
+  }
 
   fn record_at(day: u32, listened_ms: u64, qualified: bool) -> ListenRecord {
     let timestamp = Utc.with_ymd_and_hms(2026, 5, day, 12, 0, 0).unwrap();

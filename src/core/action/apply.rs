@@ -102,6 +102,8 @@ impl App {
           crate::core::source::Source::Radio => {
             self.dispatch(IoEvent::GetRadioSearchResults(query, source_rev));
           }
+          // Bandcamp and SoundCloud search is wired in a later change.
+          crate::core::source::Source::Bandcamp | crate::core::source::Source::SoundCloud => {}
           crate::core::source::Source::YouTube => {
             // The older search must not publish while this one waits for the pump.
             let generation = self.begin_youtube_search();

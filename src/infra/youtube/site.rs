@@ -215,6 +215,108 @@ fn page_url(target: &str, domain: &str) -> Result<String> {
   Ok(url.to_string())
 }
 
+impl Site {
+  /// Every site, in the order the yt-dlp lookups try them.
+  pub const ALL: [Site; 3] = [Site::YouTube, Site::Bandcamp, Site::SoundCloud];
+
+  /// The URI scheme of this site's playable items.
+  pub fn scheme(self) -> &'static str {
+    match self {
+      Site::YouTube => "youtube:",
+      Site::Bandcamp => "bandcamp:",
+      Site::SoundCloud => "soundcloud:",
+    }
+  }
+
+  /// The site a URI belongs to, judged by its scheme alone.
+  pub fn from_uri(uri: &str) -> Option<Site> {
+    Site::ALL
+      .into_iter()
+      .find(|site| uri.starts_with(site.scheme()))
+  }
+
+  /// The URI of a track page on this site. YouTube takes a video id and
+  /// has its own `youtube:<id>` form; Bandcamp and SoundCloud take the
+  /// track page URL, validated by [`Site::watch_url`] and carried as
+  /// `<scheme><base64url(url)>`, so the id has no `:`, `/`, `.` or `?` in it.
+  #[cfg_attr(not(test), allow(dead_code))] // search results build these URIs
+  pub fn page_uri(self, target: &str) -> Result<String> {
+    let page = self.watch_url(target)?;
+    Ok(match self {
+      Site::YouTube => format!("{}{target}", self.scheme()),
+      Site::Bandcamp | Site::SoundCloud => {
+        format!("{}{}", self.scheme(), base64url_encode(page.as_bytes()))
+      }
+    })
+  }
+
+  /// The yt-dlp target of a URI: the video id for YouTube, the decoded and
+  /// re-validated track page URL for Bandcamp and SoundCloud. The result is
+  /// what [`Site::watch_url`] accepts, so it is safe to place in argv.
+  pub fn target_from_uri(uri: &str) -> Result<(Site, String)> {
+    let site = Site::from_uri(uri).ok_or_else(|| anyhow!("Not a yt-dlp site URI: {uri}"))?;
+    let id = &uri[site.scheme().len()..];
+    let target = match site {
+      Site::YouTube => id.to_string(),
+      Site::Bandcamp | Site::SoundCloud => {
+        if !id
+          .bytes()
+          .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+          bail!("Invalid {} id", site.scheme().trim_end_matches(':'));
+        }
+        let bytes = base64url_decode(id)
+          .ok_or_else(|| anyhow!("Invalid {} id", site.scheme().trim_end_matches(':')))?;
+        String::from_utf8(bytes)
+          .map_err(|_| anyhow!("Invalid {} id", site.scheme().trim_end_matches(':')))?
+      }
+    };
+    // Re-check the decoded URL: a host or scheme that fails here never reaches argv.
+    site.watch_url(&target)?;
+    Ok((site, target))
+  }
+}
+
+const B64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// RFC 4648 base64url without padding.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn base64url_encode(bytes: &[u8]) -> String {
+  let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+  for chunk in bytes.chunks(3) {
+    let n = chunk
+      .iter()
+      .enumerate()
+      .fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (16 - 8 * i)));
+    for i in 0..=chunk.len() {
+      out.push(B64URL[((n >> (18 - 6 * i)) & 63) as usize] as char);
+    }
+  }
+  out
+}
+
+/// Inverse of [`base64url_encode`]. Refuses any character outside the
+/// base64url alphabet, padding, and a length that cannot come from whole bytes.
+pub fn base64url_decode(text: &str) -> Option<Vec<u8>> {
+  if text.len() % 4 == 1 {
+    return None;
+  }
+  let mut out = Vec::with_capacity(text.len() * 3 / 4);
+  let mut buffer = 0u32;
+  let mut bits = 0u32;
+  for byte in text.bytes() {
+    let value = B64URL.iter().position(|c| *c == byte)? as u32;
+    buffer = (buffer << 6) | value;
+    bits += 6;
+    if bits >= 8 {
+      bits -= 8;
+      out.push((buffer >> bits) as u8);
+      buffer &= (1 << bits) - 1;
+    }
+  }
+  Some(out)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -382,5 +484,122 @@ mod tests {
     assert!(!redacted.contains("super-secret-token"), "{redacted}");
     assert_eq!(redacted.matches(REDACTED).count(), 2);
     assert_eq!(redact("plain", &[]), "plain");
+  }
+}
+
+#[cfg(test)]
+mod codec_tests {
+  use super::*;
+
+  #[test]
+  fn base64url_round_trips_every_length_without_padding() {
+    for len in 0..40usize {
+      let bytes: Vec<u8> = (0..len).map(|i| (i * 37 + 11) as u8).collect();
+      let encoded = base64url_encode(&bytes);
+      assert!(!encoded.contains('='), "{encoded}");
+      assert!(encoded
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+      assert_eq!(base64url_decode(&encoded).unwrap(), bytes, "len {len}");
+    }
+  }
+
+  #[test]
+  fn base64url_matches_the_rfc_vectors() {
+    assert_eq!(base64url_encode(b"f"), "Zg");
+    assert_eq!(base64url_encode(b"fo"), "Zm8");
+    assert_eq!(base64url_encode(b"foo"), "Zm9v");
+    assert_eq!(base64url_encode(b"foobar"), "Zm9vYmFy");
+    // 0xfb 0xff encodes to the two characters that base64 (not base64url) writes as + and /.
+    assert_eq!(base64url_encode(&[0xfb, 0xff]), "-_8");
+    assert_eq!(base64url_decode("-_8").unwrap(), [0xfb, 0xff]);
+  }
+
+  #[test]
+  fn base64url_decode_refuses_foreign_characters_and_impossible_lengths() {
+    for bad in ["Zm9+", "Zm9/", "Zm8=", "Zm 9", "Zm.9", "a", "abcde"] {
+      assert!(base64url_decode(bad).is_none(), "{bad:?}");
+    }
+  }
+
+  #[test]
+  fn bandcamp_uri_round_trips_through_the_page_url() {
+    let page = "https://artist.bandcamp.com/track/song-name";
+    let uri = Site::Bandcamp.page_uri(page).unwrap();
+    assert!(uri.starts_with("bandcamp:"), "{uri}");
+    let id = &uri["bandcamp:".len()..];
+    assert!(id
+      .bytes()
+      .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+    assert_eq!(
+      Site::target_from_uri(&uri).unwrap(),
+      (Site::Bandcamp, page.to_string())
+    );
+  }
+
+  #[test]
+  fn soundcloud_uri_round_trips_through_the_page_url() {
+    let page = "https://soundcloud.com/user/slug";
+    let uri = Site::SoundCloud.page_uri(page).unwrap();
+    assert!(uri.starts_with("soundcloud:"), "{uri}");
+    assert_eq!(
+      Site::target_from_uri(&uri).unwrap(),
+      (Site::SoundCloud, page.to_string())
+    );
+  }
+
+  #[test]
+  fn youtube_uri_keeps_the_plain_video_id_form() {
+    assert_eq!(
+      Site::YouTube.page_uri("5NV6Rdv1a3I").unwrap(),
+      "youtube:5NV6Rdv1a3I"
+    );
+    assert_eq!(
+      Site::target_from_uri("youtube:5NV6Rdv1a3I").unwrap(),
+      (Site::YouTube, "5NV6Rdv1a3I".to_string())
+    );
+    assert!(Site::target_from_uri("youtube:playlist:PL1").is_err());
+  }
+
+  #[test]
+  fn a_uri_naming_another_host_or_scheme_is_refused_at_both_ends() {
+    // Encoding refuses a URL outside the site's domain or not on https.
+    assert!(Site::Bandcamp
+      .page_uri("https://evil.example/track/x")
+      .is_err());
+    assert!(Site::SoundCloud
+      .page_uri("http://soundcloud.com/u/s")
+      .is_err());
+    // A hand-made URI whose decoded URL points elsewhere is refused too.
+    let evil = base64url_encode(b"https://evil.example/x.bandcamp.com");
+    assert!(Site::target_from_uri(&format!("bandcamp:{evil}")).is_err());
+    let plain_http = base64url_encode(b"http://artist.bandcamp.com/track/x");
+    assert!(Site::target_from_uri(&format!("bandcamp:{plain_http}")).is_err());
+    let wrong_site = base64url_encode(b"https://soundcloud.com/u/s");
+    assert!(Site::target_from_uri(&format!("bandcamp:{wrong_site}")).is_err());
+  }
+
+  #[test]
+  fn an_id_outside_the_charset_is_refused_before_decoding() {
+    for bad in [
+      "bandcamp:Zm9v.bar",
+      "bandcamp:a/b",
+      "bandcamp:a?b",
+      "bandcamp:a b",
+      "bandcamp:a:b",
+      "bandcamp:",
+      "soundcloud:-- --proxy",
+    ] {
+      assert!(Site::target_from_uri(bad).is_err(), "{bad:?}");
+    }
+  }
+
+  #[test]
+  fn scheme_lookup_takes_the_exact_prefixes_only() {
+    assert_eq!(Site::from_uri("bandcamp:x"), Some(Site::Bandcamp));
+    assert_eq!(Site::from_uri("soundcloud:x"), Some(Site::SoundCloud));
+    assert_eq!(Site::from_uri("youtube:x"), Some(Site::YouTube));
+    assert_eq!(Site::from_uri("spotify:track:x"), None);
+    assert_eq!(Site::from_uri("bandcampx:x"), None);
   }
 }

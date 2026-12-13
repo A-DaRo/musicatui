@@ -533,6 +533,8 @@ impl App {
   pub fn selected_sidebar_playlist_endpoint(&self) -> Option<crate::core::playlist_sync::Endpoint> {
     let index = self.view.selected_playlist_index?;
     let playlist = match self.active_source {
+      // Bandcamp and SoundCloud have no playlists yet.
+      Source::Bandcamp | Source::SoundCloud => return None,
       Source::Spotify => {
         let display_index = index.checked_sub(1)?;
         match self.get_playlist_display_item_at(display_index)? {

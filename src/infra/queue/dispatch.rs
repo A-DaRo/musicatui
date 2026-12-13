@@ -397,7 +397,11 @@ async fn try_play_queued(app: &Arc<Mutex<App>>, track: &TrackInfo) -> bool {
     #[cfg(feature = "qobuz")]
     QueueItemSource::Qobuz => play_queued_qobuz(app, track, &uri).await,
     #[cfg(feature = "youtube")]
-    QueueItemSource::YouTube => play_queued_youtube(app, track, &uri).await,
+    QueueItemSource::YouTube => play_queued_ytdlp(app, track, &uri, Source::YouTube).await,
+    #[cfg(feature = "youtube")]
+    QueueItemSource::Bandcamp => play_queued_ytdlp(app, track, &uri, Source::Bandcamp).await,
+    #[cfg(feature = "youtube")]
+    QueueItemSource::SoundCloud => play_queued_ytdlp(app, track, &uri, Source::SoundCloud).await,
     #[cfg(feature = "streaming")]
     QueueItemSource::Spotify => play_queued_spotify(app, track, &uri).await,
     // `add_track_to_native_queue` refuses these; a hand-edited session file
@@ -517,9 +521,16 @@ async fn play_queued_qobuz(app: &Arc<Mutex<App>>, track: &TrackInfo, uri: &str) 
   true
 }
 
+/// Play a queued yt-dlp item (YouTube, Bandcamp or SoundCloud): download its
+/// audio off the pump, then play it through the shared decoded sink.
 #[cfg(feature = "youtube")]
-async fn play_queued_youtube(app: &Arc<Mutex<App>>, track: &TrackInfo, uri: &str) -> bool {
-  release_librespot(app, Source::YouTube).await;
+async fn play_queued_ytdlp(
+  app: &Arc<Mutex<App>>,
+  track: &TrackInfo,
+  uri: &str,
+  source: Source,
+) -> bool {
+  release_librespot(app, source).await;
   let Some(player) = acquire_queue_player(app).await else {
     return false;
   };

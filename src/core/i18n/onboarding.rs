@@ -249,6 +249,8 @@ impl OnboardingStrings {
       Source::Radio | Source::Local => self.note_free,
       Source::Qobuz => self.note_qobuz,
       Source::AppleMusic => self.note_apple_music,
+      // Both run through yt-dlp, the same binary the YouTube note names.
+      Source::Bandcamp | Source::SoundCloud => self.note_youtube,
     }
   }
 

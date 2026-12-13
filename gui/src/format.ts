@@ -7,6 +7,8 @@ const PREFIXES: [string, Source][] = [
   ["applemusic:", "AppleMusic"],
   ["subsonic:", "Subsonic"],
   ["youtube:", "YouTube"],
+  ["bandcamp:", "Bandcamp"],
+  ["soundcloud:", "SoundCloud"],
   ["radio:", "Radio"],
 ];
 

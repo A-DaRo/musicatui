@@ -23,8 +23,9 @@ export interface SidebarRow {
   image?: string | null;
 }
 
+// Bandcamp and SoundCloud have no playlist lists in the payload (search only).
 const PLAYLIST_KEYS: Record<
-  Exclude<Source, "Radio">,
+  Exclude<Source, "Radio" | "Bandcamp" | "SoundCloud">,
   "spotify" | "local" | "subsonic" | "qobuz" | "youtube" | "apple_music"
 > = {
   Spotify: "spotify",
@@ -53,6 +54,7 @@ export function playlistsFor(
   playlists: SourcePlaylists,
   source: Source,
 ): SidebarRow[] {
+  if (source === "Bandcamp" || source === "SoundCloud") return [];
   if (source === "Radio")
     return playlists.radio.map((station) => ({
       uri: station.uri ?? station.name,
