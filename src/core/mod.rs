@@ -20,7 +20,8 @@ pub mod banner;
 pub mod changelog;
 #[cfg(feature = "art-decode")]
 pub mod cover_theme;
-#[cfg(any(feature = "youtube", test))]
+// The file format and resolver are shared; their helpers are only used with the youtube feature.
+#[cfg_attr(not(feature = "youtube"), allow(dead_code))]
 pub mod cross_playlists;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod driver;
@@ -37,6 +38,7 @@ pub mod i18n;
 pub mod input;
 pub mod limits;
 pub mod migrations;
+#[cfg_attr(not(feature = "youtube"), allow(dead_code))]
 pub mod mix;
 pub mod onboarding;
 pub mod pagination;

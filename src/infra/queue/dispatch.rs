@@ -831,6 +831,7 @@ fn is_not_streamable(error: &anyhow::Error) -> bool {
   )
 }
 
+#[cfg_attr(not(feature = "youtube"), allow(dead_code))]
 fn report_fetch_failure(app: &mut App, track_name: &str, err: &anyhow::Error) {
   let strings = app.strings();
   #[cfg(feature = "qobuz")]
