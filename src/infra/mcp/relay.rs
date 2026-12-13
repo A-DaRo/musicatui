@@ -453,6 +453,83 @@ async fn connect(locate: &Locate) -> std::result::Result<TcpStream, String> {
   Ok(stream)
 }
 
+/// Calls one tool on the running TUI and returns the text it answered with.
+///
+/// For a command-line subcommand that drives the player, which has no client to
+/// speak MCP itself. Goes through the same authenticated socket and the same
+/// argument checks as an agent's `tools/call`. The `Err` is the reason to show
+/// the user: the TUI is not running, or the tool refused the call.
+#[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+pub async fn call_tool(
+  name: &str,
+  arguments: serde_json::Value,
+) -> std::result::Result<String, String> {
+  let locate: Locate = Box::new(control::read_handshake);
+  call_tool_via(&locate, name, arguments).await
+}
+
+async fn call_tool_via(
+  locate: &Locate,
+  name: &str,
+  arguments: serde_json::Value,
+) -> std::result::Result<String, String> {
+  let stream = connect(locate).await?;
+  let (read_half, mut writer) = stream.into_split();
+  let mut lines = BufReader::new(read_half).lines();
+
+  let request = serde_json::json!({
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "_meta": {
+        proto::META_PROTOCOL_VERSION: proto::PROTOCOL_MODERN,
+        proto::META_CLIENT_CAPABILITIES: {},
+      },
+      "name": name,
+      "arguments": arguments,
+    }
+  });
+  writer
+    .write_all(format!("{request}\n").as_bytes())
+    .await
+    .map_err(|e| format!("could not send the request to spotatui ({e})"))?;
+
+  let line = tokio::time::timeout(UPSTREAM_RESPONSE_TIMEOUT, lines.next_line())
+    .await
+    .map_err(|_| {
+      format!(
+        "spotatui did not answer within {}s",
+        UPSTREAM_RESPONSE_TIMEOUT.as_secs()
+      )
+    })?
+    .map_err(|e| format!("could not read spotatui's answer ({e})"))?
+    .ok_or_else(|| "spotatui closed the connection".to_string())?;
+  if let Some(reason) = control_rejection(&line) {
+    return Err(reason);
+  }
+
+  let response: serde_json::Value =
+    serde_json::from_str(&line).map_err(|e| format!("unreadable answer from spotatui ({e})"))?;
+  if let Some(error) = response.get("error") {
+    let message = error
+      .get("message")
+      .and_then(serde_json::Value::as_str)
+      .unwrap_or("spotatui refused the request");
+    return Err(message.to_string());
+  }
+  let result = &response["result"];
+  let text = result["content"][0]["text"]
+    .as_str()
+    .unwrap_or_default()
+    .to_string();
+  if result["isError"].as_bool() == Some(true) {
+    Err(text)
+  } else {
+    Ok(text)
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -736,6 +813,72 @@ mod tests {
       }),
       ..Relay::default()
     }
+  }
+
+  fn locate_port(port: u16, token: &str) -> Locate {
+    let token = token.to_string();
+    Box::new(move || {
+      Ok(Handshake {
+        port,
+        token: token.clone(),
+        pid: std::process::id(),
+      })
+    })
+  }
+
+  #[tokio::test]
+  async fn a_command_line_tool_call_returns_the_text_the_tool_answered_with() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let reply = json!({"jsonrpc": "2.0", "id": 1, "result": {
+      "content": [{"type": "text", "text": "Starting \"Inbox\"."}],
+      "isError": false
+    }})
+    .to_string();
+    fake_tui_answering_with(listener, reply);
+
+    let text = call_tool_via(
+      &locate_port(port, &control::test_token()),
+      "play_cross_playlist",
+      json!({"name": "Inbox"}),
+    )
+    .await;
+
+    assert_eq!(text, Ok("Starting \"Inbox\".".to_string()));
+  }
+
+  #[tokio::test]
+  async fn a_command_line_tool_call_that_the_tool_refuses_is_an_error() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let reply = json!({"jsonrpc": "2.0", "id": 1, "result": {
+      "content": [{"type": "text", "text": "No cross playlist named \"Morning\"."}],
+      "isError": true
+    }})
+    .to_string();
+    fake_tui_answering_with(listener, reply);
+
+    let error = call_tool_via(
+      &locate_port(port, &control::test_token()),
+      "play_cross_playlist",
+      json!({"name": "Morning"}),
+    )
+    .await
+    .unwrap_err();
+
+    assert!(error.contains("No cross playlist named"), "{error}");
+  }
+
+  #[tokio::test]
+  async fn a_command_line_tool_call_without_a_running_player_says_so() {
+    let locate: Locate = Box::new(|| Err(anyhow::anyhow!("no MCP control file at /nowhere")));
+
+    let error = call_tool_via(&locate, "play_cross_playlist", json!({"name": "Inbox"}))
+      .await
+      .unwrap_err();
+
+    assert!(error.contains("no MCP control file"), "{error}");
+    assert!(error.contains("mcp_enabled"), "{error}");
   }
 
   /// A relay that can never find a player.

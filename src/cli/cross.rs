@@ -18,7 +18,7 @@ use crate::infra::youtube::site::Site;
 use crate::infra::youtube::YouTubeSource;
 
 pub fn cross_subcommand() -> Command {
-  Command::new("cross")
+  let command = Command::new("cross")
     .about(
       "Manage cross-source playlists: one track with its Bandcamp, YouTube and SoundCloud copies",
     )
@@ -64,7 +64,30 @@ pub fn cross_subcommand() -> Command {
             .value_name("INDEX")
             .value_parser(clap::value_parser!(usize)),
         ),
-    )
+    );
+  #[cfg(feature = "mcp-server")]
+  let command = command.subcommand(
+    Command::new("play")
+      .about("Start a cross playlist in the running spotatui")
+      .long_about(
+        "Start a cross playlist in the running spotatui, replacing what is queued. The \
+         running spotatui must have behavior.mcp_enabled set; this command does not start \
+         playback itself.",
+      )
+      .arg(
+        Arg::new("name")
+          .required(true)
+          .value_name("NAME")
+          .help("Playlist name, matched exactly first, then ignoring case"),
+      )
+      .arg(
+        Arg::new("shuffle")
+          .long("shuffle")
+          .action(ArgAction::SetTrue)
+          .help("Play the entries in a random order"),
+      ),
+  );
+  command
 }
 
 /// Runs one `cross` subcommand against the default file and returns what to print.
@@ -424,5 +447,37 @@ mod tests {
       describe(&entry),
       "A - B [bandcamp (verified, not streamable), youtube]"
     );
+  }
+
+  #[cfg(feature = "mcp-server")]
+  #[test]
+  fn play_takes_a_name_and_an_optional_shuffle_flag() {
+    let matches = cross_subcommand()
+      .try_get_matches_from(["cross", "play", "Night Drive", "--shuffle"])
+      .unwrap();
+    let (subcommand, play) = matches.subcommand().expect("a subcommand");
+    assert_eq!(subcommand, "play");
+    assert_eq!(
+      play.get_one::<String>("name").map(String::as_str),
+      Some("Night Drive")
+    );
+    assert!(play.get_flag("shuffle"));
+
+    let plain = cross_subcommand()
+      .try_get_matches_from(["cross", "play", "Inbox"])
+      .unwrap();
+    let (_, play) = plain.subcommand().expect("play");
+    assert!(!play.get_flag("shuffle"));
+  }
+
+  #[cfg(feature = "mcp-server")]
+  #[test]
+  fn play_needs_a_playlist_name() {
+    assert!(cross_subcommand()
+      .try_get_matches_from(["cross", "play"])
+      .is_err());
+    assert!(cross_subcommand()
+      .try_get_matches_from(["cross", "play", "Inbox", "--loud"])
+      .is_err());
   }
 }

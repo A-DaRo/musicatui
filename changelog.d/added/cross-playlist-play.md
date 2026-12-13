@@ -1,0 +1,1 @@
+- **Cross playlists can be started from the command line and by the DJ tools**: `spotatui cross play NAME [--shuffle]` starts a cross playlist in the running spotatui, and the MCP server gains a `play_cross_playlist` tool with the same options.

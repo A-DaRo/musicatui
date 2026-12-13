@@ -187,6 +187,22 @@ async fn run_cli_inner() -> Result<()> {
     return Ok(());
   }
 
+  // `cross play` drives the running TUI over its control channel, so like `mcp` it
+  // needs no Spotify auth of its own and must not start a second player.
+  #[cfg(all(feature = "youtube", feature = "mcp-server"))]
+  if let Some(play) = matches
+    .subcommand_matches("cross")
+    .and_then(|cross| cross.subcommand_matches("play"))
+  {
+    let name = play.get_one::<String>("name").expect("required by clap");
+    let arguments = serde_json::json!({ "name": name, "shuffle": play.get_flag("shuffle") });
+    let text = crate::infra::mcp::relay::call_tool("play_cross_playlist", arguments)
+      .await
+      .map_err(|reason| anyhow!("cannot start the cross playlist: {reason}"))?;
+    println!("{text}");
+    return Ok(());
+  }
+
   #[cfg(feature = "youtube")]
   if let Some(cross_matches) = matches.subcommand_matches("cross") {
     println!("{}", crate::cli::handle_cross_matches(cross_matches)?);

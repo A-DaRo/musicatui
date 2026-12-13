@@ -43,6 +43,7 @@ A file that does not parse is an error, and it is left as it is.
 spotatui cross add <link> [--playlist NAME] [--verified] [--artist A --title T --duration-ms N]
 spotatui cross list [NAME]
 spotatui cross remove NAME INDEX
+spotatui cross play NAME [--shuffle]
 ```
 
 - `add` accepts a Bandcamp, YouTube or SoundCloud track link. Without `--artist` and
@@ -51,6 +52,11 @@ spotatui cross remove NAME INDEX
 - An entry that already exists (same normalised artist and title) gets the new copy
   instead of a second entry.
 - `remove` takes the 1-based index that `list` shows.
+- `play` starts the playlist in the running spotatui, from its first entry and replacing
+  what is queued, in the same way as Enter on it in the YouTube sidebar. `--shuffle` deals
+  the entries in a random order. It needs `behavior.mcp_enabled` (the same control channel
+  as `spotatui mcp`); when spotatui is not running it exits with an error and plays nothing.
+  It prints the tool's one-line answer. NAME is matched exactly first, then ignoring case.
 - Writes are atomic: the file is written to a temporary file and renamed over the old
   one. A lock file (`cross_playlists.yml.lock`) keeps two commands from losing each
   other's edits. If a command finds the lock held and nothing running, delete the lock
