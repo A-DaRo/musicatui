@@ -176,7 +176,7 @@ fn play_random_song(app: &mut App) {
           });
         }
       }
-      TrackTableContext::RecommendedTracks => {}
+      TrackTableContext::RecommendedTracks | TrackTableContext::CrossPlaylist(_) => {}
       TrackTableContext::SavedTracks => {
         let playable_ids: Vec<String> = app
           .track_table
@@ -308,6 +308,12 @@ fn on_enter(app: &mut App) {
             offset: Some(absolute_offset),
           });
         }
+      }
+      TrackTableContext::CrossPlaylist(name) => {
+        // Start the queue from the selected entry; the rest follow in file order.
+        let name = name.clone();
+        let start = *selected_index;
+        app.apply(Action::PlayCrossPlaylist { name, start });
       }
       TrackTableContext::AlbumSearch => {}
       TrackTableContext::AppleMusicPlaylist

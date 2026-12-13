@@ -108,6 +108,11 @@ impl App {
   /// Open a decoded source's playlist or folder in the shared track table,
   /// routed by URI scheme. Leaves the Spotify page cache alone.
   pub(crate) fn open_source_playlist_tracks(&mut self, uri: String) {
+    if let Some(name) = uri.strip_prefix(crate::core::cross_playlists::TABLE_URI_PREFIX) {
+      let name = name.to_string();
+      self.open_cross_playlist_entries(name);
+      return;
+    }
     if uri.starts_with("applemusic:") {
       self.source_table_uri = None;
       self.show_tracks_in_table(Vec::new(), TrackTableContext::AppleMusicPlaylist);
@@ -138,6 +143,59 @@ impl App {
     // enters the queue, since the same URI can be opened again before it runs.
     self.source_track_table_load_epoch = Some(self.track_table_epoch);
     self.dispatch_without_spinner(event(uri, self.track_table_epoch));
+  }
+
+  /// Shows the entries of cross playlist `name` in the track table, one row
+  /// per entry (see [`crate::core::cross_playlists::table_row`]). The file is
+  /// a small local file, read here on the caller's thread.
+  pub(crate) fn open_cross_playlist_entries(&mut self, name: String) {
+    let file = match cross_playlists_file() {
+      Ok(file) => file,
+      Err(error) => {
+        self.set_status_message(format!("Cannot load cross playlists: {error:#}"), 4);
+        return;
+      }
+    };
+    let Some(rows) = crate::core::cross_playlists::entry_rows(&file, &name) else {
+      self.set_status_message(format!("No cross playlist named \"{name}\""), 4);
+      return;
+    };
+    self.source_table_uri = None;
+    self.show_tracks_in_table(rows, TrackTableContext::CrossPlaylist(name));
+  }
+
+  /// Removes entry `index` of cross playlist `name` from the file, then
+  /// refreshes the sidebar counts and the entries shown, keeping the cursor
+  /// on the same row where the list still has one.
+  pub(crate) fn remove_cross_entry(&mut self, name: &str, index: usize) {
+    let removed = cross_playlists_path()
+      .and_then(|path| crate::core::cross_playlists::remove_entry_at(&path, name, index));
+    match removed {
+      Ok(title) => {
+        self.set_status_message(format!("Removed \"{title}\" from {name}"), 4);
+        self.refresh_cross_playlist_views(name, index);
+      }
+      Err(error) => {
+        self.set_error_status_message(format!("Cannot remove the entry: {error:#}"), 6);
+      }
+    }
+  }
+
+  /// Re-reads the cross playlists for the sidebar, and reopens `name` in the
+  /// track table when it is the one showing.
+  fn refresh_cross_playlist_views(&mut self, name: &str, index: usize) {
+    if let Ok(file) = cross_playlists_file() {
+      self.set_cross_playlists(file.summaries());
+    }
+    let showing = matches!(
+      &self.track_table.context,
+      Some(TrackTableContext::CrossPlaylist(shown)) if shown == name
+    );
+    if showing {
+      self.open_cross_playlist_entries(name.to_string());
+      let len = self.track_table.tracks.len();
+      self.view.track_table_index = index.min(len.saturating_sub(1));
+    }
   }
 
   /// Whether a decoded-source list load still owns the empty track table: the
@@ -1332,4 +1390,12 @@ mod tests {
     assert!(app.search_results().tracks.is_none());
     assert!(app.search_results().query.is_none());
   }
+}
+
+fn cross_playlists_path() -> anyhow::Result<std::path::PathBuf> {
+  crate::core::cross_playlists::store::default_path()
+}
+
+fn cross_playlists_file() -> anyhow::Result<crate::core::cross_playlists::CrossFile> {
+  crate::core::cross_playlists::store::load(&cross_playlists_path()?)
 }

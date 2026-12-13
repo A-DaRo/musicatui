@@ -337,6 +337,12 @@ impl App {
     track: String,
     position: usize,
   ) {
+    if let Some(name) = playlist.strip_prefix(crate::core::cross_playlists::TABLE_URI_PREFIX) {
+      // For a cross playlist, `position` is the entry index.
+      let name = name.to_string();
+      self.remove_cross_entry(&name, position);
+      return;
+    }
     if playlist.starts_with(YOUTUBE_PLAYLIST_PREFIX) {
       self.dispatch(IoEvent::RemoveTrackFromYouTubePlaylist(playlist, track));
     } else {
@@ -392,6 +398,28 @@ impl App {
     // Local YouTube playlist: same confirm dialog, routed (by the
     // `youtube:playlist:` prefix in the pending target) to the local file edit
     // instead of the Spotify API. No snapshot position — removal is by video id.
+    if let Some(TrackTableContext::CrossPlaylist(name)) = &self.track_table.context {
+      let name = name.clone();
+      // A cross-playlist entry is removed by its index in the file.
+      let index = self.view.track_table_index;
+      let Some(track) = self.track_table.tracks.get(index) else {
+        return;
+      };
+      let track_name = track.name.clone();
+      self.clear_dialog_state();
+      self.pending_playlist_track_removal = Some(PendingPlaylistTrackRemoval {
+        playlist_id: format!("{}{name}", crate::core::cross_playlists::TABLE_URI_PREFIX),
+        playlist_name: name,
+        track_id: index.to_string(),
+        track_name,
+        position: index,
+      });
+      self.push_navigation_stack(
+        RouteId::Dialog,
+        ActiveBlock::Dialog(DialogContext::RemoveTrackFromPlaylistConfirm),
+      );
+      return;
+    }
     if self.track_table.context == Some(TrackTableContext::YouTubePlaylist) {
       let Some(playlist_uri) = self.youtube_open_playlist.clone() else {
         self.set_status_message(

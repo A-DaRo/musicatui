@@ -62,6 +62,22 @@ fn open_qobuz_folder(app: &mut App) {
   open_source_playlist(app, uri);
 }
 
+/// The track-table address of the highlighted cross playlist row, when the
+/// highlight is on one in the YouTube sidebar.
+fn cross_row_address(app: &App) -> Option<String> {
+  if app.active_source != Source::YouTube {
+    return None;
+  }
+  let idx = app.view.selected_playlist_index?;
+  let local = app.youtube_playlists().len();
+  let playlist = app.cross_playlists().get(idx.checked_sub(local)?)?;
+  Some(format!(
+    "{}{}",
+    crate::core::cross_playlists::TABLE_URI_PREFIX,
+    playlist.name
+  ))
+}
+
 /// YouTube: open the highlighted local playlist's saved videos in the shared
 /// track table, or the create-playlist form on the trailing "+ New Playlist"
 /// entry.
@@ -72,7 +88,7 @@ fn open_youtube_playlist(app: &mut App) {
   let local = app.youtube_playlists().len();
   let cross = app.cross_playlists().len();
   if idx >= local && idx < local + cross {
-    // A cross playlist plays from its first entry; its entries are not listed yet.
+    // Enter plays a cross playlist from its first entry; Right lists its entries.
     if let Some(name) = app
       .cross_playlists()
       .get(idx - local)
@@ -146,6 +162,13 @@ pub fn handler(key: Key, app: &mut App) {
         .is_available() =>
     {
       super::sort_menu::open_sort_menu(app, crate::core::sort::SortContext::SidebarPlaylists);
+    }
+    // Right on a cross playlist row opens its entries; Enter plays it.
+    k if common_key_events::right_event(k, &app.user_config.keys)
+      && cross_row_address(app).is_some() =>
+    {
+      common_key_events::remember_sidebar_block(app, ActiveBlock::MyPlaylists);
+      open_source_playlist(app, cross_row_address(app));
     }
     k if common_key_events::toward_content_event(k, &app.user_config) => {
       common_key_events::focus_content(app)

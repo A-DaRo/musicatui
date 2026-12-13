@@ -33,6 +33,8 @@ pub enum TrackTableContext {
   YouTubePlaylist,
   QobuzPlaylist,
   AppleMusicPlaylist,
+  /// The entries of the cross playlist with this name, one row per entry.
+  CrossPlaylist(String),
 }
 
 /// The five search result pages. Their cursors and focus are `App.view`'s

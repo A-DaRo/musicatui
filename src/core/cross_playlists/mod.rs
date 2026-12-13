@@ -9,7 +9,16 @@
 pub mod resolver;
 pub mod store;
 
+use std::path::Path;
+
+use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
+
+use crate::core::plugin_api::TrackInfo;
+
+/// The track-table address of a cross playlist's entries: `cross:<name>`.
+/// It is never a playable URI; the table's rows carry the copies themselves.
+pub const TABLE_URI_PREFIX: &str = "cross:";
 
 /// The only file version this build reads and writes.
 pub const FILE_VERSION: u32 = 1;
@@ -282,6 +291,96 @@ pub fn is_confident_match(
   same_text && same_length
 }
 
+/// The short name of the copy that would play: B, Y or S.
+fn site_marker(site: CandidateSite) -> &'static str {
+  match site {
+    CandidateSite::Bandcamp => "B",
+    CandidateSite::YouTube => "Y",
+    CandidateSite::SoundCloud => "S",
+  }
+}
+
+/// What the entry view shows beside an entry: the copy that would play, its
+/// verified flag, and a Bandcamp copy that failed to stream (such a copy is
+/// skipped, so it would not show otherwise).
+pub fn copy_annotation(entry: &CrossEntry) -> String {
+  let mut parts = Vec::new();
+  match resolver::play_order(entry).first() {
+    Some(planned) => {
+      parts.push(site_marker(planned.site).to_string());
+      if entry
+        .candidates
+        .get(planned.site)
+        .is_some_and(|candidate| candidate.verified)
+      {
+        parts.push("verified".to_string());
+      }
+    }
+    None => parts.push("no copy".to_string()),
+  }
+  if entry
+    .candidates
+    .bandcamp
+    .as_ref()
+    .is_some_and(|candidate| candidate.streamable == Some(false))
+  {
+    parts.push("Bandcamp not streamable".to_string());
+  }
+  parts.join(" · ")
+}
+
+/// The track-table row of an entry. Its URI is the copy that would play, when
+/// there is one; `is_playable` says whether there is.
+pub fn table_row(entry: &CrossEntry) -> TrackInfo {
+  let uri = resolver::play_order(entry)
+    .first()
+    .map(|planned| planned.uri.to_string());
+  TrackInfo {
+    generated_name: None,
+    is_playable: uri.is_some(),
+    uri,
+    name: entry.title.clone(),
+    artists: if entry.artist.is_empty() {
+      Vec::new()
+    } else {
+      vec![entry.artist.clone()]
+    },
+    album: copy_annotation(entry),
+    duration_ms: entry.duration_ms.unwrap_or(0),
+    id: None,
+    album_id: None,
+    artist_refs: vec![],
+    is_local: false,
+    track_number: 0,
+    explicit: false,
+    image_url: None,
+    release_date: None,
+  }
+}
+
+/// The rows of playlist `name`, in file order. `None` when there is no such playlist.
+pub fn entry_rows(file: &CrossFile, name: &str) -> Option<Vec<TrackInfo>> {
+  file
+    .playlist(name)
+    .map(|list| list.entries.iter().map(table_row).collect())
+}
+
+/// Removes entry `index` (0-based) of playlist `name` from the file at `path`,
+/// and returns the removed entry's title.
+pub fn remove_entry_at(path: &Path, name: &str, index: usize) -> Result<String> {
+  store::update(path, |file: &mut CrossFile| {
+    let list = file
+      .playlists
+      .iter_mut()
+      .find(|list| list.name == name)
+      .ok_or_else(|| anyhow!("no cross playlist named \"{name}\""))?;
+    if index >= list.entries.len() {
+      bail!("\"{name}\" has no entry {}", index + 1);
+    }
+    Ok(list.entries.remove(index).title)
+  })
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -466,5 +565,112 @@ mod tests {
       },
     });
     assert!(file.validate().unwrap_err().contains("wrong scheme"));
+  }
+}
+
+#[cfg(test)]
+mod table_tests {
+  use super::*;
+
+  fn entry(artist: &str, title: &str, candidates: Candidates) -> CrossEntry {
+    CrossEntry {
+      artist: artist.into(),
+      title: title.into(),
+      duration_ms: Some(200_000),
+      added: "2026-12-13T12:00:00Z".into(),
+      candidates,
+    }
+  }
+
+  fn candidate(uri: &str, verified: bool, streamable: Option<bool>) -> Option<Candidate> {
+    Some(Candidate {
+      uri: uri.into(),
+      verified,
+      streamable,
+    })
+  }
+
+  #[test]
+  fn an_entry_row_names_the_copy_that_would_play_with_its_flags() {
+    let verified_bandcamp = entry(
+      "A",
+      "One",
+      Candidates {
+        bandcamp: candidate("bandcamp:x", true, None),
+        youtube: candidate("youtube:yyyyyyyyyyy", false, None),
+        ..Candidates::default()
+      },
+    );
+    let row = table_row(&verified_bandcamp);
+    assert_eq!(row.uri.as_deref(), Some("bandcamp:x"));
+    assert!(row.is_playable);
+    assert_eq!(row.album, "B · verified");
+    assert_eq!(row.name, "One");
+    assert_eq!(row.artists, ["A"]);
+    assert_eq!(row.duration_ms, 200_000);
+  }
+
+  #[test]
+  fn a_failed_bandcamp_copy_is_shown_and_the_next_copy_plays() {
+    let failed = entry(
+      "A",
+      "Two",
+      Candidates {
+        bandcamp: candidate("bandcamp:x", true, Some(false)),
+        soundcloud: candidate("soundcloud:s", false, None),
+        ..Candidates::default()
+      },
+    );
+    assert_eq!(
+      copy_annotation(&failed),
+      "S · Bandcamp not streamable"
+    );
+    assert_eq!(table_row(&failed).uri.as_deref(), Some("soundcloud:s"));
+  }
+
+  #[test]
+  fn an_entry_without_a_playable_copy_has_no_uri() {
+    let none = entry("A", "Three", Candidates::default());
+    let row = table_row(&none);
+    assert!(!row.is_playable);
+    assert!(row.uri.is_none());
+    assert_eq!(row.album, "no copy");
+  }
+
+  #[test]
+  fn entry_rows_follow_file_order_and_miss_an_unknown_playlist() {
+    let mut file = CrossFile::default();
+    file.playlist_or_create("Inbox").entries.push(entry(
+      "A",
+      "One",
+      Candidates {
+        youtube: candidate("youtube:yyyyyyyyyyy", false, None),
+        ..Candidates::default()
+      },
+    ));
+    assert_eq!(entry_rows(&file, "Inbox").unwrap().len(), 1);
+    assert!(entry_rows(&file, "Missing").is_none());
+  }
+
+  #[test]
+  fn removing_an_entry_writes_the_file_without_it_and_checks_the_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cross_playlists.yml");
+    let mut file = CrossFile::default();
+    let list = file.playlist_or_create("Inbox");
+    list.entries.push(entry("A", "One", Candidates::default()));
+    list.entries.push(entry("B", "Two", Candidates::default()));
+    store::save(&path, &file).unwrap();
+
+    assert!(remove_entry_at(&path, "Inbox", 5).is_err());
+    assert!(remove_entry_at(&path, "Missing", 0).is_err());
+    assert_eq!(remove_entry_at(&path, "Inbox", 0).unwrap(), "One");
+    let after = store::load(&path).unwrap();
+    let titles: Vec<_> = after.playlists[0]
+      .entries
+      .iter()
+      .map(|e| e.title.as_str())
+      .collect();
+    assert_eq!(titles, ["Two"]);
   }
 }
