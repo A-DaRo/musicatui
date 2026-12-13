@@ -20,9 +20,7 @@ pub const HISTORY_WINDOW: usize = 200;
 pub enum MixSource {
   YouTube,
   SoundCloud,
-  /// No Bandcamp fetcher exists yet (see the module docs of `infra::youtube::mix`);
-  /// the weight is kept so the config and the interleave stay complete.
-  #[cfg_attr(not(test), allow(dead_code))]
+  /// Bandcamp recommendations (see `infra::youtube::mix`).
   Bandcamp,
 }
 

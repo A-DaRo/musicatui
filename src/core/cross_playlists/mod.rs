@@ -621,10 +621,7 @@ mod table_tests {
         ..Candidates::default()
       },
     );
-    assert_eq!(
-      copy_annotation(&failed),
-      "S · Bandcamp not streamable"
-    );
+    assert_eq!(copy_annotation(&failed), "S · Bandcamp not streamable");
     assert_eq!(table_row(&failed).uri.as_deref(), Some("soundcloud:s"));
   }
 

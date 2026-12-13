@@ -1,10 +1,8 @@
 //! Fetching autoplay mixes: the recommendations of the last few qualified
 //! listens, from YouTube Music (InnerTube `next`) and SoundCloud (the
-//! `/recommended` list of a track). The de-duplication and interleave are in
-//! [`crate::core::mix`].
-//!
-//! Bandcamp has no mix source: its album pages' "you may also like" block is
-//! not a stable structure, so Bandcamp seeds are skipped and logged.
+//! `/recommended` list of a track), and from Bandcamp (the "you may also like"
+//! list of a track page, read logged out). The de-duplication and interleave
+//! are in [`crate::core::mix`].
 //!
 //! Every request is anonymous. YouTube Music's `next` is called without
 //! cookies, and SoundCloud's list goes through the site's own credential
@@ -45,13 +43,13 @@ pub(crate) enum Seed {
   YouTube(String),
   /// A SoundCloud track page URL.
   SoundCloud(String),
+  /// A Bandcamp track page URL.
+  Bandcamp(String),
 }
 
-/// The seeds of the last [`SEED_COUNT`] qualified listens, newest first, and
-/// how many of those were Bandcamp listens (which have no mix source).
-pub(crate) fn seeds(records: &[ListenRecord]) -> (Vec<Seed>, usize) {
+/// The seeds of the last [`SEED_COUNT`] qualified listens, newest first.
+pub(crate) fn seeds(records: &[ListenRecord]) -> Vec<Seed> {
   let mut seeds = Vec::new();
-  let mut bandcamp = 0;
   for record in records
     .iter()
     .rev()
@@ -72,11 +70,15 @@ pub(crate) fn seeds(records: &[ListenRecord]) -> (Vec<Seed>, usize) {
           seeds.push(Seed::SoundCloud(page));
         }
       }
-      Some(Site::Bandcamp) => bandcamp += 1,
+      Some(Site::Bandcamp) => {
+        if let Ok((_, page)) = Site::target_from_uri(uri) {
+          seeds.push(Seed::Bandcamp(page));
+        }
+      }
       None => {}
     }
   }
-  (seeds, bandcamp)
+  seeds
 }
 
 /// Identities of the last [`HISTORY_WINDOW`] plays, for de-duplication.
@@ -252,6 +254,119 @@ pub(crate) async fn fetch_soundcloud_related(
   Ok(parse_related(&stdout))
 }
 
+/// How many recommended albums of one Bandcamp seed are read.
+const BANDCAMP_RECOMMENDATIONS_PER_SEED: usize = 2;
+const BANDCAMP_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The value of attribute `name` in the markup that follows `text`, with the
+/// HTML entities of an attribute undone.
+fn attr_after(text: &str, name: &str) -> Option<String> {
+  let start = text.find(&format!("{name}=\""))? + name.len() + 2;
+  let end = text[start..].find('"')? + start;
+  Some(unescape_attr(&text[start..end]))
+}
+
+fn unescape_attr(value: &str) -> String {
+  value
+    .replace("&quot;", "\"")
+    .replace("&#39;", "'")
+    .replace("&lt;", "<")
+    .replace("&gt;", ">")
+    .replace("&amp;", "&")
+}
+
+/// The album page address of a recommendation link, without its tracking
+/// query. Only a Bandcamp page address passes.
+fn bandcamp_album_url(href: &str) -> Option<String> {
+  let mut url = url::Url::parse(&unescape_attr(href)).ok()?;
+  url.set_query(None);
+  Site::Bandcamp.watch_url(url.as_str()).ok()
+}
+
+/// The album page addresses of a Bandcamp track page's "you may also like"
+/// list, in page order, at most [`BANDCAMP_RECOMMENDATIONS_PER_SEED`]. Each
+/// recommendation is an `li` of class `recommended-album` holding an
+/// `a.album-link`.
+pub(crate) fn parse_bandcamp_recommendations(html: &str) -> Vec<String> {
+  html
+    .split("class=\"recommended-album")
+    .skip(1)
+    .filter_map(|item| {
+      let link = item.split("class=\"album-link\"").nth(1)?;
+      bandcamp_album_url(&attr_after(link, "href")?)
+    })
+    .take(BANDCAMP_RECOMMENDATIONS_PER_SEED)
+    .collect()
+}
+
+/// The first track of a Bandcamp album page, from the page's `data-tralbum`
+/// JSON: its title, artist, duration and track page address. A track that
+/// is not streamable is skipped.
+pub(crate) fn parse_bandcamp_album_first_track(
+  html: &str,
+  album_url: &str,
+) -> Option<MixCandidate> {
+  let json = attr_after(html, "data-tralbum")?;
+  let album: Value = serde_json::from_str(&json).ok()?;
+  let track = album.get("trackinfo")?.as_array()?.first()?;
+  if track.get("streaming").and_then(Value::as_i64) == Some(0) {
+    return None;
+  }
+  let title = track.get("title")?.as_str()?.to_string();
+  let link = track.get("title_link")?.as_str()?;
+  let mut page = url::Url::parse(album_url).ok()?.join(link).ok()?;
+  page.set_query(None);
+  let uri = Site::Bandcamp.page_uri(page.as_str()).ok()?;
+  let artist = album
+    .get("artist")
+    .and_then(Value::as_str)
+    .unwrap_or_default()
+    .to_string();
+  let duration_ms = track
+    .get("duration")
+    .and_then(Value::as_f64)
+    .map(|seconds| (seconds * 1000.0) as u64);
+  Some(MixCandidate {
+    uri,
+    artist,
+    title,
+    duration_ms,
+  })
+}
+
+/// The Bandcamp recommendations of a track page: the first track of each
+/// recommended album. Every request is logged out, with a client that keeps
+/// no cookies. An album that fails is skipped.
+pub(crate) async fn fetch_bandcamp_related(page: &str) -> Result<Vec<MixCandidate>> {
+  let track_url = Site::Bandcamp.watch_url(page)?;
+  let client = reqwest::Client::builder()
+    .user_agent(USER_AGENT)
+    .timeout(BANDCAMP_TIMEOUT)
+    .build()?;
+  let html = client
+    .get(&track_url)
+    .send()
+    .await?
+    .error_for_status()?
+    .text()
+    .await?;
+  let mut found = Vec::new();
+  for album in parse_bandcamp_recommendations(&html) {
+    let fetched = match client.get(&album).send().await {
+      Ok(response) => match response.error_for_status() {
+        Ok(response) => response.text().await,
+        Err(error) => Err(error),
+      },
+      Err(error) => Err(error),
+    };
+    match fetched {
+      Ok(album_html) => found.extend(parse_bandcamp_album_first_track(&album_html, &album)),
+      Err(error) => log::info!("autoplay mix: Bandcamp album page failed: {error}"),
+    }
+  }
+  Ok(found)
+}
+
 /// The cross-playlist copy of a suggestion, when its recording is in the
 /// cross playlists file: the copy the resolver plays first. Otherwise the
 /// suggestion's own URI.
@@ -279,13 +394,11 @@ pub(crate) async fn fill_native_queue(app: &Arc<Mutex<App>>) -> usize {
     .ok()
     .and_then(Result::ok)
     .unwrap_or_default();
-  let (seeds, bandcamp_seeds) = seeds(&records);
-  if bandcamp_seeds > 0 {
-    log::info!("autoplay mix: {bandcamp_seeds} Bandcamp seed(s) skipped, no Bandcamp mix source");
-  }
+  let seeds = seeds(&records);
   let source = build_source(app).await;
   let mut youtube = Vec::new();
   let mut soundcloud = Vec::new();
+  let mut bandcamp = Vec::new();
   for seed in seeds {
     match seed {
       Seed::YouTube(id) => match fetch_youtube_next(INNERTUBE_BASE, &id).await {
@@ -296,16 +409,23 @@ pub(crate) async fn fill_native_queue(app: &Arc<Mutex<App>>) -> usize {
         Ok(found) => soundcloud.extend(found),
         Err(error) => log::info!("autoplay mix: SoundCloud related failed: {error:#}"),
       },
+      Seed::Bandcamp(page) => match fetch_bandcamp_related(&page).await {
+        Ok(found) => bandcamp.extend(found),
+        Err(error) => log::info!("autoplay mix: Bandcamp related failed: {error:#}"),
+      },
     }
   }
   let mut seen = recent_identities(&records);
   let youtube = dedupe(youtube, &seen);
   seen.extend(youtube.iter().map(|c| identity_key(&c.artist, &c.title)));
   let soundcloud = dedupe(soundcloud, &seen);
+  seen.extend(soundcloud.iter().map(|c| identity_key(&c.artist, &c.title)));
+  let bandcamp = dedupe(bandcamp, &seen);
   let mixed = interleave(
     vec![
       (MixSource::YouTube, youtube),
       (MixSource::SoundCloud, soundcloud),
+      (MixSource::Bandcamp, bandcamp),
     ],
     &weights,
     MIX_SIZE,
@@ -439,7 +559,7 @@ mod tests {
   }
 
   #[test]
-  fn seeds_come_from_the_last_five_qualified_listens_and_skip_bandcamp() {
+  fn seeds_come_from_the_last_five_qualified_listens_on_every_site() {
     use crate::infra::history::{HistoryItemKind, HistoryPlaybackSource};
     use chrono::Utc;
     let record = |uri: &str, qualified: bool| ListenRecord {
@@ -472,15 +592,83 @@ mod tests {
       record(&sc, false),
       record(&sc, true),
     ];
-    let (found, bandcamp) = seeds(&records);
-    assert_eq!(bandcamp, 1);
+    let found = seeds(&records);
     assert_eq!(
       found,
       [
         Seed::SoundCloud("https://soundcloud.com/a/one".into()),
+        Seed::Bandcamp("https://a.bandcamp.com/track/x".into()),
         Seed::YouTube("aaaaaaaaaaa".into()),
         Seed::YouTube("oldest0000".into()),
       ]
     );
+  }
+
+  /// A track page's recommendation list, with the markup of the live page.
+  const RECOMMENDATIONS: &str = r#"<div class="recommendations-container">
+<li class="recommended-album footer-cc"
+    id="id-2554463340"
+    data-trackid="3213928283">
+    <p class="title-and-artist">
+        <a class="album-link" href="https://orcuttshelleymiller.bandcamp.com/album/orcutt-shelley-miller?from=footer-cc-a3647320750"><span class="release-title">Orcutt</span></a>
+    </p>
+</li>
+<li class="recommended-album footer-nn" id="id-1" data-trackid="2">
+    <a class="album-link" href="https://juliannariolinosings.bandcamp.com/album/echo-in-the-dust-deluxe?from=footer-nn-a1">x</a>
+</li>
+<li class="recommended-album footer-bcw" id="id-3" data-trackid="3">
+    <a class="album-link" href="https://tysegall.bandcamp.com/album/mr-face?from=footer-bcw-a1">x</a>
+</li>
+"#;
+
+  /// An album page's `data-tralbum` attribute, with the entities of the live page.
+  const ALBUM: &str = r#"<script>x</script><div data-tralbum="{&quot;artist&quot;:&quot;Howlin Rain&quot;,&quot;trackinfo&quot;:[{&quot;title&quot;:&quot;Silver Paper (with Chris Robinson)&quot;,&quot;title_link&quot;:&quot;/track/silver-paper-with-chris-robinson&quot;,&quot;duration&quot;:297.427,&quot;streaming&quot;:1,&quot;track_num&quot;:1},{&quot;title&quot;:&quot;Second&quot;,&quot;title_link&quot;:&quot;/track/second&quot;,&quot;duration&quot;:100.0,&quot;streaming&quot;:1}],&quot;url&quot;:&quot;https://howlinrain.bandcamp.com/album/watermelon&quot;}"></div>"#;
+
+  #[test]
+  fn a_bandcamp_track_page_gives_its_recommended_album_addresses_without_tracking_queries() {
+    assert_eq!(
+      parse_bandcamp_recommendations(RECOMMENDATIONS),
+      [
+        "https://orcuttshelleymiller.bandcamp.com/album/orcutt-shelley-miller",
+        "https://juliannariolinosings.bandcamp.com/album/echo-in-the-dust-deluxe",
+      ]
+    );
+    assert!(parse_bandcamp_recommendations("<p>no list</p>").is_empty());
+  }
+
+  #[test]
+  fn the_first_track_of_a_recommended_album_is_read_from_its_tralbum_json() {
+    let album = "https://howlinrain.bandcamp.com/album/watermelon";
+    let candidate = parse_bandcamp_album_first_track(ALBUM, album).unwrap();
+    assert_eq!(candidate.title, "Silver Paper (with Chris Robinson)");
+    assert_eq!(candidate.artist, "Howlin Rain");
+    assert_eq!(candidate.duration_ms, Some(297_427));
+    assert_eq!(
+      Site::target_from_uri(&candidate.uri).unwrap().1,
+      "https://howlinrain.bandcamp.com/track/silver-paper-with-chris-robinson"
+    );
+  }
+
+  #[test]
+  fn a_first_track_that_is_not_streamable_or_missing_is_skipped() {
+    let album = "https://howlinrain.bandcamp.com/album/watermelon";
+    let not_streamable = ALBUM.replace("&quot;streaming&quot;:1", "&quot;streaming&quot;:0");
+    assert!(parse_bandcamp_album_first_track(&not_streamable, album).is_none());
+    assert!(parse_bandcamp_album_first_track("<p>no tralbum</p>", album).is_none());
+  }
+
+  #[test]
+  fn soundcloud_flat_related_entries_have_pages_but_no_uploader_or_duration() {
+    // The shape a live `--flat-playlist --dump-single-json .../recommended` call returned.
+    let stdout = r#"{"_type": "playlist", "entries": [
+      {"ie_key": "Soundcloud", "id": "260270906", "title": "Heads Will Roll (A-Trak Remix)", "_type": "url",
+       "url": "https://soundcloud.com/yeah-yeah-yeahs-official/heads-will-roll-a-trak-remix-2"}
+    ]}"#;
+    let rows = parse_related(stdout);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].uri.starts_with("soundcloud:"));
+    assert_eq!(rows[0].title, "Heads Will Roll (A-Trak Remix)");
+    assert_eq!(rows[0].artist, "");
+    assert_eq!(rows[0].duration_ms, None);
   }
 }
