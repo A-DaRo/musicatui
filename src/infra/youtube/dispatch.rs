@@ -75,6 +75,9 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
     }
     IoEvent::GetYouTubePlaylists => {
       load_playlists(app).await;
+      // The sidebar's cross playlists come from a file the CLI and the browser
+      // add-on write, so they are read again whenever the YouTube sidebar loads.
+      super::cross::load_summaries(app).await;
       true
     }
     IoEvent::GetYouTubeTracks(uri, epoch) => {

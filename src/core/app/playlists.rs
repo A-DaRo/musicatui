@@ -103,6 +103,18 @@ impl App {
     &mut self.radio_stations
   }
 
+  pub(crate) fn cross_playlists(&self) -> &[crate::core::cross_playlists::CrossPlaylistSummary] {
+    &self.cross_playlists
+  }
+
+  pub(crate) fn set_cross_playlists(
+    &mut self,
+    playlists: Vec<crate::core::cross_playlists::CrossPlaylistSummary>,
+  ) {
+    self.display_revisions.bump(DisplayDomain::Library);
+    self.cross_playlists = playlists;
+  }
+
   pub(crate) fn youtube_playlists(&self) -> &Vec<PlaylistInfo> {
     &self.youtube_playlists
   }

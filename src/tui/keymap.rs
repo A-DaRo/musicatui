@@ -769,7 +769,7 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
     }
     Action::QueueTrack(_) => binding(|k| k.add_item_to_queue),
     Action::PlayQueueItem { .. } => literal(ENTER, "Queue"),
-    Action::PlayCrossPlaylist { .. } => Unbound("no terminal screen starts a cross playlist yet"),
+    Action::PlayCrossPlaylist { .. } => literal(ENTER, "Play cross playlist"),
     Action::RemoveFromQueue { .. } => binding(|k| k.remove_from_queue),
     Action::MoveQueueItem { .. } => literal("J / K", "Queue"),
     Action::ClearQueue => Unbound("the terminal queue removes one item at a time"),
@@ -1432,7 +1432,6 @@ mod tests {
     "OpenChangelogLink",
     "Pause",
     "Play",
-    "PlayCrossPlaylist",
     "QueueTracks",
     "RefreshDevices",
     "RefreshQueue",

@@ -395,6 +395,9 @@ pub struct App {
   /// by the sidebar when the YouTube source is active. Unconditional for the
   /// same slim-build reason as [`radio_stations`](Self::radio_stations).
   youtube_playlists: Vec<PlaylistInfo>,
+  /// The cross playlists of `cross_playlists.yml`, listed under the YouTube
+  /// sidebar after the local YouTube playlists.
+  cross_playlists: Vec<crate::core::cross_playlists::CrossPlaylistSummary>,
   /// The `youtube:playlist:` URI currently open in the shared track table, so
   /// the remove-track flow knows which playlist to edit.
   pub youtube_open_playlist: Option<String>,

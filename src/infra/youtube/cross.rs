@@ -218,6 +218,19 @@ async fn load_file() -> Result<CrossFile> {
     .map_err(anyhow::Error::from)?
 }
 
+/// Re-reads the file and publishes the playlist summaries to the sidebar. A
+/// file that cannot be read leaves the sidebar empty and says why.
+pub(crate) async fn load_summaries(app: &Arc<Mutex<App>>) {
+  let summaries = match load_file().await {
+    Ok(file) => file.summaries(),
+    Err(error) => {
+      set_status(app, format!("Cannot load cross playlists: {error:#}")).await;
+      Vec::new()
+    }
+  };
+  app.lock().await.set_cross_playlists(summaries);
+}
+
 /// Play cross-playlist `name` from entry `start` (0-based): every entry from
 /// there on is resolved to its first playable copy (looking up missing copies),
 /// the native queue is replaced by them, and the first one starts.

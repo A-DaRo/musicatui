@@ -125,7 +125,26 @@ impl Candidates {
   }
 }
 
+/// A playlist's name and entry count, for the sidebar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrossPlaylistSummary {
+  pub name: String,
+  pub entries: usize,
+}
+
 impl CrossFile {
+  /// The name and entry count of every playlist, in file order.
+  pub fn summaries(&self) -> Vec<CrossPlaylistSummary> {
+    self
+      .playlists
+      .iter()
+      .map(|list| CrossPlaylistSummary {
+        name: list.name.clone(),
+        entries: list.entries.len(),
+      })
+      .collect()
+  }
+
   /// Checks what a file on disk may hold: the version, and that every
   /// candidate's URI has its platform's scheme. A file that fails this is
   /// never overwritten.
@@ -392,6 +411,33 @@ mod tests {
       Some(0)
     );
     assert_eq!(playlist.find_same_track("Daft Punk", "Instant Crush"), None);
+  }
+
+  #[test]
+  fn summaries_list_each_playlist_with_its_entry_count_in_file_order() {
+    let mut file = CrossFile::default();
+    file.playlist_or_create("Inbox").entries.push(CrossEntry {
+      artist: "A".into(),
+      title: "B".into(),
+      duration_ms: None,
+      added: "2026-12-13T12:00:00Z".into(),
+      candidates: Candidates::default(),
+    });
+    file.playlist_or_create("Liked mix");
+    let summaries = file.summaries();
+    assert_eq!(
+      summaries,
+      [
+        CrossPlaylistSummary {
+          name: "Inbox".into(),
+          entries: 1,
+        },
+        CrossPlaylistSummary {
+          name: "Liked mix".into(),
+          entries: 0,
+        },
+      ]
+    );
   }
 
   #[test]

@@ -47,6 +47,7 @@ impl Default for App {
       qobuz_playlists: Vec::new(),
       radio_stations: Vec::new(),
       youtube_playlists: Vec::new(),
+      cross_playlists: Vec::new(),
       youtube_open_playlist: None,
       active_source: Source::default(),
       artists: vec![],

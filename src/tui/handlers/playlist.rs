@@ -15,7 +15,7 @@ pub(crate) fn total_display_count(app: &App) -> usize {
     Source::Subsonic => app.subsonic_playlists().len(),
     Source::Radio => app.radio_stations().len(),
     // Local YouTube playlists + the "+ New Playlist" entry.
-    Source::YouTube => app.youtube_playlists().len() + 1,
+    Source::YouTube => app.youtube_playlists().len() + app.cross_playlists().len() + 1,
     Source::Qobuz => app.qobuz_playlists().len(),
     Source::Spotify => app.get_playlist_display_count() + 1,
     Source::AppleMusic => app.apple_music_playlists().len(),
@@ -69,7 +69,16 @@ fn open_youtube_playlist(app: &mut App) {
   let Some(idx) = app.view.selected_playlist_index else {
     return;
   };
-  if idx == app.youtube_playlists().len() {
+  let local = app.youtube_playlists().len();
+  let cross = app.cross_playlists().len();
+  if idx >= local && idx < local + cross {
+    // A cross playlist plays from its first entry; its entries are not listed yet.
+    if let Some(name) = app.cross_playlists().get(idx - local).map(|p| p.name.clone()) {
+      app.apply(Action::PlayCrossPlaylist { name, start: 0 });
+    }
+    return;
+  }
+  if idx == local + cross {
     // "+ New Playlist" — reuse the create form; its name stage dispatches
     // CreateYouTubePlaylist under the YouTube source.
     app.push_navigation_stack(RouteId::CreatePlaylist, ActiveBlock::CreatePlaylistForm);
