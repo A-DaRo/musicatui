@@ -1,0 +1,1 @@
+- **Cross-source playlists from the command line**: `spotatui cross add <link>` keeps one track with its Bandcamp, YouTube and SoundCloud copies in `cross_playlists.yml`, and `spotatui cross list` and `spotatui cross remove` manage the entries.

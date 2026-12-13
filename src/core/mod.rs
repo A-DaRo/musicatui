@@ -20,6 +20,8 @@ pub mod banner;
 pub mod changelog;
 #[cfg(feature = "art-decode")]
 pub mod cover_theme;
+#[cfg(any(feature = "youtube", test))]
+pub mod cross_playlists;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod driver;
 pub mod first_run;

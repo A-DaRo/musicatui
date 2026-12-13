@@ -187,6 +187,12 @@ async fn run_cli_inner() -> Result<()> {
     return Ok(());
   }
 
+  #[cfg(feature = "youtube")]
+  if let Some(cross_matches) = matches.subcommand_matches("cross") {
+    println!("{}", crate::cli::handle_cross_matches(cross_matches)?);
+    return Ok(());
+  }
+
   // The MCP server owns stdout for the protocol, so it must return before any
   // other startup path can print to it — and it needs no Spotify auth of its
   // own, since the running TUI holds the session.

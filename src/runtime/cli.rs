@@ -110,6 +110,11 @@ publicly.",
     clap_app = clap_app.subcommand(cli::plugin_subcommand());
   }
 
+  #[cfg(feature = "youtube")]
+  {
+    clap_app = clap_app.subcommand(cli::cross_subcommand());
+  }
+
   #[cfg(feature = "mcp-server")]
   {
     clap_app = clap_app.subcommand(cli::mcp_subcommand());

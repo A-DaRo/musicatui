@@ -1,5 +1,7 @@
 mod clap;
 mod cli_app;
+#[cfg(feature = "youtube")]
+mod cross;
 mod handle;
 mod history;
 #[cfg(feature = "mcp-server")]
@@ -12,6 +14,8 @@ mod update;
 mod util;
 
 pub use self::clap::{list_subcommand, play_subcommand, playback_subcommand, search_subcommand};
+#[cfg(feature = "youtube")]
+pub use self::cross::{cross_subcommand, handle_cross_matches};
 pub use self::history::{handle_history_matches, history_subcommand};
 #[cfg(feature = "mcp-server")]
 pub use self::mcp::mcp_subcommand;
