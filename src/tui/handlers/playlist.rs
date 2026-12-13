@@ -73,7 +73,11 @@ fn open_youtube_playlist(app: &mut App) {
   let cross = app.cross_playlists().len();
   if idx >= local && idx < local + cross {
     // A cross playlist plays from its first entry; its entries are not listed yet.
-    if let Some(name) = app.cross_playlists().get(idx - local).map(|p| p.name.clone()) {
+    if let Some(name) = app
+      .cross_playlists()
+      .get(idx - local)
+      .map(|p| p.name.clone())
+    {
       app.apply(Action::PlayCrossPlaylist { name, start: 0 });
     }
     return;

@@ -357,9 +357,8 @@ async fn advance_native_queue<'a>(app: &'a Arc<Mutex<App>>, mut guard: MutexGuar
     }
     // A suspended context resumes on drain, so a mix only follows a queue that
     // ran on its own.
-    let mix_wanted = !mix_tried
-      && guard.user_config.behavior.mix_autoplay
-      && guard.queue_suspended.is_none();
+    let mix_wanted =
+      !mix_tried && guard.user_config.behavior.mix_autoplay && guard.queue_suspended.is_none();
     if !mix_wanted {
       break;
     }

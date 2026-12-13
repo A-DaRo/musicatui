@@ -39,8 +39,8 @@ use crate::infra::audio::LocalPlayer;
 use crate::infra::queue::ResumePoint;
 
 pub mod cross;
-pub(crate) mod mix;
 pub mod dispatch;
+pub(crate) mod mix;
 mod music;
 pub mod playlists;
 pub mod site;

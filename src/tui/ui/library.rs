@@ -193,9 +193,12 @@ pub fn draw_playlist_block(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
       .iter()
       .map(|p| format!("\u{1F4FC} {} ({})", p.name, p.track_count))
       .collect();
-    items.extend(app.cross_playlists().iter().map(|p| {
-      format!("\u{21C4} {} ({})", p.name, p.entries)
-    }));
+    items.extend(
+      app
+        .cross_playlists()
+        .iter()
+        .map(|p| format!("\u{21C4} {} ({})", p.name, p.entries)),
+    );
     items.push(strings.new_playlist.to_string());
     draw_selectable_list(
       f,

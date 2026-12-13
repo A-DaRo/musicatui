@@ -25,8 +25,7 @@ use super::{is_valid_video_id, uri_for_video_id, video_id_from_uri, YouTubeSourc
 use crate::core::app::App;
 use crate::core::cross_playlists::{resolver, store, CrossFile};
 use crate::core::mix::{
-  dedupe, identity_key, interleave, MixCandidate, MixSource, MixWeights, HISTORY_WINDOW,
-  MIX_SIZE,
+  dedupe, identity_key, interleave, MixCandidate, MixSource, MixWeights, HISTORY_WINDOW, MIX_SIZE,
 };
 use crate::infra::history::{load_listens, ListenRecord};
 
@@ -87,7 +86,11 @@ pub(crate) fn recent_identities(records: &[ListenRecord]) -> HashSet<String> {
     .rev()
     .take(HISTORY_WINDOW)
     .map(|record| {
-      let artist = record.artists.first().map(String::as_str).unwrap_or_default();
+      let artist = record
+        .artists
+        .first()
+        .map(String::as_str)
+        .unwrap_or_default();
       identity_key(artist, &record.title)
     })
     .collect()
@@ -114,7 +117,10 @@ pub(crate) fn parse_next(body: &Value, seed_id: &str) -> Vec<MixCandidate> {
         uri: uri_for_video_id(id),
         title: first_run(renderer.get("title")?)?,
         artist: first_run(renderer.get("longBylineText")?)?,
-        duration_ms: renderer.get("lengthText").and_then(first_run).and_then(|t| clock_ms(&t)),
+        duration_ms: renderer
+          .get("lengthText")
+          .and_then(first_run)
+          .and_then(|t| clock_ms(&t)),
       })
     })
     .collect()
@@ -217,7 +223,11 @@ pub(crate) fn parse_related(stdout: &str) -> Vec<MixCandidate> {
 fn is_site_page(page: &str) -> bool {
   url::Url::parse(page)
     .ok()
-    .and_then(|url| url.host_str().map(|host| host == "soundcloud.com" || host == "www.soundcloud.com" || host == "m.soundcloud.com"))
+    .and_then(|url| {
+      url.host_str().map(|host| {
+        host == "soundcloud.com" || host == "www.soundcloud.com" || host == "m.soundcloud.com"
+      })
+    })
     .unwrap_or(false)
 }
 
@@ -230,7 +240,12 @@ pub(crate) async fn fetch_soundcloud_related(
   let stdout = source
     .run(
       Site::SoundCloud,
-      &["--flat-playlist", "--dump-single-json", "--no-warnings", &url],
+      &[
+        "--flat-playlist",
+        "--dump-single-json",
+        "--no-warnings",
+        &url,
+      ],
       RELATED_TIMEOUT,
     )
     .await?;
@@ -247,7 +262,11 @@ fn resolve_copy(file: &CrossFile, candidate: &MixCandidate) -> String {
     .iter()
     .flat_map(|list| list.entries.iter())
     .find(|entry| identity_key(&entry.artist, &entry.title) == wanted)
-    .and_then(|entry| resolver::play_order(entry).first().map(|p| p.uri.to_string()))
+    .and_then(|entry| {
+      resolver::play_order(entry)
+        .first()
+        .map(|p| p.uri.to_string())
+    })
     .unwrap_or_else(|| candidate.uri.clone())
 }
 
@@ -303,7 +322,12 @@ pub(crate) async fn fill_native_queue(app: &Arc<Mutex<App>>) -> usize {
     .iter()
     .map(|candidate| {
       let uri = resolve_copy(&file, candidate);
-      queue_track(&uri, &candidate.title, &candidate.artist, candidate.duration_ms)
+      queue_track(
+        &uri,
+        &candidate.title,
+        &candidate.artist,
+        candidate.duration_ms,
+      )
     })
     .collect();
   let added = tracks.len();
@@ -360,7 +384,6 @@ mod tests {
     assert_eq!(rows[0].artist, "Band");
   }
 
-
   #[tokio::test]
   async fn the_next_endpoint_reply_becomes_candidates_and_no_cookie_is_sent() {
     let reply: &'static str = Box::leak(
@@ -374,7 +397,11 @@ mod tests {
     let heads = handle.await.unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].uri, "youtube:aaaaaaaaaaa");
-    assert!(heads[0].starts_with("POST /youtubei/v1/next"), "{}", heads[0]);
+    assert!(
+      heads[0].starts_with("POST /youtubei/v1/next"),
+      "{}",
+      heads[0]
+    );
     assert!(!heads[0].to_ascii_lowercase().contains("cookie:"));
   }
 
