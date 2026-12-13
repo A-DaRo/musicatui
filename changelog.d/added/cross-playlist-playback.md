@@ -1,0 +1,1 @@
+- **Cross playlists play from the YouTube sidebar**: each playlist in `cross_playlists.yml` is listed with its entry count, and Enter queues its entries through the native queue. A missing YouTube or SoundCloud copy is looked up when the entry is queued and written back to the file. A Bandcamp copy that cannot be streamed falls back to the next copy of the same track.

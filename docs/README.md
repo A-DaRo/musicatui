@@ -15,6 +15,7 @@
 - **[Soloist](soloist.md):** play Spotify through Spotify's own player, for lossless audio or an account that native streaming cannot play.
 - **[CLI](cli.md):** control spotatui from your shell.
 - **[Playlist sync](playlist-sync.md):** mirror one playlist onto other sources.
+- **[Cross-source playlists](cross-playlists.md):** one list whose tracks keep their Bandcamp, YouTube and SoundCloud copies.
 - **[Listening Party](listening-party.md):** listen in sync with friends.
 - **[Friends](friends.md):** see what your friends play.
 - **[AI DJ](ai-dj.md):** let a model pick the music inside spotatui.

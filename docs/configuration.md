@@ -87,6 +87,11 @@ behavior:
   streaming_audio_cache: false     # keep played audio in the streaming cache
   streaming_audio_cache_limit: 1G  # cap the audio cache; empty or 0 = unlimited
   streaming_autoplay: true         # enable Spotify's related-songs autoplay
+  mix_autoplay: false              # add a mix of related tracks when the native queue runs out
+  mix_weights:                     # how the mix sources are interleaved
+    youtube: 3
+    soundcloud: 2
+    bandcamp: 1
   playback_engine: librespot       # or soloist: Spotify's own player (feature `soloist`)
   soloist_path: /path/to/soloist   # the Soloist program; Settings can download it
   soloist_audio_quality: lossless  # normal, high, very_high or lossless
@@ -213,6 +218,22 @@ Both methods accept an explicit `--config-locations PATH`.
 Keep these settings limited to authentication, networking and extraction. Spotatui supplies its own audio format and output arguments.
 
 Local YouTube playlists are stored in `youtube_playlists.yml` in the app config directory. Set `SPOTATUI_YOUTUBE_PLAYLISTS_PATH` to replace that location; its value must be the full path to the `.yml` file, not a directory.
+
+### Bandcamp and SoundCloud
+
+Bandcamp and SoundCloud tracks play through the same yt-dlp path as YouTube. Their rules differ:
+
+- **Bandcamp** is always used logged out. Its calls take no cookies and never read `SPOTATUI_YTDLP_ARGS`.
+- **SoundCloud** is anonymous unless `SPOTATUI_SOUNDCLOUD_OAUTH_TOKEN` is set. The token is passed to yt-dlp as its OAuth login (`--username oauth --password <token>`) for SoundCloud calls only, and is never shown in an error or a log line. Keep it out of shared shell history.
+- **YouTube** gets `--cookies <file>` when `SPOTATUI_YTDLP_COOKIES_YOUTUBE` is set to the path of a Netscape-format cookies file. `SPOTATUI_YTDLP_ARGS` still applies to YouTube only.
+
+Cross playlists, which combine these sites, are described in [Cross-source playlists](cross-playlists.md). Their file is set with `SPOTATUI_CROSS_PLAYLISTS_PATH`.
+
+### Autoplay mixes
+
+With `mix_autoplay: true`, a native queue that runs dry is followed by up to ten tracks built from the last five qualified listens. YouTube seeds use the YouTube Music watch-next queue, and SoundCloud seeds use the track's recommended list. Bandcamp seeds do not have a mix source, so they are skipped. The requests are anonymous. A mix never repeats a track from the last 200 listens (matched by artist and title), and it is not started while a suspended context is waiting to resume.
+
+`mix_weights` sets how many tracks each source contributes per round. The default is `youtube: 3`, `soundcloud: 2`, `bandcamp: 1`; a weight of `0` leaves a source out. The Bandcamp weight has no effect until a Bandcamp mix source exists. The option is also in Settings as "Autoplay mixes"; the weights are set in `config.yml`.
 
 The `youtube` cargo feature is required. It is included in the release binaries.
 

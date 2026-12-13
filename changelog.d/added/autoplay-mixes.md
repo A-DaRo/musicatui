@@ -1,0 +1,1 @@
+- **Autoplay mixes**: with `behavior.mix_autoplay: true`, a native queue that runs out is followed by up to ten tracks related to the last five listens, from YouTube Music and SoundCloud. The sources are interleaved by `behavior.mix_weights` (default 3, 2, 1). Bandcamp listens do not seed a mix yet.
