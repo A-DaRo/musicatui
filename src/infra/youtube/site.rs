@@ -5,8 +5,10 @@
 //! gets downloaded, the format selector, the search prefix, and the extra
 //! yt-dlp arguments. The credential rules are per site and fixed:
 //!
-//! - **Bandcamp** is always logged out. Its calls get `--no-cookies
-//!   --no-cache-dir` and never any argument from the environment.
+//! - **Bandcamp** playback calls are always logged out. Its yt-dlp calls get
+//!   `--no-cookies --no-cache-dir` and never any argument from the environment.
+//!   The signed-in Bandcamp search cookie (`SPOTATUI_BANDCAMP_COOKIES`) is read
+//!   only by the search client in `site_search`, never into these credentials.
 //! - **YouTube** gets `--cookies <file>` when `SPOTATUI_YTDLP_COOKIES_YOUTUBE`
 //!   is set, followed by the global `SPOTATUI_YTDLP_ARGS` options. Those
 //!   options are for YouTube only.
@@ -25,6 +27,10 @@ pub const YOUTUBE_COOKIES_ENV: &str = "SPOTATUI_YTDLP_COOKIES_YOUTUBE";
 
 /// The env var holding a SoundCloud OAuth token for SoundCloud calls.
 pub const SOUNDCLOUD_TOKEN_ENV: &str = "SPOTATUI_SOUNDCLOUD_OAUTH_TOKEN";
+
+/// The env var naming a Netscape cookies file with the Bandcamp login. Only the
+/// Bandcamp search reads it (see `site_search`); playback never does.
+pub const BANDCAMP_COOKIES_ENV: &str = "SPOTATUI_BANDCAMP_COOKIES";
 
 /// Replaces every secret in an error or log line.
 pub const REDACTED: &str = "<redacted>";
@@ -333,6 +339,23 @@ mod tests {
 
   fn creds(cookies: Option<&str>, token: Option<&str>) -> SiteCredentials {
     SiteCredentials::from_values(cookies.map(String::from), token.map(String::from))
+  }
+
+  /// Bandcamp playback arguments are the same logged-out set whatever else is
+  /// configured: the signed-in search cookie has no field in these credentials,
+  /// so no argument can carry it.
+  #[test]
+  fn bandcamp_playback_arguments_never_carry_a_cookie() {
+    let global = vec!["--cookies-from-browser".to_string(), "firefox".to_string()];
+    let configured = creds(Some("/tmp/youtube.txt"), Some("dummy-token"));
+    let args = Site::Bandcamp.extra_args(&global, &configured).unwrap();
+    assert_eq!(args, vec!["--no-cookies", "--no-cache-dir"]);
+    assert!(
+      args
+        .iter()
+        .all(|arg| !arg.contains("cookie") || arg == "--no-cookies"),
+      "{args:?}"
+    );
   }
 
   #[test]

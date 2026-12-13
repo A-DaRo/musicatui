@@ -6,16 +6,19 @@
 //! autocomplete endpoint first, then a scrape of the search page if that
 //! endpoint fails.
 //!
-//! Bandcamp requests are logged out by design. Each request builds a fresh
-//! HTTP client, so no cookie survives from one call to the next. The client is
-//! built without any cookie store, and no environment credential reaches it.
+//! Bandcamp search is logged out unless the user has signed in: then the
+//! cookies named by `SPOTATUI_BANDCAMP_COOKIES` are sent with search requests
+//! only (see [`bandcamp_search_cookie`]). Each request builds a fresh HTTP
+//! client with no cookie store, so a cookie never outlives its request. The
+//! playback calls never see the cookie: they go through yt-dlp with
+//! `--no-cookies`, and `SiteCredentials` does not hold it.
 
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
-use super::site::Site;
+use super::site::{Site, BANDCAMP_COOKIES_ENV};
 use super::{YouTubeSource, SEARCH_LIMIT};
 use crate::core::plugin_api::TrackInfo;
 
@@ -198,22 +201,35 @@ fn text(value: &Value, key: &str) -> String {
     .to_string()
 }
 
-/// Client for Bandcamp's search. Holds only the base URL, so every request
-/// builds its own cookie-less client.
+/// Client for Bandcamp's search. Holds the base URL and, when the user is
+/// signed in, the `Cookie` header that search requests send. Every request
+/// builds its own client, so no cookie store outlives a request.
 pub struct BandcampSearch {
   base_url: String,
+  /// The `Cookie` header value of a signed-in search. Never logged or shown.
+  cookie: Option<String>,
 }
 
 impl BandcampSearch {
+  /// A logged-out search against `base_url`.
   pub fn new(base_url: &str) -> Self {
+    Self::with_cookie(base_url, None)
+  }
+
+  /// A search against `base_url` that sends `cookie` with each request, when one is given.
+  pub fn with_cookie(base_url: &str, cookie: Option<String>) -> Self {
     BandcampSearch {
       base_url: base_url.trim_end_matches('/').to_string(),
+      cookie,
     }
   }
 
-  /// The live site.
+  /// The live site. Signed in when `SPOTATUI_BANDCAMP_COOKIES` names a readable
+  /// Netscape cookies file holding the Bandcamp login cookies. The file is read
+  /// on each call, so a sign-in takes effect on the next search.
   pub fn live() -> Self {
-    Self::new(BANDCAMP_BASE_URL)
+    let path = std::env::var(BANDCAMP_COOKIES_ENV).ok();
+    Self::with_cookie(BANDCAMP_BASE_URL, bandcamp_search_cookie(path.as_deref()))
   }
 
   /// Track hits for `query`: the autocomplete endpoint, then the search page.
@@ -227,14 +243,21 @@ impl BandcampSearch {
     }
   }
 
-  /// A fresh client with no cookie store (reqwest's default) and no proxy from the environment.
+  /// A fresh client with no cookie store (reqwest's default) and no proxy from
+  /// the environment. The only header it adds is the search cookie, when signed in.
   fn client(&self) -> Result<reqwest::Client> {
-    Ok(
-      reqwest::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(REQUEST_TIMEOUT)
-        .build()?,
-    )
+    let mut builder = reqwest::Client::builder()
+      .connect_timeout(CONNECT_TIMEOUT)
+      .timeout(REQUEST_TIMEOUT);
+    if let Some(cookie) = &self.cookie {
+      let mut headers = reqwest::header::HeaderMap::new();
+      headers.insert(
+        reqwest::header::COOKIE,
+        reqwest::header::HeaderValue::from_str(cookie)?,
+      );
+      builder = builder.default_headers(headers);
+    }
+    Ok(builder.build()?)
   }
 
   async fn autocomplete(&self, query: &str) -> Result<Vec<SiteHit>> {
@@ -275,6 +298,55 @@ impl BandcampSearch {
     }
     Ok(parse_search_html(&response.text().await?))
   }
+}
+
+/// The `Cookie` header value for a signed-in Bandcamp search, read from the
+/// Netscape cookies file at `path`. `None` when no path is set, the file cannot
+/// be read, or it holds neither login cookie. The value is never logged.
+pub fn bandcamp_search_cookie(path: Option<&str>) -> Option<String> {
+  let path = path.map(str::trim).filter(|path| !path.is_empty())?;
+  let text = std::fs::read_to_string(path).ok()?;
+  bandcamp_cookie_header(&text)
+}
+
+/// The `identity` and `js_logged_in` cookies of the Bandcamp domain in a
+/// Netscape cookies file, as one `Cookie` header value.
+pub fn bandcamp_cookie_header(netscape: &str) -> Option<String> {
+  let pairs: Vec<String> = ["identity", "js_logged_in"]
+    .iter()
+    .filter_map(|name| {
+      netscape
+        .lines()
+        .find_map(|line| netscape_cookie_value(line, name))
+        .map(|value| format!("{name}={value}"))
+    })
+    .collect();
+  (!pairs.is_empty()).then(|| pairs.join("; "))
+}
+
+/// The value of cookie `name` when `line` is a Bandcamp-domain row of a Netscape file.
+fn netscape_cookie_value(line: &str, name: &str) -> Option<String> {
+  // curl writes HttpOnly cookies as a row whose domain carries this prefix.
+  let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
+  if line.starts_with('#') || line.trim().is_empty() {
+    return None;
+  }
+  let fields: Vec<&str> = line.split('\t').collect();
+  if fields.len() < 7 {
+    return None;
+  }
+  let domain = fields[0].trim_start_matches('.');
+  let on_bandcamp = domain == "bandcamp.com" || domain.ends_with(".bandcamp.com");
+  if !on_bandcamp || fields[5] != name {
+    return None;
+  }
+  let value = fields[6].trim();
+  // A value that would break the header line is not a cookie we can send.
+  let usable = !value.is_empty()
+    && !value
+      .chars()
+      .any(|c| c.is_control() || c == ';' || c == ' ');
+  usable.then(|| value.to_string())
 }
 
 /// Track rows of an autocomplete response (`auto.results`, type `t`).
@@ -489,6 +561,64 @@ mod tests {
       heads
     });
     (base, handle)
+  }
+
+  const DUMMY_NETSCAPE: &str = "# Netscape HTTP Cookie File\n\
+    .bandcamp.com\tTRUE\t/\tTRUE\t0\tidentity\tdummy-identity\n\
+    #HttpOnly_.bandcamp.com\tTRUE\t/\tTRUE\t0\tjs_logged_in\t1\n\
+    .example.com\tTRUE\t/\tTRUE\t0\tidentity\tother-site-value\n\
+    .bandcamp.com\tTRUE\t/\tTRUE\t0\tunrelated\tignored\n";
+
+  #[test]
+  fn netscape_file_yields_only_the_bandcamp_login_cookies() {
+    assert_eq!(
+      bandcamp_cookie_header(DUMMY_NETSCAPE).as_deref(),
+      Some("identity=dummy-identity; js_logged_in=1")
+    );
+    assert_eq!(bandcamp_cookie_header("# nothing here\n"), None);
+  }
+
+  #[test]
+  fn a_cookie_value_that_would_break_the_header_is_refused() {
+    let line = ".bandcamp.com\tTRUE\t/\tTRUE\t0\tidentity\tbad value";
+    assert_eq!(bandcamp_cookie_header(line), None);
+  }
+
+  #[test]
+  fn signed_in_search_cookie_is_read_from_the_configured_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bandcamp-cookies.txt");
+    std::fs::write(&path, DUMMY_NETSCAPE).unwrap();
+    let cookie = bandcamp_search_cookie(path.to_str());
+    assert_eq!(
+      cookie.as_deref(),
+      Some("identity=dummy-identity; js_logged_in=1")
+    );
+    assert_eq!(bandcamp_search_cookie(None), None, "unset means logged out");
+    assert_eq!(
+      bandcamp_search_cookie(Some("/nonexistent/bandcamp-cookies.txt")),
+      None
+    );
+  }
+
+  #[tokio::test]
+  async fn signed_in_bandcamp_search_sends_the_cookie_on_its_request() {
+    let body = r#"{"auto": {"results": [{"type": "t", "name": "Song One", "band_name": "Band X",
+      "item_url_path": "https://band.bandcamp.com/track/song-one"}]}}"#;
+    let (base, server) = serve(vec![("200 OK", body)]).await;
+    let cookie = "identity=dummy-identity; js_logged_in=1".to_string();
+    BandcampSearch::with_cookie(&base, Some(cookie))
+      .search_tracks("song")
+      .await
+      .unwrap();
+    let heads = server.await.unwrap();
+    assert!(
+      heads[0]
+        .to_ascii_lowercase()
+        .contains("cookie: identity=dummy-identity; js_logged_in=1"),
+      "{}",
+      heads[0]
+    );
   }
 
   #[tokio::test]
