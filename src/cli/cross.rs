@@ -12,7 +12,7 @@ use anyhow::{anyhow, bail, Result};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
 use crate::core::cross_playlists::{
-  store, Candidate, CandidateSite, CrossEntry, CrossFile, CrossPlaylist, DEFAULT_PLAYLIST,
+  add_entry, store, Candidate, CandidateSite, CrossEntry, CrossFile, DEFAULT_PLAYLIST,
 };
 use crate::infra::youtube::site::Site;
 use crate::infra::youtube::YouTubeSource;
@@ -206,40 +206,16 @@ fn add_track(matches: &ArgMatches, path: &Path) -> Result<String> {
     bail!("the track needs an artist and a title (pass --artist and --title)");
   }
 
-  let site = candidate_site(input.site);
-  store::update(path, |file: &mut CrossFile| {
-    let playlist: &mut CrossPlaylist = file.playlist_or_create(&playlist_name);
-    let candidate = Candidate {
-      uri: uri.clone(),
-      verified,
-      streamable: None,
-    };
-    let verb = match playlist.find_same_track(&artist, &title) {
-      Some(index) => {
-        let entry = &mut playlist.entries[index];
-        entry.candidates.set(site, candidate);
-        if entry.duration_ms.is_none() {
-          entry.duration_ms = duration_ms;
-        }
-        "Updated"
-      }
-      None => {
-        let mut entry = CrossEntry {
-          artist: artist.clone(),
-          title: title.clone(),
-          duration_ms,
-          added: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-          candidates: Default::default(),
-        };
-        entry.candidates.set(site, candidate);
-        playlist.entries.push(entry);
-        "Added"
-      }
-    };
-    Ok(format!(
-      "{verb} {artist} - {title} in \"{playlist_name}\" ({uri})"
-    ))
-  })
+  add_entry(
+    path,
+    &playlist_name,
+    candidate_site(input.site),
+    &uri,
+    &artist,
+    &title,
+    duration_ms,
+    verified,
+  )
 }
 
 fn list_playlists(name: Option<&str>, path: &Path) -> Result<String> {

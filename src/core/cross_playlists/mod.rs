@@ -378,6 +378,68 @@ pub fn entry_rows(file: &CrossFile, name: &str) -> Option<Vec<TrackInfo>> {
     .map(|list| list.entries.iter().map(table_row).collect())
 }
 
+/// Adds one copy of a track to playlist `playlist_name` in the file at `path`.
+/// An entry for the same artist and title gets this copy on `site`; otherwise a
+/// new entry is appended. Returns the line the CLI and the TUI report.
+#[allow(clippy::too_many_arguments)]
+pub fn add_entry(
+  path: &Path,
+  playlist_name: &str,
+  site: CandidateSite,
+  uri: &str,
+  artist: &str,
+  title: &str,
+  duration_ms: Option<u64>,
+  verified: bool,
+) -> Result<String> {
+  store::update(path, |file: &mut CrossFile| {
+    let playlist: &mut CrossPlaylist = file.playlist_or_create(playlist_name);
+    let candidate = Candidate {
+      uri: uri.to_string(),
+      verified,
+      streamable: None,
+    };
+    let verb = match playlist.find_same_track(artist, title) {
+      Some(index) => {
+        let entry = &mut playlist.entries[index];
+        entry.candidates.set(site, candidate);
+        if entry.duration_ms.is_none() {
+          entry.duration_ms = duration_ms;
+        }
+        "Updated"
+      }
+      None => {
+        let mut entry = CrossEntry {
+          artist: artist.to_string(),
+          title: title.to_string(),
+          duration_ms,
+          added: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+          candidates: Default::default(),
+        };
+        entry.candidates.set(site, candidate);
+        playlist.entries.push(entry);
+        "Added"
+      }
+    };
+    Ok(format!(
+      "{verb} {artist} - {title} in \"{playlist_name}\" ({uri})"
+    ))
+  })
+}
+
+/// The candidate site a track URI belongs to (`youtube:`, `soundcloud:` or `bandcamp:`).
+pub fn candidate_site_for_uri(uri: &str) -> Option<CandidateSite> {
+  if uri.starts_with("youtube:") {
+    Some(CandidateSite::YouTube)
+  } else if uri.starts_with("soundcloud:") {
+    Some(CandidateSite::SoundCloud)
+  } else if uri.starts_with("bandcamp:") {
+    Some(CandidateSite::Bandcamp)
+  } else {
+    None
+  }
+}
+
 /// Removes entry `index` (0-based) of playlist `name` from the file at `path`,
 /// and returns the removed entry's title.
 pub fn remove_entry_at(path: &Path, name: &str, index: usize) -> Result<String> {
