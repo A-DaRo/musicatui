@@ -1,0 +1,1 @@
+- **Cross playlist entries**: Right on a cross playlist in the YouTube sidebar lists its entries, with the copy that would play and its verified flag. Enter on an entry starts the queue from it, and `x` removes an entry after confirmation.

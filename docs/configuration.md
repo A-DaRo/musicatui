@@ -92,6 +92,21 @@ behavior:
     youtube: 3
     soundcloud: 2
     bandcamp: 1
+  crossfeed_enabled: false         # record a listen on the other platform (YouTube <-> SoundCloud)
+  crossfeed_dry_run: false         # with crossfeed_enabled: match and log, send nothing
+A
+edit("docs/configuration.md", <<'A', <<'B');
+With `mix_autoplay: true`, a native queue that runs dry is followed by up to ten tracks built from the last five qualified listens. YouTube seeds use the YouTube Music watch-next queue, and SoundCloud seeds use the track's recommended list. Bandcamp seeds do not have a mix source, so they are skipped. The requests are anonymous. A mix never repeats a track from the last 200 listens (matched by artist and title), and it is not started while a suspended context is waiting to resume.
+
+`mix_weights` sets how many tracks each source contributes per round. The default is `youtube: 3`, `soundcloud: 2`, `bandcamp: 1`; a weight of `0` leaves a source out. The Bandcamp weight has no effect until a Bandcamp mix source exists. The option is also in Settings as "Autoplay mixes"; the weights are set in `config.yml`.
+A
+With `mix_autoplay: true`, a native queue that runs dry is followed by up to ten tracks built from the last five qualified listens. YouTube seeds use the YouTube Music watch-next queue, SoundCloud seeds use the track's recommended list, and Bandcamp seeds use the "you may also like" albums of the track's page, taking the first track of up to two of them. The requests are anonymous, and the Bandcamp requests are logged out. A mix never repeats a track from the last 200 listens (matched by artist and title), and it is not started while a suspended context is waiting to resume.
+
+`mix_weights` sets how many tracks each source contributes per round. The default is `youtube: 3`, `soundcloud: 2`, `bandcamp: 1`; a weight of `0` leaves a source out. The option is also in Settings as "Autoplay mixes"; the weights are set in `config.yml`.
+
+### History cross-feed
+
+`crossfeed_enabled` (default `false`) records a qualified YouTube listen as a SoundCloud play, and a qualified SoundCloud listen as a YouTube play, when the other platform has the same recording. `crossfeed_dry_run` (default `false`) matches and logs without sending. The SoundCloud send needs `SPOTATUI_SOUNDCLOUD_OAUTH_TOKEN`; the YouTube mark needs `SPOTATUI_YTDLP_COOKIES_YOUTUBE`. What is sent, the limits (one per track per day, 200 per day), the log file and the trade-offs are in [Cross-source playlists](cross-playlists.md#history-cross-feed).
   playback_engine: librespot       # or soloist: Spotify's own player (feature `soloist`)
   soloist_path: /path/to/soloist   # the Soloist program; Settings can download it
   soloist_audio_quality: lossless  # normal, high, very_high or lossless

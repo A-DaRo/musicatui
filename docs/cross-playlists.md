@@ -61,8 +61,21 @@ spotatui cross remove NAME INDEX
 The YouTube sidebar lists every cross playlist with its entry count, marked `⇄`, after
 the local YouTube playlists. The file is read again each time that sidebar loads, so
 changes made by the CLI or the add-on show up without restarting. Enter on a cross
-playlist queues all of its entries through the native queue, from the first one. Listing
-the individual entries is not available yet.
+playlist queues all of its entries through the native queue, from the first one. Right on
+the row (or `l`) opens its entries instead.
+
+### Entries
+
+The entries view is the shared track table, one row per entry:
+
+- the artist and title, and the duration;
+- in the album column, the copy that would play: `B`, `Y` or `S` (Bandcamp, YouTube,
+  SoundCloud), `verified` when that copy is verified, and `Bandcamp not streamable` when a
+  Bandcamp copy failed to play and is skipped. An entry with no playable copy shows `no copy`.
+
+Enter on an entry starts the native queue from that entry; the entries after it follow in
+file order. `x` asks for confirmation and removes the entry from the file, the same removal
+as `spotatui cross remove`. Random play does nothing in this view.
 
 Each entry is resolved to one copy, in this order:
 
@@ -95,6 +108,54 @@ A Bandcamp track that has no streamable audio (no formats, or only a preview) is
 `streamable: false` in the file. Its entry then continues with the next copy, so the
 track is played from another site rather than skipped. Direct starts of a `bandcamp:` or
 `soundcloud:` URI use the same path as queued items.
+
+## History cross-feed
+
+With `behavior.crossfeed_enabled: true`, a listen on one platform is also recorded on the
+other platform, so the other platform's history and recommendations know about it. It is
+off by default.
+
+- A **YouTube** listen posts a play to **SoundCloud**:
+  `POST https://api-v2.soundcloud.com/me/play-history` with the SoundCloud OAuth token
+  (`SPOTATUI_SOUNDCLOUD_OAUTH_TOKEN`) in the `Authorization: OAuth` header and the body
+  `{"track_urn": "soundcloud:tracks:<id>"}`. The track id is the one SoundCloud's search
+  returned for the match.
+- A **SoundCloud** listen marks the matching **YouTube** video watched:
+  `yt-dlp --mark-watched --simulate --cookies <file>` with the YouTube cookies file
+  (`SPOTATUI_YTDLP_COOKIES_YOUTUBE`). Without that file the listen is skipped and logged
+  as "no youtube sign-in".
+- Likes are never sent. Bandcamp listens are never mirrored.
+
+A listen counts when it lasts longer than 30 seconds and at least half of it was heard.
+This rule is only for the cross-feed; the listening history keeps its own. The other
+platform's copy must be a confident match (the same normalised artist and title, durations
+within three seconds), so a remix or a live version is not mirrored.
+
+Limits:
+
+- One entry per track per day, and 200 per day in all. The count is kept in
+  `crossfeed-state.json` in the state directory and resets at local midnight.
+- After five consecutive SoundCloud send failures the SoundCloud side is switched off for the
+  rest of the session, and the status line says so. A restart turns it back on.
+- `behavior.crossfeed_dry_run: true` runs the matching and writes the log, but sends nothing.
+  Use it to check what would be sent.
+
+Every attempt is appended to `crossfeed.jsonl` in the state directory, one JSON object per
+line: the time, the track it was heard from, the platform it was sent to, the chosen track
+on that platform (`soundcloud:tracks:<id>` or `youtube:<id>`), the duration difference, and
+the result (`marked`, `dry run`, `no match`, `rate limited`, `failed`, `no youtube sign-in`,
+and so on). Tokens and cookies are never written there.
+
+Trade-offs:
+
+- The SoundCloud play-history call is an undocumented endpoint of the web client. SoundCloud
+  can change or refuse it without notice; the failures then switch the SoundCloud side off
+  rather than retrying.
+- A synthetic history entry on the other platform is a play that was not started there. It
+  can move that platform's recommendations and charts. The mirror is opt-in for that reason.
+- The YouTube side uses the signed-in cookies file, so it runs as the signed-in account. The
+  SoundCloud token goes only to SoundCloud: its API host, and the yt-dlp argument of its
+  SoundCloud calls. No other host receives it.
 
 ## Browser add-on hand-off
 
