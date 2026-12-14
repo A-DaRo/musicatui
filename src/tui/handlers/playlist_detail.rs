@@ -31,6 +31,11 @@ pub fn handler(key: Key, app: &mut App) {
     }
     Key::Char('r') => app.set_status_message("Re-scan is not available yet", 4),
     Key::Char('P') => app.open_save_overlay_from_detail(cursor),
+    Key::Char('D') => {
+      if let Some(name) = app.playlist_detail().map(|detail| detail.name.clone()) {
+        app.begin_delete_cross_playlist(&name);
+      }
+    }
     _ => {}
   }
 }

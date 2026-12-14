@@ -94,6 +94,16 @@ pub fn handler(key: Key, app: &mut App) {
     Key::Char('i') if app.open_home_playlist_detail() => {
       app.push_navigation_stack(RouteId::PlaylistDetail, ActiveBlock::PlaylistDetail);
     }
+    Key::Char('D') if pane == PLAYLISTS_PANE => {
+      let cursor = app.view.home_cursor[pane];
+      if let Some(name) = app
+        .cross_playlists()
+        .get(cursor)
+        .map(|list| list.name.clone())
+      {
+        app.begin_delete_cross_playlist(&name);
+      }
+    }
     _ => {}
   }
 }
@@ -229,5 +239,124 @@ pub(crate) mod key_flow_tests {
     let file = store::load(&path).unwrap();
     assert_eq!(file.playlists[0].name, "Late");
     assert_eq!(app.get_current_route().active_block, ActiveBlock::Home);
+  }
+}
+
+#[cfg(test)]
+mod delete_flow_tests {
+  use super::key_flow_tests::file_with;
+  use super::*;
+  use crate::core::app::DialogContext;
+  use crate::core::cross_playlists::Candidates;
+  use crate::core::cross_playlists::{store, CrossEntry};
+  use crate::tui::handlers::dialog;
+
+  fn entry(title: &str) -> CrossEntry {
+    CrossEntry {
+      artist: "Artist".into(),
+      title: title.into(),
+      duration_ms: Some(200_000),
+      added: "2026-12-14T10:00:00Z".into(),
+      candidates: Candidates::default(),
+    }
+  }
+
+  /// A Home screen with "Inbox" (two tracks) and "Late" in the Playlists pane, cursor on Inbox.
+  fn home_with_two_playlists(dir: &tempfile::TempDir) -> (App, std::path::PathBuf) {
+    let path = file_with(
+      dir,
+      vec![
+        ("Inbox", vec![entry("One"), entry("Two")]),
+        ("Late", vec![entry("Three")]),
+      ],
+    );
+    let mut app = App::default();
+    app.refresh_home_playlists();
+    app.set_current_route_state(Some(ActiveBlock::Home), Some(ActiveBlock::Home));
+    app.view.home_pane = PLAYLISTS_PANE;
+    app.view.home_cursor[PLAYLISTS_PANE] = 0;
+    (app, path)
+  }
+
+  #[test]
+  fn d_on_the_playlists_pane_opens_the_confirmation_for_the_highlighted_playlist() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _path) = home_with_two_playlists(&dir);
+    handler(Key::Char('D'), &mut app);
+    assert_eq!(
+      app.get_current_route().active_block,
+      ActiveBlock::Dialog(DialogContext::DeleteCrossPlaylistConfirm)
+    );
+    assert_eq!(app.view.dialog.as_deref(), Some("Inbox"));
+  }
+
+  #[test]
+  fn y_deletes_the_playlist_and_the_home_screen_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, path) = home_with_two_playlists(&dir);
+    handler(Key::Char('D'), &mut app);
+    dialog::handler(Key::Char('y'), &mut app);
+    let file = store::load(&path).unwrap();
+    assert!(file.playlist("Inbox").is_none());
+    assert!(file.playlist("Late").is_some());
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Home);
+    assert_eq!(app.status_message(), Some("Deleted Inbox"));
+    assert_eq!(app.cross_playlists().len(), 1);
+  }
+
+  #[test]
+  fn n_and_esc_keep_the_playlist() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, path) = home_with_two_playlists(&dir);
+    handler(Key::Char('D'), &mut app);
+    dialog::handler(Key::Char('n'), &mut app);
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Home);
+    assert!(store::load(&path).unwrap().playlist("Inbox").is_some());
+
+    handler(Key::Char('D'), &mut app);
+    crate::tui::handlers::handle_escape(&mut app);
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Home);
+    assert!(store::load(&path).unwrap().playlist("Inbox").is_some());
+    assert!(app.view.dialog.is_none());
+  }
+
+  #[test]
+  fn y_in_the_playlist_detail_deletes_it_and_returns_to_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, path) = home_with_two_playlists(&dir);
+    assert!(app.load_playlist_detail("Inbox"));
+    app.push_navigation_stack(RouteId::PlaylistDetail, ActiveBlock::PlaylistDetail);
+    crate::tui::handlers::playlist_detail::handler(Key::Char('D'), &mut app);
+    dialog::handler(Key::Char('y'), &mut app);
+    assert!(store::load(&path).unwrap().playlist("Inbox").is_none());
+    assert!(app.playlist_detail().is_none());
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Home);
+    assert_eq!(app.status_message(), Some("Deleted Inbox"));
+  }
+
+  #[test]
+  fn the_confirmation_names_the_playlist_and_its_track_count() {
+    use ratatui::{backend::TestBackend, Terminal};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _path) = home_with_two_playlists(&dir);
+    handler(Key::Char('D'), &mut app);
+    let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
+    terminal
+      .draw(|f| crate::tui::ui::popups::draw_dialog(f, &app))
+      .unwrap();
+    let buffer = terminal.backend().buffer();
+    let text: String = (0..20)
+      .map(|y| {
+        (0..100)
+          .filter_map(|x| buffer.cell((x, y)).map(|c| c.symbol().to_string()))
+          .collect::<String>()
+          + "\n"
+      })
+      .collect();
+    assert!(
+      text.contains("Delete playlist \"Inbox\" (2 tracks)? This cannot be undone."),
+      "{text}"
+    );
+    assert!(text.contains("[y] Delete  [n] Cancel"), "{text}");
   }
 }

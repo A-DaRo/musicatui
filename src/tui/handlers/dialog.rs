@@ -13,12 +13,24 @@ pub fn handler(key: Key, app: &mut App) {
   match dialog_context {
     DialogContext::AddTrackToPlaylistPicker => handle_add_to_playlist_picker(key, app),
     DialogContext::PlaylistSyncPicker => handle_playlist_sync_picker(key, app),
+    DialogContext::DeleteCrossPlaylistConfirm => handle_delete_cross_playlist(key, app),
     DialogContext::PlaylistWindow
     | DialogContext::PlaylistSearch
     | DialogContext::RemoveTrackFromPlaylistConfirm
     | DialogContext::PersistKeybindingFallback
     | DialogContext::RemovePlaylistSyncLinkConfirm
     | DialogContext::YouTubePlaylistWindow => handle_confirmation_dialog(key, app, dialog_context),
+  }
+}
+
+/// `y` deletes the cross playlist named in the dialog; any other key keeps it.
+fn handle_delete_cross_playlist(key: Key, app: &mut App) {
+  match key {
+    Key::Char('y') => match app.view.dialog.clone() {
+      Some(name) => app.delete_cross_playlist(&name),
+      None => close_dialog(app),
+    },
+    _ => close_dialog(app),
   }
 }
 
@@ -40,6 +52,7 @@ fn handle_confirmation_dialog(key: Key, app: &mut App, dialog_context: DialogCon
             handle_remove_playlist_sync_link_dialog(app);
           }
           DialogContext::AddTrackToPlaylistPicker => {}
+          DialogContext::DeleteCrossPlaylistConfirm => {}
           DialogContext::PlaylistSyncPicker => {}
         }
       } else if dialog_context == DialogContext::PersistKeybindingFallback {

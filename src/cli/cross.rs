@@ -6,13 +6,14 @@
 //! and a Bandcamp read is logged out like every Bandcamp call. `list` and
 //! `remove` number the entries from 1, as `list` prints them.
 
+use std::io::{IsTerminal, Write};
 use std::path::Path;
 
 use anyhow::{anyhow, bail, Result};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
 use crate::core::cross_playlists::{
-  add_entry, store, CandidateSite, CrossEntry, CrossFile, DEFAULT_PLAYLIST,
+  add_entry, delete_playlist, store, CandidateSite, CrossEntry, CrossFile, DEFAULT_PLAYLIST,
 };
 use crate::infra::youtube::site::Site;
 use crate::infra::youtube::YouTubeSource;
@@ -64,6 +65,17 @@ pub fn cross_subcommand() -> Command {
             .value_name("INDEX")
             .value_parser(clap::value_parser!(usize)),
         ),
+    )
+    .subcommand(
+      Command::new("delete")
+        .about("Delete a whole cross playlist and its entries")
+        .arg(Arg::new("name").required(true).value_name("NAME"))
+        .arg(
+          Arg::new("yes")
+            .long("yes")
+            .action(ArgAction::SetTrue)
+            .help("Delete without asking"),
+        ),
     );
   #[cfg(feature = "mcp-server")]
   let command = command.subcommand(
@@ -103,7 +115,14 @@ pub fn handle_cross_matches(matches: &ArgMatches) -> Result<String> {
       *remove.get_one::<usize>("index").expect("required by clap"),
       &path,
     ),
-    _ => bail!("expected add, list or remove"),
+    Some(("delete", delete)) => delete_playlist_command(
+      delete.get_one::<String>("name").expect("required by clap"),
+      delete.get_flag("yes"),
+      &path,
+      std::io::stdin().is_terminal(),
+      ask_on_terminal,
+    ),
+    _ => bail!("expected add, list, remove or delete"),
   }
 }
 
@@ -248,6 +267,45 @@ fn list_playlists(name: Option<&str>, path: &Path) -> Result<String> {
         .join("\n"),
     ),
   }
+}
+
+/// Deletes cross playlist `name`. Without `yes` it asks first when `interactive` (stdin is a
+/// terminal), and refuses when it cannot ask. `answer` gets the question and says whether to
+/// go ahead.
+fn delete_playlist_command(
+  name: &str,
+  yes: bool,
+  path: &Path,
+  interactive: bool,
+  answer: impl FnOnce(&str) -> Result<bool>,
+) -> Result<String> {
+  let file = store::load(path)?;
+  let list = file
+    .playlist(name)
+    .ok_or_else(|| anyhow!("no cross playlist named \"{name}\""))?;
+  if !yes {
+    if !interactive {
+      bail!("not a terminal, so \"{name}\" was not deleted; pass --yes to delete without asking");
+    }
+    let question = format!(
+      "Delete playlist \"{name}\" ({} tracks)? [y/N] ",
+      list.entries.len()
+    );
+    if !answer(&question)? {
+      return Ok(format!("Kept \"{name}\""));
+    }
+  }
+  let count = delete_playlist(path, name)?;
+  Ok(format!("Deleted \"{name}\" ({count} tracks)"))
+}
+
+/// Prints `question` and reads one line from the terminal: `y` or `yes` is a yes.
+fn ask_on_terminal(question: &str) -> Result<bool> {
+  print!("{question}");
+  std::io::stdout().flush()?;
+  let mut line = String::new();
+  std::io::stdin().read_line(&mut line)?;
+  Ok(matches!(line.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
 /// One entry for `list`: artist, title, and each copy with its state.
@@ -456,5 +514,83 @@ mod tests {
     assert!(cross_subcommand()
       .try_get_matches_from(["cross", "play", "Inbox", "--loud"])
       .is_err());
+  }
+}
+
+#[cfg(test)]
+mod delete_tests {
+  use super::*;
+
+  fn file_with_inbox(path: &Path) {
+    store::update(path, |file| {
+      let playlist = file.playlist_or_create("Inbox");
+      for title in ["First", "Second"] {
+        playlist.entries.push(CrossEntry {
+          artist: "A".into(),
+          title: title.into(),
+          duration_ms: None,
+          added: "2026-12-13T12:00:00Z".into(),
+          candidates: Default::default(),
+        });
+      }
+      Ok(())
+    })
+    .unwrap();
+  }
+
+  fn has_inbox(path: &Path) -> bool {
+    store::load(path).unwrap().playlist("Inbox").is_some()
+  }
+
+  #[test]
+  fn delete_is_refused_without_a_terminal_and_without_yes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cross_playlists.yml");
+    file_with_inbox(&path);
+    let error = delete_playlist_command("Inbox", false, &path, false, |_| {
+      panic!("nothing to ask without a terminal")
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("--yes"), "{error}");
+    assert!(has_inbox(&path));
+  }
+
+  #[test]
+  fn yes_deletes_without_asking_even_without_a_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cross_playlists.yml");
+    file_with_inbox(&path);
+    let message =
+      delete_playlist_command("Inbox", true, &path, false, |_| panic!("--yes never asks")).unwrap();
+    assert_eq!(message, "Deleted \"Inbox\" (2 tracks)");
+    assert!(!has_inbox(&path));
+  }
+
+  #[test]
+  fn on_a_terminal_the_question_names_the_playlist_and_only_a_yes_deletes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cross_playlists.yml");
+    file_with_inbox(&path);
+    let mut asked = String::new();
+    let kept = delete_playlist_command("Inbox", false, &path, true, |question| {
+      asked = question.to_string();
+      Ok(false)
+    })
+    .unwrap();
+    assert_eq!(kept, "Kept \"Inbox\"");
+    assert_eq!(asked, "Delete playlist \"Inbox\" (2 tracks)? [y/N] ");
+    assert!(has_inbox(&path));
+    delete_playlist_command("Inbox", false, &path, true, |_| Ok(true)).unwrap();
+    assert!(!has_inbox(&path));
+  }
+
+  #[test]
+  fn a_missing_playlist_is_an_error_and_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cross_playlists.yml");
+    file_with_inbox(&path);
+    assert!(delete_playlist_command("Late", true, &path, false, |_| Ok(true)).is_err());
+    assert!(has_inbox(&path));
   }
 }

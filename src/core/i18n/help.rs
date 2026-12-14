@@ -174,6 +174,8 @@ pub struct HelpStrings {
   pub context_sidebar_playlists: &'static str,
   pub context_sortable_lists: &'static str,
   pub context_ai_dj: &'static str,
+  /// The startup screen's Playlists pane and the Playlist Detail screen: cross playlists.
+  pub context_cross_playlists: &'static str,
   pub library_sidebar: &'static str,
   pub title: &'static str,
   pub column_description: &'static str,
@@ -362,6 +364,7 @@ pub const EN: HelpStrings = HelpStrings {
   context_sidebar_playlists: "Spotify playlists sidebar",
   context_sortable_lists: "Track/Album/Artist list",
   context_ai_dj: "AI DJ",
+  context_cross_playlists: "Home playlists / Playlist detail",
   library_sidebar: "Library sidebar",
   title: "Help",
   column_description: "Description",

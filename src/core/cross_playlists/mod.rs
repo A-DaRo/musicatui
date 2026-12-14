@@ -440,6 +440,18 @@ pub fn candidate_site_for_uri(uri: &str) -> Option<CandidateSite> {
   }
 }
 
+/// Deletes playlist `name` from the file at `path`, and returns how many entries it held.
+pub fn delete_playlist(path: &Path, name: &str) -> Result<usize> {
+  store::update(path, |file: &mut CrossFile| {
+    let index = file
+      .playlists
+      .iter()
+      .position(|list| list.name == name)
+      .ok_or_else(|| anyhow!("no cross playlist named \"{name}\""))?;
+    Ok(file.playlists.remove(index).entries.len())
+  })
+}
+
 /// Removes entry `index` (0-based) of playlist `name` from the file at `path`,
 /// and returns the removed entry's title.
 pub fn remove_entry_at(path: &Path, name: &str, index: usize) -> Result<String> {

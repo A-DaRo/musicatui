@@ -1394,7 +1394,7 @@ mod tests {
   }
 }
 
-fn cross_playlists_path() -> anyhow::Result<std::path::PathBuf> {
+pub(super) fn cross_playlists_path() -> anyhow::Result<std::path::PathBuf> {
   crate::core::cross_playlists::store::default_path()
 }
 

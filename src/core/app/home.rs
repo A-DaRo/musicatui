@@ -8,7 +8,8 @@
 
 use super::*;
 use crate::core::cross_playlists::{
-  candidate_site_for_uri, resolver, store, CandidateSite, CrossEntry, CrossFile, CrossPlaylist,
+  candidate_site_for_uri, delete_playlist, resolver, store, CandidateSite, CrossEntry, CrossFile,
+  CrossPlaylist,
 };
 use crate::core::engine::{AlgoMode, Engine, Origin, QueueItem};
 
@@ -17,6 +18,14 @@ pub const TOTAL_MIX_THEMES: [&str; 3] = ["Mix 1", "Mix 2", "Mix 3"];
 
 /// How many platform mixes each platform lists, newest seed first.
 pub const PLATFORM_MIXES_PER_SITE: usize = 3;
+
+/// Which services have a sign-in. The Home header shows each one as signed in or out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SignIns {
+  pub youtube: bool,
+  pub soundcloud: bool,
+  pub bandcamp: bool,
+}
 
 /// The placeholder while the mix loader has not answered.
 pub const LOADING_MIXES_TEXT: &str = "Loading autoplay mixes...";
@@ -141,6 +150,89 @@ impl App {
   }
 
   /// Re-reads the playlist names and entry counts from the cross playlists file.
+  /// The track count of cross playlist `name`, from the detail screen or the Playlists pane.
+  pub(crate) fn cross_playlist_track_count(&self, name: &str) -> Option<usize> {
+    if let Some(detail) = self
+      .playlist_detail
+      .as_ref()
+      .filter(|detail| detail.name == name)
+    {
+      return Some(detail.entries.len());
+    }
+    self
+      .cross_playlists()
+      .iter()
+      .find(|list| list.name == name)
+      .map(|list| list.entries)
+  }
+
+  /// Opens the confirmation for deleting cross playlist `name`. Only `y` deletes it.
+  pub(crate) fn begin_delete_cross_playlist(&mut self, name: &str) {
+    self.view.dialog = Some(name.to_string());
+    self.view.confirm = false;
+    self.push_navigation_stack(
+      RouteId::Dialog,
+      ActiveBlock::Dialog(DialogContext::DeleteCrossPlaylistConfirm),
+    );
+  }
+
+  /// Deletes cross playlist `name` through the playlist file, then returns to the startup
+  /// screen with the result on its status line. The confirmation is closed either way.
+  pub(crate) fn delete_cross_playlist(&mut self, name: &str) {
+    let result =
+      super::playlist_pages::cross_playlists_path().and_then(|path| delete_playlist(&path, name));
+    self.clear_dialog_state();
+    match result {
+      Ok(_) => {
+        self.playlist_detail = None;
+        self.refresh_home_playlists();
+        let last = self.cross_playlists().len().saturating_sub(1);
+        self.view.home_cursor[0] = self.view.home_cursor[0].min(last);
+        self.return_to_home();
+        self.set_status_message(format!("Deleted {name}"), 4);
+      }
+      Err(error) => {
+        self.return_to_home();
+        self.set_error_status_message(format!("Cannot delete {name}: {error:#}"), 6);
+      }
+    }
+  }
+
+  /// Pops the navigation stack to the startup screen and focuses it.
+  fn return_to_home(&mut self) {
+    for _ in 0..16 {
+      if self.get_current_route().id == RouteId::Home {
+        break;
+      }
+      self.pop_navigation_stack();
+    }
+    self.set_current_route_state(Some(ActiveBlock::Home), Some(ActiveBlock::Home));
+  }
+
+  /// The sign-ins as the Home header shows them.
+  pub(crate) fn sign_ins(&self) -> SignIns {
+    self.sign_ins
+  }
+
+  /// Replaces the sign-ins the Home header shows. Only the tick and tests write them.
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  pub(crate) fn set_sign_ins(&mut self, sign_ins: SignIns) {
+    self.sign_ins = sign_ins;
+  }
+
+  /// Reads the sign-ins from the credential source. Nothing is read from the keyring here:
+  /// a service still loading reads as signed out until its read finishes.
+  #[cfg(feature = "youtube")]
+  pub(crate) fn sync_sign_ins(&mut self) {
+    use crate::infra::credentials::{shared, Service};
+    let source = shared();
+    self.set_sign_ins(SignIns {
+      youtube: source.signed_in(Service::YouTube),
+      soundcloud: source.signed_in(Service::SoundCloud),
+      bandcamp: source.signed_in(Service::Bandcamp),
+    });
+  }
+
   pub(crate) fn refresh_home_playlists(&mut self) {
     match super::playlist_pages::cross_playlists_file() {
       Ok(file) => self.set_cross_playlists(file.summaries()),

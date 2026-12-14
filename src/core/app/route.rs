@@ -39,6 +39,9 @@ pub enum DialogContext {
   PlaylistSyncPicker,
   /// Confirm removing the highlighted playlist-sync link (`D` on the sync screen).
   RemovePlaylistSyncLinkConfirm,
+  /// Confirm deleting a cross playlist from the startup screen or its detail screen: `y` deletes,
+  /// any other key keeps it.
+  DeleteCrossPlaylistConfirm,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

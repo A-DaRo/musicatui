@@ -926,6 +926,7 @@ pub fn draw_dialog(f: &mut Frame<'_>, app: &App) {
   };
 
   match dialog_context {
+    DialogContext::DeleteCrossPlaylistConfirm => draw_delete_cross_playlist_dialog(f, app),
     DialogContext::PlaylistWindow
     | DialogContext::PlaylistSearch
     | DialogContext::YouTubePlaylistWindow => {
@@ -999,6 +1000,48 @@ pub fn draw_dialog(f: &mut Frame<'_>, app: &App) {
       draw_playlist_sync_picker_dialog(f, app);
     }
   }
+}
+
+/// The confirmation for deleting a cross playlist: its name, track count and the two keys.
+fn draw_delete_cross_playlist_dialog(f: &mut Frame<'_>, app: &App) {
+  let Some(name) = app.view.dialog.as_deref() else {
+    return;
+  };
+  let tracks = format!(
+    "{} tracks",
+    app.cross_playlist_track_count(name).unwrap_or(0)
+  );
+  let bold = Style::default().add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD));
+  let text = vec![
+    Line::from(vec![
+      Span::raw("Delete playlist "),
+      Span::styled(format!("\"{name}\""), bold),
+      Span::raw(format!(" ({tracks})? This cannot be undone.")),
+    ]),
+    Line::from(""),
+    Line::from("[y] Delete  [n] Cancel"),
+  ];
+  let rect = centered_modal_rect(f.area(), 60, 9);
+  f.render_widget(Clear, rect);
+  let block = Block::default()
+    .title(Span::styled(
+      " Delete playlist ",
+      Style::default()
+        .fg(app.user_config.theme.header.into())
+        .add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD)),
+    ))
+    .borders(Borders::ALL)
+    .style(app.user_config.theme.base_style())
+    .border_style(Style::default().fg(app.user_config.theme.inactive.into()));
+  let inner = block.inner(rect);
+  f.render_widget(block, rect);
+  f.render_widget(
+    Paragraph::new(text)
+      .wrap(Wrap { trim: true })
+      .style(app.user_config.theme.base_style())
+      .alignment(Alignment::Center),
+    inner,
+  );
 }
 
 /// A modal box centred horizontally and a third of the way down `bounds`, clamped

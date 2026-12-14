@@ -681,6 +681,12 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       Literal("Enter / Esc"),
       help.context_playlist_picker,
     ),
+    // Appended after the table's other rows: the pinned English table counts rows by index.
+    row(
+      help.playlist_delete,
+      Literal("D"),
+      help.context_cross_playlists,
+    ),
   ]
 }
 
@@ -1164,6 +1170,15 @@ mod tests {
     ];
     entries.push(reconnect.clone());
     entries.extend(queue_screen_and_home_rows());
+    let cross_delete = vec![
+      "Delete saved playlist".to_string(),
+      "D".to_string(),
+      crate::core::i18n::EN
+        .help
+        .context_cross_playlists
+        .to_string(),
+    ];
+    entries.push(cross_delete.clone());
     let enabled = |row: &Vec<String>| {
       row[0] != "Move selection to middle of list"
         && (cfg!(feature = "cover-art") || row[0] != "Go to cover art view")
@@ -1236,6 +1251,7 @@ mod tests {
       expected.push(milkdrop_open_row.clone());
       expected.push(reconnect.clone());
       expected.extend(queue_screen_and_home_rows());
+      expected.push(cross_delete.clone());
       assert_eq!(
         help_rows(&app),
         expected,
