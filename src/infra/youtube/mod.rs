@@ -97,6 +97,9 @@ const SEARCH_TIMEOUT: Duration = Duration::from_secs(45);
 /// Cap on a download invocation (a ~4 MiB audio file, but allow slow links).
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 
+/// Cap on a stream URL lookup: yt-dlp resolves the format without downloading anything.
+const STREAM_URL_TIMEOUT: Duration = Duration::from_secs(45);
+
 /// Keeps a windowed build (the GUI, the desktop app) from opening a console for yt-dlp.
 #[cfg(windows)]
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -503,6 +506,43 @@ impl YouTubeSource {
     Ok(track_from_download_output(&stdout, target))
   }
 
+  /// The stream URL of a track's audio for `site`, for a player that reads the stream itself
+  /// (mpv). Nothing is downloaded: yt-dlp only resolves the format, with the site's sign-in,
+  /// and a YouTube video that refuses the default clients is tried once more through the
+  /// embedded ones, as a download is.
+  pub async fn stream_url(&self, site: Site, target: &str) -> Result<String> {
+    let url = site.watch_url(target)?;
+    let stdout = run_with_embedded_fallback(site.embedded_retry(), |embedded| {
+      let url = url.clone();
+      async move {
+        let mut args: Vec<&str> = Vec::new();
+        if embedded && site.embedded_retry() {
+          args.extend_from_slice(&["--extractor-args", EMBEDDED_PLAYER_CLIENTS]);
+        }
+        args.extend_from_slice(&[
+          "--simulate",
+          "--print",
+          "urls",
+          "-f",
+          site.format_selector(),
+          "--no-playlist",
+          "--no-warnings",
+          "--quiet",
+          &url,
+        ]);
+        match self.run(site, &args, STREAM_URL_TIMEOUT).await {
+          Ok(stdout) => Ok(stdout),
+          Err(error) => Err(classify_download_error(site, error)),
+        }
+      }
+    })
+    .await?;
+    first_stream_url(&stdout).ok_or_else(|| match site {
+      Site::Bandcamp => YtdlpError::NotStreamable.into(),
+      _ => YtdlpError::NoAudioFile.into(),
+    })
+  }
+
   /// Whether YouTube calls carry the signed-in cookies file.
   pub(crate) fn youtube_signed_in(&self) -> bool {
     self.credentials.signed_in(Service::YouTube)
@@ -863,6 +903,15 @@ pub(super) fn youtube_track_info(
 /// A line with no duration gives `None` as well: a row with a 0 duration reads
 /// as a livestream, so a revisit would refuse to play a video that just
 /// downloaded in full. The placeholder stays replayable instead.
+/// The first URL yt-dlp printed (a format of audio only prints one line).
+fn first_stream_url(stdout: &str) -> Option<String> {
+  stdout
+    .lines()
+    .map(str::trim)
+    .find(|line| line.starts_with("https://") || line.starts_with("http://"))
+    .map(str::to_string)
+}
+
 fn track_from_download_output(stdout: &str, video_id: &str) -> Option<TrackInfo> {
   stdout
     .lines()

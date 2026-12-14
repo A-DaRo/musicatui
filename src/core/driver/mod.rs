@@ -605,15 +605,25 @@ impl Driver {
     #[cfg(feature = "audio-decode-queue")]
     {
       use crate::infra::queue::QueueNowPlaying;
+      let mut failed: Option<(String, String)> = None;
       let advance = match app.queue_now.as_mut() {
         Some(QueueNowPlaying::Decoded(d))
           if plan::native_queue_advance_due(d.player.is_finished(), d.advancing) =>
         {
           d.advancing = true; // atomic check-and-set: one dispatch only
+                              // A stream mpv could not play ends at once: say why before the next track starts.
+          failed = d
+            .player
+            .take_load_error()
+            .map(|reason| (d.track.name.clone(), reason));
           true
         }
         _ => false,
       };
+      if let Some((name, reason)) = failed {
+        log::warn!("playback: {name} could not be played: {reason}");
+        app.set_error_status_message(format!("Skipped {name}: {reason}"), 8);
+      }
       if advance {
         app.dispatch_decoded_followup(IoEvent::AdvanceNativeQueue);
       }

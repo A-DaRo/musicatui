@@ -321,6 +321,32 @@ impl App {
       .flat_map(|site| self.multi_search_items(*site))
       .collect()
   }
+
+  /// The title, artist and length the app already knows for a track URI: from the play queue
+  /// (now playing, the user queue, the suggestions) or the search on screen.
+  pub(crate) fn known_track_metadata(&self, uri: &str) -> Option<(String, String, Option<u64>)> {
+    let queued = self
+      .play_queue
+      .now_playing()
+      .into_iter()
+      .chain(self.play_queue.user_queue())
+      .chain(self.play_queue.algo_buffer())
+      .find(|item| item.uri == uri)
+      .map(|item| (item.title.clone(), item.artist.clone(), item.duration_ms));
+    queued.or_else(|| {
+      self
+        .multi_search_rows()
+        .into_iter()
+        .find(|track| track.uri.as_deref() == Some(uri))
+        .map(|track| {
+          (
+            track.name.clone(),
+            track.artists.first().cloned().unwrap_or_default(),
+            (track.duration_ms > 0).then_some(track.duration_ms),
+          )
+        })
+    })
+  }
 }
 
 /// The box after `focus`, wrapping from the last box to the first.

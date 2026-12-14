@@ -108,6 +108,19 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       remove_track_from_playlist(app, playlist_ref, video_ref).await;
       true
     }
+    // With mpv a YouTube track streams through the native queue, as Bandcamp and SoundCloud do.
+    IoEvent::StartPlayback(None, Some(uris), offset)
+      if crate::infra::audio::mpv_enabled() && uris.first().is_some_and(|u| is_youtube_uri(u)) =>
+    {
+      super::cross::play_direct_site(app, uris, offset.unwrap_or(0)).await;
+      true
+    }
+    IoEvent::StartPlayback(Some(uri), _, _)
+      if crate::infra::audio::mpv_enabled() && is_youtube_uri(uri) =>
+    {
+      super::cross::play_direct_site(app, std::slice::from_ref(uri), 0).await;
+      true
+    }
     // Start a queue of youtube videos: queue all and start at the offset.
     IoEvent::StartPlayback(None, Some(uris), offset)
       if uris.first().is_some_and(|u| is_youtube_uri(u)) =>
@@ -802,14 +815,22 @@ fn download_error_message(
 /// Download the audio for `uri` into a tempfile, for the native queue engine's
 /// off-pump fetch (playing is the queue's job — it re-checks that the queue
 /// slot is still current before touching the shared player).
-pub(crate) async fn download_for_queue(source: &YouTubeSource, uri: &str) -> Result<NamedTempFile> {
+pub(crate) async fn download_for_queue(
+  source: &YouTubeSource,
+  uri: &str,
+) -> Result<crate::infra::queue::QueuedAudio> {
   // Any yt-dlp site URI: `youtube:<id>`, `bandcamp:<id>` or `soundcloud:<id>`.
   let (site, target) = Site::target_from_uri(uri)?;
+  // With mpv the track streams: only its stream URL is looked up, nothing is downloaded.
+  if crate::infra::audio::mpv_enabled() {
+    let url = source.stream_url(site, &target).await?;
+    return Ok(crate::infra::queue::QueuedAudio::Stream(url));
+  }
   let tmp = NamedTempFile::with_suffix(".m4a").context("creating temp file for queued audio")?;
   source
     .download_site_audio(site, &target, tmp.path())
     .await?;
-  Ok(tmp)
+  Ok(tmp.into())
 }
 
 /// Decode-failure hint: without ffmpeg on `$PATH`, yt-dlp leaves the download

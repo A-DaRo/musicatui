@@ -9,7 +9,14 @@
 // Shared decode/output engine. Gated on `audio-decode`, which `local-files`,
 // `subsonic` and `qobuz` pull in, so the player is reachable from each source.
 #[cfg(feature = "audio-decode")]
+mod mpv;
+#[cfg(feature = "audio-decode")]
 mod player;
+/// Whether playback goes through mpv (mpv on `PATH`).
+#[cfg(feature = "audio-decode")]
+pub fn mpv_enabled() -> bool {
+  mpv::enabled()
+}
 #[cfg(all(test, feature = "local-files", feature = "internet-radio"))]
 pub(crate) use player::tests::write_wav;
 #[cfg(feature = "audio-decode")]

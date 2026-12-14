@@ -954,3 +954,29 @@ mod tests {
     assert_eq!(queue[index], played);
   }
 }
+
+/// The audio a queued track plays from: a downloaded file, or a stream URL that mpv reads.
+#[cfg(feature = "queue-download")]
+pub(crate) enum QueuedAudio {
+  File(tempfile::NamedTempFile),
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  Stream(String),
+}
+
+#[cfg(feature = "queue-download")]
+impl QueuedAudio {
+  /// What the player opens: the file's path, or the URL.
+  pub(crate) fn location(&self) -> std::path::PathBuf {
+    match self {
+      QueuedAudio::File(file) => file.path().to_path_buf(),
+      QueuedAudio::Stream(url) => std::path::PathBuf::from(url),
+    }
+  }
+}
+
+#[cfg(feature = "queue-download")]
+impl From<tempfile::NamedTempFile> for QueuedAudio {
+  fn from(file: tempfile::NamedTempFile) -> Self {
+    QueuedAudio::File(file)
+  }
+}

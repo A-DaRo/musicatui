@@ -521,7 +521,7 @@ async fn play_queued_subsonic(app: &Arc<Mutex<App>>, track: &TrackInfo, uri: &st
   let handle = tokio::spawn(async move {
     let result = crate::infra::subsonic::dispatch::download_for_queue(&source, &uri)
       .await
-      .map(|tmp| (tmp, None));
+      .map(|tmp| (tmp.into(), None));
     finish_decoded_fetch(&app_for_spawn, fetch_id, result, &name, None).await;
   });
 
@@ -547,7 +547,7 @@ async fn play_queued_qobuz(app: &Arc<Mutex<App>>, track: &TrackInfo, uri: &str) 
   let handle = tokio::spawn(async move {
     let result = crate::infra::qobuz::dispatch::download_for_queue(&source, &uri, quality)
       .await
-      .map(|(tmp, label)| (tmp, Some(label)));
+      .map(|(tmp, label)| (tmp.into(), Some(label)));
     finish_decoded_fetch(&app_for_spawn, fetch_id, result, &name, None).await;
   });
 
@@ -908,7 +908,7 @@ fn report_fetch_failure(app: &mut App, track_name: &str, err: &anyhow::Error) {
 async fn finish_decoded_fetch(
   app: &Arc<Mutex<App>>,
   fetch_id: u64,
-  result: anyhow::Result<(tempfile::NamedTempFile, Option<String>)>,
+  result: anyhow::Result<(crate::infra::queue::QueuedAudio, Option<String>)>,
   track_name: &str,
   fallback: Option<TrackInfo>,
 ) {
@@ -918,7 +918,7 @@ async fn finish_decoded_fetch(
     Some(QueueNowPlaying::Decoded(d)) if d.fetch_id == fetch_id => Arc::clone(&d.player),
     _ => return, // superseded — the tempfile drops here
   };
-  let (tmp, quality) = match result {
+  let (audio, quality) = match result {
     Ok(fetched) => fetched,
     Err(e) => {
       match fallback {
@@ -929,7 +929,7 @@ async fn finish_decoded_fetch(
       return;
     }
   };
-  let path = tmp.path().to_path_buf();
+  let path = audio.location();
   let decode_player = Arc::clone(&player);
   // Reserved while the slot is ours: a later owner of the sink supersedes it.
   let stage = player.begin_stage();
@@ -965,7 +965,9 @@ async fn finish_decoded_fetch(
     player.resume();
   }
   if let Some(QueueNowPlaying::Decoded(d)) = guard.queue_now.as_mut() {
-    d.tempfile = Some(tmp);
+    if let crate::infra::queue::QueuedAudio::File(file) = audio {
+      d.tempfile = Some(file);
+    }
     d.quality = quality;
     d.advancing = false;
   }
