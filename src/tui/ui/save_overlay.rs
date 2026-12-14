@@ -88,3 +88,33 @@ pub fn draw_save_overlay(f: &mut Frame<'_>, app: &App) {
     hint,
   );
 }
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::core::app::{entry_for_copy, App};
+  use crate::core::cross_playlists::CrossPlaylistSummary;
+  use crate::tui::ui::home::snapshot_tests::{assert_no_forbidden_words, screen_rows_with};
+
+  #[test]
+  fn the_overlay_names_the_track_and_offers_a_new_playlist_for_a_new_name() {
+    let mut app = App::default();
+    app.set_cross_playlists(vec![CrossPlaylistSummary {
+      name: "Inbox".into(),
+      entries: 2,
+    }]);
+    app.open_save_overlay(
+      entry_for_copy("Kygo", "Firestone", Some(200_000), "youtube:dQw4w9WgXcQ").unwrap(),
+    );
+    for c in "Zed".chars() {
+      app.save_overlay_type(c);
+    }
+    let rows = screen_rows_with(&app, 100, 30, |f, app, _area| draw_save_overlay(f, app));
+    assert!(rows.iter().any(|row| row.contains("Save to playlist")));
+    assert!(rows.iter().any(|row| row.contains("Kygo — Firestone")));
+    assert!(rows
+      .iter()
+      .any(|row| row.contains("+ Create new playlist \"Zed\"")));
+    assert_no_forbidden_words(&rows);
+  }
+}

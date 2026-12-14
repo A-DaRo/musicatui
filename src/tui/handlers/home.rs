@@ -121,3 +121,95 @@ mod tests {
     assert_eq!(app.status_message(), Some("Preview: coming soon"));
   }
 }
+
+#[cfg(test)]
+pub(crate) mod key_flow_tests {
+  use super::*;
+  use crate::core::app::{ActiveBlock, HomeMixes, PlatformMix};
+  use crate::core::cross_playlists::{
+    store, Candidate, CandidateSite, Candidates, CrossEntry, CrossFile,
+  };
+  use crate::core::engine::{AlgoMode, Engine};
+
+  fn entry(artist: &str, title: &str) -> CrossEntry {
+    let mut candidates = Candidates::default();
+    candidates.set(
+      CandidateSite::YouTube,
+      Candidate {
+        uri: "youtube:dQw4w9WgXcQ".into(),
+        verified: false,
+        streamable: None,
+      },
+    );
+    CrossEntry {
+      artist: artist.into(),
+      title: title.into(),
+      duration_ms: Some(200_000),
+      added: "2026-12-14T10:00:00Z".into(),
+      candidates,
+    }
+  }
+
+  /// Writes a playlist file into `dir` and points the store at it for this test thread.
+  pub(crate) fn file_with(
+    dir: &tempfile::TempDir,
+    lists: Vec<(&str, Vec<CrossEntry>)>,
+  ) -> std::path::PathBuf {
+    let path = dir.path().join("cross_playlists.yml");
+    let mut file = CrossFile::default();
+    for (name, entries) in lists {
+      file.playlist_or_create(name).entries = entries;
+    }
+    store::save(&path, &file).unwrap();
+    store::set_test_path(path.clone());
+    path
+  }
+
+  #[test]
+  fn enter_on_a_playlist_plays_it_in_zero_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    file_with(&dir, vec![("Inbox", vec![entry("A", "One")])]);
+    let mut app = App::default();
+    app.refresh_home_playlists();
+    handler(Key::Enter, &mut app);
+    assert_eq!(app.play_queue().mode(), AlgoMode::Zero);
+    assert_eq!(app.play_queue().user_len(), 1);
+  }
+
+  #[test]
+  fn enter_on_a_soundcloud_mix_locks_the_engine_and_plays_in_total_mode() {
+    let mut app = App::default();
+    app.set_home_mixes(HomeMixes {
+      loaded: true,
+      youtube_signed_in: true,
+      themes: vec![],
+      platform: vec![PlatformMix {
+        site: CandidateSite::SoundCloud,
+        name: "Song Mix".into(),
+        subtitle: "Artist".into(),
+      }],
+    });
+    app.view.home_pane = MIXES_PANE;
+    // Three Total Mix rows come first, so the platform mix is row 3.
+    app.view.home_cursor[MIXES_PANE] = 3;
+    handler(Key::Enter, &mut app);
+    assert_eq!(app.play_queue().engine(), Engine::SoundCloudOnly);
+    assert_eq!(app.play_queue().mode(), AlgoMode::Total);
+  }
+
+  #[test]
+  fn a_name_typed_into_the_new_playlist_prompt_creates_the_playlist_in_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file_with(&dir, vec![]);
+    let mut app = App::default();
+    app.refresh_home_playlists();
+    handler(Key::Char('N'), &mut app);
+    for c in "Late".chars() {
+      crate::tui::handlers::input_handler(Key::Char(c), &mut app);
+    }
+    crate::tui::handlers::input_handler(Key::Enter, &mut app);
+    let file = store::load(&path).unwrap();
+    assert_eq!(file.playlists[0].name, "Late");
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Home);
+  }
+}

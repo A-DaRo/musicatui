@@ -98,3 +98,77 @@ pub fn draw_playlist_detail(f: &mut Frame<'_>, app: &App, area: Rect) {
   let mut state = ListState::default().with_selected(Some(selected));
   f.render_stateful_widget(list, area, &mut state);
 }
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::core::app::App;
+  use crate::core::cross_playlists::{store, Candidate, Candidates, CrossEntry, CrossFile};
+  use crate::tui::ui::home::snapshot_tests::{assert_no_forbidden_words, screen_rows_with};
+
+  fn entry(artist: &str, title: &str, candidates: Candidates) -> CrossEntry {
+    CrossEntry {
+      artist: artist.into(),
+      title: title.into(),
+      duration_ms: Some(200_000),
+      added: "2026-12-14T10:00:00Z".into(),
+      candidates,
+    }
+  }
+
+  #[test]
+  fn each_row_chips_the_copies_it_has_and_boxes_the_ones_it_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cross_playlists.yml");
+    let mut file = CrossFile::default();
+    let mut copies = Candidates::default();
+    copies.set(
+      CandidateSite::Bandcamp,
+      Candidate {
+        uri: "bandcamp:x".into(),
+        verified: true,
+        streamable: None,
+      },
+    );
+    copies.set(
+      CandidateSite::YouTube,
+      Candidate {
+        uri: "youtube:dQw4w9WgXcQ".into(),
+        verified: false,
+        streamable: None,
+      },
+    );
+    file.playlist_or_create("Inbox").entries = vec![
+      entry("Kygo", "Firestone", copies),
+      entry("Avicii", "Wake Me", Candidates::default()),
+    ];
+    store::save(&path, &file).unwrap();
+    store::set_test_path(path);
+
+    let mut app = App::default();
+    assert!(app.load_playlist_detail("Inbox"));
+    let rows = screen_rows_with(&app, 120, 12, draw_playlist_detail);
+
+    let first = rows.iter().find(|row| row.contains("Firestone")).unwrap();
+    assert!(first.contains("[BC]") && first.contains("[YT]") && first.contains("[──]"));
+    let second = rows.iter().find(|row| row.contains("Wake Me")).unwrap();
+    assert!(!second.contains("[BC]") && !second.contains("[YT]"));
+    assert_no_forbidden_words(&rows);
+  }
+
+  #[test]
+  fn an_empty_playlist_says_it_has_no_tracks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cross_playlists.yml");
+    let mut file = CrossFile::default();
+    file.playlist_or_create("Late");
+    store::save(&path, &file).unwrap();
+    store::set_test_path(path);
+    let mut app = App::default();
+    assert!(app.load_playlist_detail("Late"));
+    let rows = screen_rows_with(&app, 80, 8, draw_playlist_detail);
+    assert!(rows
+      .iter()
+      .any(|row| row.contains("This playlist has no tracks yet.")));
+  }
+}

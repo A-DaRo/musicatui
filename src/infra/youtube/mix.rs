@@ -539,7 +539,8 @@ fn home_seeds(request_seeds: &[QueueItem], site: CandidateSite, history: &[Seed]
       .filter(|seed| {
         matches!(
           (seed, site),
-          (Seed::YouTube(_), CandidateSite::YouTube) | (Seed::SoundCloud(_), CandidateSite::SoundCloud)
+          (Seed::YouTube(_), CandidateSite::YouTube)
+            | (Seed::SoundCloud(_), CandidateSite::SoundCloud)
         )
       })
       .take(2)

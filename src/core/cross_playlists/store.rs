@@ -21,8 +21,24 @@ const FILE_NAME: &str = "cross_playlists.yml";
 const LOCK_ATTEMPTS: u32 = 50;
 const LOCK_WAIT: Duration = Duration::from_millis(100);
 
+#[cfg(test)]
+thread_local! {
+  static TEST_PATH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Points [`default_path`] at `path` on the calling test thread. Tests use this instead of
+/// the environment variable, so each test owns its file.
+#[cfg(test)]
+pub fn set_test_path(path: PathBuf) {
+  TEST_PATH.with(|cell| *cell.borrow_mut() = Some(path));
+}
+
 /// The file location: the override, else `cross_playlists.yml` in the config directory.
 pub fn default_path() -> Result<PathBuf> {
+  #[cfg(test)]
+  if let Some(path) = TEST_PATH.with(|cell| cell.borrow().clone()) {
+    return Ok(path);
+  }
   if let Some(path) =
     crate::core::paths::path_override(PATH_ENV).and_then(|value| value.into_string().ok())
   {

@@ -205,3 +205,127 @@ fn draw_mixes_pane(f: &mut Frame<'_>, app: &App, area: Rect) {
   let mut state = ListState::default().with_selected(Some(drawn_mix_index(cursor, rows.len())));
   f.render_stateful_widget(list, area, &mut state);
 }
+
+#[cfg(test)]
+pub(crate) mod snapshot_tests {
+  use super::*;
+  use crate::core::app::{HomeMixes, PlatformMix};
+  use crate::core::cross_playlists::CrossPlaylistSummary;
+  use ratatui::{backend::TestBackend, Terminal};
+
+  /// The rows of a screen drawn by `draw` at `width` x `height`.
+  pub(crate) fn screen_rows_with(
+    app: &App,
+    width: u16,
+    height: u16,
+    draw: impl Fn(&mut Frame<'_>, &App, Rect),
+  ) -> Vec<String> {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|f| draw(f, app, f.area())).unwrap();
+    let buffer = terminal.backend().buffer();
+    (0..height)
+      .map(|y| {
+        (0..width)
+          .filter_map(|x| buffer.cell((x, y)).map(|c| c.symbol().to_string()))
+          .collect::<String>()
+      })
+      .collect()
+  }
+
+  pub(crate) fn assert_no_forbidden_words(rows: &[String]) {
+    for row in rows {
+      let lower = row.to_lowercase();
+      assert!(!lower.contains("cross"), "forbidden word in: {row}");
+      assert!(!lower.contains("spotify"), "forbidden word in: {row}");
+      assert!(!lower.contains("welcome"), "forbidden word in: {row}");
+    }
+  }
+
+  fn screen_rows(app: &App, width: u16, height: u16) -> Vec<String> {
+    screen_rows_with(app, width, height, draw_home)
+  }
+
+  fn app_with_content() -> App {
+    let mut app = App::default();
+    app.set_cross_playlists(vec![
+      CrossPlaylistSummary {
+        name: "Inbox".into(),
+        entries: 2,
+      },
+      CrossPlaylistSummary {
+        name: "Late".into(),
+        entries: 1,
+      },
+    ]);
+    app.set_home_mixes(HomeMixes {
+      loaded: true,
+      youtube_signed_in: true,
+      themes: vec!["Kygo".into()],
+      platform: vec![
+        PlatformMix {
+          site: CandidateSite::SoundCloud,
+          name: "Gold Mix".into(),
+          subtitle: "Avicii".into(),
+        },
+        PlatformMix {
+          site: CandidateSite::YouTube,
+          name: "Lovely Mix".into(),
+          subtitle: "Billie".into(),
+        },
+      ],
+    });
+    app
+  }
+
+  #[test]
+  fn at_140_columns_the_panes_sit_side_by_side_with_every_mix_row() {
+    let rows = screen_rows(&app_with_content(), 140, 40);
+    let title_row = rows
+      .iter()
+      .find(|row| row.contains("Playlists"))
+      .expect("the Playlists pane is drawn");
+    assert!(title_row.contains("Autoplay Mixes"));
+    assert!(rows
+      .iter()
+      .any(|row| row.contains("▶ Total Mix · Kygo (1:1 YT ↔ SC)")));
+    assert!(rows
+      .iter()
+      .any(|row| row.contains("[SC] Gold Mix — Avicii")));
+    assert!(rows
+      .iter()
+      .any(|row| row.contains("[YT] Lovely Mix — Billie")));
+    assert!(rows.iter().any(|row| row.contains("Inbox  2 tracks")));
+    assert_no_forbidden_words(&rows);
+  }
+
+  #[test]
+  fn at_90_columns_the_panes_stack_one_above_the_other() {
+    let rows = screen_rows(&app_with_content(), 90, 40);
+    let playlists = rows
+      .iter()
+      .position(|row| row.contains("Playlists"))
+      .unwrap();
+    let mixes = rows
+      .iter()
+      .position(|row| row.contains("Autoplay Mixes"))
+      .unwrap();
+    assert!(playlists < mixes, "Playlists sits above the mixes");
+    assert!(!rows[playlists].contains("Autoplay Mixes"));
+    assert_no_forbidden_words(&rows);
+  }
+
+  #[test]
+  fn a_loading_mix_pane_says_so_and_names_no_platform_mix() {
+    let mut app = App::default();
+    app.set_cross_playlists(vec![]);
+    let rows = screen_rows(&app, 140, 40);
+    assert!(rows
+      .iter()
+      .any(|row| row.contains("Loading autoplay mixes")));
+    assert!(rows.iter().any(|row| row.contains("▶ Total Mix · Mix 1")));
+    assert!(rows
+      .iter()
+      .any(|row| row.contains("No playlists yet. Press N to create one.")));
+    assert_no_forbidden_words(&rows);
+  }
+}
