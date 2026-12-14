@@ -10,17 +10,21 @@ pub struct Planned<'a> {
   pub uri: &'a str,
 }
 
-/// The candidates of `entry` in the order to try them:
+/// The candidates of `entry` in the order to try them: Bandcamp, then SoundCloud, then
+/// YouTube Music. Each platform holds at most one candidate, so a verified copy has no
+/// unverified sibling to rank against.
 ///
-/// 1. Bandcamp, when the copy is verified and has not failed to stream.
-/// 2. YouTube, then SoundCloud.
-/// 3. Bandcamp again as a last resort, when its copy is unverified.
-///
-/// A candidate whose `streamable` is `Some(false)` is never planned: a
-/// Bandcamp play that failed is recorded there, so the queue moves on.
+/// A candidate whose `streamable` is `Some(false)` is never planned: a play that failed is
+/// recorded there, so the queue moves on to the next platform.
 pub fn play_order(entry: &CrossEntry) -> Vec<Planned<'_>> {
   let usable = |candidate: &Candidate| candidate.streamable != Some(false);
-  let plan = |site: CandidateSite| {
+  [
+    CandidateSite::Bandcamp,
+    CandidateSite::SoundCloud,
+    CandidateSite::YouTube,
+  ]
+  .into_iter()
+  .filter_map(|site| {
     entry
       .candidates
       .get(site)
@@ -29,24 +33,8 @@ pub fn play_order(entry: &CrossEntry) -> Vec<Planned<'_>> {
         site,
         uri: candidate.uri.as_str(),
       })
-  };
-
-  let verified_bandcamp = entry
-    .candidates
-    .bandcamp
-    .as_ref()
-    .is_some_and(|c| c.verified && usable(c));
-
-  let mut order = Vec::new();
-  if verified_bandcamp {
-    order.extend(plan(CandidateSite::Bandcamp));
-  }
-  order.extend(plan(CandidateSite::YouTube));
-  order.extend(plan(CandidateSite::SoundCloud));
-  if !verified_bandcamp {
-    order.extend(plan(CandidateSite::Bandcamp));
-  }
-  order
+  })
+  .collect()
 }
 
 #[cfg(test)]
@@ -80,40 +68,31 @@ mod tests {
   }
 
   #[test]
-  fn a_verified_bandcamp_copy_plays_first() {
+  fn bandcamp_then_soundcloud_then_youtube_music() {
     let fixture = entry(Candidates {
       bandcamp: Some(candidate("bandcamp:bc", true, None)),
       youtube: Some(candidate("youtube:yt", false, None)),
       soundcloud: Some(candidate("soundcloud:sc", false, None)),
     });
-    let order = play_order(&fixture);
     assert_eq!(
-      uris(&order),
+      uris(&play_order(&fixture)),
       [
         (CandidateSite::Bandcamp, "bandcamp:bc".into()),
-        (CandidateSite::YouTube, "youtube:yt".into()),
         (CandidateSite::SoundCloud, "soundcloud:sc".into()),
+        (CandidateSite::YouTube, "youtube:yt".into()),
       ]
     );
   }
 
   #[test]
-  fn an_unverified_bandcamp_copy_is_the_last_resort() {
+  fn an_unverified_bandcamp_copy_keeps_its_place_first() {
     let fixture = entry(Candidates {
       bandcamp: Some(candidate("bandcamp:bc", false, None)),
       youtube: Some(candidate("youtube:yt", false, None)),
-      soundcloud: Some(candidate("soundcloud:sc", false, None)),
+      soundcloud: None,
     });
-    let order = play_order(&fixture);
-    let sites: Vec<_> = order.iter().map(|p| p.site).collect();
-    assert_eq!(
-      sites,
-      [
-        CandidateSite::YouTube,
-        CandidateSite::SoundCloud,
-        CandidateSite::Bandcamp
-      ]
-    );
+    let sites: Vec<_> = play_order(&fixture).iter().map(|p| p.site).collect();
+    assert_eq!(sites, [CandidateSite::Bandcamp, CandidateSite::YouTube]);
   }
 
   #[test]
@@ -123,9 +102,8 @@ mod tests {
       youtube: Some(candidate("youtube:yt", false, None)),
       soundcloud: None,
     });
-    let order = play_order(&fixture);
     assert_eq!(
-      uris(&order),
+      uris(&play_order(&fixture)),
       [(CandidateSite::YouTube, "youtube:yt".into())]
     );
   }
@@ -137,9 +115,8 @@ mod tests {
       youtube: Some(candidate("youtube:yt", false, Some(false))),
       soundcloud: Some(candidate("soundcloud:sc", false, None)),
     });
-    let order = play_order(&fixture);
     assert_eq!(
-      uris(&order),
+      uris(&play_order(&fixture)),
       [(CandidateSite::SoundCloud, "soundcloud:sc".into())]
     );
   }
@@ -150,18 +127,17 @@ mod tests {
   }
 
   #[test]
-  fn an_unverified_bandcamp_copy_that_is_still_streamable_stays_last() {
+  fn a_streamable_bandcamp_copy_still_plays_before_the_others() {
     let fixture = entry(Candidates {
       bandcamp: Some(candidate("bandcamp:bc", false, Some(true))),
       youtube: None,
       soundcloud: Some(candidate("soundcloud:sc", false, None)),
     });
-    let order = play_order(&fixture);
     assert_eq!(
-      uris(&order),
+      uris(&play_order(&fixture)),
       [
-        (CandidateSite::SoundCloud, "soundcloud:sc".into()),
         (CandidateSite::Bandcamp, "bandcamp:bc".into()),
+        (CandidateSite::SoundCloud, "soundcloud:sc".into()),
       ]
     );
   }
