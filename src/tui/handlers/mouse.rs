@@ -1182,21 +1182,6 @@ mod tests {
     panic!("expected to find click point for {:?}", target);
   }
 
-  fn find_non_control_playbar_click(app: &App, playbar_area: Rect) -> (u16, u16) {
-    let max_x = playbar_area.x.saturating_add(playbar_area.width);
-    let max_y = playbar_area.y.saturating_add(playbar_area.height);
-
-    for y in playbar_area.y..max_y {
-      for x in playbar_area.x..max_x {
-        if playbar_control_at(app, playbar_area, x, y).is_none() {
-          return (x, y);
-        }
-      }
-    }
-
-    panic!("expected to find non-control click point in playbar");
-  }
-
   #[test]
   fn scroll_over_playlists_changes_selection() {
     let mut app = App::default();
@@ -1221,99 +1206,6 @@ mod tests {
     let current_route = app.get_current_route();
     assert_eq!(current_route.active_block, ActiveBlock::MyPlaylists);
     assert_eq!(current_route.hovered_block, ActiveBlock::MyPlaylists);
-  }
-
-  #[test]
-  fn click_search_input_focuses_input() {
-    let mut app = App::default_connected();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.view.input = "hello".chars().collect();
-    app.view.input_idx = 0;
-    app.view.input_cursor_position = 0;
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let input = areas.input.expect("input area");
-
-    handler(
-      mouse_event(
-        MouseEventKind::Down(MouseButton::Left),
-        input.x + 2,
-        input.y + 1,
-      ),
-      &mut app,
-    );
-
-    let route = app.get_current_route();
-    assert_eq!(route.active_block, ActiveBlock::Input);
-    assert_eq!(route.hovered_block, ActiveBlock::Input);
-  }
-
-  #[test]
-  fn click_settings_opens_settings_screen() {
-    let mut app = App::default();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let settings = areas.settings.expect("settings area");
-
-    handler(
-      mouse_event(
-        MouseEventKind::Down(MouseButton::Left),
-        settings.x + 1,
-        settings.y + 1,
-      ),
-      &mut app,
-    );
-
-    let route = app.get_current_route();
-    assert_eq!(route.id, RouteId::Settings);
-    assert_eq!(route.active_block, ActiveBlock::Settings);
-    assert!(!app.settings_items.is_empty());
-  }
-
-  #[test]
-  fn click_main_layout_playbar_control_triggers_action() {
-    let mut app = App::default_connected();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    app.set_current_route_state(Some(ActiveBlock::Home), Some(ActiveBlock::Home));
-    with_playbar_context(&mut app);
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let (x, y) = find_playbar_control_click(&app, areas.playbar, PlaybarControl::PlayPause);
-    assert!(!app.is_loading);
-
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), x, y),
-      &mut app,
-    );
-
-    assert!(app.is_loading);
-    let route = app.get_current_route();
-    assert_eq!(route.active_block, ActiveBlock::PlayBar);
-    assert_eq!(route.hovered_block, ActiveBlock::PlayBar);
-    assert_eq!(
-      app.view.last_playbar_origin,
-      Some(crate::core::app::PlaybarOrigin {
-        route: RouteId::Home,
-        block: ActiveBlock::Home,
-        was_focused: true,
-      })
-    );
-
-    common_key_events::leave_playbar(&mut app);
-    let route = app.get_current_route();
-    assert_eq!(route.active_block, ActiveBlock::Home);
-    assert_eq!(route.hovered_block, ActiveBlock::Home);
   }
 
   #[test]
@@ -1358,149 +1250,10 @@ mod tests {
     }
   }
 
-  #[test]
-  fn click_main_layout_playbar_progress_seeks() {
-    let mut app = App::default_connected();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    with_playbar_context(&mut app); // 180_000 ms track
-    app.song_progress_ms = 0;
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let line = playbar_progress_line(&app, areas.playbar).expect("progress line");
-
-    // A click a quarter of the way along the gauge seeks to ~25% of the track.
-    let quarter_x = line.start + line.width / 4;
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), quarter_x, line.row),
-      &mut app,
-    );
-    let after_quarter = app.song_progress_ms;
-    assert!(
-      (35_000..=60_000).contains(&after_quarter),
-      "quarter click gave {after_quarter}"
-    );
-
-    // A click three quarters along seeks further into the track.
-    let three_quarter_x = line.start + (line.width * 3) / 4;
-    handler(
-      mouse_event(
-        MouseEventKind::Down(MouseButton::Left),
-        three_quarter_x,
-        line.row,
-      ),
-      &mut app,
-    );
-    assert!(
-      (120_000..=150_000).contains(&app.song_progress_ms),
-      "three-quarter click gave {}",
-      app.song_progress_ms
-    );
-    assert!(app.song_progress_ms > after_quarter);
-
-    assert_eq!(app.get_current_route().active_block, ActiveBlock::PlayBar);
-  }
-
-  #[test]
-  fn click_playbar_time_label_does_not_seek() {
-    let mut app = App::default_connected();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    with_playbar_context(&mut app);
-    app.song_progress_ms = 12_345;
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let line = playbar_progress_line(&app, areas.playbar).expect("progress line");
-
-    // Clicking the time label (left of the gauge line) must not seek.
-    let label_x = line.start - 2;
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), label_x, line.row),
-      &mut app,
-    );
-    assert_eq!(app.song_progress_ms, 12_345);
-  }
-
-  #[test]
-  fn drag_playbar_progress_seeks() {
-    let mut app = App::default_connected();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    with_playbar_context(&mut app);
-    app.song_progress_ms = 0;
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let line = playbar_progress_line(&app, areas.playbar).expect("progress line");
-
-    let mid_x = line.start + line.width / 2;
-    handler(
-      mouse_event(MouseEventKind::Drag(MouseButton::Left), mid_x, line.row),
-      &mut app,
-    );
-    assert!(
-      (80_000..=100_000).contains(&app.song_progress_ms),
-      "drag to midpoint gave {}",
-      app.song_progress_ms
-    );
-  }
-
   // Non-circular geometry check: the seek tests above derive their click column
   // from `playbar_progress_line`, so a wrong `start`/`width` would cancel out. This
   // renders the real playbar and asserts the computed line start matches the column
   // where the actual gauge symbols begin in the rendered buffer.
-  #[test]
-  fn playbar_progress_line_start_matches_rendered_gauge() {
-    use crate::tui::ui::player::draw_playbar;
-    use ratatui::{backend::TestBackend, Terminal};
-
-    let mut app = App::default_connected();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    with_playbar_context(&mut app);
-    app.song_progress_ms = 60_000; // 1/3 of the 180s track -> a partly-filled gauge
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let line = playbar_progress_line(&app, areas.playbar).expect("progress line");
-
-    let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
-    terminal
-      .draw(|f| draw_playbar(f, &app, areas.playbar))
-      .unwrap();
-    let buffer = terminal.backend().buffer();
-
-    // The LineGauge fills with the configured filled/unfilled symbols; neither
-    // appears in the time label, so the first such cell on the progress row is
-    // the true gauge start column. Parameterized on the config fields so an
-    // overridden gauge glyph can't silently break the alignment guard.
-    let filled = app.user_config.behavior.gauge_filled_icon.as_str();
-    let unfilled = app.user_config.behavior.gauge_unfilled_icon.as_str();
-    let rendered_start = (areas.playbar.x..areas.playbar.x + areas.playbar.width)
-      .find(|&x| {
-        matches!(
-          buffer.cell((x, line.row)).map(|c| c.symbol()),
-          Some(s) if s == filled || s == unfilled
-        )
-      })
-      .expect("expected rendered gauge cells on the progress row");
-
-    assert_eq!(
-      rendered_start, line.start,
-      "computed gauge start must match the rendered bar"
-    );
-  }
-
   #[test]
   fn click_lyrics_view_playbar_control_triggers_action() {
     let mut app = App::default_connected();
@@ -1555,51 +1308,6 @@ mod tests {
   }
 
   #[test]
-  fn miniplayer_playbar_click_preserves_the_main_layout_origin() {
-    let mut app = App::default_connected();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.set_current_route_state(Some(ActiveBlock::Home), Some(ActiveBlock::Home));
-    with_playbar_context(&mut app);
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let (main_x, main_y) =
-      find_playbar_control_click(&app, areas.playbar, PlaybarControl::PlayPause);
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), main_x, main_y),
-      &mut app,
-    );
-    assert_eq!(
-      app.view.last_playbar_origin,
-      Some(crate::core::app::PlaybarOrigin {
-        route: RouteId::Home,
-        block: ActiveBlock::Home,
-        was_focused: true,
-      })
-    );
-
-    app.push_navigation_stack(RouteId::MiniPlayer, ActiveBlock::MiniPlayer);
-    let miniplayer_area =
-      miniplayer_playbar_area(Rect::new(0, 0, app.view.size.width, app.view.size.height));
-    let (mini_x, mini_y) =
-      find_playbar_control_click(&app, miniplayer_area, PlaybarControl::PlayPause);
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), mini_x, mini_y),
-      &mut app,
-    );
-
-    app.pop_navigation_stack();
-    common_key_events::leave_playbar(&mut app);
-
-    let route = app.get_current_route();
-    assert_eq!(route.id, RouteId::Home);
-    assert_eq!(route.active_block, ActiveBlock::Home);
-    assert_eq!(route.hovered_block, ActiveBlock::Home);
-  }
-
-  #[test]
   fn fullscreen_view_playbar_area_uses_runtime_state_height() {
     let mut app = App::default();
     app.view.size = Viewport {
@@ -1651,80 +1359,6 @@ mod tests {
     assert_eq!(route.id, initial_route_id);
     assert_eq!(route.active_block, initial_active_block);
     assert_eq!(route.hovered_block, initial_hovered_block);
-  }
-
-  #[test]
-  fn resized_playbar_control_click_still_maps_correctly() {
-    let mut app = App::default_connected();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.runtime_state.playbar_height_rows = 8;
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    with_playbar_context(&mut app);
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    assert_eq!(areas.playbar.height, 8);
-    let (x, y) = find_playbar_control_click(&app, areas.playbar, PlaybarControl::PlayPause);
-
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), x, y),
-      &mut app,
-    );
-
-    assert!(app.is_loading);
-    assert_eq!(app.get_current_route().active_block, ActiveBlock::PlayBar);
-  }
-
-  #[test]
-  fn smaller_resized_playbar_control_click_still_maps_correctly() {
-    let mut app = App::default_connected();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.runtime_state.playbar_height_rows = 3;
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    with_playbar_context(&mut app);
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    assert_eq!(areas.playbar.height, 3);
-    let (x, y) = find_playbar_control_click(&app, areas.playbar, PlaybarControl::PlayPause);
-
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), x, y),
-      &mut app,
-    );
-
-    assert!(app.is_loading);
-    assert_eq!(app.get_current_route().active_block, ActiveBlock::PlayBar);
-  }
-
-  #[test]
-  fn click_playbar_outside_controls_does_nothing() {
-    let mut app = App::default_connected();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    with_playbar_context(&mut app);
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let (x, y) = find_non_control_playbar_click(&app, areas.playbar);
-    let initial_active = app.get_current_route().active_block;
-    let initial_hovered = app.get_current_route().hovered_block;
-
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), x, y),
-      &mut app,
-    );
-
-    assert!(!app.is_loading);
-    let route = app.get_current_route();
-    assert_eq!(route.active_block, initial_active);
-    assert_eq!(route.hovered_block, initial_hovered);
   }
 
   #[test]
@@ -2383,32 +2017,6 @@ mod tests {
       &mut app,
     );
     assert_eq!(app.get_current_route().id, RouteId::Stats);
-  }
-
-  #[test]
-  fn click_on_the_search_input_from_the_error_page_is_ignored() {
-    // The error screen is not mouse-interactive, so the click never reaches `focus_global_search`.
-    let mut app = App::default();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.handle_error(anyhow::anyhow!("boom"));
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let input = areas.input.expect("input area");
-
-    handler(
-      mouse_event(
-        MouseEventKind::Down(MouseButton::Left),
-        input.x + 2,
-        input.y + 1,
-      ),
-      &mut app,
-    );
-
-    let route = app.get_current_route();
-    assert_eq!(route.id, RouteId::Error);
-    assert_eq!(route.active_block, ActiveBlock::Error);
   }
 
   #[test]

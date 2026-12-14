@@ -30,7 +30,7 @@ pub mod tables;
 pub mod util;
 
 use crate::core::app::{App, RouteId};
-use crate::tui::layout::{compute_main_layout, is_wide_layout, main_hidden};
+use crate::tui::layout::{compute_main_layout, main_hidden};
 use ratatui::{layout::Rect, Frame};
 
 pub use self::artist::draw_artist_albums;
@@ -51,7 +51,7 @@ pub use self::popups::{
   draw_exit_prompt, draw_help_menu, draw_party, draw_plugin_popup, draw_queue, draw_recap_prompt,
   draw_soloist_offer, draw_soloist_pairing, draw_sort_menu, ensure_help_menu_model,
 };
-pub use self::search::{draw_input_and_help_box, draw_search_results};
+pub use self::search::draw_search_results;
 pub use self::stats::draw_stats;
 pub use self::tables::{
   draw_album_list, draw_album_table, draw_artist_table, draw_local_browser, draw_podcast_table,
@@ -61,13 +61,6 @@ pub fn draw_main_layout(f: &mut Frame<'_>, app: &App) {
   if let Some(areas) = compute_main_layout(app) {
     // In wide layout the input row lives inside the sidebar and is drawn by
     // draw_user_block (it varies per source); the top row is only drawn here.
-    if !is_wide_layout(app) {
-      if let (Some(input_area), Some(help_area), Some(settings_area)) =
-        (areas.input, areas.help, areas.settings)
-      {
-        draw_input_and_help_box(f, app, input_area, help_area, settings_area);
-      }
-    }
     if !main_hidden(app) {
       draw_user_block(f, app, areas.sidebar);
       draw_route_content(f, app, areas.content);
@@ -75,7 +68,9 @@ pub fn draw_main_layout(f: &mut Frame<'_>, app: &App) {
         now_playing::draw_now_playing(f, app, now_playing_area);
       }
     }
-    draw_playbar(f, app, areas.playbar);
+    if areas.playbar.height > 0 {
+      draw_playbar(f, app, areas.playbar);
+    }
   }
   panes::draw_detached_panes(f, app);
 
@@ -205,21 +200,12 @@ mod tests {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|f| draw_main_layout(f, &app)).unwrap();
     let text = frame_text(terminal.backend().buffer());
-    for word in ["Spotify", "Welcome", "DJ"] {
+    // The top bar (Help and Settings boxes) and the playback bar are not drawn.
+    for word in ["Spotify", "Welcome", "DJ", "Type ?", "Type Alt+,"] {
       assert!(!text.contains(word), "{word} is on the first screen:\n{text}");
     }
   }
 
-
-  fn render(width: u16, height: u16) -> (App, Buffer) {
-    let mut app = App::default();
-    app.view.size = Viewport { width, height };
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|f| draw_main_layout(f, &app)).unwrap();
-    let buffer = terminal.backend().buffer().clone();
-    (app, buffer)
-  }
 
   #[test]
   fn the_now_playing_panel_draws_beside_the_content_with_nothing_playing() {
@@ -258,29 +244,6 @@ mod tests {
   // must be drawn once (a second copy used to overlay the Library panel in
   // wide layout, shifting it down three rows).
   #[test]
-  fn wide_layout_draws_input_row_and_library_at_hitbox_positions() {
-    let (app, buffer) = render(160, 50);
-    let areas = compute_main_layout(&app).expect("layout areas");
-    let input = areas.input.expect("input area");
-
-    let input_row = row_text(&buffer, input.y);
-    assert!(input_row.contains("Search"), "input row: {input_row}");
-    assert!(input_row.contains("Help"), "input row: {input_row}");
-    assert!(input_row.contains("Settings"), "input row: {input_row}");
-
-    let library_row = row_text(&buffer, areas.library.y);
-    assert!(
-      library_row.contains("Library"),
-      "library panel not at hitbox row: {library_row}"
-    );
-    let playlists_row = row_text(&buffer, areas.playlists.y);
-    assert!(
-      playlists_row.contains("Playlists"),
-      "playlists panel not at hitbox row: {playlists_row}"
-    );
-  }
-
-  #[test]
   fn detached_panes_draw_beside_main_with_their_close_marks() {
     let mut app = crate::tui::layout::app_with_panes(160, 50);
     app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
@@ -309,24 +272,6 @@ mod tests {
     assert!(pane_part(&visualizer_top, visualizer).contains(panes::CLOSE_MARK));
     let main_part = pane_part(&row_text(&buffer, 2), rect_of(Pane::Main));
     assert!(!main_part.contains(panes::CLOSE_MARK), "{main_part}");
-  }
-
-  #[test]
-  fn narrow_layout_draws_input_row_and_library_at_hitbox_positions() {
-    let (app, buffer) = render(100, 40);
-    let areas = compute_main_layout(&app).expect("layout areas");
-    let input = areas.input.expect("input area");
-
-    let input_row = row_text(&buffer, input.y);
-    assert!(input_row.contains("Search"), "input row: {input_row}");
-    assert!(input_row.contains("Help"), "input row: {input_row}");
-    assert!(input_row.contains("Settings"), "input row: {input_row}");
-
-    let library_row = row_text(&buffer, areas.library.y);
-    assert!(
-      library_row.contains("Library"),
-      "library panel not at hitbox row: {library_row}"
-    );
   }
 
   #[test]

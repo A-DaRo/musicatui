@@ -364,79 +364,19 @@ pub fn compute_main_layout(app: &App) -> Option<MainLayoutAreas> {
       });
     }
   };
-  let wide_layout = is_wide_width(app, root.width);
-  let behavior = &app.user_config.behavior;
   let runtime_state = &app.runtime_state;
 
-  let (input_area, routes_area, playbar_area) = if wide_layout {
-    if behavior.playbar_position == "top" {
-      let [playbar_area, routes_area] = root.layout(
-        &Layout::vertical([playbar_constraint(runtime_state), Constraint::Min(1)]).margin(margin),
-      );
-      (None, routes_area, playbar_area)
-    } else {
-      let [routes_area, playbar_area] = root.layout(
-        &Layout::vertical([Constraint::Min(1), playbar_constraint(runtime_state)]).margin(margin),
-      );
-      (None, routes_area, playbar_area)
-    }
-  } else if behavior.playbar_position == "top" {
-    let [playbar_area, input_area, routes_area] = root.layout(
-      &Layout::vertical([
-        playbar_constraint(runtime_state),
-        Constraint::Length(3),
-        Constraint::Min(1),
-      ])
-      .margin(margin),
-    );
-    (Some(input_area), routes_area, playbar_area)
-  } else {
-    let [input_area, routes_area, playbar_area] = root.layout(
-      &Layout::vertical([
-        Constraint::Length(3),
-        Constraint::Min(1),
-        playbar_constraint(runtime_state),
-      ])
-      .margin(margin),
-    );
-    (Some(input_area), routes_area, playbar_area)
-  };
+  // No top bar and no playback bar: every screen gets the full area inside the
+  // margin. Playback state is still shown by the screens' own status lines and
+  // through MPRIS.
+  let routes_area = root.inner(ratatui::layout::Margin::new(margin, margin));
+  let playbar_area = Rect::new(routes_area.x, routes_area.bottom(), routes_area.width, 0);
 
   let (user_area, content_area) = split_routes_area(app, routes_area);
   let (content_area, now_playing_area) = split_now_playing(app, content_area);
   let library = library_constraints(runtime_state);
-  let (input, help, settings, library_area, playlist_area) = if wide_layout {
-    let [input_area, library_area, playlist_area] = user_area.layout(&Layout::vertical([
-      Constraint::Length(3),
-      library[0],
-      library[1],
-    ]));
-    let [input_text_area, help_area, settings_area] =
-      split_input_help_and_settings(app, input_area);
-    (
-      Some(input_text_area),
-      Some(help_area),
-      Some(settings_area),
-      library_area,
-      playlist_area,
-    )
-  } else {
-    let [library_area, playlist_area] =
-      user_area.layout(&Layout::vertical([library[0], library[1]]));
-    if let Some(input_area) = input_area {
-      let [input_text_area, help_area, settings_area] =
-        split_input_help_and_settings(app, input_area);
-      (
-        Some(input_text_area),
-        Some(help_area),
-        Some(settings_area),
-        library_area,
-        playlist_area,
-      )
-    } else {
-      (None, None, None, library_area, playlist_area)
-    }
-  };
+  let [library_area, playlist_area] = user_area.layout(&Layout::vertical([library[0], library[1]]));
+  let (input, help, settings) = (None, None, None);
 
   Some(MainLayoutAreas {
     input,

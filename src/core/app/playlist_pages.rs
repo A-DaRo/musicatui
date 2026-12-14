@@ -200,6 +200,7 @@ impl App {
 
   /// Whether a decoded-source list load still owns the empty track table: the
   /// search box's loading indicator, which these loads no longer pin globally.
+  #[cfg(test)]
   pub fn is_source_track_table_loading(&self) -> bool {
     self
       .source_track_table_load_epoch
@@ -338,6 +339,7 @@ impl App {
   }
 
   /// A source search that runs off the pump has not finished yet.
+  #[cfg(test)]
   pub fn is_source_search_running(&self) -> bool {
     #[cfg(feature = "youtube")]
     {

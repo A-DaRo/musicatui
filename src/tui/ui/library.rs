@@ -1,13 +1,12 @@
 use crate::core::app::{ActiveBlock, App};
 use crate::core::source::Source;
-use crate::tui::layout::{is_wide_layout, library_constraints, split_input_help_and_settings};
+use crate::tui::layout::library_constraints;
 use ratatui::{
-  layout::{Constraint, Layout, Rect},
+  layout::{Layout, Rect},
   Frame,
 };
 
 use super::{
-  search::draw_input_and_help_box,
   util::{draw_selectable_list, FOLDER_ICON},
 };
 
@@ -286,24 +285,9 @@ pub fn draw_playlist_block(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
 
 pub fn draw_user_block(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
   let lib_constraints = library_constraints(&app.runtime_state);
-  if is_wide_layout(app) {
-    let [input_area, library_area, playlist_area] = layout_chunk.layout(&Layout::vertical([
-      Constraint::Length(3),
-      lib_constraints[0],
-      lib_constraints[1],
-    ]));
-
-    // Search input and help
-    let [input_text_area, help_area, settings_area] =
-      split_input_help_and_settings(app, input_area);
-    draw_input_and_help_box(f, app, input_text_area, help_area, settings_area);
-    draw_library_block(f, app, library_area);
-    draw_playlist_block(f, app, playlist_area);
-  } else {
-    let [library_area, playlist_area] = layout_chunk.layout(&Layout::vertical(lib_constraints));
-    draw_library_block(f, app, library_area);
-    draw_playlist_block(f, app, playlist_area);
-  }
+  let [library_area, playlist_area] = layout_chunk.layout(&Layout::vertical(lib_constraints));
+  draw_library_block(f, app, library_area);
+  draw_playlist_block(f, app, playlist_area);
 }
 
 #[cfg(test)]

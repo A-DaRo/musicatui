@@ -718,68 +718,6 @@ mod tests {
   // but only the outer one fails when Help stops being wired into the gate at all,
   // which is the way this protection would realistically be lost.
   #[test]
-  fn input_frame_places_the_cursor_after_the_visible_prefix() {
-    let app = search_app(160, 50);
-    let input = crate::tui::layout::compute_main_layout(&app)
-      .expect("main layout")
-      .input
-      .expect("input area");
-
-    assert_eq!(
-      frame_cursor_position(&app, ActiveBlock::Input),
-      Some((input.x + 1 + 5, input.y + 1))
-    );
-  }
-
-  #[test]
-  fn the_search_cursor_follows_the_input_box_when_the_playbar_is_on_top() {
-    let mut app = search_app(160, 50);
-    app.user_config.behavior.playbar_position = "top".to_string();
-
-    let input = crate::tui::layout::compute_main_layout(&app)
-      .expect("main layout")
-      .input
-      .expect("input area");
-
-    assert_eq!(
-      frame_cursor_position(&app, ActiveBlock::Input),
-      Some((input.x + 6, input.y + 1))
-    );
-  }
-
-  #[test]
-  fn the_search_cursor_follows_the_input_box_when_the_sidebar_is_on_the_right() {
-    let mut app = search_app(160, 50);
-    app.user_config.behavior.sidebar_position = "right".to_string();
-
-    let input = crate::tui::layout::compute_main_layout(&app)
-      .expect("main layout")
-      .input
-      .expect("input area");
-
-    assert_eq!(
-      frame_cursor_position(&app, ActiveBlock::Input),
-      Some((input.x + 6, input.y + 1))
-    );
-  }
-
-  #[test]
-  fn the_search_cursor_follows_the_input_row_in_a_narrow_terminal_with_the_playbar_on_top() {
-    let mut app = search_app(100, 40);
-    app.user_config.behavior.playbar_position = "top".to_string();
-
-    let input = crate::tui::layout::compute_main_layout(&app)
-      .expect("main layout")
-      .input
-      .expect("input area");
-
-    assert_eq!(
-      frame_cursor_position(&app, ActiveBlock::Input),
-      Some((input.x + 6, input.y + 1))
-    );
-  }
-
-  #[test]
   fn the_search_cursor_stays_hidden_when_the_sidebar_is_hidden() {
     let mut app = search_app(160, 50);
     app.user_config.behavior.sidebar_position = "hidden".to_string();

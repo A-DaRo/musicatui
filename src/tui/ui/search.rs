@@ -1,14 +1,17 @@
-use crate::core::app::{
-  ActiveBlock, App, InputContext, MultiSourceSearch, SearchResultBlock, SearchSite, SiteResults,
-};
+use crate::core::app::{App, MultiSourceSearch, SearchResultBlock, SearchSite, SiteResults};
+#[cfg(test)]
+use crate::core::app::{ActiveBlock, InputContext};
+#[cfg(test)]
+use ratatui::text::Text;
 use crate::core::format::millis_to_minutes;
 use crate::core::plugin_api::TrackInfo;
+#[cfg(test)]
 use crate::tui::layout::COMPACT_TOP_ROW_THRESHOLD;
 use crate::tui::theme::ThemeExt;
 use ratatui::{
   layout::{Constraint, Layout, Rect},
   style::{Color, Modifier, Style},
-  text::{Span, Text},
+  text::Span,
   widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap},
   Frame,
 };
@@ -23,6 +26,7 @@ use super::util::{
 /// Draws the search input, Help button and Settings button into pre-split
 /// areas (see `tui::layout::split_input_help_and_settings`). Splitting is
 /// owned by `compute_main_layout` so mouse hit-testing always matches.
+#[cfg(test)]
 pub fn draw_input_and_help_box(
   f: &mut Frame<'_>,
   app: &App,
@@ -213,6 +217,7 @@ fn multi_search_accent(site: SearchSite) -> Color {
 
 /// The counts line of the combined search: results per source, `YT:n  SC:n  BC:n`.
 /// A source still searching shows `…`, one that failed shows `-`.
+#[cfg(test)]
 pub fn multi_search_counts(search: &MultiSourceSearch) -> String {
   let count = |site: SearchSite| match search.results(site) {
     SiteResults::Ready(tracks) => tracks.len().to_string(),
