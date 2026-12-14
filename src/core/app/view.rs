@@ -53,6 +53,8 @@ pub struct ViewState {
   pub home_pane: usize,
   /// Each startup pane's cursor: the playlist or mix row under the highlight.
   pub home_cursor: [usize; 2],
+  /// The Playlist Detail screen's row under the highlight.
+  pub detail_cursor: usize,
   pub selected_playlist_index: Option<usize>,
   pub active_playlist_index: Option<usize>,
   pub saved_album_tracks_index: usize,

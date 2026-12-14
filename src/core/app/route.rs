@@ -51,6 +51,7 @@ pub enum ActiveBlock {
   Empty,
   Error,
   HelpMenu,
+  PlaylistDetail,
   Home,
   Input,
   Library,
@@ -139,6 +140,8 @@ pub enum RouteId {
   MiniPlayer,
   Error,
   Home,
+  /// The entries of one Playlist, with the copies each entry has.
+  PlaylistDetail,
   RecentlyPlayed,
   Search,
   SelectedDevice,

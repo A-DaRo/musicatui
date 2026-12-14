@@ -1,0 +1,35 @@
+use super::common_key_events;
+use crate::core::app::App;
+use crate::tui::event::Key;
+
+/// The keys the detail screen takes before the global bindings that share their letters
+/// (`d` manages devices, for example).
+pub fn captures_key_before_globals(key: Key) -> bool {
+  matches!(key, Key::Char('s' | 'd' | 'r') | Key::Enter)
+}
+
+pub fn handler(key: Key, app: &mut App) {
+  let Some(len) = app.playlist_detail().map(|detail| detail.entries.len()) else {
+    return;
+  };
+  let cursor = app.view.detail_cursor;
+  match key {
+    k if common_key_events::down_event(k, &app.user_config.keys) => {
+      if len > 0 {
+        app.view.detail_cursor = (cursor + 1).min(len - 1);
+      }
+    }
+    k if common_key_events::up_event(k, &app.user_config.keys) => {
+      app.view.detail_cursor = cursor.saturating_sub(1);
+    }
+    Key::Enter => app.play_playlist_detail(cursor, false),
+    Key::Char('s') => app.play_playlist_detail(0, true),
+    Key::Char('d') => {
+      if cursor < len {
+        app.remove_playlist_detail_entry(cursor);
+      }
+    }
+    Key::Char('r') => app.set_status_message("Re-scan is not available yet", 4),
+    _ => {}
+  }
+}

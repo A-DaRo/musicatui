@@ -723,6 +723,7 @@ pub fn route_name(route: &crate::core::app::Route) -> String {
     RouteId::MiniPlayer => "miniplayer",
     RouteId::Error => "error",
     RouteId::Home => "home",
+    RouteId::PlaylistDetail => "playlist_detail",
     RouteId::RecentlyPlayed => "recently_played",
     RouteId::Search => "search",
     RouteId::SelectedDevice => "devices",

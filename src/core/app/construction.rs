@@ -49,6 +49,7 @@ impl Default for App {
       youtube_playlists: Vec::new(),
       cross_playlists: Vec::new(),
       home_mixes: Default::default(),
+      playlist_detail: None,
       youtube_open_playlist: None,
       active_source: Source::default(),
       artists: vec![],

@@ -30,6 +30,7 @@ mod panes;
 mod party;
 mod playbar;
 mod playlist;
+mod playlist_detail;
 mod playlist_sync;
 mod plugin_screen;
 mod podcasts;
@@ -233,8 +234,10 @@ pub fn handle_app(key: Key, app: &mut App) {
 
   // The startup screen's own keys (pane switch, shuffle, engine, new playlist, preview) come
   // before the global bindings that share their letters.
-  if app.get_current_route().active_block == ActiveBlock::Home
-    && home::captures_key_before_globals(key)
+  if (app.get_current_route().active_block == ActiveBlock::Home
+    && home::captures_key_before_globals(key))
+    || (app.get_current_route().active_block == ActiveBlock::PlaylistDetail
+      && playlist_detail::captures_key_before_globals(key))
   {
     handle_block_events(key, app);
     return;
@@ -344,6 +347,12 @@ pub fn handle_app(key: Key, app: &mut App) {
       app.view.input_cursor_position = 0;
       app.view.input_context = input_context;
       app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
+    }
+    // Screen key 4 opens the Playlist Detail screen for the highlighted startup playlist.
+    Key::Char('4') if app.get_current_route().active_block != ActiveBlock::Input => {
+      if app.open_home_playlist_detail() {
+        app.push_navigation_stack(RouteId::PlaylistDetail, ActiveBlock::PlaylistDetail);
+      }
     }
     // Screen key 1 opens the startup screen, unless a text input has focus.
     Key::Char('1') if app.get_current_route().active_block != ActiveBlock::Input => {
@@ -616,6 +625,9 @@ fn handle_block_events(key: Key, app: &mut App) {
     ActiveBlock::Home => {
       home::handler(key, app);
     }
+    ActiveBlock::PlaylistDetail => {
+      playlist_detail::handler(key, app);
+    }
     ActiveBlock::AlbumList => {
       album_list::handler(key, app);
     }
@@ -746,7 +758,7 @@ fn handle_escape(app: &mut App) {
         artist.artist_selected_block = ArtistBlock::Empty;
       }
     }
-    ActiveBlock::Error => {
+    ActiveBlock::Error | ActiveBlock::PlaylistDetail => {
       app.pop_navigation_stack();
     }
     ActiveBlock::Dialog(dialog_context) => dismiss_dialog(app, dialog_context),

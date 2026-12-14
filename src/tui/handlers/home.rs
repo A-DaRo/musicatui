@@ -1,5 +1,5 @@
 use super::common_key_events;
-use crate::core::app::{home_mix_rows, ActiveBlock, App, InputContext};
+use crate::core::app::{home_mix_rows, ActiveBlock, App, InputContext, RouteId};
 use crate::tui::event::Key;
 use crate::tui::ui::home::{MIXES_PANE, PLAYLISTS_PANE};
 
@@ -8,7 +8,7 @@ use crate::tui::ui::home::{MIXES_PANE, PLAYLISTS_PANE};
 pub fn captures_key_before_globals(key: Key) -> bool {
   matches!(
     key,
-    Key::Char('h' | 'l' | 's' | 'e' | 'N' | 'v') | Key::Tab | Key::Enter
+    Key::Char('h' | 'l' | 's' | 'e' | 'N' | 'v' | 'i') | Key::Tab | Key::Enter
   )
 }
 
@@ -72,6 +72,9 @@ pub fn handler(key: Key, app: &mut App) {
     }
     Key::Char('N') => open_new_playlist_prompt(app),
     Key::Char('v') => app.set_status_message("Preview: coming soon", 4),
+    Key::Char('i') if app.open_home_playlist_detail() => {
+      app.push_navigation_stack(RouteId::PlaylistDetail, ActiveBlock::PlaylistDetail);
+    }
     _ => {}
   }
 }

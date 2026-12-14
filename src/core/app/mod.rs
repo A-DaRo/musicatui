@@ -417,6 +417,8 @@ pub struct App {
   cross_playlists: Vec<crate::core::cross_playlists::CrossPlaylistSummary>,
   /// The autoplay mixes the startup screen lists, as the mix loader last reported them.
   home_mixes: crate::core::app::HomeMixes,
+  /// The Playlist Detail screen's playlist, with its entries as the file last held them.
+  playlist_detail: Option<crate::core::app::PlaylistDetail>,
   /// The `youtube:playlist:` URI currently open in the shared track table, so
   /// the remove-track flow knows which playlist to edit.
   pub youtube_open_playlist: Option<String>,

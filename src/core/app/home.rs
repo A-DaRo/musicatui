@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::core::cross_playlists::{
-  candidate_site_for_uri, resolver, store, CandidateSite, CrossFile, CrossPlaylist,
+  candidate_site_for_uri, resolver, store, CandidateSite, CrossEntry, CrossFile, CrossPlaylist,
 };
 use crate::core::engine::{AlgoMode, Engine, Origin, QueueItem};
 
@@ -253,6 +253,92 @@ impl App {
         self.set_error_status_message(format!("{error:#}"), 6);
         None
       }
+    }
+  }
+}
+
+/// A Playlist open on the Playlist Detail screen: its entries as the file held them when it
+/// was opened or last changed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaylistDetail {
+  pub name: String,
+  pub entries: Vec<CrossEntry>,
+}
+
+impl App {
+  /// The playlist on the Playlist Detail screen, when one is open.
+  pub(crate) fn playlist_detail(&self) -> Option<&PlaylistDetail> {
+    self.playlist_detail.as_ref()
+  }
+
+  /// Loads playlist `name` from the file for the Playlist Detail screen. Returns whether it
+  /// was found and loaded.
+  pub(crate) fn load_playlist_detail(&mut self, name: &str) -> bool {
+    let file = match super::playlist_pages::cross_playlists_file() {
+      Ok(file) => file,
+      Err(error) => {
+        self.set_status_message(format!("Cannot load playlists: {error:#}"), 4);
+        return false;
+      }
+    };
+    let Some(list) = file.playlist(name) else {
+      self.set_status_message(format!("No playlist named \"{name}\""), 4);
+      return false;
+    };
+    self.playlist_detail = Some(PlaylistDetail {
+      name: list.name.clone(),
+      entries: list.entries.clone(),
+    });
+    self.view.detail_cursor = 0;
+    true
+  }
+
+  /// `i` on the startup screen, or key 4: opens the Playlist Detail screen for the highlighted
+  /// playlist. Returns whether the screen should open.
+  pub(crate) fn open_home_playlist_detail(&mut self) -> bool {
+    let Some(name) = self
+      .cross_playlists()
+      .get(self.view.home_cursor[0])
+      .map(|list| list.name.clone())
+    else {
+      self.set_status_message("No playlist to open yet", 3);
+      return false;
+    };
+    self.load_playlist_detail(&name)
+  }
+
+  /// Enter (or `s`, shuffled) on the Playlist Detail screen: the entries from `start` on play
+  /// in zero mode, in file order or dealt in a random order.
+  pub(crate) fn play_playlist_detail(&mut self, start: usize, shuffle: bool) {
+    let Some(detail) = self.playlist_detail.as_ref() else {
+      return;
+    };
+    let name = detail.name.clone();
+    let rest = CrossPlaylist {
+      name: name.clone(),
+      entries: detail.entries.get(start..).unwrap_or_default().to_vec(),
+    };
+    let items = playlist_queue_items(&rest);
+    if items.is_empty() {
+      self.set_status_message(format!("\"{name}\" has no playable tracks from here on"), 4);
+      return;
+    }
+    self.play_queue.start_playlist(items);
+    self.dispatch(IoEvent::PlayCrossPlaylist(name, start, shuffle));
+  }
+
+  /// `d` on the Playlist Detail screen: removes entry `index` from the file and reloads.
+  pub(crate) fn remove_playlist_detail_entry(&mut self, index: usize) {
+    let Some(name) = self.playlist_detail.as_ref().map(|d| d.name.clone()) else {
+      return;
+    };
+    self.remove_cross_entry(&name, index);
+    if self.load_playlist_detail(&name) {
+      let last = self
+        .playlist_detail
+        .as_ref()
+        .map_or(0, |d| d.entries.len().saturating_sub(1));
+      self.view.detail_cursor = self.view.detail_cursor.min(last);
     }
   }
 }
