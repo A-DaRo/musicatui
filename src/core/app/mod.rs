@@ -149,6 +149,8 @@ mod status;
 mod tick;
 mod transport;
 mod view;
+mod views;
+pub use views::View;
 #[cfg(feature = "gui")]
 mod visualizer_look;
 mod volume;

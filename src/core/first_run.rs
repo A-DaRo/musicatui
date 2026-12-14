@@ -835,7 +835,10 @@ mod boot_source_tests {
 
   #[test]
   fn a_saved_source_this_build_compiles_in_is_kept() {
-    assert_eq!(boot_source_fallback(Source::YouTube, &[Source::YouTube]), None);
+    assert_eq!(
+      boot_source_fallback(Source::YouTube, &[Source::YouTube]),
+      None
+    );
   }
 
   #[test]

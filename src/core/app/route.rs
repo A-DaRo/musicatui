@@ -57,6 +57,10 @@ pub enum ActiveBlock {
   PlaylistDetail,
   /// The play queue screen: now playing, the user queue and the algo continuation.
   PlayQueue,
+  /// The Player view.
+  Player,
+  /// The Playlists view.
+  Playlists,
   Home,
   Input,
   Library,
@@ -149,6 +153,10 @@ pub enum RouteId {
   PlaylistDetail,
   /// The play queue screen (key 3).
   PlayQueue,
+  /// The Player view: the playing or previewed track and its actions (key 4).
+  Player,
+  /// The Playlists view: every Playlist, to play, open or manage (key 5).
+  Playlists,
   RecentlyPlayed,
   Search,
   SelectedDevice,

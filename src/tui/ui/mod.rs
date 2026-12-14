@@ -17,14 +17,17 @@ pub mod now_playing;
 pub mod panes;
 pub mod play_queue;
 pub mod player;
+pub mod player_view;
 pub mod playlist_detail;
 pub mod playlist_sync;
+pub mod playlists_view;
 pub mod plugin_screen;
 pub mod popups;
 pub mod retro;
 pub mod save_overlay;
 pub mod search;
 pub mod settings;
+pub mod sidebar;
 pub mod stats;
 pub mod tables;
 pub mod util;
@@ -118,6 +121,12 @@ fn draw_route_content(f: &mut Frame<'_>, app: &App, content_area: Rect) {
     RouteId::PlayQueue => {
       play_queue::draw_play_queue(f, app, content_area);
     }
+    RouteId::Player => {
+      player_view::draw_player_view(f, app, content_area);
+    }
+    RouteId::Playlists => {
+      playlists_view::draw_playlists_view(f, app, content_area);
+    }
     RouteId::Discover => {
       draw_discover(f, app, content_area);
     }
@@ -208,10 +217,12 @@ mod tests {
     let text = frame_text(terminal.backend().buffer());
     // The top bar (Help and Settings boxes) and the playback bar are not drawn.
     for word in ["Spotify", "Welcome", "DJ", "Type ?", "Type Alt+,"] {
-      assert!(!text.contains(word), "{word} is on the first screen:\n{text}");
+      assert!(
+        !text.contains(word),
+        "{word} is on the first screen:\n{text}"
+      );
     }
   }
-
 
   #[test]
   fn the_now_playing_panel_draws_beside_the_content_with_nothing_playing() {

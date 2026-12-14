@@ -725,6 +725,8 @@ pub fn route_name(route: &crate::core::app::Route) -> String {
     RouteId::Home => "home",
     RouteId::PlaylistDetail => "playlist_detail",
     RouteId::PlayQueue => "play_queue",
+    RouteId::Player => "player",
+    RouteId::Playlists => "playlists",
     RouteId::RecentlyPlayed => "recently_played",
     RouteId::Search => "search",
     RouteId::SelectedDevice => "devices",

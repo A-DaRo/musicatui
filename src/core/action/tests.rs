@@ -858,7 +858,7 @@ fn navigate_settings_opens_the_settings_screen() {
   assert_eq!(app.get_current_route().id, RouteId::Settings);
 }
 
-  #[cfg(feature = "spotify-session")]
+#[cfg(feature = "spotify-session")]
 #[test]
 fn navigate_devices_opens_the_device_picker() {
   let (mut app, rx) = app_with_channel();
@@ -2349,7 +2349,7 @@ fn every_library_target_has_one_sidebar_row_with_a_distinct_label() {
   }
 }
 
-  #[cfg(feature = "spotify-session")]
+#[cfg(feature = "spotify-session")]
 #[test]
 fn library_rows_drop_the_spotify_rows_without_a_session() {
   let (app, _rx) = session_free_app_with_channel();

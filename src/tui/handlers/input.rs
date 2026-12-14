@@ -75,9 +75,8 @@ pub fn handler(key: Key, app: &mut App) {
         app.view.input_context = InputContext::GlobalSearch;
         app.set_current_route_state(Some(ActiveBlock::TrackTable), Some(ActiveBlock::TrackTable));
       }
-      InputContext::GlobalSearch => {
-        app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
-      }
+      // Leaving the query banner keeps the Search view: focus moves to the results.
+      InputContext::GlobalSearch => leave_search_banner(app),
       InputContext::NewPlaylistName => close_new_playlist_prompt(app),
     },
     Key::Enter => {
@@ -85,6 +84,7 @@ pub fn handler(key: Key, app: &mut App) {
 
       process_input(app, input_str);
     }
+    Key::Down if app.view.input_context == InputContext::GlobalSearch => leave_search_banner(app),
     Key::Char(c) => {
       app.view.input.insert(app.view.input_idx, c);
       app.view.input_idx += 1;
@@ -102,6 +102,14 @@ pub fn handler(key: Key, app: &mut App) {
     }
     _ => {}
   }
+}
+
+/// Esc or Down in the search banner: focus moves to the results; the view stays Search.
+fn leave_search_banner(app: &mut App) {
+  app.set_current_route_state(
+    Some(ActiveBlock::SearchResultBlock),
+    Some(ActiveBlock::SearchResultBlock),
+  );
 }
 
 /// Back to the startup screen, with the prompt's text dropped.
@@ -382,14 +390,26 @@ mod tests {
   }
 
   #[test]
-  fn test_input_handler_esc_back_to_playlist() {
+  fn esc_and_down_leave_the_search_banner_for_the_results() {
+    for key in [Key::Esc, Key::Down] {
+      let mut app = App::default();
+      app.switch_view(crate::core::app::View::Search);
+      assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
+      handler(key, &mut app);
+      let route = app.get_current_route();
+      assert_eq!(route.id, crate::core::app::RouteId::Search);
+      assert_eq!(route.active_block, ActiveBlock::SearchResultBlock);
+    }
+  }
+
+  #[test]
+  fn digits_and_q_are_typed_in_the_search_banner() {
     let mut app = App::default();
-
-    app.set_current_route_state(Some(ActiveBlock::MyPlaylists), None);
-    handler(Key::Esc, &mut app);
-
-    let current_route = app.get_current_route();
-    assert_eq!(current_route.active_block, ActiveBlock::Empty);
+    app.switch_view(crate::core::app::View::Search);
+    for c in ['1', 'q', '5'] {
+      handler(Key::Char(c), &mut app);
+    }
+    assert_eq!(app.view.input.iter().collect::<String>(), "1q5");
   }
 
   #[test]

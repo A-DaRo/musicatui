@@ -1,7 +1,5 @@
 //! Sidebar labels and messages shared by frontends.
 
-use super::format_template;
-
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 #[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct SidebarStrings {
@@ -142,30 +140,6 @@ pub const ZH_HANT: SidebarStrings = SidebarStrings {
 };
 
 impl SidebarStrings {
-  /// Resolve only reserved synthetic rows; a user playlist with the same name
-  /// remains untouched. URI literals also work in builds without that source.
-  pub fn playlist_label<'a>(
-    &self,
-    source: crate::core::source::Source,
-    uri: &str,
-    name: &'a str,
-  ) -> &'a str {
-    use crate::core::source::Source;
-    match source {
-      Source::AppleMusic if uri == "applemusic:library" => self.all_songs,
-      Source::Qobuz if uri == "qobuz:favorites:tracks" => self.favorite_tracks,
-      Source::Spotify
-      | Source::Local
-      | Source::Subsonic
-      | Source::Radio
-      | Source::YouTube
-      | Source::Qobuz
-      | Source::AppleMusic
-      | Source::Bandcamp
-      | Source::SoundCloud => name,
-    }
-  }
-
   pub fn source_label(&self, source: crate::core::source::Source) -> &'static str {
     use crate::core::source::Source;
     match source {
@@ -179,25 +153,5 @@ impl SidebarStrings {
       Source::Bandcamp => self.bandcamp,
       Source::SoundCloud => self.soundcloud,
     }
-  }
-
-  pub fn empty_local(&self, key: &str) -> String {
-    format_template(self.empty_local_template, &[("key", key)])
-  }
-
-  pub fn empty_apple_music(&self, key: &str) -> String {
-    format_template(self.empty_apple_music_template, &[("key", key)])
-  }
-
-  pub fn empty_subsonic(&self, key: &str) -> String {
-    format_template(self.empty_subsonic_template, &[("key", key)])
-  }
-
-  pub fn empty_qobuz(&self, key: &str) -> String {
-    format_template(self.empty_qobuz_template, &[("key", key)])
-  }
-
-  pub fn empty_spotify(&self, key: &str) -> String {
-    format_template(self.empty_spotify_template, &[("key", key)])
   }
 }

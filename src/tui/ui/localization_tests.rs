@@ -4,9 +4,7 @@ use super::{help::padded_help_cell, library, popups};
 use crate::core::app::{ActiveBlock, App, RouteId};
 use crate::core::geometry::Viewport;
 use crate::core::i18n::Language;
-use crate::core::input::Key;
 use crate::core::source::Source;
-use crate::core::test_helpers::playlist_info;
 use ratatui::{backend::TestBackend, buffer::Buffer, layout::Rect, Frame, Terminal};
 use unicode_width::UnicodeWidthStr;
 
@@ -92,62 +90,6 @@ fn chinese_sidebar_empty_sources_name_the_rebound_key_and_keep_products() {
     );
     assert!(text.contains(app.strings().sidebar.new_playlist), "{text}");
   }
-}
-
-#[test]
-#[cfg(feature = "local-files")]
-fn sidebar_preserves_user_names_that_look_like_template_placeholders() {
-  for language in [Language::ZhHans, Language::ZhHant] {
-    let mut app = localized_app(language, false);
-    app.active_source = Source::Local;
-    *app.local_playlists_mut() = vec![playlist_info("folder", "夜航{key}Mix", "User", false)];
-    for width in [24, 40] {
-      let text = buffer_text(&render_area(&app, width, 6, library::draw_playlist_block));
-      assert!(
-        text.contains("夜航{key}Mix"),
-        "{language:?}/{width}: {text}"
-      );
-    }
-  }
-}
-
-#[test]
-fn synthetic_source_rows_follow_live_language_changes_without_renaming_user_playlists() {
-  let mut app = localized_app(Language::En, false);
-  let mut apple_library = playlist_info("synthetic", "All songs", "Music", false);
-  apple_library.uri = "applemusic:library".to_string();
-  let mut apple_user = playlist_info("user", "All songs", "Music", false);
-  apple_user.uri = "applemusic:playlist:user".to_string();
-  app.append_apple_music_playlists(vec![apple_library, apple_user], Vec::new());
-  let mut qobuz_favorites = playlist_info("synthetic", "Favorite tracks", "User", false);
-  qobuz_favorites.uri = "qobuz:favorites:tracks".to_string();
-  let mut qobuz_user = playlist_info("user", "Favorite tracks", "User", false);
-  qobuz_user.uri = "qobuz:playlist:user".to_string();
-  *app.qobuz_playlists_mut() = vec![qobuz_favorites, qobuz_user];
-
-  for language in [Language::ZhHans, Language::ZhHant, Language::En] {
-    app.user_config.behavior.language = language;
-    app.refresh_language();
-    app.active_source = Source::AppleMusic;
-    let text = buffer_text(&render_area(&app, 40, 8, library::draw_playlist_block));
-    assert!(text.contains(app.strings().sidebar.all_songs), "{text}");
-    assert!(
-      text.contains("All songs"),
-      "real playlist was renamed: {text}"
-    );
-    app.active_source = Source::Qobuz;
-    let text = buffer_text(&render_area(&app, 40, 8, library::draw_playlist_block));
-    assert!(
-      text.contains(app.strings().sidebar.favorite_tracks),
-      "{text}"
-    );
-    assert!(
-      text.contains("Favorite tracks"),
-      "real playlist was renamed: {text}"
-    );
-  }
-  assert_eq!(app.apple_music_playlists()[0].name, "All songs");
-  assert_eq!(app.qobuz_playlists()[0].name, "Favorite tracks");
 }
 
 #[test]

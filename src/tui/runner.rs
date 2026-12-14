@@ -281,12 +281,8 @@ fn dispatch_key(key: Key, app: &mut App) -> bool {
       } else if let ActiveBlock::Dialog(dialog_context) = current_active_block {
         handlers::dismiss_dialog(app, dialog_context);
       } else if app.get_current_route().active_block != ActiveBlock::Input {
-        let pop_result = match app.pop_navigation_stack() {
-          Some(ref x) if x.id == RouteId::Search => app.pop_navigation_stack(),
-          Some(x) => Some(x),
-          None => None,
-        };
-        if pop_result.is_none() {
+        // Back closes a sub-view or returns to Home; on Home it asks whether to quit.
+        if !app.go_back() {
           app.push_navigation_stack(RouteId::ExitPrompt, ActiveBlock::ExitPrompt);
         }
       }
@@ -958,5 +954,53 @@ mod tests {
     dispatch_key(Key::Char('q'), &mut app);
 
     assert_ne!(app.get_current_route().id, RouteId::Friends);
+  }
+
+  #[test]
+  fn digits_switch_views_without_stacking_and_back_returns_home() {
+    use crate::core::app::View;
+    let mut app = app();
+    app.switch_view(View::Home);
+    for (digit, view) in [
+      ('3', View::Queue),
+      ('4', View::Player),
+      ('5', View::Playlists),
+    ] {
+      dispatch_key(Key::Char(digit), &mut app);
+      assert_eq!(app.current_view(), view);
+      assert_eq!(app.navigation_depth(), 2);
+    }
+    dispatch_key(Key::Char('q'), &mut app);
+    assert_eq!(app.current_view(), View::Home);
+    assert_ne!(app.get_current_route().id, RouteId::ExitPrompt);
+    dispatch_key(Key::Char('q'), &mut app);
+    assert_eq!(app.get_current_route().id, RouteId::ExitPrompt);
+  }
+
+  #[test]
+  fn the_search_view_is_left_with_esc_twice_or_a_digit() {
+    use crate::core::app::View;
+    let mut app = app();
+    app.switch_view(View::Home);
+    dispatch_key(Key::Char('2'), &mut app);
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
+    dispatch_key(Key::Char('1'), &mut app);
+    assert_eq!(
+      app.current_view(),
+      View::Search,
+      "a digit in the banner is typed"
+    );
+    dispatch_key(Key::Esc, &mut app);
+    assert_eq!(
+      app.get_current_route().active_block,
+      ActiveBlock::SearchResultBlock
+    );
+    dispatch_key(Key::Char('1'), &mut app);
+    assert_eq!(app.current_view(), View::Home);
+    dispatch_key(Key::Char('/'), &mut app);
+    dispatch_key(Key::Esc, &mut app);
+    dispatch_key(Key::Esc, &mut app);
+    assert_eq!(app.current_view(), View::Home);
+    assert_eq!(app.navigation_depth(), 1);
   }
 }

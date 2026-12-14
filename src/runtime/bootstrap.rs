@@ -957,7 +957,9 @@ mod tests {
       assert!(booted.runtime_state.first_run_complete);
       assert_eq!(
         Some(booted.runtime_state.active_source),
-        crate::core::first_run::compiled_in_sources().first().copied()
+        crate::core::first_run::compiled_in_sources()
+          .first()
+          .copied()
       );
     });
   }
@@ -1045,7 +1047,6 @@ mod tests {
       );
     });
   }
-
 
   #[test]
   fn global_song_counter_prompt_predicate_matches_first_run_and_stale_configs() {

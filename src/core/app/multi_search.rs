@@ -101,6 +101,11 @@ impl MultiSourceSearch {
 }
 
 impl App {
+  /// Whether a combined search was submitted, so the Search view has results to focus.
+  pub(crate) fn multi_search_has_results(&self) -> bool {
+    self.multi_search.is_some()
+  }
+
   /// The search on screen, when a combined search was submitted.
   pub(crate) fn multi_search(&self) -> Option<&MultiSourceSearch> {
     self.multi_search.as_ref()

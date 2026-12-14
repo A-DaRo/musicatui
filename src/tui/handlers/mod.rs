@@ -30,9 +30,11 @@ mod panes;
 mod party;
 mod play_queue;
 mod playbar;
+mod player_view;
 mod playlist;
 mod playlist_detail;
 mod playlist_sync;
+mod playlists_view;
 mod plugin_screen;
 mod podcasts;
 mod queue_menu;
@@ -50,7 +52,7 @@ mod track_table;
 use crate::core::action::{Action, CopyTarget, NavTarget};
 use crate::core::app::{
   ActiveBlock, App, ArtistBlock, InputContext, PlaybackOwner, RouteId, SearchResultBlock,
-  TrackTableContext,
+  TrackTableContext, View,
 };
 use crate::core::requirement::{Availability, Capability, Requirement};
 use crate::core::source::Source;
@@ -257,6 +259,8 @@ pub fn handle_app(key: Key, app: &mut App) {
       && playlist_detail::captures_key_before_globals(key))
     || (app.get_current_route().active_block == ActiveBlock::PlayQueue
       && play_queue::captures_key_before_globals(key))
+    || (app.get_current_route().active_block == ActiveBlock::Playlists
+      && playlists_view::captures_key_before_globals(key))
   {
     handle_block_events(key, app);
     return;
@@ -367,27 +371,15 @@ pub fn handle_app(key: Key, app: &mut App) {
       app.view.input_context = input_context;
       app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
     }
-    // Screen key 4 opens the Playlist Detail screen for the highlighted startup playlist.
-    Key::Char('4') if app.get_current_route().active_block != ActiveBlock::Input => {
-      if app.open_home_playlist_detail() {
-        app.push_navigation_stack(RouteId::PlaylistDetail, ActiveBlock::PlaylistDetail);
+    // The digits switch between the five views (Home, Search, Queue, Player, Playlists),
+    // unless a text input has focus. A switch replaces the view; it never stacks one.
+    Key::Char(c)
+      if app.get_current_route().active_block != ActiveBlock::Input
+        && View::from_digit(c).is_some() =>
+    {
+      if let Some(view) = View::from_digit(c) {
+        app.switch_view(view);
       }
-    }
-    // Screen key 3 opens the play queue screen, unless a text input has focus.
-    Key::Char('3') if app.get_current_route().active_block != ActiveBlock::Input => {
-      app.push_navigation_stack(RouteId::PlayQueue, ActiveBlock::PlayQueue);
-    }
-    // Screen key 1 opens the startup screen, unless a text input has focus.
-    Key::Char('1') if app.get_current_route().active_block != ActiveBlock::Input => {
-      app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-      app.set_current_route_state(Some(ActiveBlock::Home), Some(ActiveBlock::Home));
-      app.refresh_home_playlists();
-    }
-    // Screen key 2 opens the combined search screen, unless a text input has focus.
-    Key::Char('2') if app.get_current_route().active_block != ActiveBlock::Input => {
-      app.push_navigation_stack(RouteId::Search, ActiveBlock::Input);
-      app.view.input_context = InputContext::GlobalSearch;
-      app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
     }
     _ if key == app.user_config.keys.search => {
       open_global_search(app);
@@ -543,7 +535,7 @@ pub(super) fn focus_global_search(app: &mut App) {
   // any screen, as the digit 2 key does, instead of focusing the input of the screen
   // underneath.
   if app.get_current_route().id != RouteId::Search {
-    app.push_navigation_stack(RouteId::Search, ActiveBlock::Input);
+    app.switch_view(View::Search);
   }
   app.view.input_context = InputContext::GlobalSearch;
   app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
@@ -656,6 +648,12 @@ fn handle_block_events(key: Key, app: &mut App) {
     }
     ActiveBlock::PlayQueue => {
       play_queue::handler(key, app);
+    }
+    ActiveBlock::Player => {
+      player_view::handler(key, app);
+    }
+    ActiveBlock::Playlists => {
+      playlists_view::handler(key, app);
     }
     ActiveBlock::PlaylistDetail => {
       playlist_detail::handler(key, app);
@@ -782,8 +780,15 @@ fn handle_escape(app: &mut App) {
     // go stale the moment either side changed.
     #[cfg(feature = "ai-dj")]
     ActiveBlock::AiDj => ai_dj::handler(Key::Esc, app),
+    // The Search view: back to Home (the query and results stay for the next visit).
+    ActiveBlock::SearchResultBlock if app.get_current_route().id == RouteId::Search => {
+      app.go_back();
+    }
     ActiveBlock::SearchResultBlock => {
       app.view.search_selected_block = SearchResultBlock::Empty;
+    }
+    ActiveBlock::Home | ActiveBlock::Player | ActiveBlock::Playlists => {
+      app.go_back();
     }
     ActiveBlock::ArtistBlock => {
       if let Some(artist) = &mut app.artist {
@@ -791,8 +796,7 @@ fn handle_escape(app: &mut App) {
       }
     }
     ActiveBlock::PlayQueue => {
-      app.discard_preview();
-      app.pop_navigation_stack();
+      app.go_back();
     }
     ActiveBlock::Error | ActiveBlock::PlaylistDetail => {
       app.pop_navigation_stack();
@@ -1461,7 +1465,11 @@ mod tests {
 
       handle_app(Key::Char('/'), &mut app);
 
-      assert_eq!(app.get_current_route().id, RouteId::Search, "from {route:?}");
+      assert_eq!(
+        app.get_current_route().id,
+        RouteId::Search,
+        "from {route:?}"
+      );
       assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
       assert_eq!(app.view.input_context, InputContext::GlobalSearch);
     }
