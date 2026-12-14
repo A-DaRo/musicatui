@@ -606,7 +606,8 @@ pub(super) async fn boot(
 
   // Global song counter opt-in (interactive TUI only). Asked before the source
   // picker so the choice applies no matter which source(s) the user sets up.
-  if options.subcommand.is_none() {
+  // A build without Spotify skips the first-run screens, so it skips this too.
+  if options.subcommand.is_none() && cfg!(feature = "spotify-session") {
     prompt_global_song_count_opt_in(
       &mut user_config,
       first_run,
@@ -618,7 +619,21 @@ pub(super) async fn boot(
   // First-run source picker (interactive UI launch only): picking Spotify logs
   // in below; picking only free sources starts without Spotify.
   let mut picked_spotify = false;
-  if first_run && options.subcommand.is_none() {
+  // Without Spotify the picker would offer one source, so setup completes with
+  // it and the Welcome screen and the picker are skipped.
+  if first_run && options.subcommand.is_none() && !cfg!(feature = "spotify-session") {
+    runtime_state.active_source = crate::core::first_run::compiled_in_sources()
+      .first()
+      .copied()
+      .unwrap_or_default();
+    crate::core::first_run::complete_first_run(
+      &user_config,
+      &mut runtime_state,
+      state_path.as_deref(),
+      onboarding.as_ref(),
+    )?;
+  }
+  if first_run && options.subcommand.is_none() && cfg!(feature = "spotify-session") {
     if options.reconfigure_auth {
       // Asking to log in to Spotify already chooses a source, just like the
       // picker completing setup before boot starts the Spotify login.
@@ -686,6 +701,11 @@ pub(super) async fn boot(
     spotify.is_some(),
     system_language,
   )));
+
+  // A UI launch in a build without Spotify opens on search, not on Home.
+  if options.subcommand.is_none() && !cfg!(feature = "spotify-session") {
+    app.lock().await.open_search_instead_of_home();
+  }
 
   if options.subcommand.is_some() {
     app.lock().await.use_english_messages();
@@ -900,6 +920,34 @@ mod tests {
     });
   }
 
+  /// Without Spotify a first launch asks nothing: setup completes with the one
+  /// source compiled in, and the picker and consent prompts never run.
+  #[cfg(not(feature = "spotify-session"))]
+  #[test]
+  fn a_first_launch_without_spotify_asks_nothing_and_completes_setup() {
+    if !crate::core::test_helpers::in_isolated_process(
+      "runtime::bootstrap::tests::a_first_launch_without_spotify_asks_nothing_and_completes_setup",
+      "config",
+    ) {
+      return;
+    }
+
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+      let onboarding = std::sync::Arc::new(ScriptedOnboarding::with_answers(&[]));
+      let mut lock = None;
+      let booted = super::boot(boot_options(None), onboarding.clone(), &mut lock)
+        .await
+        .unwrap();
+      assert!(onboarding.asked.lock().unwrap().is_empty());
+      assert!(booted.runtime_state.first_run_complete);
+      assert_eq!(
+        Some(booted.runtime_state.active_source),
+        crate::core::first_run::compiled_in_sources().first().copied()
+      );
+    });
+  }
+
+  #[cfg(feature = "spotify-session")]
   #[test]
   fn subcommands_and_interrupted_prompts_keep_the_first_run_pending() {
     if !crate::core::test_helpers::in_isolated_process(
@@ -983,103 +1031,6 @@ mod tests {
     });
   }
 
-  // No real pairing page is opened: this build reports a failed login, just
-  // as a first-run Spotify selection can complete setup before login fails.
-  #[cfg(not(feature = "spotify-session"))]
-  #[test]
-  fn reconfiguring_auth_first_does_not_repeat_onboarding_on_the_next_boot() {
-    if !crate::core::test_helpers::in_isolated_process(
-      "runtime::bootstrap::tests::reconfiguring_auth_first_does_not_repeat_onboarding_on_the_next_boot",
-      "config",
-    ) {
-      return;
-    }
-
-    tokio::runtime::Runtime::new().unwrap().block_on(async {
-      let mut lock = None;
-      let mut options = boot_options(None);
-      options.reconfigure_auth = true;
-      let onboarding = std::sync::Arc::new(ScriptedOnboarding::with_answers(&["n"]));
-      let initial = super::boot(options, onboarding.clone(), &mut lock)
-        .await
-        .unwrap();
-      assert_eq!(onboarding.asked.lock().unwrap().len(), 1);
-      assert!(initial.runtime_state.first_run_complete);
-
-      let onboarding = std::sync::Arc::new(ScriptedOnboarding::with_answers(&[]));
-      let rebooted = super::boot(boot_options(None), onboarding.clone(), &mut lock)
-        .await
-        .unwrap();
-      assert!(onboarding.asked.lock().unwrap().is_empty());
-      assert!(rebooted.runtime_state.first_run_complete);
-      let state = crate::core::state::default_state_path().unwrap();
-      assert_eq!(
-        crate::core::state::load(&state).unwrap().first_run_complete,
-        Some(true)
-      );
-    });
-  }
-
-  #[cfg(not(feature = "spotify-session"))]
-  #[test]
-  fn reconfiguring_auth_selects_spotify_over_a_legacy_source() {
-    if !crate::core::test_helpers::in_isolated_process(
-      "runtime::bootstrap::tests::reconfiguring_auth_selects_spotify_over_a_legacy_source",
-      "config",
-    ) {
-      return;
-    }
-    let config = crate::core::paths::app_config_dir()
-      .unwrap()
-      .join("config.yml");
-    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
-    std::fs::write(&config, "behavior:\n  active_source: Local\n").unwrap();
-    let state = crate::core::state::default_state_path().unwrap();
-    assert!(!state.exists());
-    assert!(!crate::core::paths::legacy_client_config_path()
-      .unwrap()
-      .exists());
-
-    tokio::runtime::Runtime::new().unwrap().block_on(async {
-      let mut lock = None;
-      let mut options = boot_options(None);
-      options.reconfigure_auth = true;
-      let initial = super::boot(
-        options,
-        std::sync::Arc::new(ScriptedOnboarding::with_answers(&["n"])),
-        &mut lock,
-      )
-      .await
-      .unwrap();
-      let saved = crate::core::state::load(&state).unwrap();
-      assert_eq!(saved.first_run_complete, Some(true));
-      assert_eq!(
-        saved.active_source,
-        Some(crate::core::source::Source::Spotify)
-      );
-      assert_eq!(
-        initial.runtime_state.active_source,
-        crate::core::source::Source::Spotify
-      );
-      assert_eq!(
-        initial.app.lock().await.active_source,
-        crate::core::source::Source::Spotify
-      );
-
-      let rebooted = super::boot(
-        boot_options(None),
-        std::sync::Arc::new(ScriptedOnboarding::with_answers(&[])),
-        &mut lock,
-      )
-      .await
-      .unwrap();
-      assert!(rebooted.runtime_state.first_run_complete);
-      assert_eq!(
-        rebooted.app.lock().await.active_source,
-        crate::core::source::Source::Spotify
-      );
-    });
-  }
 
   #[test]
   fn global_song_counter_prompt_predicate_matches_first_run_and_stale_configs() {

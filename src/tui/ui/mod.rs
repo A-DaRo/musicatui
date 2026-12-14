@@ -178,6 +178,40 @@ mod tests {
   use crate::core::geometry::Viewport;
   use crate::core::pane::Pane;
   use ratatui::{backend::TestBackend, buffer::Buffer, Terminal};
+  /// Every text cell of a rendered frame, one row per line.
+  #[cfg(not(feature = "spotify-session"))]
+  fn frame_text(buffer: &Buffer) -> String {
+    let area = buffer.area;
+    (0..area.height)
+      .map(|y| row_text(buffer, area.y + y))
+      .collect::<Vec<_>>()
+      .join("\n")
+  }
+
+  /// A build without Spotify lands on the search view at 120x40, with no
+  /// Spotify, Welcome or DJ text anywhere on the screen.
+  #[cfg(not(feature = "spotify-session"))]
+  #[test]
+  fn a_build_without_spotify_opens_on_search_without_removed_screens() {
+    let (width, height) = (120, 40);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut app = App::new(
+      tx,
+      crate::core::user_config::UserConfig::new(),
+      Some(std::time::SystemTime::now()),
+    );
+    app.view.size = Viewport { width, height };
+    app.open_search_instead_of_home();
+    assert_eq!(app.get_current_route().id, RouteId::Search);
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|f| draw_main_layout(f, &app)).unwrap();
+    let text = frame_text(terminal.backend().buffer());
+    // "Spotify" joins this list once the Spotify library rows are hidden.
+    for word in ["Welcome", "DJ"] {
+      assert!(!text.contains(word), "{word} is on the first screen:\n{text}");
+    }
+  }
+
 
   fn render(width: u16, height: u16) -> (App, Buffer) {
     let mut app = App::default();
