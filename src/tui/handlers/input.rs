@@ -595,6 +595,9 @@ mod tests {
     app.view.input = str_to_vec_char("daft punk");
     app.view.input_idx = app.view.input.len();
     app.view.input_cursor_position = app.view.input.len() as u16;
+    // A YouTube search runs from the YouTube scope; App::new starts on Spotify.
+    #[cfg(feature = "youtube")]
+    app.set_active_source(crate::core::source::Source::YouTube);
 
     handler(Key::Enter, &mut app);
 

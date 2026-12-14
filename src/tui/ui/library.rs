@@ -493,8 +493,8 @@ mod tests {
     let app = App::default();
     let content = rendered(&app, Rect::new(0, 0, 32, 40));
     assert!(
-      content.contains("Stats") && content.contains("Friends"),
-      "Friends and Stats need no session: {content}"
+      content.contains("Stats") && !content.contains("Friends"),
+      "Stats needs no session and Friends needs one: {content}"
     );
     assert!(
       !content.contains("Liked Songs"),

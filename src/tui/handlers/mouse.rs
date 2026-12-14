@@ -2360,6 +2360,8 @@ mod tests {
       .iter()
       .position(|row| *row == crate::core::action::LibraryTarget::Stats)
       .expect("a Stats row");
+    // Start the cursor on another row, so the first click is a real selection.
+    app.view.library_selected = crate::core::action::LibraryTarget::PlaylistSync;
 
     let areas = main_layout_areas(&app).expect("layout areas");
     let x = areas.library.x + 1;

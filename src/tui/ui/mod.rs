@@ -188,11 +188,11 @@ mod tests {
       .join("\n")
   }
 
-  /// A build without Spotify lands on the search view at 120x40, with no
+  /// A build without Spotify opens on the Home screen at 120x40, with no
   /// Spotify, Welcome or DJ text anywhere on the screen.
   #[cfg(not(feature = "spotify-session"))]
   #[test]
-  fn a_build_without_spotify_opens_on_search_without_removed_screens() {
+  fn a_build_without_spotify_opens_on_home_without_removed_screens() {
     let (width, height) = (120, 40);
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut app = App::new(
@@ -201,8 +201,7 @@ mod tests {
       Some(std::time::SystemTime::now()),
     );
     app.view.size = Viewport { width, height };
-    app.open_search_instead_of_home();
-    assert_eq!(app.get_current_route().id, RouteId::Search);
+    assert_eq!(app.get_current_route().id, RouteId::Home);
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|f| draw_main_layout(f, &app)).unwrap();
     let text = frame_text(terminal.backend().buffer());

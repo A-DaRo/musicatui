@@ -810,18 +810,3 @@ mod tests {
     assert!(app.search_results().query.is_none());
   }
 }
-
-impl App {
-  /// A build without Spotify has no Home page worth opening on. A UI launch
-  /// whose only frame is Home opens the search view in its place.
-  pub(crate) fn open_search_instead_of_home(&mut self) {
-    if let [route] = self.navigation_stack.as_mut_slice() {
-      if route.id == RouteId::Home {
-        route.id = RouteId::Search;
-        route.active_block = ActiveBlock::Input;
-        route.hovered_block = ActiveBlock::Input;
-        self.display_revisions.bump(DisplayDomain::Route);
-      }
-    }
-  }
-}

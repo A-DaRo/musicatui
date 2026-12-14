@@ -132,7 +132,7 @@ mod tests {
 
   #[test]
   fn the_bottom_key_lands_on_the_last_offered_row() {
-    let (mut app, _rx) = app_selecting(LibraryTarget::Friends, None);
+    let (mut app, _rx) = app_selecting(LibraryTarget::Stats, None);
     handler(Key::Char('L'), &mut app);
     assert_eq!(app.library_cursor(), app.library_rows().len() - 1);
   }

@@ -11,7 +11,8 @@ pub(crate) fn library_row_requirements() -> &'static [(LibraryTarget, Requiremen
       LibraryTarget::RecentlyPlayed,
       Requirement::Source(Source::Spotify),
     ),
-    (LibraryTarget::Friends, Requirement::None),
+    // Friends is Spotify friend activity: without a session the row is hidden.
+    (LibraryTarget::Friends, Requirement::SpotifySession),
     (LibraryTarget::Stats, Requirement::None),
     (LibraryTarget::PlaylistSync, Requirement::None),
     (

@@ -607,6 +607,8 @@ pub(super) async fn boot(
   // Global song counter opt-in (interactive TUI only). Asked before the source
   // picker so the choice applies no matter which source(s) the user sets up.
   // A build without Spotify skips the first-run screens, so it skips this too.
+  // Telemetry stays off by default in that build: no consent prompt runs and the
+  // answer is left unset, so nothing is sent until the user opts in.
   if options.subcommand.is_none() && cfg!(feature = "spotify-session") {
     prompt_global_song_count_opt_in(
       &mut user_config,
@@ -711,11 +713,6 @@ pub(super) async fn boot(
     spotify.is_some(),
     system_language,
   )));
-
-  // A UI launch in a build without Spotify opens on search, not on Home.
-  if options.subcommand.is_none() && !cfg!(feature = "spotify-session") {
-    app.lock().await.open_search_instead_of_home();
-  }
 
   if options.subcommand.is_some() {
     app.lock().await.use_english_messages();
