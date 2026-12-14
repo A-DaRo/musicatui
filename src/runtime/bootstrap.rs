@@ -691,15 +691,23 @@ pub(super) async fn boot(
   super::cli::restart_after_update(installed_update, instance_lock)?;
 
   let (spotify, startup_notice) = logged_in?;
-  // A build without Spotify starts on the first source it compiles in, even when
-  // the saved state names Spotify from an older build.
-  if !cfg!(feature = "spotify-session")
-    && runtime_state.active_source == crate::core::source::Source::Spotify
-  {
-    runtime_state.active_source = crate::core::first_run::compiled_in_sources()
-      .first()
-      .copied()
-      .unwrap_or_default();
+  // A saved source this build does not compile in (Spotify without `spotify-session`,
+  // Local without `local-files`, ...) starts on the first compiled-in source instead,
+  // and the correction is saved so the next launch does not repeat it.
+  if let Some(fallback) = crate::core::first_run::boot_source_fallback(
+    runtime_state.active_source,
+    &crate::core::first_run::compiled_in_sources(),
+  ) {
+    runtime_state.active_source = fallback;
+    if let Some(path) = &state_path {
+      if let Err(error) = crate::core::state::save_with_lock(
+        path,
+        &crate::core::state::PersistedRuntimeState::active_source(fallback),
+        true,
+      ) {
+        log::warn!("[source] failed to save the boot source fallback: {error:#}");
+      }
+    }
   }
   let (sync_io_tx, sync_io_rx) = std::sync::mpsc::channel::<IoEvent>();
   info!("app state initialized");

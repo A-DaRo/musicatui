@@ -156,6 +156,18 @@ async fn apply_selections(
 
   Ok(false)
 }
+/// The source a UI launch starts on, given the one the saved state or config names.
+///
+/// A source this build does not compile in (Spotify without `spotify-session`, Local
+/// without `local-files`, and so on) cannot play, so the launch starts on the first
+/// compiled-in source instead. Returns the replacement only when one is needed.
+pub(crate) fn boot_source_fallback(saved: Source, compiled: &[Source]) -> Option<Source> {
+  if compiled.contains(&saved) {
+    return None;
+  }
+  Some(compiled.first().copied().unwrap_or_default())
+}
+
 /// The sources whose Cargo feature is compiled into this build, in display order.
 /// Spotify comes first when `spotify-session` is compiled in.
 pub(crate) fn compiled_in_sources() -> Vec<Source> {
@@ -814,5 +826,35 @@ mod localization_tests {
       assert!(change.contains("{path}-config.yml"));
       assert!(onboarding.scripted.saw(&change));
     }
+  }
+}
+
+#[cfg(test)]
+mod boot_source_tests {
+  use super::*;
+
+  #[test]
+  fn a_saved_source_this_build_compiles_in_is_kept() {
+    assert_eq!(boot_source_fallback(Source::YouTube, &[Source::YouTube]), None);
+  }
+
+  #[test]
+  fn a_saved_source_missing_from_this_build_falls_back_to_the_first_compiled_source() {
+    assert_eq!(
+      boot_source_fallback(Source::Local, &[Source::YouTube]),
+      Some(Source::YouTube)
+    );
+    assert_eq!(
+      boot_source_fallback(Source::Spotify, &[Source::YouTube]),
+      Some(Source::YouTube)
+    );
+  }
+
+  #[test]
+  fn a_build_with_no_sources_falls_back_to_the_default_source() {
+    assert_eq!(
+      boot_source_fallback(Source::Spotify, &[]),
+      Some(Source::default())
+    );
   }
 }
