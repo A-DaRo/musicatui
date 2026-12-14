@@ -1,12 +1,6 @@
 use crate::core::app::{App, MultiSourceSearch, SearchResultBlock, SearchSite, SiteResults};
-#[cfg(test)]
-use crate::core::app::{ActiveBlock, InputContext};
-#[cfg(test)]
-use ratatui::text::Text;
 use crate::core::format::millis_to_minutes;
 use crate::core::plugin_api::TrackInfo;
-#[cfg(test)]
-use crate::tui::layout::COMPACT_TOP_ROW_THRESHOLD;
 use crate::tui::theme::ThemeExt;
 use ratatui::{
   layout::{Constraint, Layout, Rect},
@@ -22,131 +16,6 @@ use rspotify::prelude::Id;
 use super::util::{
   draw_selectable_list, get_color, get_search_results_highlight_state, join_artist_names,
 };
-
-/// Draws the search input, Help button and Settings button into pre-split
-/// areas (see `tui::layout::split_input_help_and_settings`). Splitting is
-/// owned by `compute_main_layout` so mouse hit-testing always matches.
-#[cfg(test)]
-pub fn draw_input_and_help_box(
-  f: &mut Frame<'_>,
-  app: &App,
-  input_area: Rect,
-  help_area: Rect,
-  settings_area: Rect,
-) {
-  let row_width = input_area
-    .width
-    .saturating_add(help_area.width)
-    .saturating_add(settings_area.width);
-  let compact_top_row = row_width < COMPACT_TOP_ROW_THRESHOLD;
-
-  let current_route = app.get_current_route();
-
-  let highlight_state = (
-    current_route.active_block == ActiveBlock::Input,
-    current_route.hovered_block == ActiveBlock::Input,
-  );
-
-  let show_loading =
-    (app.is_loading || app.is_source_track_table_loading() || app.is_source_search_running())
-      && app.user_config.behavior.show_loading_indicator;
-  let border_type = if show_loading {
-    BorderType::Double
-  } else {
-    BorderType::Rounded
-  };
-
-  let input_string: String = app.view.input.iter().collect();
-  let lines = Text::from(input_string.clone());
-  // Compute horizontal scroll so the cursor stays visible within the input box.
-  // inner width = total width - 2 (for left and right borders)
-  let inner_width = input_area.width.saturating_sub(2);
-  let scroll_offset = if inner_width > 0 && app.view.input_cursor_position >= inner_width {
-    app.view.input_cursor_position - inner_width + 1
-  } else {
-    0
-  };
-  app.view.input_scroll_offset.set(scroll_offset);
-
-  let base_title = match app.view.input_context {
-    InputContext::PlaylistTrackSearch => app.strings().screens.search_playlist,
-    InputContext::SavedTrackSearch => app.strings().screens.search_liked,
-    InputContext::GlobalSearch | InputContext::NewPlaylistName => app.strings().screens.search,
-  };
-  // A combined search shows how many results each music source has so far.
-  let input_title = match app.multi_search() {
-    Some(search) => format!("{base_title}  {}", multi_search_counts(search)),
-    None => base_title.to_string(),
-  };
-
-  let input = Paragraph::new(lines).scroll((0, scroll_offset)).block(
-    Block::default()
-      .borders(Borders::ALL)
-      .border_type(border_type)
-      .title(Span::styled(
-        input_title,
-        get_color(highlight_state, app.user_config.theme),
-      ))
-      .style(app.user_config.theme.base_style())
-      .border_style(get_color(highlight_state, app.user_config.theme)),
-  );
-  f.render_widget(input, input_area);
-
-  let help_content = if show_loading {
-    (app.user_config.theme.hint, "...")
-  } else if compact_top_row {
-    (app.user_config.theme.inactive, "?")
-  } else {
-    (
-      app.user_config.theme.inactive,
-      app.strings().screens.type_help,
-    )
-  };
-
-  let block = Block::default()
-    .title(Span::styled(
-      app.strings().screens.help,
-      Style::default().fg(help_content.0.into()),
-    ))
-    .borders(Borders::ALL)
-    .border_type(BorderType::Rounded)
-    .border_style(Style::default().fg(help_content.0.into()));
-
-  let lines = Text::from(help_content.1);
-  let help = Paragraph::new(lines).block(block).style(
-    Style::default()
-      .fg(help_content.0.into())
-      .bg(app.user_config.theme.background.into()),
-  );
-  f.render_widget(help, help_area);
-
-  let settings_keybind_string = app
-    .effective_open_settings_key()
-    .to_string()
-    .trim_matches(|c| c == '<' || c == '>')
-    .to_string();
-  let settings_hint = if compact_top_row {
-    settings_keybind_string
-  } else {
-    app.strings().screens.type_key(&settings_keybind_string)
-  };
-  let settings_color = app.user_config.theme.inactive;
-  let settings_block = Block::default()
-    .title(Span::styled(
-      app.strings().screens.settings,
-      Style::default().fg(settings_color.into()),
-    ))
-    .borders(Borders::ALL)
-    .border_type(BorderType::Rounded)
-    .border_style(Style::default().fg(settings_color.into()));
-
-  let settings = Paragraph::new(settings_hint).block(settings_block).style(
-    Style::default()
-      .fg(settings_color.into())
-      .bg(app.user_config.theme.background.into()),
-  );
-  f.render_widget(settings, settings_area);
-}
 
 /// Internet-radio search results: one full-area station list instead of the
 /// five-block Spotify layout (a directory search returns only stations, so
@@ -213,23 +82,6 @@ fn multi_search_accent(site: SearchSite) -> Color {
     SearchSite::SoundCloud => crate::core::theme::source_accent::SOUNDCLOUD.into(),
     SearchSite::Bandcamp => crate::core::theme::source_accent::BANDCAMP.into(),
   }
-}
-
-/// The counts line of the combined search: results per source, `YT:n  SC:n  BC:n`.
-/// A source still searching shows `…`, one that failed shows `-`.
-#[cfg(test)]
-pub fn multi_search_counts(search: &MultiSourceSearch) -> String {
-  let count = |site: SearchSite| match search.results(site) {
-    SiteResults::Ready(tracks) => tracks.len().to_string(),
-    SiteResults::Loading => "…".to_string(),
-    SiteResults::Unavailable(_) => "-".to_string(),
-  };
-  format!(
-    "YT:{}  SC:{}  BC:{}",
-    count(SearchSite::YouTubeMusic),
-    count(SearchSite::SoundCloud),
-    count(SearchSite::Bandcamp)
-  )
 }
 
 /// One track row of a box: title, artists and duration.
@@ -608,17 +460,6 @@ mod tests {
   }
 
   #[test]
-  fn multi_search_counts_line_reads_each_source_or_its_state() {
-    let mut search = MultiSourceSearch::new("kygo".to_string(), 1);
-    search.set(
-      SearchSite::YouTubeMusic,
-      Ok(vec![multi_track("a"), multi_track("b")]),
-    );
-    search.set(SearchSite::SoundCloud, Err("failed".to_string()));
-    assert_eq!(multi_search_counts(&search), "YT:2  SC:-  BC:…");
-  }
-
-  #[test]
   fn multi_search_sits_side_by_side_from_115_columns_and_stacks_below() {
     assert_eq!(multi_search_layout(114), MultiSearchLayout::Stacked);
     assert_eq!(multi_search_layout(115), MultiSearchLayout::SideBySide);
@@ -651,77 +492,6 @@ mod tests {
     ] {
       assert!(content.contains(title), "{title} missing: {content}");
     }
-  }
-
-  /// The search screen drawn at `width` x 40: the input box on top, the results below.
-  /// Returns one string per terminal row.
-  fn screen_rows(app: &App, width: u16) -> Vec<String> {
-    let height = 40;
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal
-      .draw(|f| {
-        let input = Rect::new(0, 0, width - 20, 3);
-        let help = Rect::new(width - 20, 0, 10, 3);
-        let settings = Rect::new(width - 10, 0, 10, 3);
-        draw_input_and_help_box(f, app, input, help, settings);
-        draw_search_results(f, app, Rect::new(0, 3, width, height - 3));
-      })
-      .unwrap();
-    let buffer = terminal.backend().buffer();
-    (0..height)
-      .map(|y| {
-        (0..width)
-          .filter_map(|x| buffer.cell((x, y)).map(|c| c.symbol().to_string()))
-          .collect()
-      })
-      .collect()
-  }
-
-  fn row_with(rows: &[String], text: &str) -> Option<usize> {
-    rows.iter().position(|row| row.contains(text))
-  }
-
-  #[test]
-  fn multi_search_snapshot_at_140_columns_puts_the_three_sources_side_by_side() {
-    let app = multi_app();
-    let rows = screen_rows(&app, 140);
-    let yt = row_with(&rows, "YouTube Music (1)").expect("YouTube Music title");
-    let sc = row_with(&rows, "SoundCloud - unavailable").expect("SoundCloud title");
-    let bc = row_with(&rows, "Bandcamp (0)").expect("Bandcamp title");
-    assert_eq!(yt, sc, "the first two columns share a row");
-    assert_eq!(sc, bc, "the third column shares it too");
-    assert!(rows[0].contains("YT:1  SC:-  BC:0"), "{}", rows[0]);
-    assert!(
-      rows.iter().any(|row| row.contains("┏")),
-      "focused column has a thick border"
-    );
-    assert!(
-      rows.iter().any(|row| row.contains("╭")),
-      "other columns have rounded borders"
-    );
-    assert!(
-      rows.iter().any(|row| row.contains("Firestone")),
-      "the YouTube result is listed"
-    );
-    assert!(
-      rows.iter().any(|row| row.contains("yt-dlp failed")),
-      "the failure is shown in its column"
-    );
-  }
-
-  #[test]
-  fn multi_search_snapshot_at_90_columns_stacks_the_three_sources() {
-    let app = multi_app();
-    let rows = screen_rows(&app, 90);
-    let yt = row_with(&rows, "YouTube Music (1)").expect("YouTube Music title");
-    let sc = row_with(&rows, "SoundCloud - unavailable").expect("SoundCloud title");
-    let bc = row_with(&rows, "Bandcamp (0)").expect("Bandcamp title");
-    assert!(yt < sc && sc < bc, "stacked top to bottom: {yt} {sc} {bc}");
-    assert!(rows[0].contains("YT:1  SC:-  BC:0"), "{}", rows[0]);
-    assert!(
-      rows.iter().any(|row| row.contains("┏")),
-      "focused column has a thick border"
-    );
   }
 
   fn rendered(app: &App, area: Rect) -> String {
@@ -854,86 +624,5 @@ mod tests {
         "{text}"
       );
     }
-  }
-
-  fn rendered_input(app: &App, area: Rect) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
-    terminal
-      .draw(|f| {
-        draw_input_and_help_box(
-          f,
-          app,
-          area,
-          // The help and settings boxes only matter for the compact-row
-          // decision; the title under test is on the input box itself.
-          Rect::new(0, 0, 0, 0),
-          Rect::new(0, 0, 0, 0),
-        )
-      })
-      .unwrap();
-    let buffer = terminal.backend().buffer();
-    (0..area.height)
-      .flat_map(|y| (0..area.width).map(move |x| (x, y)))
-      .filter_map(|(x, y)| buffer.cell((x, y)).map(|c| c.symbol().to_string()))
-      .collect()
-  }
-
-  /// A decoded-source list keeps the global spinner off, so its own pending
-  /// flag must still draw the search box's double-line loading border.
-  #[test]
-  fn a_pending_source_playlist_draws_the_loading_border() {
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let mut app = App::new(tx, crate::core::user_config::UserConfig::new(), None);
-    app.user_config.behavior.show_loading_indicator = true;
-    let area = Rect::new(0, 0, 40, 3);
-    assert!(!rendered_input(&app, area).contains('═'));
-
-    app.open_source_playlist_tracks("subsonic:playlist:1".into());
-    assert!(!app.is_loading);
-    assert!(
-      rendered_input(&app, area).contains('═'),
-      "the open playlist should show the loading border"
-    );
-  }
-
-  /// A YouTube search runs off the pump with the global spinner off, so its
-  /// running task must still draw the loading border.
-  #[cfg(feature = "youtube")]
-  #[tokio::test]
-  async fn a_running_youtube_search_draws_the_loading_border() {
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let mut app = App::new(tx, crate::core::user_config::UserConfig::new(), None);
-    app.user_config.behavior.show_loading_indicator = true;
-    let area = Rect::new(0, 0, 40, 3);
-    assert!(!rendered_input(&app, area).contains('═'));
-
-    let search = tokio::spawn(std::future::pending::<()>());
-    app.replace_youtube_search(search.abort_handle());
-    assert!(!app.is_loading);
-    assert!(
-      rendered_input(&app, area).contains('═'),
-      "the running search should show the loading border"
-    );
-    search.abort();
-  }
-
-  /// The input box title names the search it feeds, so a saved-track search is
-  /// not mistaken for a global one.
-  #[test]
-  fn saved_track_search_input_titles_the_box() {
-    let mut app = App::default();
-    app.view.input_context = InputContext::SavedTrackSearch;
-    app.view.input = "cherry".chars().collect();
-
-    let content = rendered_input(&app, Rect::new(0, 0, 40, 3));
-
-    assert!(
-      content.contains("Search Liked Songs"),
-      "the input box should title the saved-track search: {content}"
-    );
-    assert!(
-      !content.contains("Search Playlist"),
-      "the saved-track search is not the playlist one: {content}"
-    );
   }
 }
