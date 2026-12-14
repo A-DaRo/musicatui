@@ -197,6 +197,7 @@ impl App {
     self.play_queue.start_playlist(items);
     // The play queue starts the playlist: its first track plays from the native queue, and each
     // track end takes the next one from the queue.
+    self.set_status_message(format!("Playing {name}"), 3);
     self.dispatch(IoEvent::StartHomeMix { shuffle: false });
   }
 
