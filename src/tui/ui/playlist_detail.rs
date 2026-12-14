@@ -29,7 +29,7 @@ fn accent(site: CandidateSite) -> Color {
 }
 
 /// One entry's line: `n. Artist — Title  mm:ss  [BC] [SC] [YT]`.
-fn entry_line(app: &App, index: usize, entry: &CrossEntry) -> Line<'static> {
+fn entry_line(app: &App, index: usize, entry: &CrossEntry, pending: bool) -> Line<'static> {
   let muted = Style::default().fg(app.user_config.theme.inactive.into());
   let mut spans = vec![Span::raw(format!(
     "{:>3}. {} — {}  {}  ",
@@ -47,6 +47,9 @@ fn entry_line(app: &App, index: usize, entry: &CrossEntry) -> Line<'static> {
     } else {
       spans.push(Span::styled("[──]", muted));
     }
+  }
+  if pending {
+    spans.push(Span::styled("  ⟳", muted));
   }
   Line::from(spans)
 }
@@ -79,7 +82,10 @@ pub fn draw_playlist_detail(f: &mut Frame<'_>, app: &App, area: Rect) {
     .entries
     .iter()
     .enumerate()
-    .map(|(index, entry)| ListItem::new(entry_line(app, index, entry)))
+    .map(|(index, entry)| {
+      let pending = app.copy_lookup_pending(&detail.name, &entry.artist, &entry.title);
+      ListItem::new(entry_line(app, index, entry, pending))
+    })
     .collect();
   let selected = app
     .view

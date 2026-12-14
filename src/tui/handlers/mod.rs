@@ -38,6 +38,7 @@ mod queue_menu;
 mod recap_prompt;
 mod recently_played;
 pub mod resize;
+mod save_overlay;
 mod search_results;
 mod select_device;
 mod settings;
@@ -137,6 +138,12 @@ pub fn handle_app(key: Key, app: &mut App) {
     return;
   }
 
+  // The Save overlay is modal: it takes every key until it closes.
+  if app.save_overlay().is_some() {
+    save_overlay::handler(key, app);
+    return;
+  }
+
   // Help filtering is an inline modal input. Give it priority over global
   // bindings so queries can contain keys such as d, n, p, q, or ?.
   if app.get_current_route().active_block == ActiveBlock::HelpMenu
@@ -232,7 +239,16 @@ pub fn handle_app(key: Key, app: &mut App) {
     return;
   }
 
-  // The startup screen's own keys (pane switch, shuffle, engine, new playlist, preview) come
+  // Save from a combined-search track: `P` is also the global previous-track key.
+  if app.get_current_route().active_block == ActiveBlock::SearchResultBlock
+    && app.get_current_route().id == RouteId::Search
+    && key == Key::Char('P')
+  {
+    handle_block_events(key, app);
+    return;
+  }
+
+  // The startup screen.s own keys (pane switch, shuffle, engine, new playlist, preview) come
   // before the global bindings that share their letters.
   if (app.get_current_route().active_block == ActiveBlock::Home
     && home::captures_key_before_globals(key))

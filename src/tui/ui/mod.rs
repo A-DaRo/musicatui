@@ -21,6 +21,7 @@ pub mod playlist_sync;
 pub mod plugin_screen;
 pub mod popups;
 pub mod retro;
+pub mod save_overlay;
 pub mod search;
 pub mod settings;
 pub mod stats;
@@ -79,6 +80,9 @@ pub fn draw_main_layout(f: &mut Frame<'_>, app: &App) {
 
   // Possibly draw confirm dialog
   draw_dialog(f, app);
+
+  // The Save overlay sits over everything else.
+  save_overlay::draw_save_overlay(f, app);
 
   // Possibly draw sort menu
   draw_sort_menu(f, app);

@@ -145,6 +145,15 @@ pub enum IoEvent {
   /// Reads the listen history and the YouTube sign-in into the startup screen's mix panes.
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
   LoadHomeMixes,
+  /// Looks up the copies of one entry on the other platforms and writes the ones found to the
+  /// playlist file.
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  FillCrossCopies {
+    playlist: String,
+    artist: String,
+    title: String,
+    duration_ms: Option<u64>,
+  },
   /// Fills the native queue with an autoplay mix limited to `engine`, and starts it (shuffled
   /// when the flag is set).
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
@@ -659,6 +668,7 @@ impl Network {
         | IoEvent::GetYouTubePlaylists
         | IoEvent::LoadHomeMixes
         | IoEvent::StartHomeMix { .. }
+        | IoEvent::FillCrossCopies { .. }
         | IoEvent::GetYouTubeTracks(..)
         | IoEvent::CreateYouTubePlaylist(_)
         | IoEvent::DeleteYouTubePlaylist(_)
@@ -1104,7 +1114,7 @@ impl Network {
       // here if the router somehow let it through. No Spotify work to do.
       IoEvent::AdvanceNativeQueue | IoEvent::FinishNativeQueue => {}
       IoEvent::PlayCrossPlaylist(..) => {}
-      IoEvent::LoadHomeMixes | IoEvent::StartHomeMix { .. } => {}
+      IoEvent::LoadHomeMixes | IoEvent::StartHomeMix { .. } | IoEvent::FillCrossCopies { .. } => {}
       #[cfg(feature = "queue-download")]
       IoEvent::AdvanceNativeQueueAfterFetchFailure(_) => {}
       #[cfg(feature = "local-files")]

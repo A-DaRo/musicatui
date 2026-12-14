@@ -135,6 +135,7 @@ mod queue;
 mod queue_suspend;
 mod recap;
 mod route;
+mod save_overlay;
 mod scrollable_pages;
 mod seek;
 mod session;
@@ -178,6 +179,7 @@ pub use playlists::*;
 pub use plugins::*;
 pub use queue::*;
 pub use route::*;
+pub use save_overlay::*;
 pub use scrollable_pages::*;
 pub use seek::*;
 pub use session::*;
@@ -419,6 +421,10 @@ pub struct App {
   home_mixes: crate::core::app::HomeMixes,
   /// The Playlist Detail screen's playlist, with its entries as the file last held them.
   playlist_detail: Option<crate::core::app::PlaylistDetail>,
+  /// The Save overlay, when it is open.
+  save_overlay: Option<crate::core::app::SaveOverlay>,
+  /// Copy lookups still running for entries saved through the overlay.
+  copy_lookups: Vec<crate::core::app::CopyLookup>,
   /// The `youtube:playlist:` URI currently open in the shared track table, so
   /// the remove-track flow knows which playlist to edit.
   pub youtube_open_playlist: Option<String>,

@@ -311,6 +311,39 @@ pub(crate) async fn play_cross_playlist(
   );
 }
 
+/// Looks up the copies that an entry saved through the Save overlay lacks, and writes the ones
+/// found to playlist `playlist`. The lookup is then marked finished in the App.
+pub(crate) async fn fill_cross_copies(
+  app: &Arc<Mutex<App>>,
+  playlist: &str,
+  artist: &str,
+  title: &str,
+  duration_ms: Option<u64>,
+) {
+  let file = load_file().await.unwrap_or_default();
+  let known = file.playlist(playlist).and_then(|list| {
+    list
+      .find_same_track(artist, title)
+      .map(|index| list.entries[index].clone())
+  });
+  let mut entry = known.unwrap_or_else(|| CrossEntry {
+    artist: artist.to_string(),
+    title: title.to_string(),
+    duration_ms,
+    added: String::new(),
+    candidates: Default::default(),
+  });
+  let found = complete_entry(app, &mut entry).await;
+  let count = found.len();
+  write_back(
+    playlist.to_string(),
+    vec![(artist.to_string(), title.to_string(), found)],
+  )
+  .await;
+  app.lock().await.finish_copy_lookup(playlist, artist, title);
+  set_status(app, format!("Looked up copies of {title}: {count} found")).await;
+}
+
 /// Play direct Bandcamp or SoundCloud URIs (a start that names them, not a
 /// cross-playlist entry) through the native queue, from `offset`.
 pub(crate) async fn play_direct_site(app: &Arc<Mutex<App>>, uris: &[String], offset: usize) {

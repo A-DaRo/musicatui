@@ -506,7 +506,11 @@ fn handle_multi_search_key(key: Key, app: &mut App) {
         app.mark_multi_search_track(site, &track);
       }
     }
-    Key::Char('P') => app.set_status_message("Save: coming soon", 4),
+    Key::Char('P') => {
+      if let Some(track) = selected_multi_track(app, site) {
+        app.open_save_overlay_for_track(&track);
+      }
+    }
     k if common_key_events::toward_sidebar_event(k, &app.user_config) => {
       common_key_events::focus_sidebar(app);
     }
@@ -1091,12 +1095,14 @@ mod tests {
   }
 
   #[test]
-  fn capital_p_shows_the_save_placeholder() {
+  fn capital_p_opens_the_save_overlay_on_the_highlighted_track() {
     let (tx, _rx) = channel();
     let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
     app.start_multi_source_search("kygo".to_string());
+    app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![result_track("kygo")]));
+    app.view.multi_search_focus = SearchSite::YouTubeMusic.index();
     handler(Key::Char('P'), &mut app);
-    assert_eq!(app.status_message(), Some("Save: coming soon"));
+    assert!(app.save_overlay().is_some());
   }
 
   #[test]

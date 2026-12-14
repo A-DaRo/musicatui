@@ -8,7 +8,7 @@ use crate::tui::ui::home::{MIXES_PANE, PLAYLISTS_PANE};
 pub fn captures_key_before_globals(key: Key) -> bool {
   matches!(
     key,
-    Key::Char('h' | 'l' | 's' | 'e' | 'N' | 'v' | 'i') | Key::Tab | Key::Enter
+    Key::Char('h' | 'l' | 's' | 'e' | 'N' | 'v' | 'i' | 'P') | Key::Tab | Key::Enter
   )
 }
 
@@ -72,6 +72,7 @@ pub fn handler(key: Key, app: &mut App) {
     }
     Key::Char('N') => open_new_playlist_prompt(app),
     Key::Char('v') => app.set_status_message("Preview: coming soon", 4),
+    Key::Char('P') => app.open_save_overlay_for_now_playing(),
     Key::Char('i') if app.open_home_playlist_detail() => {
       app.push_navigation_stack(RouteId::PlaylistDetail, ActiveBlock::PlaylistDetail);
     }

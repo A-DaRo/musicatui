@@ -5,7 +5,7 @@ use crate::tui::event::Key;
 /// The keys the detail screen takes before the global bindings that share their letters
 /// (`d` manages devices, for example).
 pub fn captures_key_before_globals(key: Key) -> bool {
-  matches!(key, Key::Char('s' | 'd' | 'r') | Key::Enter)
+  matches!(key, Key::Char('s' | 'd' | 'r' | 'P') | Key::Enter)
 }
 
 pub fn handler(key: Key, app: &mut App) {
@@ -30,6 +30,7 @@ pub fn handler(key: Key, app: &mut App) {
       }
     }
     Key::Char('r') => app.set_status_message("Re-scan is not available yet", 4),
+    Key::Char('P') => app.open_save_overlay_from_detail(cursor),
     _ => {}
   }
 }

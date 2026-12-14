@@ -145,6 +145,15 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       super::mix::start_home_mix(app, *engine, *shuffle).await;
       true
     }
+    IoEvent::FillCrossCopies {
+      playlist,
+      artist,
+      title,
+      duration_ms,
+    } => {
+      super::cross::fill_cross_copies(app, playlist, artist, title, *duration_ms).await;
+      true
+    }
     // Bare "resume current" — ours only while YouTube owns the session.
     IoEvent::StartPlayback(None, None, None) => set_paused(app, false).await,
     // Any other start is a local/Subsonic/radio/Spotify play: relinquish the
