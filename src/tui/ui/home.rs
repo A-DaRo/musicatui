@@ -4,7 +4,8 @@
 use crate::core::app::{home_mix_rows, ActiveBlock, App, HomeMixRow, HomeNowPlaying, InputContext};
 use crate::core::cross_playlists::CandidateSite;
 use crate::core::format::millis_to_minutes;
-use crate::tui::theme::{source_accent, ThemeExt};
+use crate::core::theme::source_accent;
+use crate::tui::theme::ThemeExt;
 use ratatui::{
   layout::{Constraint, Layout, Rect},
   style::{Modifier, Style},
@@ -63,9 +64,9 @@ pub fn draw_home(f: &mut Frame<'_>, app: &App, area: Rect) {
 /// tag coloured by its platform.
 fn playing_line(now: &HomeNowPlaying) -> Line<'static> {
   let (tag, accent) = match now.site {
-    Some(CandidateSite::YouTube) => ("[YT] ", source_accent::YOUTUBE_MUSIC),
-    Some(CandidateSite::SoundCloud) => ("[SC] ", source_accent::SOUNDCLOUD),
-    Some(CandidateSite::Bandcamp) => ("[BC] ", source_accent::BANDCAMP),
+    Some(CandidateSite::YouTube) => ("[YT] ", source_accent::YOUTUBE_MUSIC.into()),
+    Some(CandidateSite::SoundCloud) => ("[SC] ", source_accent::SOUNDCLOUD.into()),
+    Some(CandidateSite::Bandcamp) => ("[BC] ", source_accent::BANDCAMP.into()),
     None => ("", ratatui::style::Color::Reset),
   };
   let position = millis_to_minutes(now.progress_ms);
@@ -158,9 +159,9 @@ fn mix_item(app: &App, row: &HomeMixRow) -> ListItem<'static> {
     ])),
     HomeMixRow::Platform(mix) => {
       let (tag, accent) = match mix.site {
-        CandidateSite::YouTube => ("[YT]", source_accent::YOUTUBE_MUSIC),
-        CandidateSite::SoundCloud => ("[SC]", source_accent::SOUNDCLOUD),
-        CandidateSite::Bandcamp => ("[BC]", source_accent::BANDCAMP),
+        CandidateSite::YouTube => ("[YT]", source_accent::YOUTUBE_MUSIC.into()),
+        CandidateSite::SoundCloud => ("[SC]", source_accent::SOUNDCLOUD.into()),
+        CandidateSite::Bandcamp => ("[BC]", source_accent::BANDCAMP.into()),
       };
       ListItem::new(Span::styled(
         format!("{tag} {} — {}", mix.name, mix.subtitle),

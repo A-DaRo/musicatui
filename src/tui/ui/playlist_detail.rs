@@ -4,7 +4,8 @@
 use crate::core::app::App;
 use crate::core::cross_playlists::{CandidateSite, CrossEntry};
 use crate::core::format::millis_to_minutes;
-use crate::tui::theme::{source_accent, ThemeExt};
+use crate::core::theme::source_accent;
+use crate::tui::theme::ThemeExt;
 use ratatui::{
   layout::Rect,
   style::{Color, Modifier, Style},
@@ -22,9 +23,9 @@ const CHIPS: [(CandidateSite, &str); 3] = [
 
 fn accent(site: CandidateSite) -> Color {
   match site {
-    CandidateSite::Bandcamp => source_accent::BANDCAMP,
-    CandidateSite::SoundCloud => source_accent::SOUNDCLOUD,
-    CandidateSite::YouTube => source_accent::YOUTUBE_MUSIC,
+    CandidateSite::Bandcamp => source_accent::BANDCAMP.into(),
+    CandidateSite::SoundCloud => source_accent::SOUNDCLOUD.into(),
+    CandidateSite::YouTube => source_accent::YOUTUBE_MUSIC.into(),
   }
 }
 
