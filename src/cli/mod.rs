@@ -8,6 +8,8 @@ mod history;
 mod mcp;
 #[cfg(feature = "scripting")]
 mod plugin;
+#[cfg(feature = "mcp-server")]
+mod status;
 mod sync;
 #[cfg(feature = "self-update")]
 mod update;
@@ -21,6 +23,8 @@ pub use self::history::{handle_history_matches, history_subcommand};
 pub use self::mcp::mcp_subcommand;
 #[cfg(feature = "scripting")]
 pub use self::plugin::{handle_plugin_command, plugin_subcommand};
+#[cfg(feature = "mcp-server")]
+pub use self::status::{run_status, status_subcommand};
 pub use self::sync::{sync_args, sync_subcommand};
 use cli_app::CliApp;
 pub use handle::handle_matches;

@@ -203,6 +203,12 @@ async fn run_cli_inner() -> Result<()> {
     return Ok(());
   }
 
+  // `status` reads the running TUI over the same control channel, so like `cross play`
+  // it needs no Spotify auth and must not start a second player.
+  #[cfg(feature = "mcp-server")]
+  if let Some(status) = matches.subcommand_matches("status") {
+    return crate::cli::run_status(status).await;
+  }
   #[cfg(feature = "youtube")]
   if let Some(cross_matches) = matches.subcommand_matches("cross") {
     println!("{}", crate::cli::handle_cross_matches(cross_matches)?);

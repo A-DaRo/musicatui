@@ -85,6 +85,7 @@ impl Default for App {
       devices: None,
       queue: None,
       native_queue: Vec::new(),
+      cross_playlist: None,
       queue_suspended: None,
       #[cfg(feature = "queue")]
       queue_now: None,

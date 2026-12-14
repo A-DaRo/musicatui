@@ -42,6 +42,7 @@ pub mod input;
 pub mod limits;
 pub mod migrations;
 pub mod mix;
+pub mod now_status;
 pub mod onboarding;
 pub mod pagination;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]

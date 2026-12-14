@@ -294,11 +294,16 @@ pub(crate) async fn play_cross_playlist(
     .await;
   };
   let count = tracks.len();
+  let entry_uris: Vec<String> = tracks
+    .iter()
+    .filter_map(|track| track.uri.clone())
+    .collect();
   let mut guard = app.lock().await;
   guard.clear_native_queue();
   for track in tracks {
     guard.add_track_to_native_queue(track);
   }
+  guard.set_cross_playlist(Some((name.to_string(), entry_uris)));
   guard.play_queue_item(&first, 0);
   guard.set_status_message(
     format!("Playing \"{name}\": {count} tracks, {without_copy} without a copy"),
@@ -311,6 +316,7 @@ pub(crate) async fn play_cross_playlist(
 pub(crate) async fn play_direct_site(app: &Arc<Mutex<App>>, uris: &[String], offset: usize) {
   let mut guard = app.lock().await;
   guard.clear_native_queue();
+  guard.set_cross_playlist(None);
   for uri in uris {
     let track = queue_track(uri, &title_from_page_uri(uri), "", None);
     guard.add_track_to_native_queue(track);

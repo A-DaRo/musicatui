@@ -154,6 +154,20 @@ impl App {
     self.dj.reset_refill_backoff();
   }
 
+  /// Records which cross playlist the native queue now plays, with its entries' URIs;
+  /// `None` when the queue is started from something else.
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  pub(crate) fn set_cross_playlist(&mut self, playing: Option<(String, Vec<String>)>) {
+    self.cross_playlist = playing;
+  }
+
+  /// The name of the cross playlist `uri` belongs to, while it is the one playing.
+  pub(crate) fn cross_playlist_playing(&self, uri: Option<&str>) -> Option<String> {
+    let (name, uris) = self.cross_playlist.as_ref()?;
+    uri.filter(|uri| uris.iter().any(|entry| entry == uri))?;
+    Some(name.clone())
+  }
+
   /// Whether the native queue's playback slot currently owns the output (either a
   /// decoded queued track or a native-streamed Spotify one). The single gated
   /// entry point for every queue-ownership check; reduces to `false` in a build

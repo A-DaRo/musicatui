@@ -200,6 +200,16 @@ pub const TOOLS: &[ToolSpec] = &[
     },
   },
   ToolSpec {
+    name: "get_playback_status",
+    title: "Playback status",
+    description: "The track the player is on, for the status bar: its source (YouTube, SoundCloud or Bandcamp), artist, title, position and duration, whether it is paused, the cross playlist it belongs to, and the play queue's mode and engine. Read-only. With nothing loaded it answers with loaded set to false rather than an error.",
+    read_only: true,
+    needs_network: false,
+    dj: false,
+    destructive: false,
+    schema: || json!({"type": "object", "additionalProperties": false}),
+  },
+  ToolSpec {
     name: "skip_track",
     title: "Skip track",
     description: "Skip to the next track.",
@@ -425,6 +435,7 @@ pub enum DjToolCall {
     period: crate::infra::history::RecapPeriod,
   },
   GetNowPlaying,
+  PlaybackStatus,
   GetQueue,
   SearchTracks {
     query: String,
@@ -653,6 +664,7 @@ pub fn parse_call(name: &str, args: &Value) -> Result<DjToolCall, ToolCallError>
       Ok(DjToolCall::GetListeningHistory { period })
     }
     "get_now_playing" => Ok(DjToolCall::GetNowPlaying),
+    "get_playback_status" => Ok(DjToolCall::PlaybackStatus),
     "get_queue" => Ok(DjToolCall::GetQueue),
     "search_tracks" => {
       let query = get("query")
@@ -923,6 +935,7 @@ impl DjToolCall {
       | Self::LikeTracks { .. } => true,
       Self::GetListeningHistory { .. }
       | Self::GetNowPlaying
+      | Self::PlaybackStatus
       | Self::GetQueue
       | Self::PlayCrossPlaylist { .. }
       | Self::SkipTrack
@@ -953,6 +966,7 @@ impl DjToolCall {
     match self {
       Self::GetListeningHistory { .. } => "get_listening_history",
       Self::GetNowPlaying => "get_now_playing",
+      Self::PlaybackStatus => "get_playback_status",
       Self::GetQueue => "get_queue",
       Self::SearchTracks { .. } => "search_tracks",
       Self::QueueTracks { .. } => "queue_tracks",
@@ -996,6 +1010,7 @@ pub async fn execute_app_only(
   match call {
     DjToolCall::GetListeningHistory { period } => Some(history_outcome(app, *period).await),
     DjToolCall::GetNowPlaying => Some(now_playing_outcome(app).await),
+    DjToolCall::PlaybackStatus => Some(playback_status_outcome(app).await),
     DjToolCall::GetQueue => Some(queue_outcome(app).await),
     DjToolCall::PlayCrossPlaylist { name, shuffle } => {
       Some(play_cross_playlist_outcome(app, name, *shuffle).await)
@@ -1409,6 +1424,18 @@ async fn now_playing_outcome(app: &Arc<Mutex<App>>) -> ToolOutcome {
         "queue_depth": queue_depth,
       }),
     ),
+  }
+}
+
+/// The status bar's view of the player: one JSON object as the answer's text.
+async fn playback_status_outcome(app: &Arc<Mutex<App>>) -> ToolOutcome {
+  let status = {
+    let app = app.lock().await;
+    crate::core::now_status::current(&app)
+  };
+  match serde_json::to_string(&status) {
+    Ok(text) => ToolOutcome::ok(text),
+    Err(e) => ToolOutcome::error(format!("could not encode the playback status: {e}")),
   }
 }
 

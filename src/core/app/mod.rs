@@ -254,6 +254,9 @@ pub struct App {
   /// (a read-only mirror of Spotify's Web-API queue), this is owned by the app
   /// and holds tracks from any source.
   pub native_queue: Vec<TrackInfo>,
+  /// The cross playlist the native queue was started from, with the URIs of its
+  /// entries. The status bar names it while the playing track is one of them.
+  cross_playlist: Option<(String, Vec<String>)>,
   /// How to resume the underlying per-source context after the native queue
   /// drains. Populated when a track is queued over an active context.
   pub queue_suspended: Option<crate::core::queue::SuspendedContext>,

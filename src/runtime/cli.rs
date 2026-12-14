@@ -118,6 +118,7 @@ publicly.",
   #[cfg(feature = "mcp-server")]
   {
     clap_app = clap_app.subcommand(cli::mcp_subcommand());
+    clap_app = clap_app.subcommand(cli::status_subcommand());
   }
 
   clap_app
