@@ -561,6 +561,7 @@ mod tests {
 
   #[test]
   fn search_enter_on_search_route_moves_focus_to_results() {
+    #[cfg_attr(feature = "youtube", allow(unused_variables))]
     let (tx, rx) = std::sync::mpsc::channel();
     let mut app = App::new(
       tx,

@@ -167,6 +167,58 @@ impl App {
     }
   }
 
+  /// The play queue. Built from the engine defaults; the behaviour settings for these do not exist yet.
+  #[cfg_attr(not(test), allow(dead_code))]
+  pub(crate) fn play_queue(&self) -> &crate::core::engine::PlayQueue {
+    &self.play_queue
+  }
+
+  #[cfg_attr(not(test), allow(dead_code))]
+  pub(crate) fn play_queue_mut(&mut self) -> &mut crate::core::engine::PlayQueue {
+    &mut self.play_queue
+  }
+
+  /// The queue item for a combined-search track; `None` when its URI names no source.
+  fn queue_item_for_track(track: &TrackInfo) -> Option<crate::core::engine::QueueItem> {
+    let uri = track.uri.clone()?;
+    let site = crate::core::cross_playlists::candidate_site_for_uri(&uri)?;
+    Some(crate::core::engine::QueueItem {
+      site,
+      uri,
+      artist: track.artists.join(", "),
+      title: track.name.clone(),
+      duration_ms: (track.duration_ms > 0).then_some(track.duration_ms),
+      origin: crate::core::engine::Origin::Pick,
+    })
+  }
+
+  /// Enter on a combined-search track: it plays next, through the play queue.
+  pub(crate) fn play_multi_search_track(&mut self, track: &TrackInfo) {
+    let Some(item) = Self::queue_item_for_track(track) else {
+      self.set_status_message(self.strings().status.app.track_cannot_add.to_string(), 4);
+      return;
+    };
+    self.play_queue.play_next(item);
+    let next = self.play_queue.advance().map(|item| item.uri.clone());
+    if let Some(uri) = next {
+      self.apply(crate::core::action::Action::PlayUris {
+        uris: vec![uri],
+        offset: None,
+      });
+    }
+  }
+
+  /// `a` on a combined-search track: it joins the end of the user queue.
+  pub(crate) fn enqueue_multi_search_track(&mut self, track: &TrackInfo) {
+    let Some(item) = Self::queue_item_for_track(track) else {
+      self.set_status_message(self.strings().status.app.track_cannot_add.to_string(), 4);
+      return;
+    };
+    let title = item.title.clone();
+    self.play_queue.enqueue(item);
+    self.set_status_message(format!("Queued {title}"), 3);
+  }
+
   /// Adds a combined-search track to the default cross playlist (Inbox), through
   /// the same write the `spotatui cross add` command makes.
   pub(crate) fn add_multi_search_track_to_inbox(&mut self, track: &TrackInfo) {

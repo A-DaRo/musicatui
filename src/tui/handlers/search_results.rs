@@ -530,16 +530,13 @@ fn handle_multi_search_key(key: Key, app: &mut App) {
       }
     }
     Key::Enter => {
-      let (uris, offset) = {
-        let items = app.multi_search_items(site);
-        let selected = app.view.multi_search_cursor[index].unwrap_or(items.len());
-        common_key_events::uri_playback_request(
-          items.iter().map(|track| track.uri.clone()),
-          selected,
-        )
-      };
-      if !uris.is_empty() {
-        app.apply(Action::PlayUris { uris, offset });
+      if let Some(track) = selected_multi_track(app, site) {
+        app.play_multi_search_track(&track);
+      }
+    }
+    Key::Char('a') => {
+      if let Some(track) = selected_multi_track(app, site) {
+        app.enqueue_multi_search_track(&track);
       }
     }
     Key::Char('w') => {
@@ -1012,6 +1009,56 @@ mod tests {
     );
     handler(Key::Tab, &mut app);
     assert_eq!(app.view.multi_search_focus, 0, "Tab wraps to the first box");
+  }
+
+  fn result_track(name: &str) -> TrackInfo {
+    TrackInfo {
+      generated_name: None,
+      uri: Some(format!("youtube:{name}")),
+      name: name.to_string(),
+      artists: vec!["Artist".to_string()],
+      album: String::new(),
+      duration_ms: 180_000,
+      id: Some(name.to_string()),
+      album_id: None,
+      artist_refs: vec![],
+      is_playable: true,
+      is_local: false,
+      track_number: 0,
+      explicit: false,
+      image_url: None,
+      release_date: None,
+    }
+  }
+
+  #[test]
+  fn enter_on_a_result_in_total_mode_leaves_total_for_partial() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    app
+      .play_queue_mut()
+      .set_mode(crate::core::engine::AlgoMode::Total);
+    app.start_multi_source_search("kygo".to_string());
+    app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![result_track("one")]));
+
+    handler(Key::Enter, &mut app);
+
+    assert_eq!(
+      app.play_queue().mode(),
+      crate::core::engine::AlgoMode::Partial
+    );
+  }
+
+  #[test]
+  fn a_queues_the_result_in_the_user_queue() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    app.start_multi_source_search("kygo".to_string());
+    app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![result_track("one")]));
+
+    handler(Key::Char('a'), &mut app);
+
+    assert_eq!(app.play_queue().user_len(), 1);
   }
 
   #[test]

@@ -108,6 +108,11 @@ impl Default for App {
       search_results: SearchResult::default(),
       multi_search: None,
       multi_search_generation: 0,
+      play_queue: crate::core::engine::PlayQueue::new(
+        crate::core::engine::AlgoMode::default(),
+        crate::core::engine::Engine::default(),
+        crate::core::engine::DEFAULT_BUFFER_SIZE,
+      ),
       song_progress_ms: 0,
       last_tick_at: Instant::now(),
       seek_ms: None,

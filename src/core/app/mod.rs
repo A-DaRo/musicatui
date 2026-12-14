@@ -348,6 +348,8 @@ pub struct App {
   multi_search: Option<MultiSourceSearch>,
   /// The number of the newest combined search submitted.
   multi_search_generation: u64,
+  /// The user queue and the algo buffer behind combined-search Enter and `a`.
+  play_queue: crate::core::engine::PlayQueue,
   pub selected_album_simplified: Option<SelectedAlbum>,
   pub selected_album_full: Option<SelectedFullAlbum>,
   pub song_progress_ms: u128,
