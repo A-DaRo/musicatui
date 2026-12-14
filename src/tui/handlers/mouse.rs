@@ -2102,6 +2102,7 @@ mod tests {
   }
 
   #[test]
+  #[cfg(feature = "local-files")]
   fn click_after_scrolling_back_up_resolves_correct_row() {
     use crate::core::source::Source;
     use crate::tui::ui::draw_user_block;

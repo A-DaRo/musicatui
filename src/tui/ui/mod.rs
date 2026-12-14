@@ -196,6 +196,12 @@ mod tests {
       Some(std::time::SystemTime::now()),
     );
     app.view.size = Viewport { width, height };
+    // Boot starts on the first source this build compiles in (see `boot_source_fallback`).
+    let first = crate::core::first_run::compiled_in_sources()
+      .first()
+      .copied()
+      .unwrap_or_default();
+    app.set_active_source(first);
     assert_eq!(app.get_current_route().id, RouteId::Home);
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|f| draw_main_layout(f, &app)).unwrap();
