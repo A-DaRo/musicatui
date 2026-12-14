@@ -394,7 +394,13 @@ pub(crate) async fn play_direct_site(app: &Arc<Mutex<App>>, uris: &[String], off
   guard.clear_native_queue();
   guard.set_cross_playlist(None);
   for uri in uris {
-    let track = queue_track(uri, &title_from_page_uri(uri), "", None);
+    // The play queue and the search rows know the title, artist and length; the page URI
+    // only gives a title guess.
+    let known = guard.known_track_metadata(uri);
+    let track = match known {
+      Some((title, artist, duration_ms)) => queue_track(uri, &title, &artist, duration_ms),
+      None => queue_track(uri, &title_from_page_uri(uri), "", None),
+    };
     guard.add_track_to_native_queue(track);
   }
   if let Some(uri) = uris.get(offset) {

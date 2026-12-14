@@ -92,6 +92,9 @@ pub struct LocalPlayer {
   /// neither clear a newer track nor append behind it. The decode between
   /// them runs outside it.
   stage_transition: Mutex<()>,
+  /// The mpv process that plays instead of the rodio sink, when mpv is on `PATH`
+  /// (see `super::mpv::enabled`). The sink then stays unopened and unused.
+  mpv: Option<Arc<super::mpv::Mpv>>,
   #[cfg(all(test, feature = "local-files", feature = "internet-radio"))]
   stop_calls: AtomicU64,
 }
@@ -253,7 +256,30 @@ impl LocalPlayer {
   /// setup, off any latency-sensitive path. Returns an error if no output
   /// device is available (e.g. headless CI).
   pub fn new() -> Result<Self> {
+    if super::mpv::enabled() {
+      let mpv = super::mpv::Mpv::spawn()?;
+      let mut player = Self::from_sink(unopened_sink());
+      player.mpv = Some(Arc::new(mpv));
+      return Ok(player);
+    }
     open_sink().map(Self::from_sink)
+  }
+
+  /// Whether this player plays through mpv.
+  #[allow(dead_code)]
+  pub fn uses_mpv(&self) -> bool {
+    self.mpv.is_some()
+  }
+
+  /// Why the last load failed (mpv only); reading it clears it.
+  pub fn take_load_error(&self) -> Option<String> {
+    self.mpv.as_ref().and_then(|mpv| mpv.take_load_error())
+  }
+
+  /// A track was handed to mpv and has not started yet.
+  #[allow(dead_code)]
+  pub fn is_loading(&self) -> bool {
+    self.mpv.as_ref().is_some_and(|mpv| mpv.is_loading())
   }
 
   fn from_sink(sink: Sink) -> Self {
@@ -264,6 +290,7 @@ impl LocalPlayer {
       reopen: Mutex::new(ReopenState::default()),
       stage_generation: AtomicU64::new(0),
       stage_transition: Mutex::new(()),
+      mpv: None,
       #[cfg(all(test, feature = "local-files", feature = "internet-radio"))]
       stop_calls: AtomicU64::new(0),
     }
@@ -294,6 +321,9 @@ impl LocalPlayer {
   /// cannot be undone by an in-flight stage or resume on the old handle.
   #[cfg(any(feature = "local-files", feature = "internet-radio"))]
   pub(crate) fn retire(&self) {
+    if let Some(mpv) = &self.mpv {
+      mpv.stop();
+    }
     let cancel = {
       let mut sink = self.sink.lock().unwrap();
       if sink.retired {
@@ -400,6 +430,9 @@ impl LocalPlayer {
   /// and a device the user just *plugged in* should keep playing.
   #[cfg_attr(not(feature = "audio-decode-queue"), allow(dead_code))]
   pub fn device_removed(&self) -> bool {
+    if self.mpv.is_some() {
+      return false;
+    }
     self
       .sink
       .lock()
@@ -415,6 +448,10 @@ impl LocalPlayer {
   /// Two ways to fail (see module docs): the device was removed and cpal told
   /// us, or the OS quietly moved its default output elsewhere and nobody did.
   pub fn device_lost(&self) -> bool {
+    // mpv follows the default output itself.
+    if self.mpv.is_some() {
+      return false;
+    }
     // Read the sink's answer and release its lock: the default-output read
     // below queries the OS, and the render path waits on this mutex.
     let (removed, opened) = {
@@ -518,6 +555,9 @@ impl LocalPlayer {
   ///
   /// **Blocking:** opens a device, like [`new`](Self::new).
   pub fn reopen(&self) -> Result<()> {
+    if self.mpv.is_some() {
+      return Ok(());
+    }
     let fresh = open_sink()?;
     // Configure before publishing: once swapped in, other threads can see it.
     fresh.player.pause();
@@ -595,6 +635,10 @@ impl LocalPlayer {
   /// [`begin_stage`](Self::begin_stage). It refuses to touch the sink once a
   /// later stage started.
   pub(crate) fn stage_file_at(&self, stage: u64, path: &Path) -> Result<()> {
+    if let Some(mpv) = &self.mpv {
+      anyhow::ensure!(self.stage_is_current(stage), "superseded by a later track");
+      return mpv.load(path);
+    }
     let sink = self.live_player()?;
     // Stop whatever is currently playing *before* any fallible step (open or
     // decode), so a failure here can never leave the previous track audible. A
@@ -679,6 +723,10 @@ impl LocalPlayer {
   /// [`stage_file`](Self::stage_file).
   #[cfg(any(feature = "qobuz", all(test, feature = "internet-radio")))]
   pub fn stage_prepared(&self, stream: PreparedStream) -> Result<()> {
+    anyhow::ensure!(
+      self.mpv.is_none(),
+      "a decoded stream cannot play through mpv"
+    );
     let stage = self.begin_stage();
     let sink = self.live_player()?;
     self.clear_for_stage(stage, &sink)?;
@@ -687,11 +735,17 @@ impl LocalPlayer {
 
   /// Pause playback, keeping the current position.
   pub fn pause(&self) {
+    if let Some(mpv) = &self.mpv {
+      return mpv.pause();
+    }
     self.player().pause();
   }
 
   /// Resume playback from the current position.
   pub fn resume(&self) {
+    if let Some(mpv) = &self.mpv {
+      return mpv.play();
+    }
     let sink = self.sink.lock().unwrap();
     if !sink.retired {
       sink.player.play();
@@ -700,6 +754,9 @@ impl LocalPlayer {
 
   /// Whether playback is currently paused.
   pub fn is_paused(&self) -> bool {
+    if let Some(mpv) = &self.mpv {
+      return mpv.is_paused();
+    }
     self.player().is_paused()
   }
 
@@ -708,6 +765,9 @@ impl LocalPlayer {
   /// After this, [`is_finished`](Self::is_finished) reports `true`. A no-op
   /// once the device is gone — the sink it would drain is already dead.
   pub fn stop(&self) {
+    if let Some(mpv) = &self.mpv {
+      return mpv.stop();
+    }
     let Ok(sink) = self.live_player() else { return };
     #[cfg(all(test, feature = "local-files", feature = "internet-radio"))]
     self.stop_calls.fetch_add(1, Ordering::Relaxed);
@@ -719,6 +779,10 @@ impl LocalPlayer {
   #[cfg(feature = "youtube")]
   pub(crate) fn stop_stages(&self) {
     let stage = self.begin_stage();
+    if let Some(mpv) = &self.mpv {
+      let _ = stage;
+      return mpv.stop();
+    }
     let Ok(sink) = self.live_player() else { return };
     let _ = self.clear_for_stage(stage, &sink);
   }
@@ -743,11 +807,17 @@ impl LocalPlayer {
   /// curve as native streaming, so one setting is equally loud on every source.
   pub fn set_volume(&self, percent: u8) {
     self.volume_percent.store(percent, Ordering::Relaxed);
+    if let Some(mpv) = &self.mpv {
+      return mpv.set_volume(percent);
+    }
     self.player().set_volume(volume_gain(percent));
   }
 
   /// The playback position of the current source.
   pub fn position(&self) -> Duration {
+    if let Some(mpv) = &self.mpv {
+      return mpv.position();
+    }
     self.player().get_pos()
   }
 
@@ -758,6 +828,9 @@ impl LocalPlayer {
     allow(dead_code)
   )]
   pub fn is_finished(&self) -> bool {
+    if let Some(mpv) = &self.mpv {
+      return mpv.is_finished();
+    }
     self.player().empty()
   }
 
@@ -770,6 +843,9 @@ impl LocalPlayer {
     allow(dead_code)
   )]
   pub fn seek(&self, pos: Duration) -> Result<()> {
+    if let Some(mpv) = &self.mpv {
+      return mpv.seek(pos);
+    }
     #[cfg(all(test, feature = "local-files", feature = "internet-radio"))]
     {
       let probe = self
@@ -800,6 +876,23 @@ impl LocalPlayer {
 
 /// Open the default output device on a dedicated thread and return the live
 /// [`Sink`] (dropping its keepalive releases the device).
+/// A sink on a mixer with no output device, for a player whose audio goes through mpv.
+fn unopened_sink() -> Sink {
+  let (mixer, _) = rodio::mixer::mixer(
+    std::num::NonZeroU16::new(2).unwrap(),
+    std::num::NonZeroU32::new(48_000).unwrap(),
+  );
+  let (keepalive, _) = mpsc::channel();
+  Sink::new(Arc::new(Output {
+    mixer,
+    _keepalive: keepalive,
+    lost: Arc::new(AtomicBool::new(false)),
+    device_name: None,
+    #[cfg(all(test, feature = "local-files", feature = "internet-radio"))]
+    seek_probe: Mutex::new(None),
+  }))
+}
+
 fn open_sink() -> Result<Sink> {
   use rodio::cpal::traits::HostTrait;
   use rodio::cpal::StreamError;
