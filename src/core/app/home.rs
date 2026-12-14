@@ -204,8 +204,11 @@ impl App {
   /// Enter (or `s`, shuffled) on a mix row. A Total Mix keeps the engine; a platform mix
   /// locks it to its platform. The mix is then filled from the autoplay fetch.
   pub(crate) fn start_home_mix(&mut self, row: &HomeMixRow, shuffle: bool) {
-    match row {
-      HomeMixRow::Total { .. } => self.play_queue.start_mix(None),
+    let name = match row {
+      HomeMixRow::Total { theme } => {
+        self.play_queue.start_mix(None);
+        format!("Total Mix · {theme}")
+      }
       HomeMixRow::Platform(mix) => {
         let engine = match mix.site {
           CandidateSite::YouTube => Engine::YouTubeOnly,
@@ -213,9 +216,11 @@ impl App {
           CandidateSite::Bandcamp => return,
         };
         self.play_queue.start_mix(Some(engine));
+        mix.name.clone()
       }
       HomeMixRow::Placeholder(_) => return,
-    }
+    };
+    self.set_status_message(format!("Playing {name}"), 3);
     self.dispatch(IoEvent::StartHomeMix { shuffle });
   }
 
@@ -462,5 +467,17 @@ mod tests {
   fn an_empty_name_creates_nothing() {
     let mut app = App::default();
     assert_eq!(app.create_home_playlist("   "), None);
+  }
+
+  #[test]
+  fn enter_on_a_platform_mix_says_which_mix_is_playing() {
+    let mut app = App::default();
+    let row = HomeMixRow::Platform(PlatformMix {
+      site: CandidateSite::YouTube,
+      name: "YouTube Mix 1".into(),
+      subtitle: String::new(),
+    });
+    app.start_home_mix(&row, false);
+    assert_eq!(app.status_message(), Some("Playing YouTube Mix 1"));
   }
 }
