@@ -178,6 +178,16 @@ impl App {
     &mut self.play_queue
   }
 
+  /// Whether the play queue's current item is the track the player is on.
+  pub(crate) fn play_queue_owns_playback(&self) -> bool {
+    let Some(item) = self.play_queue.now_playing() else {
+      return false;
+    };
+    crate::infra::media_metadata::tracking_playback_snapshot(self)
+      .and_then(|snapshot| snapshot.item_uri)
+      .is_some_and(|uri| uri == item.uri)
+  }
+
   /// The queue item for a combined-search track; `None` when its URI names no source.
   fn queue_item_for_track(track: &TrackInfo) -> Option<crate::core::engine::QueueItem> {
     let uri = track.uri.clone()?;

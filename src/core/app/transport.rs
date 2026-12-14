@@ -437,6 +437,19 @@ impl App {
       self.pending_start_playback = None;
       self.native_load_watchdog = None;
     }
+    // The play queue owns playback (a combined-search pick is playing): Next
+    // moves to its next item. An empty queue falls through to the source's own next.
+    if self.play_queue_owns_playback() {
+      let next = self.play_queue.advance().map(|item| item.uri.clone());
+      if let Some(uri) = next {
+        self.song_progress_ms = 0;
+        self.apply(crate::core::action::Action::PlayUris {
+          uris: vec![uri],
+          offset: None,
+        });
+        return;
+      }
+    }
     // The native queue owns playback: skip to the next queued item (or resume
     // the suspended context when the queue drains).
     if self.queue_owns_playback() {

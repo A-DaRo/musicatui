@@ -1094,6 +1094,7 @@ fn restore_paused(behavior: StartupBehavior, saved_paused: bool) -> bool {
 /// Handle MPRIS events from external clients (media keys, playerctl, etc.)
 /// Routes to native streaming player when available, or dispatches IoEvents as fallback
 #[cfg(all(feature = "mpris", target_os = "linux"))]
+#[cfg_attr(not(feature = "streaming"), allow(unused_variables))]
 async fn handle_mpris_events(
   mut event_rx: tokio::sync::mpsc::UnboundedReceiver<mpris::MprisEvent>,
   shared_is_playing: Arc<std::sync::atomic::AtomicBool>,
@@ -1371,6 +1372,13 @@ async fn route_decoded_mpris_event(
       }
       _ => {}
     }
+  }
+
+  // Next and Previous are left to the caller, which runs `App::next_track` and
+  // `App::previous_track` exactly as the keyboard does. Dispatching the raw IoEvent
+  // here skipped the play queue, and a decoded claim with no player swallowed the event.
+  if matches!(event, MprisEvent::Next | MprisEvent::Previous) {
+    return false;
   }
 
   // Read the live source-player state up front, then drop the borrow so the
