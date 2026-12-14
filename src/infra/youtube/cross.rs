@@ -192,7 +192,7 @@ pub(crate) async fn complete_entry(
   if bandcamp_preferred {
     return found;
   }
-  let query = format!("{} {}", entry.artist, entry.title);
+  let query = lookup_query(&entry.artist, &entry.title);
   if entry.candidates.bandcamp.is_none() {
     if let Ok(hits) = BandcampSearch::live().search_tracks(&query).await {
       if let Some(uri) = bandcamp_match(entry, &hits) {
@@ -467,13 +467,33 @@ pub(crate) async fn stream_fallback_copy(failed_uri: &str, track: &TrackInfo) ->
   .ok()?
   .ok()??;
   let failed_site = candidate_site_for_uri(failed_uri)?;
-  let next = resolver::play_order(&entry)
-    .into_iter()
-    .find(|planned| planned.site != failed_site)?;
+  let (_, next_uri) = fallback_copy(&entry, failed_site)?;
   Some(TrackInfo {
-    uri: Some(next.uri.to_string()),
+    uri: Some(next_uri),
     ..track.clone()
   })
+}
+
+/// The copy to try after `failed_site` failed for an entry: the first copy in the resolver's
+/// order (Bandcamp, SoundCloud, YouTube) that is not on that site. `None` when no other copy
+/// exists.
+pub(crate) fn fallback_copy(
+  entry: &CrossEntry,
+  failed_site: CandidateSite,
+) -> Option<(CandidateSite, String)> {
+  resolver::play_order(entry)
+    .into_iter()
+    .find(|planned| planned.site != failed_site)
+    .map(|planned| (planned.site, planned.uri.to_string()))
+}
+
+/// The search text the copy lookup sends for a track: the artist and the title, with the spaces
+/// trimmed and collapsed. An empty artist leaves the title alone.
+pub(crate) fn lookup_query(artist: &str, title: &str) -> String {
+  format!("{artist} {title}")
+    .split_whitespace()
+    .collect::<Vec<_>>()
+    .join(" ")
 }
 
 /// Marks the Bandcamp copy with URI `failed` as not streamable. Returns the
@@ -507,6 +527,69 @@ mod tests {
   use super::*;
   use crate::core::cross_playlists::Candidates;
   use crate::infra::youtube::music::MusicTrack;
+
+  fn copy(uri: &str) -> Candidate {
+    Candidate {
+      uri: uri.into(),
+      verified: false,
+      streamable: None,
+    }
+  }
+
+  #[test]
+  fn a_failed_stream_falls_back_to_the_next_copy_in_bandcamp_soundcloud_youtube_order() {
+    let mut all = entry();
+    all
+      .candidates
+      .set(CandidateSite::YouTube, copy("youtube:yt"));
+    all
+      .candidates
+      .set(CandidateSite::SoundCloud, copy("soundcloud:sc"));
+    all
+      .candidates
+      .set(CandidateSite::Bandcamp, copy("bandcamp:bc"));
+    assert_eq!(
+      fallback_copy(&all, CandidateSite::YouTube),
+      Some((CandidateSite::Bandcamp, "bandcamp:bc".to_string()))
+    );
+    assert_eq!(
+      fallback_copy(&all, CandidateSite::SoundCloud),
+      Some((CandidateSite::Bandcamp, "bandcamp:bc".to_string()))
+    );
+    assert_eq!(
+      fallback_copy(&all, CandidateSite::Bandcamp),
+      Some((CandidateSite::SoundCloud, "soundcloud:sc".to_string()))
+    );
+  }
+
+  #[test]
+  fn a_failed_stream_with_no_other_copy_has_no_fallback() {
+    let mut only = entry();
+    only
+      .candidates
+      .set(CandidateSite::YouTube, copy("youtube:yt"));
+    assert_eq!(fallback_copy(&only, CandidateSite::YouTube), None);
+    let mut youtube_and_sc = entry();
+    youtube_and_sc
+      .candidates
+      .set(CandidateSite::YouTube, copy("youtube:yt"));
+    youtube_and_sc
+      .candidates
+      .set(CandidateSite::SoundCloud, copy("soundcloud:sc"));
+    assert_eq!(
+      fallback_copy(&youtube_and_sc, CandidateSite::YouTube),
+      Some((CandidateSite::SoundCloud, "soundcloud:sc".to_string()))
+    );
+  }
+
+  #[test]
+  fn the_bridge_lookup_is_the_artist_and_title_with_spaces_collapsed() {
+    assert_eq!(
+      lookup_query("Nina  Simone", " Feeling  Good "),
+      "Nina Simone Feeling Good"
+    );
+    assert_eq!(lookup_query("", "Blue"), "Blue");
+  }
 
   fn entry() -> CrossEntry {
     CrossEntry {

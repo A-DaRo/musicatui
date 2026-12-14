@@ -661,15 +661,35 @@ impl Driver {
           use crate::infra::queue::next_index;
           let queue_len = $app.native_queue.len();
           let repeat = $app.decoded_repeat;
-          let advance = $app.$playback.as_ref().map(|s| {
-            plan::decoded_advance(
+          // The play queue owns the playback: a track that ended moves to its next item,
+          // through the same path as Next (advance, then refill).
+          let takes_end = $app.$playback.as_ref().is_some_and(|s| {
+            plan::play_queue_takes_track_end(
+              $app.play_queue_owns_playback(),
               s.player.is_finished(),
               s.advancing,
-              next_index(s.index, s.$queue.len()).is_some(),
-              queue_len,
               repeat,
             )
           });
+          if takes_end {
+            if let Some(s) = $app.$playback.as_mut() {
+              s.advancing = true; // atomic check-and-set: one hand-over only
+            }
+            $app.next_track();
+          }
+          let advance = if takes_end {
+            None
+          } else {
+            $app.$playback.as_ref().map(|s| {
+              plan::decoded_advance(
+                s.player.is_finished(),
+                s.advancing,
+                next_index(s.index, s.$queue.len()).is_some(),
+                queue_len,
+                repeat,
+              )
+            })
+          };
           match advance {
             Some(plan::DecodedAdvance::Dispatch { replay }) => {
               if let Some(s) = $app.$playback.as_mut() {

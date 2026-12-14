@@ -183,13 +183,21 @@ impl App {
       self.set_status_message(format!("No playlist named \"{name}\""), 4);
       return;
     };
-    let items = playlist_queue_items(list);
+    let mut items = playlist_queue_items(list);
     if items.is_empty() {
       self.set_status_message(format!("\"{name}\" has no playable tracks yet"), 4);
       return;
     }
+    // Each entry plays its first copy (Bandcamp, then SoundCloud, then YouTube). With `s` the
+    // tracks are dealt in a random order before the queue starts.
+    if shuffle {
+      use rand::seq::SliceRandom;
+      items.shuffle(&mut rand::rng());
+    }
     self.play_queue.start_playlist(items);
-    self.dispatch(IoEvent::PlayCrossPlaylist(name, 0, shuffle));
+    // The play queue starts the playlist: its first track plays from the native queue, and each
+    // track end takes the next one from the queue.
+    self.dispatch(IoEvent::StartHomeMix { shuffle: false });
   }
 
   /// Enter (or `s`, shuffled) on a mix row. A Total Mix keeps the engine; a platform mix

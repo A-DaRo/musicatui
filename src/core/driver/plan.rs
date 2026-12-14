@@ -98,6 +98,19 @@ pub(super) fn decoded_advance(
   }
 }
 
+/// Whether a decoded track that ended hands the move to the play queue. It does when the play
+/// queue owns the playback, the track is done and not already advancing, and repeat is not set
+/// to replay the track. The move then goes through the same path as Next.
+#[cfg(feature = "audio-decode-queue")]
+pub(super) fn play_queue_takes_track_end(
+  owns_playback: bool,
+  finished: bool,
+  advancing: bool,
+  repeat: RepeatMode,
+) -> bool {
+  owns_playback && finished && !advancing && repeat != RepeatMode::Track
+}
+
 /// What the per-tick cover-art evaluation should do. See the call site for why
 /// this re-evaluates every tick against the desired key instead of latching to
 /// the track identity.
@@ -175,6 +188,51 @@ mod tests {
   use super::*;
 
   const TRACK: &str = "0DiWol3AO6WpXZgp0goxAV";
+
+  #[cfg(feature = "audio-decode-queue")]
+  #[test]
+  fn a_decoded_track_that_ends_under_the_play_queue_hands_over_to_it() {
+    use crate::infra::queue::RepeatMode;
+    // Ended, queue owns playback, not yet advancing: the play queue takes the end.
+    assert!(play_queue_takes_track_end(
+      true,
+      true,
+      false,
+      RepeatMode::Off
+    ));
+    assert!(play_queue_takes_track_end(
+      true,
+      true,
+      false,
+      RepeatMode::Context
+    ));
+    // Still playing, already advancing, not the play queue's, or repeat-one: the decoded
+    // session's own rule decides instead.
+    assert!(!play_queue_takes_track_end(
+      true,
+      false,
+      false,
+      RepeatMode::Off
+    ));
+    assert!(!play_queue_takes_track_end(
+      true,
+      true,
+      true,
+      RepeatMode::Off
+    ));
+    assert!(!play_queue_takes_track_end(
+      false,
+      true,
+      false,
+      RepeatMode::Off
+    ));
+    assert!(!play_queue_takes_track_end(
+      true,
+      true,
+      false,
+      RepeatMode::Track
+    ));
+  }
 
   fn mark(uri: Option<&str>, progress_ms: u128) -> PlaybackMark {
     PlaybackMark {

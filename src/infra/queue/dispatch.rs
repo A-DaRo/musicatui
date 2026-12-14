@@ -2610,3 +2610,21 @@ mod tests {
     );
   }
 }
+
+#[cfg(all(test, feature = "youtube"))]
+mod transient_stream_failure_tests {
+  use super::is_transient_stream_failure;
+
+  #[test]
+  fn a_refused_or_dropped_stream_may_pass_but_a_removed_video_does_not() {
+    assert!(is_transient_stream_failure(&anyhow::anyhow!(
+      "HTTP Error 403: Forbidden"
+    )));
+    assert!(is_transient_stream_failure(&anyhow::anyhow!(
+      "Unable to download webpage: connection reset by peer"
+    )));
+    assert!(!is_transient_stream_failure(&anyhow::anyhow!(
+      "Video unavailable. This video has been removed"
+    )));
+  }
+}

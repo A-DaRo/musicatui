@@ -33,7 +33,11 @@ fn activate(app: &mut App, shuffle: bool) {
     _ => {
       let rows = home_mix_rows(app.home_mixes());
       if let Some(row) = rows.get(cursor).filter(|row| row.is_playable()).cloned() {
-        app.start_home_mix(&row, shuffle);
+        // A mix is already in recommendation order: `s` starts it as Enter does.
+        if shuffle {
+          app.set_status_message("Mixes are already in recommendation order", 3);
+        }
+        app.start_home_mix(&row, false);
       }
     }
   }
