@@ -64,10 +64,15 @@ pub fn draw_input_and_help_box(
   };
   app.view.input_scroll_offset.set(scroll_offset);
 
-  let input_title = match app.view.input_context {
+  let base_title = match app.view.input_context {
     InputContext::PlaylistTrackSearch => app.strings().screens.search_playlist,
     InputContext::SavedTrackSearch => app.strings().screens.search_liked,
     InputContext::GlobalSearch => app.strings().screens.search,
+  };
+  // A combined search shows how many results each music source has so far.
+  let input_title = match app.multi_search() {
+    Some(search) => format!("{base_title}  {}", multi_search_counts(search)),
+    None => base_title.to_string(),
   };
 
   let input = Paragraph::new(lines).scroll((0, scroll_offset)).block(
@@ -204,6 +209,22 @@ fn multi_search_accent(site: SearchSite) -> Color {
     SearchSite::SoundCloud => crate::tui::theme::source_accent::SOUNDCLOUD,
     SearchSite::Bandcamp => crate::tui::theme::source_accent::BANDCAMP,
   }
+}
+
+/// The counts line of the combined search: results per source, `YT:n  SC:n  BC:n`.
+/// A source still searching shows `…`, one that failed shows `-`.
+pub fn multi_search_counts(search: &MultiSourceSearch) -> String {
+  let count = |site: SearchSite| match search.results(site) {
+    SiteResults::Ready(tracks) => tracks.len().to_string(),
+    SiteResults::Loading => "…".to_string(),
+    SiteResults::Unavailable(_) => "-".to_string(),
+  };
+  format!(
+    "YT:{}  SC:{}  BC:{}",
+    count(SearchSite::YouTubeMusic),
+    count(SearchSite::SoundCloud),
+    count(SearchSite::Bandcamp)
+  )
 }
 
 /// One track row of a box: title, artists and duration.
@@ -574,6 +595,17 @@ mod tests {
     app.set_multi_source_results(1, SearchSite::SoundCloud, Err("yt-dlp failed".to_string()));
     app.set_multi_source_results(1, SearchSite::Bandcamp, Ok(vec![]));
     app
+  }
+
+  #[test]
+  fn multi_search_counts_line_reads_each_source_or_its_state() {
+    let mut search = MultiSourceSearch::new("kygo".to_string(), 1);
+    search.set(
+      SearchSite::YouTubeMusic,
+      Ok(vec![multi_track("a"), multi_track("b")]),
+    );
+    search.set(SearchSite::SoundCloud, Err("failed".to_string()));
+    assert_eq!(multi_search_counts(&search), "YT:2  SC:-  BC:…");
   }
 
   #[test]
