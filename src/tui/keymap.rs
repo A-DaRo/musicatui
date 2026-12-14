@@ -656,6 +656,31 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       Binding(|k| k.reconnect_native_streaming),
       help.context_general,
     ),
+    row(help.search_screen, Literal("2"), help.context_general),
+    row(help.play_queue_screen, Literal("3"), help.context_general),
+    row(help.home_preview, Literal("v"), help.context_general),
+    row(help.home_shuffle, Literal("s"), help.context_general),
+    row(help.home_engine, Literal("e"), help.context_general),
+    row(
+      help.queue_keys,
+      Literal("a / e / c / d / J K / P"),
+      help.context_queue,
+    ),
+    row(
+      help.preview_keys,
+      Literal("Enter / c / d / e / Esc"),
+      help.context_queue,
+    ),
+    row(
+      help.detail_keys,
+      Literal("Enter / s / d / P"),
+      help.context_playlist,
+    ),
+    row(
+      help.save_keys,
+      Literal("Enter / Esc"),
+      help.context_playlist_picker,
+    ),
   ]
 }
 
@@ -1008,6 +1033,51 @@ mod tests {
   use std::collections::BTreeSet;
   use std::path::{Path, PathBuf};
 
+  /// The English rows for the combined search, the play queue, the preview, the playlist detail
+  /// and the Save overlay keys, as `[description, key, context]`.
+  fn queue_screen_and_home_rows() -> Vec<Vec<String>> {
+    [
+      ("Combined search screen", "2", "General"),
+      ("Play queue screen", "3", "General"),
+      ("Preview the highlighted playlist or mix", "v", "General"),
+      (
+        "Start a playlist shuffled; mixes keep recommendation order",
+        "s",
+        "General",
+      ),
+      ("Cycle the mix engine", "e", "General"),
+      (
+        "Queue: mode, engine, reroll, drop, move, save",
+        "a / e / c / d / J K / P",
+        "Queue",
+      ),
+      (
+        "Preview: play, reroll, drop, engine, discard",
+        "Enter / c / d / e / Esc",
+        "Queue",
+      ),
+      (
+        "Playlist detail: play, shuffle, remove, save entry",
+        "Enter / s / d / P",
+        "Playlist",
+      ),
+      (
+        "Save overlay: save to the playlist picked",
+        "Enter / Esc",
+        "Add-to-playlist picker",
+      ),
+    ]
+    .into_iter()
+    .map(|(description, key, context)| {
+      vec![
+        description.to_string(),
+        key.to_string(),
+        context.to_string(),
+      ]
+    })
+    .collect()
+  }
+
   use super::*;
   use crate::core::action::{ListTarget, OpenTarget, RepeatSetting, SettingInput};
   use crate::core::plugin_api::{PluginPopup, PluginScreenContent, ShowInfo, TrackInfo};
@@ -1079,6 +1149,7 @@ mod tests {
       crate::core::i18n::EN.help.context_general.to_string(),
     ];
     entries.push(reconnect.clone());
+    entries.extend(queue_screen_and_home_rows());
     let enabled = |row: &Vec<String>| {
       row[0] != "Move selection to middle of list"
         && (cfg!(feature = "cover-art") || row[0] != "Go to cover art view")
@@ -1150,6 +1221,7 @@ mod tests {
       #[cfg(feature = "milkdrop")]
       expected.push(milkdrop_open_row.clone());
       expected.push(reconnect.clone());
+      expected.extend(queue_screen_and_home_rows());
       assert_eq!(
         help_rows(&app),
         expected,
