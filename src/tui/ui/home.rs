@@ -55,6 +55,15 @@ pub fn draw_home(f: &mut Frame<'_>, app: &App, area: Rect) {
       Paragraph::new(format!("New playlist name: {name}_")).style(muted),
       hint,
     );
+  } else if let Some(message) = app.status_message() {
+    // The status line is the only place a result shows on this screen (playback has no bar
+    // of its own), so a played or failed start is said here, in place of the key hints.
+    let style = if app.status_message_is_error() {
+      Style::default().fg(app.user_config.theme.error_text.into())
+    } else {
+      muted
+    };
+    f.render_widget(Paragraph::new(message.to_string()).style(style), hint);
   } else {
     f.render_widget(Paragraph::new(HINT).style(muted), hint);
   }
@@ -244,6 +253,16 @@ pub(crate) mod snapshot_tests {
 
   fn screen_rows(app: &App, width: u16, height: u16) -> Vec<String> {
     screen_rows_with(app, width, height, draw_home)
+  }
+
+  #[test]
+  fn the_status_line_shows_the_result_of_the_last_action_in_place_of_the_hints() {
+    let mut app = app_with_content();
+    app.set_status_message("Playing Inbox", 3);
+    let rows = screen_rows(&app, 100, 12);
+    let last = rows.last().unwrap();
+    assert!(last.contains("Playing Inbox"), "{last}");
+    assert!(!last.contains("search"), "{last}");
   }
 
   fn app_with_content() -> App {
