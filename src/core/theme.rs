@@ -812,6 +812,19 @@ pub fn resolve(color: Color, palette: &Palette) -> [u8; 3] {
   }
 }
 
+/// Source accent colours. Shared by every screen that labels a music source and by
+/// the status-bar line, so one palette serves the terminal and the bar.
+pub mod source_accent {
+  use super::Color;
+
+  /// YouTube Music.
+  pub const YOUTUBE_MUSIC: Color = Color::Rgb(0xe5, 0x53, 0x4b);
+  /// SoundCloud.
+  pub const SOUNDCLOUD: Color = Color::Rgb(0xf0, 0x88, 0x3e);
+  /// Bandcamp.
+  pub const BANDCAMP: Color = Color::Rgb(0x6c, 0xb6, 0xff);
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
