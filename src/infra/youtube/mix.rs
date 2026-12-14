@@ -22,7 +22,7 @@ use super::site::Site;
 use super::{is_valid_video_id, uri_for_video_id, video_id_from_uri, YouTubeSource};
 use crate::core::app::{App, HomeMixes, PlatformMix, PLATFORM_MIXES_PER_SITE, TOTAL_MIX_THEMES};
 use crate::core::cross_playlists::{resolver, store, CandidateSite, CrossFile};
-use crate::core::engine::Engine;
+use crate::core::engine::{AlgoMode, QueueItem, RefillRequest};
 use crate::core::mix::{
   dedupe, identity_key, interleave, MixCandidate, MixSource, MixWeights, HISTORY_WINDOW, MIX_SIZE,
 };
@@ -389,6 +389,10 @@ fn resolve_copy(file: &CrossFile, candidate: &MixCandidate) -> String {
 /// Builds the next mix from the listen history and appends it to the native
 /// queue. Returns how many tracks were added.
 pub(crate) async fn fill_native_queue(app: &Arc<Mutex<App>>) -> usize {
+  // A Home mix keeps following its engine when it drains: the play queue is in total mode.
+  if app.lock().await.play_queue().mode() == AlgoMode::Total {
+    return fill_home_mix(app).await;
+  }
   let weights: MixWeights = app.lock().await.user_config.behavior.mix_weights;
   fill_native_queue_with(app, weights).await
 }
@@ -522,11 +526,119 @@ pub(crate) fn home_mixes_from_history(
   }
 }
 
-/// Starts an autoplay mix limited to `engine`: the native queue is replaced by the fill, and
-/// the first track plays. With `shuffle`, the mix is dealt in a random order first.
-pub(crate) async fn start_home_mix(app: &Arc<Mutex<App>>, engine: Engine, shuffle: bool) {
+/// The most refill rounds one Home mix fill takes: each round asks the play queue for the
+/// recommenders' answer, and the tracks it buffers move to the native queue.
+const HOME_FILL_ROUNDS: usize = 3;
+
+/// The seeds one refill round fetches from: the play queue's seeds when it has them, otherwise
+/// the listen history's newest qualified listens for that platform (a cold start).
+fn home_seeds(request_seeds: &[QueueItem], site: CandidateSite, history: &[Seed]) -> Vec<Seed> {
+  if request_seeds.is_empty() {
+    return history
+      .iter()
+      .filter(|seed| {
+        matches!(
+          (seed, site),
+          (Seed::YouTube(_), CandidateSite::YouTube) | (Seed::SoundCloud(_), CandidateSite::SoundCloud)
+        )
+      })
+      .take(2)
+      .cloned()
+      .collect();
+  }
+  request_seeds
+    .iter()
+    .filter_map(|item| match Site::from_uri(&item.uri) {
+      Some(Site::YouTube) if site == CandidateSite::YouTube => video_id_from_uri(&item.uri)
+        .ok()
+        .map(|id| Seed::YouTube(id.to_string())),
+      Some(Site::SoundCloud) if site == CandidateSite::SoundCloud => {
+        Site::target_from_uri(&item.uri)
+          .ok()
+          .map(|(_, page)| Seed::SoundCloud(page))
+      }
+      _ => None,
+    })
+    .collect()
+}
+
+/// Fetches one refill request's answer: each recommender the engine asks gets a list of its
+/// suggestions for the seeds, in the form [`PlayQueue::accept_refill`] takes.
+async fn fetch_refill_lists(
+  app: &Arc<Mutex<App>>,
+  request: &RefillRequest,
+) -> Vec<(CandidateSite, String, Vec<MixCandidate>)> {
+  let source = build_source(app).await;
+  let history = tokio::task::spawn_blocking(load_listens)
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .map(|records| seeds(&records))
+    .unwrap_or_default();
+  let mut lists = Vec::new();
+  for site in &request.sites {
+    let mut found = Vec::new();
+    for seed in home_seeds(&request.seeds, *site, &history) {
+      match seed {
+        Seed::YouTube(id) => match fetch_youtube_next(INNERTUBE_BASE, &id).await {
+          Ok(more) => found.extend(more),
+          Err(error) => log::info!("home mix: YouTube Music next failed: {error}"),
+        },
+        Seed::SoundCloud(page) => match fetch_soundcloud_related(&source, &page).await {
+          Ok(more) => found.extend(more),
+          Err(error) => log::info!("home mix: SoundCloud related failed: {error:#}"),
+        },
+        Seed::Bandcamp(_) => {}
+      }
+    }
+    let hint = match site {
+      CandidateSite::YouTube => "YTM Up Next",
+      CandidateSite::SoundCloud => "SC Related",
+      CandidateSite::Bandcamp => "BC Related",
+    };
+    lists.push((*site, hint.to_string(), found));
+  }
+  lists
+}
+
+/// Fills the native queue for a Home mix from the play queue: each round asks the play queue
+/// what to fetch (the engine decides the recommenders), fetches it, hands the answer back, and
+/// moves the buffered tracks to the native queue. Returns how many tracks were added.
+async fn fill_home_mix(app: &Arc<Mutex<App>>) -> usize {
+  let mut added = 0;
+  for _ in 0..HOME_FILL_ROUNDS {
+    let request = app.lock().await.play_queue_mut().refill_request();
+    let Some(request) = request else {
+      break;
+    };
+    let lists = fetch_refill_lists(app, &request).await;
+    let mut guard = app.lock().await;
+    guard
+      .play_queue_mut()
+      .accept_refill(request.generation, lists);
+    let buffered: Vec<QueueItem> = guard.play_queue().algo_buffer().cloned().collect();
+    if buffered.is_empty() {
+      break;
+    }
+    for _ in &buffered {
+      guard.play_queue_mut().remove_algo(0);
+    }
+    for item in buffered {
+      let track = queue_track(&item.uri, &item.title, &item.artist, item.duration_ms);
+      if guard.add_track_to_native_queue(track) {
+        added += 1;
+      }
+    }
+  }
+  added
+}
+
+/// Starts a Home mix: the native queue is replaced by the mix's first fill, and the first
+/// track plays. With `shuffle`, the mix is dealt in a random order first. The play queue
+/// already holds the mix's mode and engine (set by the caller).
+pub(crate) async fn start_home_mix(app: &Arc<Mutex<App>>, shuffle: bool) {
   app.lock().await.clear_native_queue();
-  let added = fill_native_queue_with(app, engine.mix_weights()).await;
+  let added = fill_home_mix(app).await;
   let mut guard = app.lock().await;
   if added == 0 {
     guard.set_status_message("No tracks for this mix yet", 4);
@@ -545,6 +657,22 @@ pub(crate) async fn start_home_mix(app: &Arc<Mutex<App>>, engine: Engine, shuffl
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_home_refill_without_seeds_takes_the_platforms_own_history() {
+    let history = vec![
+      Seed::YouTube("dQw4w9WgXcQ".into()),
+      Seed::SoundCloud("https://soundcloud.com/a/b".into()),
+    ];
+    assert_eq!(
+      home_seeds(&[], CandidateSite::SoundCloud, &history),
+      vec![Seed::SoundCloud("https://soundcloud.com/a/b".into())]
+    );
+    assert_eq!(
+      home_seeds(&[], CandidateSite::YouTube, &history),
+      vec![Seed::YouTube("dQw4w9WgXcQ".into())]
+    );
+  }
 
   fn row(id: &str, title: &str, artist: &str, length: &str) -> Value {
     json!({ "playlistPanelVideoRenderer": {

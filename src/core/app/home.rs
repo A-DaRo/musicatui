@@ -207,8 +207,7 @@ impl App {
       }
       HomeMixRow::Placeholder(_) => return,
     }
-    let engine = self.play_queue.engine();
-    self.dispatch(IoEvent::StartHomeMix { engine, shuffle });
+    self.dispatch(IoEvent::StartHomeMix { shuffle });
   }
 
   /// `e` on the startup screen: the next engine for the mixes. Returns it.
@@ -445,8 +444,8 @@ mod tests {
     };
     let items = playlist_queue_items(&list);
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0].site, CandidateSite::YouTube);
-    assert_eq!(items[0].uri, "youtube:one");
+    assert_eq!(items[0].site, CandidateSite::SoundCloud);
+    assert_eq!(items[0].uri, "soundcloud:one");
     assert_eq!(items[0].origin, Origin::Playlist("Inbox".into()));
   }
 

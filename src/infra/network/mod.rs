@@ -154,11 +154,10 @@ pub enum IoEvent {
     title: String,
     duration_ms: Option<u64>,
   },
-  /// Fills the native queue with an autoplay mix limited to `engine`, and starts it (shuffled
-  /// when the flag is set).
+  /// Starts the Home mix the play queue holds (its engine decides the recommenders); shuffled
+  /// when the flag is set.
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
   StartHomeMix {
-    engine: crate::core::engine::Engine,
     shuffle: bool,
   },
   /// Advance the native cross-source queue: play the next queued item, or resume
