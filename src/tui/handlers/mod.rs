@@ -539,6 +539,12 @@ pub(super) fn focus_global_search(app: &mut App) {
   if app.get_current_route().id == RouteId::Error {
     app.clear_api_error();
   }
+  // The combined Search screen is where the typed query goes, so `/` opens it from
+  // any screen, as the digit 2 key does, instead of focusing the input of the screen
+  // underneath.
+  if app.get_current_route().id != RouteId::Search {
+    app.push_navigation_stack(RouteId::Search, ActiveBlock::Input);
+  }
   app.view.input_context = InputContext::GlobalSearch;
   app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
 }
@@ -1445,6 +1451,20 @@ mod tests {
 
     assert_eq!(app.view.input_context, InputContext::GlobalSearch);
     assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
+  }
+
+  #[test]
+  fn slash_opens_the_combined_search_screen_from_other_screens() {
+    for route in [RouteId::Home, RouteId::PlayQueue, RouteId::PlaylistDetail] {
+      let mut app = App::default_connected();
+      app.push_navigation_stack(route.clone(), ActiveBlock::Empty);
+
+      handle_app(Key::Char('/'), &mut app);
+
+      assert_eq!(app.get_current_route().id, RouteId::Search, "from {route:?}");
+      assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
+      assert_eq!(app.view.input_context, InputContext::GlobalSearch);
+    }
   }
 
   #[cfg(target_os = "macos")]
