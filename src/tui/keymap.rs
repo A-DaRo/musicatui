@@ -658,6 +658,12 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
     ),
     row(help.search_screen, Literal("2"), help.context_general),
     row(help.play_queue_screen, Literal("3"), help.context_general),
+    row(help.player_view_screen, Literal("4"), help.context_general),
+    row(
+      help.playlists_view_screen,
+      Literal("5"),
+      help.context_general,
+    ),
     row(help.home_preview, Literal("v"), help.context_general),
     row(help.home_shuffle, Literal("s"), help.context_general),
     row(help.home_engine, Literal("e"), help.context_general),
@@ -1060,6 +1066,8 @@ mod tests {
     [
       ("Combined search screen", "2", "General"),
       ("Play queue screen", "3", "General"),
+      ("Player view", "4", "General"),
+      ("Playlists view", "5", "General"),
       ("Preview the highlighted playlist or mix", "v", "General"),
       (
         "Start a playlist shuffled; mixes keep recommendation order",

@@ -3,6 +3,7 @@ use crate::core::input::Arrow;
 use crate::core::pane::{Pane, PaneNode, SplitAxis};
 use crate::core::state::RuntimeState;
 use crate::core::user_config::BehaviorConfig;
+use crate::tui::ui::sidebar::{sidebar_is_strip, STRIP_WIDTH};
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 
 pub const COMPACT_TOP_ROW_THRESHOLD: u16 = 60;
@@ -476,6 +477,8 @@ fn split_routes_area(app: &App, routes_area: Rect) -> (Rect, Rect) {
   let behavior = &app.user_config.behavior;
   let sidebar = if sidebar_is_hidden(app) {
     [Constraint::Length(0), Constraint::Min(1)]
+  } else if sidebar_is_strip(app) {
+    [Constraint::Length(STRIP_WIDTH), Constraint::Min(1)]
   } else {
     sidebar_constraints(&app.runtime_state)
   };
@@ -892,7 +895,8 @@ mod tests {
 
   #[test]
   fn a_narrow_terminal_leaves_the_now_playing_panel_out() {
-    let app = app_with_now_playing(100, 40);
+    // Below the sidebar strip width the strip takes four columns, so 70 is still too narrow.
+    let app = app_with_now_playing(70, 40);
     let width = content_width_without_now_playing(&app).unwrap();
 
     assert_eq!(compute_main_layout(&app).unwrap().now_playing, None);

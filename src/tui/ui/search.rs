@@ -1,14 +1,18 @@
-use crate::core::app::{App, MultiSourceSearch, SearchResultBlock, SearchSite, SiteResults};
+use crate::core::app::{
+  ActiveBlock, App, MultiSourceSearch, SearchResultBlock, SearchSite, SiteResults,
+};
 use crate::core::format::millis_to_minutes;
 use crate::core::plugin_api::TrackInfo;
 use crate::tui::theme::ThemeExt;
+use crate::tui::ui::playback_marks::{PlaybackMarks, SPINNER_FRAMES};
 use ratatui::{
   layout::{Constraint, Layout, Rect},
   style::{Color, Modifier, Style},
-  text::Span,
+  text::{Line, Span},
   widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap},
   Frame,
 };
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use rspotify::model::PlayableItem;
 use rspotify::prelude::Id;
@@ -16,6 +20,169 @@ use rspotify::prelude::Id;
 use super::util::{
   draw_selectable_list, get_color, get_search_results_highlight_state, join_artist_names,
 };
+
+/// The query banner's height: a bordered row with the query in it.
+pub const SEARCH_BANNER_HEIGHT: u16 = 3;
+
+/// What the banner writes before the query.
+const SEARCH_PREFIX: &str = "Search: ";
+
+/// The banner and the body under it, from the content area of the Search view.
+pub fn split_banner(area: Rect) -> (Rect, Rect) {
+  let [banner, body] = area.layout(&Layout::vertical([
+    Constraint::Length(SEARCH_BANNER_HEIGHT),
+    Constraint::Min(0),
+  ]));
+  (banner, body)
+}
+
+/// Whether the query banner has the keys: the Search view with its text box focused.
+fn banner_focused(app: &App) -> bool {
+  app.get_current_route().active_block == ActiveBlock::Input
+}
+
+/// The terminal cell of the banner's text cursor, when the banner has focus and fits the area.
+pub fn banner_cursor(app: &App, content: Rect) -> Option<(u16, u16)> {
+  if !banner_focused(app) {
+    return None;
+  }
+  let (banner, _) = split_banner(content);
+  if banner.width < 4 || banner.height < SEARCH_BANNER_HEIGHT {
+    return None;
+  }
+  let inner_y = banner.y + 1;
+  let inner_left = banner.x + 1;
+  let inner_right = banner.right().saturating_sub(1);
+  let prefix = SEARCH_PREFIX.width() as u16;
+  let column = prefix + app.view.input_cursor_position - app.view.input_scroll_offset.get();
+  Some((
+    (inner_left + column).min(inner_right.saturating_sub(1)),
+    inner_y,
+  ))
+}
+
+/// The scroll offset that keeps the cursor inside a query field `avail` cells wide.
+fn scroll_for(cursor: u16, offset: u16, avail: u16) -> u16 {
+  if avail == 0 || cursor < offset {
+    cursor
+  } else if cursor >= offset.saturating_add(avail) {
+    cursor + 1 - avail
+  } else {
+    offset
+  }
+}
+
+/// The part of the query that fits `width` cells after skipping the first `skip` cells.
+fn visible_query(chars: &[char], skip: u16, width: u16) -> String {
+  let mut column = 0u16;
+  let mut used = 0u16;
+  let mut visible = String::new();
+  for &c in chars {
+    let cells = UnicodeWidthChar::width(c).unwrap_or(0) as u16;
+    if column < skip {
+      column += cells;
+      continue;
+    }
+    if used + cells > width {
+      break;
+    }
+    visible.push(c);
+    used += cells;
+  }
+  visible
+}
+
+/// The spinner glyph for the animation tick.
+fn spinner_glyph(app: &App) -> &'static str {
+  SPINNER_FRAMES[(app.view.animation_tick % SPINNER_FRAMES.len() as u64) as usize]
+}
+
+/// The result counts of the combined search, one per source: `YT 15  SC 18  BC 9`. A source
+/// still loading shows the spinner, one that failed shows `-`. Empty before the first query.
+fn count_spans(app: &App) -> Vec<Span<'static>> {
+  let Some(search) = app.multi_search() else {
+    return Vec::new();
+  };
+  let mut spans = Vec::new();
+  for site in SearchSite::ALL {
+    if !spans.is_empty() {
+      spans.push(Span::raw("  "));
+    }
+    let label = match site {
+      SearchSite::YouTubeMusic => "YT",
+      SearchSite::SoundCloud => "SC",
+      SearchSite::Bandcamp => "BC",
+    };
+    let count = match search.results(site) {
+      SiteResults::Loading => spinner_glyph(app).to_string(),
+      SiteResults::Ready(tracks) => tracks.len().to_string(),
+      SiteResults::Unavailable(_) => "-".to_string(),
+    };
+    spans.push(Span::styled(
+      format!("{label} {count}"),
+      Style::default().fg(multi_search_accent(site)),
+    ));
+  }
+  spans
+}
+
+/// The query banner: `Search: <query>` on the left with the cursor when it has focus, the
+/// source counts on the right.
+fn draw_search_banner(f: &mut Frame<'_>, app: &App, area: Rect) {
+  let focused = banner_focused(app);
+  let theme = &app.user_config.theme;
+  let border = if focused {
+    theme.active
+  } else {
+    theme.inactive
+  };
+  let block = Block::default()
+    .borders(Borders::ALL)
+    .border_type(BorderType::Rounded)
+    .border_style(Style::default().fg(border.into()))
+    .style(theme.base_style());
+  let inner = block.inner(area);
+  f.render_widget(block, area);
+
+  let counts = count_spans(app);
+  let counts_width: u16 = counts
+    .iter()
+    .map(|span| span.content.width() as u16)
+    .sum::<u16>()
+    .min(inner.width);
+  let [query_area, counts_area] = inner.layout(&Layout::horizontal([
+    Constraint::Min(0),
+    Constraint::Length(counts_width),
+  ]));
+
+  let prefix_width = SEARCH_PREFIX.width() as u16;
+  let avail = query_area.width.saturating_sub(prefix_width);
+  let offset = if focused {
+    let offset = scroll_for(
+      app.view.input_cursor_position,
+      app.view.input_scroll_offset.get(),
+      avail,
+    );
+    app.view.input_scroll_offset.set(offset);
+    offset
+  } else {
+    app.view.input_scroll_offset.set(0);
+    0
+  };
+  let query = visible_query(&app.view.input, offset, avail);
+  let muted = Style::default().fg(theme.inactive.into());
+  f.render_widget(
+    Paragraph::new(Line::from(vec![
+      Span::styled(SEARCH_PREFIX, muted),
+      Span::raw(query),
+    ]))
+    .style(theme.base_style()),
+    query_area,
+  );
+  if !counts.is_empty() {
+    f.render_widget(Paragraph::new(Line::from(counts)), counts_area);
+  }
+}
 
 /// Internet-radio search results: one full-area station list instead of the
 /// five-block Spotify layout (a directory search returns only stations, so
@@ -85,14 +252,14 @@ fn multi_search_accent(site: SearchSite) -> Color {
 }
 
 /// One track row of a box: title, artists and duration.
-fn multi_search_row(track: &TrackInfo, marked: bool) -> String {
+fn multi_search_row(track: &TrackInfo, marked: bool, mark: &str) -> String {
   let duration = millis_to_minutes(u128::from(track.duration_ms));
   let artists = track.artists.join(", ");
   let marker = if marked { "* " } else { "  " };
   if artists.is_empty() {
-    format!("{marker}{}  {}", track.name, duration)
+    format!("{mark}{marker}{}  {}", track.name, duration)
   } else {
-    format!("{marker}{} - {}  {}", track.name, artists, duration)
+    format!("{mark}{marker}{} - {}  {}", track.name, artists, duration)
   }
 }
 
@@ -117,9 +284,10 @@ fn draw_multi_search_boxes(
       layout_chunk.layout(&Layout::vertical([Constraint::Ratio(1, 3); 3]))
     }
   };
+  let marks = PlaybackMarks::of(app);
   for site in SearchSite::ALL {
     let focused = app.view.multi_search_focus == site.index();
-    draw_multi_search_box(f, app, search, site, boxes[site.index()], focused);
+    draw_multi_search_box(f, app, search, site, boxes[site.index()], focused, &marks);
   }
 }
 
@@ -131,6 +299,7 @@ fn draw_multi_search_box(
   site: SearchSite,
   area: Rect,
   focused: bool,
+  marks: &PlaybackMarks,
 ) {
   let accent = multi_search_accent(site);
   let strings = &app.strings().screens;
@@ -156,7 +325,7 @@ fn draw_multi_search_box(
   let results = search.results(site);
   let title = match results {
     SiteResults::Loading => format!(" {} - {} ", site.title(), strings.multi_search_searching),
-    SiteResults::Ready(tracks) => format!(" {} ({}) ", site.title(), tracks.len()),
+    SiteResults::Ready(_) => format!(" {} ", site.title()),
     SiteResults::Unavailable(_) => {
       format!(" {} - {} ", site.title(), strings.multi_search_unavailable)
     }
@@ -206,8 +375,9 @@ fn draw_multi_search_box(
       let rows: Vec<ListItem> = tracks
         .iter()
         .map(|track| {
-          let marked = app.multi_search_is_marked(track.uri.as_deref().unwrap_or_default());
-          ListItem::new(multi_search_row(track, marked))
+          let uri = track.uri.as_deref();
+          let marked = app.multi_search_is_marked(uri.unwrap_or_default());
+          ListItem::new(multi_search_row(track, marked, &marks.row_prefix(uri)))
         })
         .collect();
       let highlight = if focused {
@@ -226,7 +396,15 @@ fn draw_multi_search_box(
   }
 }
 
+/// The Search view: the query banner over the results of the search.
 pub fn draw_search_results(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
+  let (banner, body) = split_banner(layout_chunk);
+  draw_search_banner(f, app, banner);
+  draw_search_body(f, app, body);
+}
+
+/// The results under the banner: the three source boxes, or the Spotify-style lists.
+fn draw_search_body(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
   if app.multi_search().is_some() {
     draw_multi_search_results(f, app, layout_chunk);
     return;
@@ -508,11 +686,11 @@ mod tests {
 
     let content = rendered(&app, Rect::new(0, 0, 130, 20));
 
-    assert!(content.contains("YouTube Music (1)"), "{content}");
+    assert!(content.contains("YouTube Music"), "{content}");
     assert!(content.contains("Firestone - Artist"), "{content}");
     assert!(content.contains("SoundCloud - unavailable"), "{content}");
     assert!(content.contains("yt-dlp failed"), "{content}");
-    assert!(content.contains("Bandcamp (0)"), "{content}");
+    assert!(content.contains("Bandcamp"), "{content}");
     assert!(content.contains("No results"), "{content}");
   }
 
@@ -522,11 +700,7 @@ mod tests {
 
     let content = rendered(&app, Rect::new(0, 0, 100, 40));
 
-    for title in [
-      "YouTube Music (1)",
-      "SoundCloud - unavailable",
-      "Bandcamp (0)",
-    ] {
+    for title in ["YouTube Music", "SoundCloud - unavailable", "Bandcamp"] {
       assert!(content.contains(title), "{title} missing: {content}");
     }
   }
@@ -661,5 +835,196 @@ mod tests {
         "{text}"
       );
     }
+  }
+}
+
+#[cfg(test)]
+mod banner_tests {
+  use super::*;
+  use crate::core::plugin_api::TrackInfo;
+  use crate::core::source::Source;
+  use ratatui::{backend::TestBackend, Terminal};
+
+  fn track(name: &str, uri: &str) -> TrackInfo {
+    TrackInfo {
+      generated_name: None,
+      uri: Some(uri.to_string()),
+      name: name.to_string(),
+      artists: vec!["Artist".to_string()],
+      album: String::new(),
+      duration_ms: 185_000,
+      id: Some(name.to_string()),
+      album_id: None,
+      artist_refs: vec![],
+      is_playable: true,
+      is_local: false,
+      track_number: 0,
+      explicit: false,
+      image_url: None,
+      release_date: None,
+    }
+  }
+
+  /// A combined search for "kygo": YouTube Music 1 track, SoundCloud failed, Bandcamp 0.
+  fn searched_app() -> App {
+    let mut app = App::default();
+    app.view.input = "kygo".chars().collect();
+    app.view.input_idx = 4;
+    app.view.input_cursor_position = 4;
+    app.start_multi_source_search("kygo".to_string());
+    app.set_multi_source_results(
+      1,
+      SearchSite::YouTubeMusic,
+      Ok(vec![track("Firestone", "youtube:firestone")]),
+    );
+    app.set_multi_source_results(1, SearchSite::SoundCloud, Err("yt-dlp failed".to_string()));
+    app.set_multi_source_results(1, SearchSite::Bandcamp, Ok(vec![]));
+    app
+  }
+
+  fn lines(app: &App, width: u16, height: u16) -> Vec<String> {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal
+      .draw(|f| draw_search_results(f, app, Rect::new(0, 0, width, height)))
+      .unwrap();
+    let buffer = terminal.backend().buffer();
+    (0..height)
+      .map(|y| {
+        (0..width)
+          .filter_map(|x| buffer.cell((x, y)))
+          .map(|cell| cell.symbol())
+          .collect::<String>()
+      })
+      .collect()
+  }
+
+  #[test]
+  fn the_banner_shows_the_query_and_the_counts_above_the_boxes_at_140_by_40() {
+    let app = searched_app();
+    let rows = lines(&app, 140, 40);
+
+    assert!(rows[1].contains("Search: kygo"), "{rows:?}");
+    assert!(rows[1].contains("YT 1  SC -  BC 0"), "{rows:?}");
+    assert!(rows[3].contains("YouTube Music"), "{rows:?}");
+    assert!(rows[4].contains("Firestone - Artist"), "{rows:?}");
+    assert!(rows[4].contains("Bandcamp") || rows[3].contains("Bandcamp"));
+  }
+
+  #[test]
+  fn the_banner_and_the_stacked_boxes_fit_90_by_30() {
+    let app = searched_app();
+    let rows = lines(&app, 90, 30);
+
+    assert!(rows[1].contains("Search: kygo"), "{rows:?}");
+    assert!(rows[1].contains("YT 1  SC -  BC 0"), "{rows:?}");
+    let boxes = rows[3..].join("\n");
+    for title in ["YouTube Music", "SoundCloud", "Bandcamp"] {
+      assert!(boxes.contains(title), "{title} missing:\n{boxes}");
+    }
+  }
+
+  #[test]
+  fn the_boxes_say_enter_to_search_before_the_first_query() {
+    let mut app = App::default();
+    app.set_active_source(Source::YouTube);
+    let rows = lines(&app, 140, 30);
+    assert!(rows.join("\n").contains("Enter to search"), "{rows:?}");
+  }
+
+  #[test]
+  fn the_counts_show_a_spinner_for_a_source_that_still_loads() {
+    let mut app = App::default();
+    app.start_multi_source_search("kygo".to_string());
+    app.view.animation_tick = 3;
+    let rows = lines(&app, 140, 30);
+    assert!(rows[1].contains("YT ⠸  SC ⠸  BC ⠸"), "{rows:?}");
+  }
+
+  #[test]
+  fn the_banner_cursor_sits_after_the_query_inside_the_banner() {
+    let mut app = searched_app();
+    app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
+    let content = Rect::new(0, 0, 140, 40);
+    // "Search: " is 8 cells, the query 4 cells: the cursor is at column 1 + 8 + 4.
+    assert_eq!(banner_cursor(&app, content), Some((13, 1)));
+    app.set_current_route_state(Some(ActiveBlock::SearchResultBlock), None);
+    assert_eq!(banner_cursor(&app, content), None);
+  }
+
+  #[test]
+  fn a_long_query_scrolls_so_the_cursor_stays_in_the_banner() {
+    let mut app = App::default();
+    app.view.input = "a".repeat(200).chars().collect();
+    app.view.input_idx = 200;
+    app.view.input_cursor_position = 200;
+    app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
+    let rows = lines(&app, 60, 10);
+    assert!(rows[1].starts_with('│'), "{rows:?}");
+    assert!(app.view.input_scroll_offset.get() > 0);
+    let (x, _) = banner_cursor(&app, Rect::new(0, 0, 60, 10)).unwrap();
+    assert!(x < 59, "cursor leaves the banner at {x}");
+  }
+}
+
+#[cfg(test)]
+mod equalizer_tests {
+  use super::*;
+  use crate::core::plugin_api::TrackInfo;
+  use crate::core::test_helpers::playing_with_art;
+  use ratatui::{backend::TestBackend, Terminal};
+
+  #[test]
+  fn the_row_of_the_playing_track_shows_the_equalizer_at_the_start() {
+    let mut app = App::default();
+    app.current_playback_context = Some(playing_with_art("abc123", "https://example.com/a.jpg"));
+    app.view.animation_tick = 1;
+    app.start_multi_source_search("kygo".to_string());
+    let playing = TrackInfo {
+      generated_name: None,
+      uri: Some("spotify:track:abc123".to_string()),
+      name: "Playing".to_string(),
+      artists: vec!["Artist".to_string()],
+      album: String::new(),
+      duration_ms: 185_000,
+      id: Some("abc123".to_string()),
+      album_id: None,
+      artist_refs: vec![],
+      is_playable: true,
+      is_local: false,
+      track_number: 0,
+      explicit: false,
+      image_url: None,
+      release_date: None,
+    };
+    let other = TrackInfo {
+      uri: Some("youtube:other".to_string()),
+      name: "Other".to_string(),
+      id: Some("other".to_string()),
+      ..playing.clone()
+    };
+    app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![playing, other]));
+
+    let mut terminal = Terminal::new(TestBackend::new(140, 30)).unwrap();
+    terminal
+      .draw(|f| draw_search_results(f, &app, Rect::new(0, 0, 140, 30)))
+      .unwrap();
+    let buffer = terminal.backend().buffer();
+    let row = |y: u16| -> String {
+      (0..140)
+        .filter_map(|x| buffer.cell((x, y)))
+        .map(|cell| cell.symbol())
+        .collect()
+    };
+    let text: Vec<String> = (0..30).map(row).collect();
+    let playing_row = text
+      .iter()
+      .find(|r| r.contains("Playing - Artist"))
+      .expect("row drawn");
+    assert!(playing_row.contains("▂▅▇"), "{playing_row}");
+    let other_row = text
+      .iter()
+      .find(|r| r.contains("Other - Artist"))
+      .expect("row drawn");
+    assert!(!other_row.contains("▂▅▇"), "{other_row}");
   }
 }

@@ -105,7 +105,8 @@ mod tests {
 
   #[test]
   fn opening_the_now_playing_panel_on_a_narrow_terminal_says_why_it_does_not_show() {
-    let mut app = app_on_playbar(100, 40);
+    // A terminal under the sidebar strip width, where the panel does not fit beside the content.
+    let mut app = app_on_playbar(70, 40);
 
     handler(Key::Enter, &mut app);
 

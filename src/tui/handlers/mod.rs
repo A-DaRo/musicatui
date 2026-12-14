@@ -1926,3 +1926,30 @@ mod tests {
     assert!(!app.view.milkdrop);
   }
 }
+
+#[cfg(test)]
+mod search_banner_focus_tests {
+  use super::*;
+  use crate::core::app::InputContext;
+
+  #[test]
+  fn slash_from_the_results_returns_focus_to_the_banner_and_keeps_the_query() {
+    let mut app = App::default_connected();
+    app.view.input = "kygo".chars().collect();
+    app.view.input_idx = 4;
+    app.view.input_cursor_position = 4;
+    app.start_multi_source_search("kygo".to_string());
+    app.push_navigation_stack(RouteId::Search, ActiveBlock::SearchResultBlock);
+
+    handle_app(Key::Char('/'), &mut app);
+
+    assert_eq!(app.get_current_route().id, RouteId::Search);
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
+    assert_eq!(app.view.input_context, InputContext::GlobalSearch);
+    assert_eq!(app.view.input.iter().collect::<String>(), "kygo");
+    assert_eq!(
+      app.multi_search().map(|s| s.query().to_string()),
+      Some("kygo".into())
+    );
+  }
+}

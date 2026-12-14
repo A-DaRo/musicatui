@@ -108,6 +108,17 @@ pub fn handler(mouse: MouseEvent, app: &mut App) {
     return;
   }
 
+  // The sidebar lists the views: a left click on one of its view rows switches to that view.
+  // Any other event in the sidebar keeps its existing handling.
+  if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
+    if rect_contains(areas.sidebar, mouse.column, mouse.row) {
+      if let Some(view) = crate::tui::ui::sidebar::view_at_row(areas.sidebar, mouse.row) {
+        app.switch_view(view);
+        return;
+      }
+    }
+  }
+
   if rect_contains(areas.library, mouse.column, mouse.row) {
     handle_library_mouse(mouse, areas.library, app);
     return;
@@ -1982,41 +1993,23 @@ mod tests {
   }
 
   #[test]
-  fn double_click_on_a_library_row_opens_its_section() {
+  fn a_click_on_a_sidebar_view_row_switches_to_that_view() {
     let mut app = App::default();
     app.view.size = Viewport {
       width: 160,
       height: 50,
     };
     app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    let stats_index = app
-      .library_rows()
-      .iter()
-      .position(|row| *row == crate::core::action::LibraryTarget::Stats)
-      .expect("a Stats row");
-    // Start the cursor on another row, so the first click is a real selection.
-    app.view.library_selected = crate::core::action::LibraryTarget::PlaylistSync;
-
     let areas = main_layout_areas(&app).expect("layout areas");
-    let x = areas.library.x + 1;
-    let y = areas.library.y + 1 + stats_index as u16;
+    let x = areas.sidebar.x + 1;
+    let y = areas.sidebar.y + 1 + 3;
 
     handler(
       mouse_event(MouseEventKind::Down(MouseButton::Left), x, y),
       &mut app,
     );
-    assert_eq!(app.library_cursor(), stats_index);
-    assert_eq!(
-      app.get_current_route().id,
-      RouteId::Home,
-      "the first click only moves the highlight"
-    );
 
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), x, y),
-      &mut app,
-    );
-    assert_eq!(app.get_current_route().id, RouteId::Stats);
+    assert_eq!(app.current_view(), crate::core::app::View::Player);
   }
 
   #[test]

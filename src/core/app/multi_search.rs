@@ -149,6 +149,17 @@ impl App {
     if self.view.multi_search_cursor[index].is_none() && !self.multi_search_items(site).is_empty() {
       self.view.multi_search_cursor[index] = Some(0);
     }
+    // A submitted search puts focus on the first box with results: when the box in focus is
+    // still empty, focus moves to the first box that has tracks.
+    let focused = SearchSite::ALL[self.view.multi_search_focus.min(SearchSite::ALL.len() - 1)];
+    if self.multi_search_items(focused).is_empty() {
+      if let Some(first) = SearchSite::ALL
+        .into_iter()
+        .find(|candidate| !self.multi_search_items(*candidate).is_empty())
+      {
+        self.view.multi_search_focus = first.index();
+      }
+    }
     self.display_revisions.bump(DisplayDomain::Search);
     true
   }
