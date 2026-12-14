@@ -164,6 +164,15 @@ pub enum IoEvent {
   /// by `infra::youtube::dispatch::route_youtube_event`.
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
   RefillPlayQueue(crate::core::engine::RefillRequest),
+  /// Builds the opening of a mix for the play queue's preview screen (the first tracks the
+  /// mix would play, from the given engine, or the queue's own engine when `None`). Consumed by
+  /// `infra::youtube::dispatch::route_youtube_event`.
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  PreviewMix {
+    title: String,
+    origin: String,
+    engine: Option<crate::core::engine::Engine>,
+  },
   /// Advance the native cross-source queue: play the next queued item, or resume
   /// the suspended per-source context when the queue drains. Consumed by
   /// `infra::queue::dispatch::route_queue_event` (wired first in the pump); it
@@ -671,6 +680,8 @@ impl Network {
         | IoEvent::GetYouTubePlaylists
         | IoEvent::LoadHomeMixes
         | IoEvent::StartHomeMix { .. }
+        | IoEvent::RefillPlayQueue(_)
+        | IoEvent::PreviewMix { .. }
         | IoEvent::FillCrossCopies { .. }
         | IoEvent::GetYouTubeTracks(..)
         | IoEvent::CreateYouTubePlaylist(_)
@@ -1120,6 +1131,7 @@ impl Network {
       IoEvent::LoadHomeMixes
       | IoEvent::StartHomeMix { .. }
       | IoEvent::RefillPlayQueue(_)
+      | IoEvent::PreviewMix { .. }
       | IoEvent::FillCrossCopies { .. } => {}
       #[cfg(feature = "queue-download")]
       IoEvent::AdvanceNativeQueueAfterFetchFailure(_) => {}

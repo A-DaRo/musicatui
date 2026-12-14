@@ -49,6 +49,20 @@ fn open_new_playlist_prompt(app: &mut App) {
   app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
 }
 
+/// `v`: opens the preview of the highlighted playlist or mix on the play queue screen.
+fn preview(app: &mut App) {
+  let pane = app.view.home_pane;
+  let cursor = app.view.home_cursor[pane];
+  if pane == PLAYLISTS_PANE {
+    app.open_home_playlist_preview(cursor);
+  } else {
+    let rows = home_mix_rows(app.home_mixes());
+    if let Some(row) = rows.get(cursor).cloned() {
+      app.open_home_mix_preview(&row);
+    }
+  }
+}
+
 pub fn handler(key: Key, app: &mut App) {
   let pane = app.view.home_pane;
   match key {
@@ -71,7 +85,7 @@ pub fn handler(key: Key, app: &mut App) {
       app.cycle_home_engine();
     }
     Key::Char('N') => open_new_playlist_prompt(app),
-    Key::Char('v') => app.set_status_message("Preview: coming soon", 4),
+    Key::Char('v') => preview(app),
     Key::Char('P') => app.open_save_overlay_for_now_playing(),
     Key::Char('i') if app.open_home_playlist_detail() => {
       app.push_navigation_stack(RouteId::PlaylistDetail, ActiveBlock::PlaylistDetail);
@@ -115,10 +129,10 @@ mod tests {
   }
 
   #[test]
-  fn v_shows_the_preview_placeholder() {
+  fn v_without_a_playlist_says_there_is_nothing_to_preview() {
     let mut app = App::default();
     handler(Key::Char('v'), &mut app);
-    assert_eq!(app.status_message(), Some("Preview: coming soon"));
+    assert_eq!(app.status_message(), Some("No playlist to preview yet"));
   }
 }
 

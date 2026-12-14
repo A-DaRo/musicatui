@@ -115,6 +115,7 @@ impl Default for App {
       multi_search_generation: 0,
       multi_search_pending_mark: None,
       multi_search_pairs: Vec::new(),
+      preview: None,
       play_queue: crate::core::engine::PlayQueue::new(
         crate::core::engine::AlgoMode::default(),
         crate::core::engine::Engine::default(),

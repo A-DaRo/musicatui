@@ -24,7 +24,7 @@ use crate::core::app::{App, HomeMixes, PlatformMix, PLATFORM_MIXES_PER_SITE, TOT
 use crate::core::cross_playlists::{
   resolver, store, Candidate, CandidateSite, Candidates, CrossEntry, CrossFile,
 };
-use crate::core::engine::{QueueItem, RefillRequest};
+use crate::core::engine::{AlgoMode, Engine, PlayQueue, QueueItem, RefillRequest};
 use crate::core::mix::{
   dedupe, identity_key, interleave, MixCandidate, MixSource, MixWeights, HISTORY_WINDOW, MIX_SIZE,
 };
@@ -715,6 +715,48 @@ pub(crate) async fn start_home_mix(app: &Arc<Mutex<App>>, _shuffle: bool) {
     return;
   };
   guard.play_queue_item(&first, 0);
+}
+
+/// How many tracks a mix preview shows: the most a buffer holds.
+const PREVIEW_TRACKS: usize = 5;
+
+/// The opening of a mix, as the mix would play it: a throwaway total-mode queue asks the
+/// recommenders the same way a live mix does, and its buffer is the preview. `engine` is the
+/// mix's own engine, or the play queue's engine when it is `None`.
+async fn build_preview_mix(app: &Arc<Mutex<App>>, engine: Option<Engine>) -> Vec<QueueItem> {
+  let engine = match engine {
+    Some(engine) => engine,
+    None => app.lock().await.play_queue().engine(),
+  };
+  let mut probe = PlayQueue::new(AlgoMode::Total, engine, PREVIEW_TRACKS);
+  for _ in 0..HOME_FILL_ROUNDS {
+    let Some(request) = probe.refill_request() else {
+      break;
+    };
+    let lists = fetch_refill_lists(app, &request).await;
+    probe.accept_refill(request.generation, lists);
+    if probe.algo_len() >= PREVIEW_TRACKS {
+      break;
+    }
+  }
+  probe.algo_buffer().cloned().collect()
+}
+
+/// Builds a mix's preview and hands it to the play queue, which shows it on its screen. The
+/// play queue itself is not touched: playback changes only when the preview is committed.
+pub(crate) async fn preview_mix(
+  app: &Arc<Mutex<App>>,
+  title: &str,
+  origin: &str,
+  engine: Option<Engine>,
+) {
+  let items = build_preview_mix(app, engine).await;
+  let mut guard = app.lock().await;
+  if items.is_empty() {
+    guard.set_status_message("No tracks for this mix yet", 4);
+    return;
+  }
+  guard.install_preview(title, origin, engine, items);
 }
 
 #[cfg(test)]

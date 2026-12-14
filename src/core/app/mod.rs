@@ -358,6 +358,8 @@ pub struct App {
   multi_search_generation: u64,
   /// The user queue and the algo buffer behind combined-search Enter and `a`.
   play_queue: crate::core::engine::PlayQueue,
+  /// The opening of a mix or playlist shown on the play queue screen before Enter commits it.
+  preview: Option<crate::core::engine::Preview>,
   /// The track marked with `m`, with its column, while it waits for a partner.
   multi_search_pending_mark: Option<(SearchSite, String)>,
   /// Pairs made with `m`, as the two tracks' URIs.

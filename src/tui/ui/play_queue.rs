@@ -3,7 +3,7 @@
 
 use crate::core::app::{ActiveBlock, App};
 use crate::core::cross_playlists::CandidateSite;
-use crate::core::engine::{Origin, QueueItem};
+use crate::core::engine::{Origin, Preview, QueueItem};
 use crate::core::format::millis_to_minutes;
 use crate::core::theme::source_accent;
 use crate::tui::theme::ThemeExt;
@@ -69,7 +69,14 @@ pub fn divider_text(engine: &str, seed: usize) -> String {
   format!("──── Algo Continuation [{engine} · seeded from #{seed}] ────")
 }
 
+/// The hint line of a preview.
+pub const PREVIEW_HINT: &str = "[Enter] Play  [c] Reroll  [d] Drop  [e] Engine  [Esc] Discard";
+
 pub fn draw_play_queue(f: &mut Frame<'_>, app: &App, area: Rect) {
+  if let Some(preview) = app.preview() {
+    draw_preview(f, app, area, preview);
+    return;
+  }
   let [header, now, body, hint] = area.layout(&Layout::vertical([
     Constraint::Length(1),
     Constraint::Length(1),
@@ -178,6 +185,58 @@ fn draw_rows(f: &mut Frame<'_>, app: &App, area: Rect) {
     .highlight_symbol(if focused { "> " } else { "  " });
   let mut state = ListState::default().with_selected(Some(selected));
   f.render_stateful_widget(list, area, &mut state);
+}
+
+/// The preview: the title says the current audio keeps playing, the origin line says where the
+/// tracks come from, and the rows are the opening the mix or playlist would play.
+fn draw_preview(f: &mut Frame<'_>, app: &App, area: Rect, preview: &Preview) {
+  let [title, origin, body, hint] = area.layout(&Layout::vertical([
+    Constraint::Length(1),
+    Constraint::Length(1),
+    Constraint::Min(0),
+    Constraint::Length(1),
+  ]));
+  let muted = Style::default().fg(app.user_config.theme.hint.into());
+  f.render_widget(
+    Paragraph::new(format!(
+      "PREVIEW: {} [Current audio keeps playing]",
+      preview.title
+    ))
+    .style(
+      app
+        .user_config
+        .theme
+        .base_style()
+        .add_modifier(Modifier::BOLD),
+    ),
+    title,
+  );
+  f.render_widget(Paragraph::new(preview.origin.as_str()).style(muted), origin);
+
+  if preview.items().is_empty() {
+    f.render_widget(
+      Paragraph::new("Every track is dropped. Esc discards the preview.").style(muted),
+      body,
+    );
+  } else {
+    let items: Vec<ListItem> = preview
+      .items()
+      .iter()
+      .enumerate()
+      .map(|(index, item)| ListItem::new(user_row_text(index + 1, item)))
+      .collect();
+    let focused = app.get_current_route().active_block == ActiveBlock::PlayQueue;
+    let highlight = Style::default()
+      .fg(app.user_config.theme.selected.into())
+      .add_modifier(Modifier::REVERSED);
+    let list = List::new(items)
+      .style(app.user_config.theme.base_style())
+      .highlight_style(if focused { highlight } else { Style::default() })
+      .highlight_symbol(if focused { "> " } else { "  " });
+    let mut state = ListState::default().with_selected(Some(app.preview_cursor()));
+    f.render_stateful_widget(list, body, &mut state);
+  }
+  f.render_widget(Paragraph::new(PREVIEW_HINT).style(muted), hint);
 }
 
 #[cfg(test)]

@@ -784,7 +784,11 @@ fn handle_escape(app: &mut App) {
         artist.artist_selected_block = ArtistBlock::Empty;
       }
     }
-    ActiveBlock::Error | ActiveBlock::PlaylistDetail | ActiveBlock::PlayQueue => {
+    ActiveBlock::PlayQueue => {
+      app.discard_preview();
+      app.pop_navigation_stack();
+    }
+    ActiveBlock::Error | ActiveBlock::PlaylistDetail => {
       app.pop_navigation_stack();
     }
     ActiveBlock::Dialog(dialog_context) => dismiss_dialog(app, dialog_context),
