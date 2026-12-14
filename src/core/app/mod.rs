@@ -350,6 +350,10 @@ pub struct App {
   multi_search_generation: u64,
   /// The user queue and the algo buffer behind combined-search Enter and `a`.
   play_queue: crate::core::engine::PlayQueue,
+  /// The track marked with `m`, with its column, while it waits for a partner.
+  multi_search_pending_mark: Option<(SearchSite, String)>,
+  /// Pairs made with `m`, as the two tracks' URIs.
+  multi_search_pairs: Vec<(String, String)>,
   pub selected_album_simplified: Option<SelectedAlbum>,
   pub selected_album_full: Option<SelectedFullAlbum>,
   pub song_progress_ms: u128,

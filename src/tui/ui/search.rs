@@ -179,7 +179,7 @@ fn draw_radio_station_results(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) 
 
 /// The terminal width from which the three source boxes sit side by side;
 /// narrower terminals stack them, one above the next.
-pub const MULTI_SEARCH_SIDE_BY_SIDE_MIN_WIDTH: u16 = 120;
+pub const MULTI_SEARCH_SIDE_BY_SIDE_MIN_WIDTH: u16 = 115;
 
 /// How the three source boxes are arranged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,13 +207,14 @@ fn multi_search_accent(site: SearchSite) -> Color {
 }
 
 /// One track row of a box: title, artists and duration.
-fn multi_search_row(track: &TrackInfo) -> String {
+fn multi_search_row(track: &TrackInfo, marked: bool) -> String {
   let duration = millis_to_minutes(u128::from(track.duration_ms));
   let artists = track.artists.join(", ");
+  let marker = if marked { "* " } else { "  " };
   if artists.is_empty() {
-    format!("{}  {}", track.name, duration)
+    format!("{marker}{}  {}", track.name, duration)
   } else {
-    format!("{} - {}  {}", track.name, artists, duration)
+    format!("{marker}{} - {}  {}", track.name, artists, duration)
   }
 }
 
@@ -299,7 +300,10 @@ fn draw_multi_search_box(
     SiteResults::Ready(tracks) => {
       let rows: Vec<ListItem> = tracks
         .iter()
-        .map(|track| ListItem::new(multi_search_row(track)))
+        .map(|track| {
+          let marked = app.multi_search_is_marked(track.uri.as_deref().unwrap_or_default());
+          ListItem::new(multi_search_row(track, marked))
+        })
         .collect();
       let highlight = if focused {
         Style::default().add_modifier(Modifier::REVERSED)
@@ -573,9 +577,9 @@ mod tests {
   }
 
   #[test]
-  fn multi_search_sits_side_by_side_from_120_columns_and_stacks_below() {
-    assert_eq!(multi_search_layout(119), MultiSearchLayout::Stacked);
-    assert_eq!(multi_search_layout(120), MultiSearchLayout::SideBySide);
+  fn multi_search_sits_side_by_side_from_115_columns_and_stacks_below() {
+    assert_eq!(multi_search_layout(114), MultiSearchLayout::Stacked);
+    assert_eq!(multi_search_layout(115), MultiSearchLayout::SideBySide);
   }
 
   #[test]

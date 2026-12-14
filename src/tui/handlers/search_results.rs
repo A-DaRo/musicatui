@@ -497,7 +497,16 @@ fn handle_multi_search_key(key: Key, app: &mut App) {
     k if common_key_events::right_event(k, &app.user_config.keys) && focus < last => {
       app.view.multi_search_focus = step_focus(focus, true);
     }
-    Key::Tab => app.view.multi_search_focus = next_focus(focus),
+    Key::Tab | Key::Char('l') => app.view.multi_search_focus = next_focus(focus),
+    Key::Char('h') => {
+      app.view.multi_search_focus = (focus + last) % SearchSite::ALL.len();
+    }
+    Key::Char('m') => {
+      if let Some(track) = selected_multi_track(app, site) {
+        app.mark_multi_search_track(site, &track);
+      }
+    }
+    Key::Char('P') => app.set_status_message("Save: coming soon", 4),
     k if common_key_events::toward_sidebar_event(k, &app.user_config) => {
       common_key_events::focus_sidebar(app);
     }
@@ -1047,6 +1056,47 @@ mod tests {
       app.play_queue().mode(),
       crate::core::engine::AlgoMode::Partial
     );
+  }
+
+  #[test]
+  fn h_and_l_switch_columns_and_wrap_like_tab() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    app.start_multi_source_search("kygo".to_string());
+
+    handler(Key::Char('l'), &mut app);
+    assert_eq!(app.view.multi_search_focus, 1);
+    handler(Key::Char('h'), &mut app);
+    assert_eq!(app.view.multi_search_focus, 0);
+    handler(Key::Char('h'), &mut app);
+    assert_eq!(
+      app.view.multi_search_focus, 2,
+      "h wraps from the first column"
+    );
+  }
+
+  #[test]
+  fn m_pairs_two_marked_results_from_different_columns() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    app.start_multi_source_search("kygo".to_string());
+    app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![result_track("yt")]));
+    app.set_multi_source_results(1, SearchSite::SoundCloud, Ok(vec![result_track("sc")]));
+
+    handler(Key::Char('m'), &mut app);
+    assert_eq!(app.multi_search_pair_count(), 0, "the first mark waits");
+    handler(Key::Char('l'), &mut app);
+    handler(Key::Char('m'), &mut app);
+    assert_eq!(app.multi_search_pair_count(), 1);
+  }
+
+  #[test]
+  fn capital_p_shows_the_save_placeholder() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    app.start_multi_source_search("kygo".to_string());
+    handler(Key::Char('P'), &mut app);
+    assert_eq!(app.status_message(), Some("Save: coming soon"));
   }
 
   #[test]
