@@ -15,6 +15,7 @@ pub mod lyrics;
 pub mod milkdrop;
 pub mod now_playing;
 pub mod panes;
+pub mod play_queue;
 pub mod player;
 pub mod playlist_detail;
 pub mod playlist_sync;
@@ -118,6 +119,9 @@ fn draw_route_content(f: &mut Frame<'_>, app: &App, content_area: Rect) {
     }
     RouteId::PlaylistDetail => {
       playlist_detail::draw_playlist_detail(f, app, content_area);
+    }
+    RouteId::PlayQueue => {
+      play_queue::draw_play_queue(f, app, content_area);
     }
     RouteId::Discover => {
       draw_discover(f, app, content_area);

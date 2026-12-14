@@ -28,6 +28,7 @@ mod miniplayer;
 mod mouse;
 mod panes;
 mod party;
+mod play_queue;
 mod playbar;
 mod playlist;
 mod playlist_detail;
@@ -254,6 +255,8 @@ pub fn handle_app(key: Key, app: &mut App) {
     && home::captures_key_before_globals(key))
     || (app.get_current_route().active_block == ActiveBlock::PlaylistDetail
       && playlist_detail::captures_key_before_globals(key))
+    || (app.get_current_route().active_block == ActiveBlock::PlayQueue
+      && play_queue::captures_key_before_globals(key))
   {
     handle_block_events(key, app);
     return;
@@ -369,6 +372,10 @@ pub fn handle_app(key: Key, app: &mut App) {
       if app.open_home_playlist_detail() {
         app.push_navigation_stack(RouteId::PlaylistDetail, ActiveBlock::PlaylistDetail);
       }
+    }
+    // Screen key 3 opens the play queue screen, unless a text input has focus.
+    Key::Char('3') if app.get_current_route().active_block != ActiveBlock::Input => {
+      app.push_navigation_stack(RouteId::PlayQueue, ActiveBlock::PlayQueue);
     }
     // Screen key 1 opens the startup screen, unless a text input has focus.
     Key::Char('1') if app.get_current_route().active_block != ActiveBlock::Input => {
@@ -641,6 +648,9 @@ fn handle_block_events(key: Key, app: &mut App) {
     ActiveBlock::Home => {
       home::handler(key, app);
     }
+    ActiveBlock::PlayQueue => {
+      play_queue::handler(key, app);
+    }
     ActiveBlock::PlaylistDetail => {
       playlist_detail::handler(key, app);
     }
@@ -774,7 +784,7 @@ fn handle_escape(app: &mut App) {
         artist.artist_selected_block = ArtistBlock::Empty;
       }
     }
-    ActiveBlock::Error | ActiveBlock::PlaylistDetail => {
+    ActiveBlock::Error | ActiveBlock::PlaylistDetail | ActiveBlock::PlayQueue => {
       app.pop_navigation_stack();
     }
     ActiveBlock::Dialog(dialog_context) => dismiss_dialog(app, dialog_context),

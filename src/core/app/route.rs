@@ -52,6 +52,8 @@ pub enum ActiveBlock {
   Error,
   HelpMenu,
   PlaylistDetail,
+  /// The play queue screen: now playing, the user queue and the algo continuation.
+  PlayQueue,
   Home,
   Input,
   Library,
@@ -142,6 +144,8 @@ pub enum RouteId {
   Home,
   /// The entries of one Playlist, with the copies each entry has.
   PlaylistDetail,
+  /// The play queue screen (key 3).
+  PlayQueue,
   RecentlyPlayed,
   Search,
   SelectedDevice,
