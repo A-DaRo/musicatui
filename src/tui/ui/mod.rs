@@ -16,6 +16,7 @@ pub mod milkdrop;
 pub mod now_playing;
 pub mod panes;
 pub mod play_queue;
+pub mod playback_marks;
 pub mod player;
 pub mod player_view;
 pub mod playlist_detail;

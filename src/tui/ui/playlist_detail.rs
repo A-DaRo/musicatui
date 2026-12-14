@@ -6,6 +6,7 @@ use crate::core::cross_playlists::{CandidateSite, CrossEntry};
 use crate::core::format::millis_to_minutes;
 use crate::core::theme::source_accent;
 use crate::tui::theme::ThemeExt;
+use crate::tui::ui::playback_marks::{PlaybackMarks, ROW_MARK_WIDTH};
 use ratatui::{
   layout::Rect,
   style::{Color, Modifier, Style},
@@ -30,10 +31,16 @@ fn accent(site: CandidateSite) -> Color {
 }
 
 /// One entry's line: `n. Artist — Title  mm:ss  [BC] [SC] [YT]`.
-fn entry_line(app: &App, index: usize, entry: &CrossEntry, pending: bool) -> Line<'static> {
+fn entry_line(
+  app: &App,
+  index: usize,
+  entry: &CrossEntry,
+  pending: bool,
+  mark: &str,
+) -> Line<'static> {
   let muted = Style::default().fg(app.user_config.theme.inactive.into());
   let mut spans = vec![Span::raw(format!(
-    "{:>3}. {} — {}  {}  ",
+    "{mark}{:>3}. {} — {}  {}  ",
     index + 1,
     entry.artist,
     entry.title,
@@ -59,6 +66,7 @@ pub fn draw_playlist_detail(f: &mut Frame<'_>, app: &App, area: Rect) {
   let Some(detail) = app.playlist_detail() else {
     return;
   };
+  let marks = PlaybackMarks::of(app);
   let style = Style::default().fg(app.user_config.theme.active.into());
   let block = Block::default()
     .title(Span::styled(
@@ -85,7 +93,17 @@ pub fn draw_playlist_detail(f: &mut Frame<'_>, app: &App, area: Rect) {
     .enumerate()
     .map(|(index, entry)| {
       let pending = app.copy_lookup_pending(&detail.name, &entry.artist, &entry.title);
-      ListItem::new(entry_line(app, index, entry, pending))
+      // The row is playing when any of its copies is the item the player is on.
+      let mark = [
+        CandidateSite::Bandcamp,
+        CandidateSite::SoundCloud,
+        CandidateSite::YouTube,
+      ]
+      .iter()
+      .filter_map(|site| entry.candidates.get(*site))
+      .find_map(|copy| marks.row_mark(Some(copy.uri.as_str())))
+      .unwrap_or_else(|| " ".repeat(ROW_MARK_WIDTH));
+      ListItem::new(entry_line(app, index, entry, pending, &mark))
     })
     .collect();
   let selected = app

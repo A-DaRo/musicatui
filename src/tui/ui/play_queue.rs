@@ -7,6 +7,7 @@ use crate::core::engine::{Origin, Preview, QueueItem};
 use crate::core::format::millis_to_minutes;
 use crate::core::theme::source_accent;
 use crate::tui::theme::ThemeExt;
+use crate::tui::ui::playback_marks::PlaybackMarks;
 use ratatui::{
   layout::{Constraint, Layout, Rect},
   style::{Color, Modifier, Style},
@@ -33,10 +34,10 @@ pub fn header_text(mode: &str, engine: &str) -> String {
 }
 
 /// The line a user row shows: `[SC] 1. Artist — Title  mm:ss`.
-fn user_row_text(position: usize, item: &QueueItem) -> String {
+fn user_row_text(position: usize, item: &QueueItem, mark: &str) -> String {
   let (tag, _) = site_badge(item.site);
   format!(
-    "{tag}{position}. {} — {}  {}",
+    "{mark}{tag}{position}. {} — {}  {}",
     item.artist,
     item.title,
     duration_text(item.duration_ms)
@@ -44,14 +45,14 @@ fn user_row_text(position: usize, item: &QueueItem) -> String {
 }
 
 /// The line an algo row shows, with the recommender it came from: `… (← SC Related)`.
-fn algo_row_text(item: &QueueItem) -> String {
+fn algo_row_text(item: &QueueItem, mark: &str) -> String {
   let (tag, _) = site_badge(item.site);
   let hint = match &item.origin {
     Origin::Recommended { hint, .. } => format!("  (← {hint})"),
     _ => String::new(),
   };
   format!(
-    "{tag}{} — {}  {}{hint}",
+    "{mark}{tag}{} — {}  {}{hint}",
     item.artist,
     item.title,
     duration_text(item.duration_ms)
@@ -125,6 +126,7 @@ pub fn draw_play_queue(f: &mut Frame<'_>, app: &App, area: Rect) {
 /// The user queue and the continuation as one list. The cursor is mapped onto the list's lines,
 /// which include the two headings and the divider.
 fn draw_rows(f: &mut Frame<'_>, app: &App, area: Rect) {
+  let marks = PlaybackMarks::of(app);
   let queue = app.play_queue();
   let muted = Style::default().fg(app.user_config.theme.hint.into());
   let user_len = queue.user_len();
@@ -148,8 +150,12 @@ fn draw_rows(f: &mut Frame<'_>, app: &App, area: Rect) {
   }
   for (index, item) in queue.user_queue().enumerate() {
     items.push(
-      ListItem::new(user_row_text(index + 1, item))
-        .style(Style::default().add_modifier(Modifier::BOLD)),
+      ListItem::new(user_row_text(
+        index + 1,
+        item,
+        &marks.row_prefix(Some(&item.uri)),
+      ))
+      .style(Style::default().add_modifier(Modifier::BOLD)),
     );
   }
   let algo_top = items.len() + 1;
@@ -159,7 +165,9 @@ fn draw_rows(f: &mut Frame<'_>, app: &App, area: Rect) {
       muted,
     )));
     for item in queue.algo_buffer() {
-      items.push(ListItem::new(algo_row_text(item)).style(muted.add_modifier(Modifier::DIM)));
+      let mark = marks.row_prefix(Some(&item.uri));
+      items
+        .push(ListItem::new(algo_row_text(item, &mark)).style(muted.add_modifier(Modifier::DIM)));
     }
   }
 
@@ -190,6 +198,7 @@ fn draw_rows(f: &mut Frame<'_>, app: &App, area: Rect) {
 /// The preview: the title says the current audio keeps playing, the origin line says where the
 /// tracks come from, and the rows are the opening the mix or playlist would play.
 fn draw_preview(f: &mut Frame<'_>, app: &App, area: Rect, preview: &Preview) {
+  let marks = PlaybackMarks::of(app);
   let [title, origin, body, hint] = area.layout(&Layout::vertical([
     Constraint::Length(1),
     Constraint::Length(1),
@@ -223,7 +232,13 @@ fn draw_preview(f: &mut Frame<'_>, app: &App, area: Rect, preview: &Preview) {
       .items()
       .iter()
       .enumerate()
-      .map(|(index, item)| ListItem::new(user_row_text(index + 1, item)))
+      .map(|(index, item)| {
+        ListItem::new(user_row_text(
+          index + 1,
+          item,
+          &marks.row_prefix(Some(&item.uri)),
+        ))
+      })
       .collect();
     let focused = app.get_current_route().active_block == ActiveBlock::PlayQueue;
     let highlight = Style::default()

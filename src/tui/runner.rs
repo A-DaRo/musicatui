@@ -118,6 +118,20 @@ fn frame_cursor_position(app: &App, active_block: ActiveBlock) -> Option<(u16, u
     return None;
   }
 
+  // The two text fields drawn inside the content area place their own cursor: the combined
+  // search's query banner and the one-line new playlist prompt on Home.
+  let route = app.get_current_route().id.clone();
+  if route == RouteId::Search || route == RouteId::Home {
+    let content = crate::tui::layout::compute_main_layout(app)?.content;
+    let position = match route {
+      RouteId::Search => ui::search::banner_cursor(app, content),
+      _ => ui::home::prompt_cursor(app, content),
+    };
+    if position.is_some() {
+      return position;
+    }
+  }
+
   let input = crate::tui::layout::compute_main_layout(app)?.input?;
   if input.width < 3 || input.height < 3 {
     return None;
@@ -146,6 +160,7 @@ fn animation_active(app: &App) -> bool {
       && app.lyrics_status() == crate::core::app::LyricsStatus::Found)
     || app.view.liked_song_animation_frame.is_some()
     || app.theme_fade_active()
+    || crate::tui::ui::playback_marks::marks_are_moving(app)
 }
 
 /// Draw one frame of the screen that `active_block` names.
@@ -438,6 +453,8 @@ pub async fn start_ui(
         }
 
         let mut app = app.lock().await;
+        // The frame counter the equalizer and the spinner cycle on.
+        app.view.animation_tick = app.view.animation_tick.wrapping_add(1);
         // The visualizer bar count is frontend geometry (terminal width and
         // layout margin), so it is resolved here and injected.
         #[cfg(any(feature = "audio-viz", feature = "audio-viz-cpal"))]

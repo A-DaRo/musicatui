@@ -13,6 +13,7 @@ use ratatui::{
   widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph},
   Frame,
 };
+use unicode_width::UnicodeWidthStr;
 
 /// At this width or more the two panes sit side by side; below it they stack.
 pub const HOME_SIDE_BY_SIDE_MIN_WIDTH: u16 = 115;
@@ -60,7 +61,7 @@ pub fn draw_home(f: &mut Frame<'_>, app: &App, area: Rect) {
   if prompting {
     let name: String = app.view.input.iter().collect();
     f.render_widget(
-      Paragraph::new(format!("New playlist name: {name}_")).style(muted),
+      Paragraph::new(format!("{NEW_PLAYLIST_PROMPT}{name}")).style(muted),
       hint,
     );
   } else if let Some(message) = app.status_message() {
@@ -75,6 +76,23 @@ pub fn draw_home(f: &mut Frame<'_>, app: &App, area: Rect) {
   } else {
     f.render_widget(Paragraph::new(HINT).style(muted), hint);
   }
+}
+
+/// The label the new playlist prompt writes before the name.
+const NEW_PLAYLIST_PROMPT: &str = "New playlist: ";
+
+/// The text cursor of the new playlist prompt, on its line at the foot of the screen (the hint
+/// row `draw_home` leaves last), when the prompt is open.
+pub fn prompt_cursor(app: &App, area: Rect) -> Option<(u16, u16)> {
+  let prompting = app.get_current_route().active_block == ActiveBlock::Input
+    && app.view.input_context == InputContext::NewPlaylistName;
+  if !prompting || area.width == 0 || area.height == 0 {
+    return None;
+  }
+  let label = UnicodeWidthStr::width(NEW_PLAYLIST_PROMPT) as u16;
+  let row = area.bottom() - 1;
+  let column = label.saturating_add(app.view.input_cursor_position);
+  Some(((area.x + column).min(area.right().saturating_sub(1)), row))
 }
 
 /// The sign-in header: `YT ● SC ● BC ●`, each source in its colour when signed in and dim with
@@ -474,5 +492,30 @@ mod sign_in_header_tests {
     // The header takes the top row; the Playlists pane sits below it.
     let rows = screen_rows_with(&app, 100, 12, draw_home);
     assert!(rows[0].starts_with("YT ○"), "{}", rows[0]);
+  }
+}
+
+#[cfg(test)]
+mod prompt_tests {
+  use super::*;
+  use crate::core::app::{ActiveBlock, App, InputContext};
+  use ratatui::{backend::TestBackend, Terminal};
+
+  #[test]
+  fn the_new_playlist_prompt_is_one_line_at_the_foot_with_its_cursor() {
+    let mut app = App::default();
+    app.view.input = "Mix".chars().collect();
+    app.view.input_cursor_position = 3;
+    app.view.input_context = InputContext::NewPlaylistName;
+    app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
+    let area = Rect::new(0, 0, 100, 20);
+    let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
+    terminal.draw(|f| draw_home(f, &app, area)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let foot: String = (0..100).map(|x| buffer[(x, 19)].symbol()).collect();
+    assert!(foot.starts_with("New playlist: Mix"), "{foot}");
+    assert_eq!(prompt_cursor(&app, area), Some((14 + 3, 19)));
+    app.set_current_route_state(Some(ActiveBlock::Home), Some(ActiveBlock::Home));
+    assert_eq!(prompt_cursor(&app, area), None);
   }
 }
