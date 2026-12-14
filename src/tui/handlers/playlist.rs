@@ -708,6 +708,7 @@ mod tests {
     assert!(!app.state_path.as_ref().unwrap().exists());
   }
 
+  #[cfg(feature = "spotify-session")]
   #[test]
   fn enter_playlist_dispatches_only_visible_page_load() {
     let (tx, rx) = channel();
@@ -739,6 +740,7 @@ mod tests {
     assert!(rx.try_recv().is_err());
   }
 
+  #[cfg(feature = "spotify-session")]
   #[test]
   fn enter_playlist_navigates_immediately_and_dedups_inflight_open() {
     let (tx, rx) = channel();
@@ -776,6 +778,7 @@ mod tests {
     assert!(rx.try_recv().is_err());
   }
 
+  #[cfg(feature = "spotify-session")]
   #[test]
   fn enter_on_row_zero_opens_add_playlist_form() {
     let (tx, rx) = channel();
@@ -789,6 +792,7 @@ mod tests {
     assert!(rx.try_recv().is_err());
   }
 
+  #[cfg(feature = "spotify-session")]
   #[test]
   fn enter_on_community_pin_opens_community_playlist() {
     let (tx, rx) = channel();
@@ -811,6 +815,7 @@ mod tests {
     }
   }
 
+  #[cfg(feature = "spotify-session")]
   #[test]
   fn shift_d_on_community_pin_is_a_no_op() {
     let (tx, rx) = channel();

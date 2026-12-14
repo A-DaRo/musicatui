@@ -2622,6 +2622,7 @@ mod tests {
       .collect()
   }
 
+  #[cfg(feature = "spotify-session")]
   #[test]
   fn source_picker_lists_both_sources_and_marks_active() {
     let app = App::default(); // Spotify is the default active source

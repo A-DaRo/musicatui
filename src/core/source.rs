@@ -86,10 +86,20 @@ impl Source {
       Source::YouTube,
       Source::Qobuz,
     ];
+    // A build without Spotify offers the same sources minus Spotify.
+    const WITHOUT_SPOTIFY: [Source; 5] = [
+      Source::Local,
+      Source::Subsonic,
+      Source::Radio,
+      Source::YouTube,
+      Source::Qobuz,
+    ];
     if cfg!(all(feature = "apple-music", target_os = "macos")) {
       &Self::ALL
-    } else {
+    } else if cfg!(feature = "spotify-session") {
       &WITHOUT_APPLE_MUSIC
+    } else {
+      &WITHOUT_SPOTIFY
     }
   }
 
@@ -231,6 +241,7 @@ mod tests {
     }
   }
 
+  #[cfg(feature = "spotify-session")]
   #[test]
   fn apple_music_is_offered_only_where_it_builds_and_only_searches() {
     let apple_music = cfg!(all(feature = "apple-music", target_os = "macos"));

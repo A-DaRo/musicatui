@@ -887,6 +887,7 @@ mod tests {
     idtypes::PlaylistId,
     CurrentlyPlayingType, Device, PlayableItem,
   };
+  #[cfg(feature = "spotify-session")]
   use rspotify::prelude::Id;
   use std::{
     sync::mpsc::{channel, TryRecvError},
@@ -895,6 +896,7 @@ mod tests {
 
   // --- Sort menu shortcut routing (issue #660) ---
 
+  #[cfg(feature = "spotify-session")]
   #[test]
   fn sidebar_playlist_sort_key_menu_and_shortcuts_use_three_fixed_orders() {
     // macOS must let comma reach sorting rather than its settings fallback.
@@ -1235,6 +1237,7 @@ mod tests {
     assert_eq!(app.status_message(), Some("Another source owns playback"));
   }
 
+  #[cfg(feature = "spotify-session")]
   #[test]
   fn global_shift_f_likes_current_track_from_anywhere() {
     let (tx, rx) = channel();

@@ -749,6 +749,7 @@ mod tests {
     assert_eq!(route_rev(&app), rev + 1);
   }
 
+  #[cfg(feature = "spotify-session")]
   #[test]
   fn switching_the_browse_source_bumps_the_source_revision_once() {
     let mut app = make_app_simple();
@@ -762,6 +763,7 @@ mod tests {
     assert_eq!(app.display_revisions().get(DisplayDomain::Source), rev + 1);
   }
 
+  #[cfg(feature = "spotify-session")]
   #[test]
   fn switching_the_browse_source_clears_the_previous_sources_search_results() {
     let mut app = make_app_simple();

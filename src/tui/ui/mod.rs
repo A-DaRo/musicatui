@@ -206,8 +206,7 @@ mod tests {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|f| draw_main_layout(f, &app)).unwrap();
     let text = frame_text(terminal.backend().buffer());
-    // "Spotify" joins this list once the Spotify library rows are hidden.
-    for word in ["Welcome", "DJ"] {
+    for word in ["Spotify", "Welcome", "DJ"] {
       assert!(!text.contains(word), "{word} is on the first screen:\n{text}");
     }
   }

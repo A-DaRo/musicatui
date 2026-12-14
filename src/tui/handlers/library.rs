@@ -2,8 +2,6 @@ use super::common_key_events;
 #[cfg(feature = "local-files")]
 use crate::core::action::LibraryTarget;
 use crate::core::app::App;
-#[cfg(any(feature = "local-files", test))]
-use crate::core::source::Source;
 use crate::core::{action::Action, app::SidebarBlock};
 use crate::tui::event::Key;
 
@@ -82,6 +80,7 @@ mod tests {
   use std::sync::mpsc::channel;
   use std::time::SystemTime;
 
+  #[cfg(feature = "spotify-session")]
   /// A source switch persists; without a seeded path it would write the
   /// developer's real state.yml.
   fn seed_state_path(app: &mut App) -> tempfile::TempDir {
@@ -119,6 +118,7 @@ mod tests {
     assert!(app.stats_loading());
   }
 
+  #[cfg(feature = "spotify-session")]
   #[test]
   fn enter_on_liked_songs_still_fetches_saved_tracks() {
     let (mut app, rx) = app_selecting(LibraryTarget::LikedSongs, Some(SystemTime::now()));
@@ -137,6 +137,7 @@ mod tests {
     assert_eq!(app.library_cursor(), app.library_rows().len() - 1);
   }
 
+  #[cfg(feature = "spotify-session")]
   #[test]
   fn a_hidden_selection_falls_back_to_the_top_row_and_returns_with_its_source() {
     let (mut app, _rx) = app_selecting(LibraryTarget::Podcasts, Some(SystemTime::now()));

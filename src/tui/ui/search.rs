@@ -490,7 +490,12 @@ pub fn draw_search_results(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
     };
 
     if playlists.is_empty() {
-      let warning_text = app.strings().screens.spotify_playlist_warning;
+      // The warning explains Spotify search results, so only a Spotify scope shows it.
+      let warning_text = if app.active_source == crate::core::source::Source::Spotify {
+        app.strings().screens.spotify_playlist_warning
+      } else {
+        ""
+      };
       let warning_paragraph = Paragraph::new(warning_text)
         .wrap(Wrap { trim: true })
         .style(Style::default().fg(app.user_config.theme.hint.into()))
