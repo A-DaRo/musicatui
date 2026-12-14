@@ -21,7 +21,7 @@ use tokio::sync::Mutex;
 use super::dispatch::build_source;
 use super::music::{MusicSearch, MusicTrack};
 use super::site::Site;
-use super::site_search::SiteHit;
+use super::site_search::{BandcampSearch, SiteHit};
 use super::uri_for_video_id;
 use crate::core::app::App;
 use crate::core::cross_playlists::resolver;
@@ -101,6 +101,35 @@ pub(crate) fn soundcloud_match(entry: &CrossEntry, hits: &[SiteHit]) -> Option<S
     .and_then(|hit| Site::SoundCloud.page_uri(&hit.page_url).ok())
 }
 
+/// The first Bandcamp hit that is the same recording as the entry (see [`is_confident_match`]).
+pub(crate) fn confident_bandcamp_hit<'a>(
+  artist: &str,
+  title: &str,
+  duration_ms: Option<u64>,
+  hits: &'a [SiteHit],
+) -> Option<&'a SiteHit> {
+  hits
+    .iter()
+    .filter(|hit| hit.site == Site::Bandcamp)
+    .find(|hit| {
+      is_confident_match(
+        artist,
+        title,
+        duration_ms,
+        &hit.artist,
+        &hit.title,
+        (hit.duration_ms > 0).then_some(hit.duration_ms),
+      )
+    })
+}
+
+/// Whether a Bandcamp search has a confident match for `entry`. Returns the `bandcamp:` URI of
+/// the first such hit.
+pub(crate) fn bandcamp_match(entry: &CrossEntry, hits: &[SiteHit]) -> Option<String> {
+  confident_bandcamp_hit(&entry.artist, &entry.title, entry.duration_ms, hits)
+    .and_then(|hit| Site::Bandcamp.page_uri(&hit.page_url).ok())
+}
+
 /// The first SoundCloud hit that is the same recording as the given artist,
 /// title and duration (see [`is_confident_match`]).
 pub(crate) fn confident_soundcloud_hit<'a>(
@@ -164,6 +193,20 @@ async fn complete_entry(
     return found;
   }
   let query = format!("{} {}", entry.artist, entry.title);
+  if entry.candidates.bandcamp.is_none() {
+    if let Ok(hits) = BandcampSearch::live().search_tracks(&query).await {
+      if let Some(uri) = bandcamp_match(entry, &hits) {
+        found.push((
+          CandidateSite::Bandcamp,
+          Candidate {
+            uri,
+            verified: true,
+            streamable: None,
+          },
+        ));
+      }
+    }
+  }
   if entry.candidates.youtube.is_none() {
     let hits = MusicSearch::shared().search_songs(&query).await;
     if let Ok(hits) = hits {
