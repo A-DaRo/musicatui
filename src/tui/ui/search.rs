@@ -200,9 +200,9 @@ pub fn multi_search_layout(width: u16) -> MultiSearchLayout {
 /// The border and title colour of one source's box.
 fn multi_search_accent(site: SearchSite) -> Color {
   match site {
-    SearchSite::YouTubeMusic => Color::Rgb(255, 59, 48),
-    SearchSite::SoundCloud => Color::Rgb(255, 119, 0),
-    SearchSite::Bandcamp => Color::Rgb(98, 196, 245),
+    SearchSite::YouTubeMusic => crate::tui::theme::source_accent::YOUTUBE_MUSIC,
+    SearchSite::SoundCloud => crate::tui::theme::source_accent::SOUNDCLOUD,
+    SearchSite::Bandcamp => crate::tui::theme::source_accent::BANDCAMP,
   }
 }
 

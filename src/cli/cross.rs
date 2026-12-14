@@ -12,7 +12,7 @@ use anyhow::{anyhow, bail, Result};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
 use crate::core::cross_playlists::{
-  add_entry, store, Candidate, CandidateSite, CrossEntry, CrossFile, DEFAULT_PLAYLIST,
+  add_entry, store, CandidateSite, CrossEntry, CrossFile, DEFAULT_PLAYLIST,
 };
 use crate::infra::youtube::site::Site;
 use crate::infra::youtube::YouTubeSource;
@@ -311,6 +311,7 @@ fn remove_entry(name: &str, index: usize, path: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::core::cross_playlists::Candidate;
 
   #[test]
   fn bandcamp_and_soundcloud_links_keep_only_the_track_page() {

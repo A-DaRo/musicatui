@@ -212,6 +212,7 @@ pub struct BandcampSearch {
 
 impl BandcampSearch {
   /// A logged-out search against `base_url`.
+  #[cfg_attr(not(test), allow(dead_code))]
   pub fn new(base_url: &str) -> Self {
     Self::with_cookie(base_url, None)
   }

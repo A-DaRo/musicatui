@@ -65,3 +65,16 @@ impl EmphasisExt for BehaviorConfig {
     }
   }
 }
+
+/// Source accent colours. Shared by every screen that labels a music source, so
+/// the search columns and any later source view use one palette.
+pub mod source_accent {
+  use ratatui::style::Color;
+
+  /// YouTube Music.
+  pub const YOUTUBE_MUSIC: Color = Color::Rgb(0xe5, 0x53, 0x4b);
+  /// SoundCloud.
+  pub const SOUNDCLOUD: Color = Color::Rgb(0xf0, 0x88, 0x3e);
+  /// Bandcamp.
+  pub const BANDCAMP: Color = Color::Rgb(0x6c, 0xb6, 0xff);
+}

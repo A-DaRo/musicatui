@@ -57,6 +57,7 @@ pub enum SiteResults {
 /// The query being answered and each source's result for it.
 #[derive(Debug)]
 pub struct MultiSourceSearch {
+  #[cfg_attr(not(test), allow(dead_code))]
   query: String,
   generation: u64,
   results: [SiteResults; 3],
@@ -76,6 +77,7 @@ impl MultiSourceSearch {
     }
   }
 
+  #[cfg_attr(not(test), allow(dead_code))]
   pub fn query(&self) -> &str {
     &self.query
   }
