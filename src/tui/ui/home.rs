@@ -27,11 +27,19 @@ pub const PLAYLISTS_PANE: usize = 0;
 pub const MIXES_PANE: usize = 1;
 
 pub fn draw_home(f: &mut Frame<'_>, app: &App, area: Rect) {
-  let [body, playing, hint] = area.layout(&Layout::vertical([
+  // The sign-in header is drawn only in builds with the sites it reports.
+  let header_height = if cfg!(feature = "youtube") { 1 } else { 0 };
+  let [header, body, playing, hint] = area.layout(&Layout::vertical([
+    Constraint::Length(header_height),
     Constraint::Min(0),
     Constraint::Length(1),
     Constraint::Length(1),
   ]));
+  #[cfg(feature = "youtube")]
+  f.render_widget(
+    Paragraph::new(sign_in_header(app)).style(app.user_config.theme.base_style()),
+    header,
+  );
   let [left, right]: [Rect; 2] = if area.width >= HOME_SIDE_BY_SIDE_MIN_WIDTH {
     body.layout(&Layout::horizontal([Constraint::Ratio(1, 2); 2]))
   } else {
@@ -67,6 +75,59 @@ pub fn draw_home(f: &mut Frame<'_>, app: &App, area: Rect) {
   } else {
     f.render_widget(Paragraph::new(HINT).style(muted), hint);
   }
+}
+
+/// The sign-in header: `YT ● SC ● BC ●`, each source in its colour when signed in and dim with
+/// a ○ when signed out. The first service signed out names the command that signs it in.
+#[cfg(feature = "youtube")]
+fn sign_in_header(app: &App) -> Line<'static> {
+  use crate::core::theme::source_accent;
+  use crate::infra::credentials::Service;
+  use ratatui::style::Color;
+  let signs = app.sign_ins();
+  let muted = Style::default().fg(app.user_config.theme.inactive.into());
+  let services = [
+    (
+      "YT",
+      Service::YouTube,
+      signs.youtube,
+      source_accent::YOUTUBE_MUSIC,
+    ),
+    (
+      "SC",
+      Service::SoundCloud,
+      signs.soundcloud,
+      source_accent::SOUNDCLOUD,
+    ),
+    (
+      "BC",
+      Service::Bandcamp,
+      signs.bandcamp,
+      source_accent::BANDCAMP,
+    ),
+  ];
+  let mut spans = Vec::new();
+  let mut signed_out: Option<Service> = None;
+  for (label, service, signed_in, accent) in services {
+    if !spans.is_empty() {
+      spans.push(Span::raw(" "));
+    }
+    spans.push(Span::raw(format!("{label} ")));
+    if signed_in {
+      let accent: Color = accent.into();
+      spans.push(Span::styled("●", Style::default().fg(accent)));
+    } else {
+      spans.push(Span::styled("○", muted));
+      signed_out.get_or_insert(service);
+    }
+  }
+  if let Some(service) = signed_out {
+    spans.push(Span::styled(
+      format!("   webtoken login {}", service.name()),
+      muted,
+    ));
+  }
+  Line::from(spans)
 }
 
 /// The Playing line: `Playing: [BC] Artist — Title (01:42/02:31)  [Mode: Zero]`, the source
@@ -347,5 +408,71 @@ pub(crate) mod snapshot_tests {
       .iter()
       .any(|row| row.contains("No playlists yet. Press N to create one.")));
     assert_no_forbidden_words(&rows);
+  }
+}
+
+#[cfg(all(test, feature = "youtube"))]
+mod sign_in_header_tests {
+  use super::snapshot_tests::screen_rows_with;
+  use super::*;
+  use crate::core::app::SignIns;
+  use crate::core::theme::source_accent;
+  use ratatui::{backend::TestBackend, style::Color, Terminal};
+
+  fn header_cells(app: &App) -> (String, Vec<(String, Color)>) {
+    let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
+    terminal.draw(|f| draw_home(f, app, f.area())).unwrap();
+    let buffer = terminal.backend().buffer();
+    let row: Vec<(String, Color)> = (0..100)
+      .filter_map(|x| buffer.cell((x, 0)))
+      .map(|cell| (cell.symbol().to_string(), cell.fg))
+      .collect();
+    let text = row.iter().map(|(symbol, _)| symbol.as_str()).collect();
+    (text, row)
+  }
+
+  #[test]
+  fn the_header_shows_each_source_coloured_when_signed_in() {
+    let mut app = App::default();
+    app.set_sign_ins(SignIns {
+      youtube: true,
+      soundcloud: true,
+      bandcamp: true,
+    });
+    let (text, cells) = header_cells(&app);
+    assert!(text.contains("YT ● SC ● BC ●"), "{text}");
+    let dot_colour = |symbol: &str| {
+      cells
+        .iter()
+        .find(|(s, _)| s == symbol)
+        .map(|(_, fg)| *fg)
+        .unwrap()
+    };
+    let expected: Color = source_accent::YOUTUBE_MUSIC.into();
+    assert_eq!(dot_colour("●"), expected);
+    assert!(!text.contains("webtoken login"), "{text}");
+  }
+
+  #[test]
+  fn a_source_signed_out_is_dim_and_the_header_names_its_sign_in_command() {
+    let mut app = App::default();
+    app.set_sign_ins(SignIns {
+      youtube: false,
+      soundcloud: true,
+      bandcamp: true,
+    });
+    let (text, cells) = header_cells(&app);
+    assert!(text.contains("YT ○ SC ● BC ●"), "{text}");
+    assert!(text.contains("webtoken login youtube"), "{text}");
+    let hollow = cells
+      .iter()
+      .find(|(s, _)| s == "○")
+      .map(|(_, fg)| *fg)
+      .unwrap();
+    let muted: Color = app.user_config.theme.inactive.into();
+    assert_eq!(hollow, muted);
+    // The header takes the top row; the Playlists pane sits below it.
+    let rows = screen_rows_with(&app, 100, 12, draw_home);
+    assert!(rows[0].starts_with("YT ○"), "{}", rows[0]);
   }
 }

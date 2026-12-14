@@ -13,14 +13,16 @@
 //! playback calls never see the cookie: they go through yt-dlp with
 //! `--no-cookies`, and `SiteCredentials` does not hold it.
 
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
-use super::site::{Site, BANDCAMP_COOKIES_ENV};
+use super::site::Site;
 use super::{YouTubeSource, SEARCH_LIMIT};
 use crate::core::plugin_api::TrackInfo;
+use crate::infra::credentials::{refused, Service};
 
 const BANDCAMP_BASE_URL: &str = "https://bandcamp.com";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -71,6 +73,18 @@ impl SiteHit {
 }
 
 impl YouTubeSource {
+  /// Bandcamp track search, signed in with the Bandcamp cookies when there are any. A
+  /// refused search refreshes the sign-in once (see [`CredentialSource::with_refresh`]).
+  pub async fn search_bandcamp(&self, query: &str) -> Result<Vec<SiteHit>> {
+    self
+      .with_sign_in(Service::Bandcamp, |snapshot| async move {
+        BandcampSearch::live(snapshot.bandcamp_cookies.as_deref())
+          .search_tracks(query)
+          .await
+      })
+      .await
+  }
+
   /// Search SoundCloud through `scsearch`, returning up to [`SEARCH_LIMIT`] tracks.
   pub async fn search_soundcloud(&self, query: &str) -> Result<Vec<SiteHit>> {
     let prefix = Site::SoundCloud
@@ -225,12 +239,12 @@ impl BandcampSearch {
     }
   }
 
-  /// The live site. Signed in when `SPOTATUI_BANDCAMP_COOKIES` names a readable
-  /// Netscape cookies file holding the Bandcamp login cookies. The file is read
-  /// on each call, so a sign-in takes effect on the next search.
-  pub fn live() -> Self {
-    let path = std::env::var(BANDCAMP_COOKIES_ENV).ok();
-    Self::with_cookie(BANDCAMP_BASE_URL, bandcamp_search_cookie(path.as_deref()))
+  /// The live site. Signed in when `cookies` names a readable Netscape cookies file
+  /// holding the Bandcamp login cookies. The file is read on each call, so a refreshed
+  /// sign-in takes effect on the next search.
+  pub fn live(cookies: Option<&Path>) -> Self {
+    let cookie = cookies.and_then(|path| bandcamp_search_cookie(path.to_str()));
+    Self::with_cookie(BANDCAMP_BASE_URL, cookie)
   }
 
   /// Track hits for `query`: the autocomplete endpoint, then the search page.
@@ -278,7 +292,10 @@ impl BandcampSearch {
       .send()
       .await?;
     if !response.status().is_success() {
-      bail!("Bandcamp autocomplete returned {}", response.status());
+      return Err(refused(
+        response.status(),
+        format!("Bandcamp autocomplete returned {}", response.status()),
+      ));
     }
     let value: Value = response.json().await?;
     Ok(parse_autocomplete(&value))
@@ -292,9 +309,9 @@ impl BandcampSearch {
       .send()
       .await?;
     if !response.status().is_success() {
-      return Err(anyhow!(
-        "Bandcamp search page returned {}",
-        response.status()
+      return Err(refused(
+        response.status(),
+        format!("Bandcamp search page returned {}", response.status()),
       ));
     }
     Ok(parse_search_html(&response.text().await?))
@@ -701,7 +718,7 @@ printf '%s' '{"entries":[{"id":1,"title":"Ok","uploader":"U","duration":12,"webp
     let source = YouTubeSource {
       ytdlp: script.to_str().unwrap().into(),
       extra_args: None,
-      creds: SiteCredentials::from_values(None, Some("tok-123".into())),
+      credentials: SiteCredentials::from_values(None, Some("tok-123".into())).source(),
       music: MusicSearch::shared(),
     };
 

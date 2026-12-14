@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::Duration;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use chrono::{Local, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -40,6 +40,7 @@ use super::dispatch::build_source;
 use super::site::Site;
 use super::YouTubeSource;
 use crate::core::app::App;
+use crate::infra::credentials::Service;
 use crate::infra::history::ListenRecord;
 
 /// A listen must last longer than this to be mirrored.
@@ -251,7 +252,7 @@ impl Crossfeed {
         log::info!("cross-feed: no youtube sign-in");
         return "no youtube sign-in";
       }
-      Platform::SoundCloud if self.source.soundcloud_token().is_none() => {
+      Platform::SoundCloud if !self.source.soundcloud_signed_in() => {
         return "no soundcloud sign-in";
       }
       _ => {}
@@ -298,10 +299,18 @@ impl Crossfeed {
     }
 
     let sent = match job.to {
-      Platform::SoundCloud => match self.source.soundcloud_token() {
-        Some(token) => self.post_play_history(token, &track_id).await,
-        None => Err(anyhow::anyhow!("no soundcloud sign-in")),
-      },
+      Platform::SoundCloud => {
+        let track_id = track_id.as_str();
+        self
+          .source
+          .with_sign_in(Service::SoundCloud, |snapshot| async move {
+            match snapshot.soundcloud_token {
+              Some(token) => self.post_play_history(token.expose(), track_id).await,
+              None => Err(anyhow::anyhow!("no soundcloud sign-in")),
+            }
+          })
+          .await
+      }
       Platform::YouTube => self.source.mark_watched(&track_id).await,
     };
     self.ledger_record(&day, &job.from_uri);
@@ -347,7 +356,10 @@ impl Crossfeed {
     if status.is_success() {
       Ok(())
     } else {
-      bail!("play-history answered HTTP {}", status.as_u16())
+      Err(crate::infra::credentials::refused(
+        status,
+        format!("play-history answered HTTP {}", status.as_u16()),
+      ))
     }
   }
 

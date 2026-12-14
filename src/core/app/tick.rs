@@ -99,6 +99,8 @@ impl App {
 
   pub fn update_on_tick(&mut self, elapsed: Duration) {
     self.last_tick_at = Instant::now();
+    #[cfg(feature = "youtube")]
+    self.sync_sign_ins();
 
     // Increment global animation tick (wraps after ~9.4 quintillion ticks, effectively never)
     self.view.animation_tick = self.view.animation_tick.wrapping_add(1);

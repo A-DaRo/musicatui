@@ -48,6 +48,7 @@ impl Default for App {
       radio_stations: Vec::new(),
       youtube_playlists: Vec::new(),
       cross_playlists: Vec::new(),
+      sign_ins: Default::default(),
       home_mixes: Default::default(),
       playlist_detail: None,
       save_overlay: None,

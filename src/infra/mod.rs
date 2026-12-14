@@ -1,5 +1,7 @@
 pub mod apple_music;
 pub mod audio;
+#[cfg(feature = "youtube")]
+pub mod credentials;
 #[cfg(feature = "discord-rpc")]
 pub mod discord_rpc;
 #[cfg(feature = "dj-core")]

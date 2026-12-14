@@ -21,7 +21,7 @@ use tokio::sync::Mutex;
 use super::dispatch::build_source;
 use super::music::{MusicSearch, MusicTrack};
 use super::site::Site;
-use super::site_search::{BandcampSearch, SiteHit};
+use super::site_search::SiteHit;
 use super::uri_for_video_id;
 use crate::core::app::App;
 use crate::core::cross_playlists::resolver;
@@ -194,7 +194,7 @@ pub(crate) async fn complete_entry(
   }
   let query = lookup_query(&entry.artist, &entry.title);
   if entry.candidates.bandcamp.is_none() {
-    if let Ok(hits) = BandcampSearch::live().search_tracks(&query).await {
+    if let Ok(hits) = build_source(app).await.search_bandcamp(&query).await {
       if let Some(uri) = bandcamp_match(entry, &hits) {
         found.push((
           CandidateSite::Bandcamp,

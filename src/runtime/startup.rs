@@ -767,6 +767,9 @@ pub(super) async fn launch_ui(boot: Boot) -> Result<()> {
     Err(e) => Err(e),
   };
   drop(driver);
+  // The cookie files this run wrote are removed now; a refreshed sign-in is never left on disk.
+  #[cfg(feature = "youtube")]
+  crate::infra::credentials::remove_cookie_files();
   // Unpublish the control file on the way out, whether the UI exited cleanly
   // or not: leaving it behind sends the next `spotatui mcp` at a port nothing
   // is listening on, which reads as a broken MCP server rather than an absent

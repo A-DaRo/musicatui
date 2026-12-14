@@ -420,6 +420,8 @@ pub struct App {
   /// The cross playlists of `cross_playlists.yml`, listed under the YouTube
   /// sidebar after the local YouTube playlists.
   cross_playlists: Vec<crate::core::cross_playlists::CrossPlaylistSummary>,
+  /// Which services have a sign-in, as the Home header shows them.
+  sign_ins: home::SignIns,
   /// The autoplay mixes the startup screen lists, as the mix loader last reported them.
   home_mixes: crate::core::app::HomeMixes,
   /// The Playlist Detail screen's playlist, with its entries as the file last held them.

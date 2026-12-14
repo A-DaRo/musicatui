@@ -141,6 +141,11 @@ pub(super) async fn start_tokio(
   network: &mut Network,
   mut radio_restore: RadioRestore,
 ) {
+  // Sign-ins are read in the background, so the header shows them without a first request.
+  #[cfg(feature = "youtube")]
+  drop(tokio::task::spawn_blocking(|| {
+    crate::infra::credentials::shared().load_all()
+  }));
   // Bridge the sync dispatch channel onto the async runtime: a dedicated
   // thread does blocking recv() and forwards into a tokio channel the pump can
   // await, replacing the old try_recv() + 5ms sleep poll (which added 0-5ms

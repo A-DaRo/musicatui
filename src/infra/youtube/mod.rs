@@ -48,6 +48,7 @@ pub mod site;
 mod site_search;
 mod types;
 
+use crate::infra::credentials::{self, CredentialSource, Service};
 use music::{MusicSearch, MusicTrack};
 use site::{redact, Site, SiteCredentials};
 use types::YtVideo;
@@ -348,8 +349,8 @@ pub struct YouTubeSource {
   ytdlp: String,
   /// The raw `SPOTATUI_YTDLP_ARGS`; applied to YouTube calls only.
   extra_args: Option<OsString>,
-  /// Per-site credentials from the environment (see [`site`]).
-  creds: SiteCredentials,
+  /// The sign-in of each service, shared by every call (see [`credentials`]).
+  credentials: Arc<CredentialSource>,
   music: Arc<MusicSearch>,
 }
 
@@ -359,7 +360,7 @@ impl YouTubeSource {
     YouTubeSource {
       ytdlp: ytdlp_path.unwrap_or_else(|| DEFAULT_YTDLP.to_string()),
       extra_args: std::env::var_os(YTDLP_ARGS_ENV),
-      creds: SiteCredentials::from_env(),
+      credentials: credentials::shared(),
       music: MusicSearch::shared(),
     }
   }
@@ -503,19 +504,28 @@ impl YouTubeSource {
 
   /// Whether YouTube calls carry the signed-in cookies file.
   pub(crate) fn youtube_signed_in(&self) -> bool {
-    self.creds.youtube_signed_in()
+    self.credentials.signed_in(Service::YouTube)
   }
 
-  /// The SoundCloud OAuth token from the environment, when set.
-  pub(crate) fn soundcloud_token(&self) -> Option<&str> {
-    self.creds.soundcloud_token()
+  /// Whether SoundCloud has a sign-in token.
+  pub(crate) fn soundcloud_signed_in(&self) -> bool {
+    self.credentials.signed_in(Service::SoundCloud)
+  }
+
+  /// Runs `call` with the current sign-ins; see [`CredentialSource::with_refresh`].
+  pub(crate) async fn with_sign_in<T, F, Fut>(&self, service: Service, call: F) -> Result<T>
+  where
+    F: FnMut(credentials::Snapshot) -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+  {
+    self.credentials.with_refresh(service, call).await
   }
 
   /// Marks a YouTube video watched on the signed-in account. yt-dlp's
   /// `--mark-watched` with `--simulate` downloads nothing. The YouTube
   /// cookies file must be configured: the call is not made without it.
   pub(crate) async fn mark_watched(&self, video_id: &str) -> Result<()> {
-    if !self.creds.youtube_signed_in() {
+    if !self.youtube_signed_in() {
       bail!("no youtube sign-in");
     }
     let url = Site::YouTube.watch_url(video_id)?;
@@ -544,9 +554,18 @@ impl YouTubeSource {
     } else {
       Vec::new()
     };
-    self.creds.validate(site)?;
-    let extra_args = site.extra_args(&global, &self.creds)?;
-    self.run_command(site, args, &extra_args, timeout).await
+    let global = &global;
+    self
+      .credentials
+      .with_refresh(site.service(), move |snapshot| async move {
+        let creds = snapshot.site_credentials();
+        creds.validate(site)?;
+        let extra_args = site.extra_args(global, &creds)?;
+        self
+          .run_command(site, args, &extra_args, timeout, &creds)
+          .await
+      })
+      .await
   }
 
   /// The parsed `SPOTATUI_YTDLP_ARGS`, or nothing when it is unset.
@@ -572,6 +591,7 @@ impl YouTubeSource {
     args: &[&str],
     extra_args: &[String],
     timeout: Duration,
+    creds: &SiteCredentials,
   ) -> Result<String> {
     let mut command = Command::new(&self.ytdlp);
     #[cfg(windows)]
@@ -627,7 +647,7 @@ impl YouTubeSource {
         .rev()
         .collect::<Vec<_>>()
         .join(" | ");
-      let tail = redact(&tail, &self.creds.secrets());
+      let tail = redact(&tail, &creds.secrets());
       let error = anyhow!(
         "yt-dlp failed ({}): {}",
         status,
@@ -655,7 +675,7 @@ impl YouTubeSource {
     YouTubeSource {
       ytdlp: ytdlp.to_string(),
       extra_args: None,
-      creds,
+      credentials: creds.source(),
       music,
     }
   }
@@ -1123,7 +1143,7 @@ mod tests {
     let source = YouTubeSource {
       ytdlp: dir.path().join("yt-dlp").to_str().unwrap().into(),
       extra_args: None,
-      creds: SiteCredentials::default(),
+      credentials: SiteCredentials::default().source(),
       music: MusicSearch::shared(),
     };
     let err = source
@@ -1140,7 +1160,7 @@ mod tests {
     let source = YouTubeSource {
       ytdlp: dir.path().join("yt-dlp").to_str().unwrap().into(),
       extra_args: None,
-      creds: SiteCredentials::default(),
+      credentials: SiteCredentials::default().source(),
       music: Arc::new(MusicSearch::new(music_url)),
     };
     (dir, source)
@@ -1204,7 +1224,7 @@ mod tests {
       let source = YouTubeSource {
         ytdlp: script.to_str().unwrap().into(),
         extra_args: None,
-        creds: SiteCredentials::default(),
+        credentials: SiteCredentials::default().source(),
         music: MusicSearch::shared(),
       };
       (dir, source)
@@ -1386,8 +1406,8 @@ exit 1
     async fn bandcamp_calls_are_logged_out_and_ignore_the_global_options() {
       let (dir, mut source) = fake_ytdlp(WRITE_AUDIO);
       source.extra_args = Some(r#"["--cookies-from-browser","firefox"]"#.into());
-      source.creds =
-        SiteCredentials::from_values(Some("/cfg/yt.txt".into()), Some("tok-123".into()));
+      source.credentials =
+        SiteCredentials::from_values(Some("/cfg/yt.txt".into()), Some("tok-123".into())).source();
       let dest = dir.path().join("audio.m4a");
       source
         .download_site_audio(
@@ -1420,7 +1440,8 @@ exit 1
     async fn soundcloud_calls_carry_the_oauth_form_and_never_leak_the_token_in_errors() {
       // The fake echoes its argv to stderr and fails, the way a rejected login would.
       let (dir, mut source) = fake_ytdlp(r#"printf 'ERROR: rejected %s\n' "$*" >&2; exit 1"#);
-      source.creds = SiteCredentials::from_values(None, Some("tok-SECRET-123".into()));
+      source.credentials =
+        (SiteCredentials::from_values(None, Some("tok-SECRET-123".into()))).source();
       let error = source
         .download_site_audio(
           Site::SoundCloud,
@@ -1448,7 +1469,8 @@ exit 1
     #[tokio::test]
     async fn youtube_calls_pass_the_cookies_file_then_the_global_options() {
       let (dir, mut source) = fake_ytdlp(WRITE_AUDIO);
-      source.creds = SiteCredentials::from_values(Some("/cfg/yt.txt".into()), Some("tok".into()));
+      source.credentials =
+        (SiteCredentials::from_values(Some("/cfg/yt.txt".into()), Some("tok".into()))).source();
       source.search_videos("song").await.unwrap();
       let args = args_of(&dir);
       assert_eq!(&args[1..3], ["--cookies", "/cfg/yt.txt"]);

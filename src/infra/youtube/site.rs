@@ -145,12 +145,17 @@ impl std::fmt::Debug for SiteCredentials {
 }
 
 impl SiteCredentials {
-  /// Read both variables. Empty values count as unset.
-  pub fn from_env() -> Self {
-    Self::from_values(
-      std::env::var(YOUTUBE_COOKIES_ENV).ok(),
-      std::env::var(SOUNDCLOUD_TOKEN_ENV).ok(),
-    )
+  /// The credentials as a fixed source, for tests that need a given sign-in.
+  #[cfg(test)]
+  pub fn source(self) -> std::sync::Arc<crate::infra::credentials::CredentialSource> {
+    let snapshot = crate::infra::credentials::Snapshot {
+      youtube_cookies: self.youtube_cookies.map(std::path::PathBuf::from),
+      soundcloud_token: self
+        .soundcloud_token
+        .map(crate::infra::credentials::Secret::new),
+      bandcamp_cookies: None,
+    };
+    std::sync::Arc::new(crate::infra::credentials::CredentialSource::fixed(snapshot))
   }
 
   /// Build from raw values; empty values count as unset.
@@ -159,16 +164,6 @@ impl SiteCredentials {
       youtube_cookies: non_empty(youtube_cookies),
       soundcloud_token: non_empty(soundcloud_token),
     }
-  }
-
-  /// Whether a YouTube cookies file is configured: the YouTube sign-in.
-  pub fn youtube_signed_in(&self) -> bool {
-    self.youtube_cookies.is_some()
-  }
-
-  /// The SoundCloud OAuth token, when one is configured.
-  pub fn soundcloud_token(&self) -> Option<&str> {
-    self.soundcloud_token.as_deref()
   }
 
   /// The secret values that must never reach an error message.
@@ -234,6 +229,16 @@ fn page_url(target: &str, domain: &str) -> Result<String> {
 impl Site {
   /// Every site, in the order the yt-dlp lookups try them.
   pub const ALL: [Site; 3] = [Site::YouTube, Site::Bandcamp, Site::SoundCloud];
+
+  /// The service whose sign-in this site's calls use.
+  pub fn service(self) -> crate::infra::credentials::Service {
+    use crate::infra::credentials::Service;
+    match self {
+      Site::YouTube => Service::YouTube,
+      Site::Bandcamp => Service::Bandcamp,
+      Site::SoundCloud => Service::SoundCloud,
+    }
+  }
 
   /// The URI scheme of this site's playable items.
   pub fn scheme(self) -> &'static str {

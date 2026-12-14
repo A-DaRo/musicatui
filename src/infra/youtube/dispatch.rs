@@ -258,8 +258,9 @@ async fn run_multi_source_search(
               .collect::<Vec<TrackInfo>>()
           })
       }
-      SearchSite::Bandcamp => super::site_search::BandcampSearch::live()
-        .search_tracks(query)
+      SearchSite::Bandcamp => build_source(app)
+        .await
+        .search_bandcamp(query)
         .await
         .map(|hits| {
           hits
@@ -292,11 +293,7 @@ async fn run_multi_source_search(
 async fn run_site_search(app: &Arc<Mutex<App>>, source: Source, query: &str, source_rev: u64) {
   let hits = match source {
     Source::SoundCloud => build_source(app).await.search_soundcloud(query).await,
-    Source::Bandcamp => {
-      super::site_search::BandcampSearch::live()
-        .search_tracks(query)
-        .await
-    }
+    Source::Bandcamp => build_source(app).await.search_bandcamp(query).await,
     _ => return,
   };
   let mut guard = app.lock().await;
