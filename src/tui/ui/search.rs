@@ -98,9 +98,17 @@ fn multi_search_row(track: &TrackInfo, marked: bool) -> String {
 
 /// The combined search: one box per source, side by side or stacked.
 fn draw_multi_search_results(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
-  let Some(search) = app.multi_search() else {
-    return;
-  };
+  draw_multi_search_boxes(f, app, layout_chunk, app.multi_search());
+}
+
+/// The three source boxes. Before the first query (`search` is `None`) each one is empty
+/// and says what to do, so the combined search reads the same from the moment it opens.
+fn draw_multi_search_boxes(
+  f: &mut Frame<'_>,
+  app: &App,
+  layout_chunk: Rect,
+  search: Option<&MultiSourceSearch>,
+) {
   let boxes: [Rect; 3] = match multi_search_layout(layout_chunk.width) {
     MultiSearchLayout::SideBySide => {
       layout_chunk.layout(&Layout::horizontal([Constraint::Ratio(1, 3); 3]))
@@ -119,14 +127,33 @@ fn draw_multi_search_results(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
 fn draw_multi_search_box(
   f: &mut Frame<'_>,
   app: &App,
-  search: &MultiSourceSearch,
+  search: Option<&MultiSourceSearch>,
   site: SearchSite,
   area: Rect,
   focused: bool,
 ) {
   let accent = multi_search_accent(site);
-  let results = search.results(site);
   let strings = &app.strings().screens;
+  let Some(search) = search else {
+    let block = Block::default()
+      .borders(Borders::ALL)
+      .border_type(BorderType::Rounded)
+      .border_style(Style::default().fg(accent))
+      .title(Span::styled(
+        format!(" {} ", site.title()),
+        Style::default().fg(accent),
+      ))
+      .style(app.user_config.theme.base_style());
+    let muted = Style::default().fg(app.user_config.theme.inactive.into());
+    f.render_widget(
+      Paragraph::new(strings.multi_search_type_to_search)
+        .style(muted)
+        .block(block),
+      area,
+    );
+    return;
+  };
+  let results = search.results(site);
   let title = match results {
     SiteResults::Loading => format!(" {} - {} ", site.title(), strings.multi_search_searching),
     SiteResults::Ready(tracks) => format!(" {} ({}) ", site.title(), tracks.len()),
@@ -202,6 +229,16 @@ fn draw_multi_search_box(
 pub fn draw_search_results(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
   if app.multi_search().is_some() {
     draw_multi_search_results(f, app, layout_chunk);
+    return;
+  }
+  // The combined search is the screen of these sources, so it is drawn empty from the start.
+  if matches!(
+    app.active_source,
+    crate::core::source::Source::YouTube
+      | crate::core::source::Source::SoundCloud
+      | crate::core::source::Source::Bandcamp
+  ) {
+    draw_multi_search_boxes(f, app, layout_chunk, None);
     return;
   }
   if app.active_source == crate::core::source::Source::Radio {

@@ -1467,6 +1467,37 @@ mod tests {
     }
   }
 
+  #[test]
+  fn slash_from_home_shows_the_three_source_columns_before_any_query() {
+    use ratatui::{backend::TestBackend, Terminal};
+    let mut app = App::default_connected();
+    app.set_active_source(crate::core::source::Source::YouTube);
+    app.view.size = crate::core::geometry::Viewport {
+      width: 120,
+      height: 30,
+    };
+    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
+
+    handle_app(app.user_config.keys.search, &mut app);
+
+    let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+    terminal
+      .draw(|f| crate::tui::ui::draw_main_layout(f, &app))
+      .unwrap();
+    let text: String = terminal
+      .backend()
+      .buffer()
+      .content()
+      .iter()
+      .map(|cell| cell.symbol())
+      .collect();
+    for title in ["YouTube Music", "SoundCloud", "Bandcamp"] {
+      assert!(text.contains(title), "missing {title}: {text}");
+    }
+    assert!(!text.contains("Songs"), "{text}");
+    assert!(!text.contains("Artists"), "{text}");
+  }
+
   #[cfg(target_os = "macos")]
   #[test]
   fn plain_comma_fallback_opens_settings_and_prompts_to_persist() {
