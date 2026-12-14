@@ -122,6 +122,7 @@ mod native_recovery;
 mod native_shuffle;
 mod party;
 mod persistence;
+mod play_queue;
 mod playback_routing;
 pub(crate) use playback_routing::PlaybackOwner;
 #[cfg(test)]

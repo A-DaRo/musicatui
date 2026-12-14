@@ -145,6 +145,10 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       super::mix::start_home_mix(app, *shuffle).await;
       true
     }
+    IoEvent::RefillPlayQueue(request) => {
+      super::mix::refill_play_queue(app, request).await;
+      true
+    }
     IoEvent::FillCrossCopies {
       playlist,
       artist,

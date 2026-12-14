@@ -357,9 +357,12 @@ async fn advance_native_queue<'a>(app: &'a Arc<Mutex<App>>, mut guard: MutexGuar
     }
     // A suspended context resumes on drain, so a mix only follows a queue that
     // ran on its own.
+    // The play queue (picks, or a Home mix) supplies the next track when it has one; a
+    // mix from the listen history follows only with mix autoplay on.
+    let queue_wanted = !mix_tried && guard.queue_suspended.is_none() && guard.play_queue_has_next();
     let mix_wanted =
       !mix_tried && guard.user_config.behavior.mix_autoplay && guard.queue_suspended.is_none();
-    if !mix_wanted {
+    if !(queue_wanted || mix_wanted) {
       break;
     }
     mix_tried = true;
@@ -573,6 +576,7 @@ async fn play_queued_ytdlp(
       guard.set_status_message(strings.status.infra.fetching(&track.name), 30)
     };
   }
+  let stream_site = matches!(source, Source::YouTube | Source::SoundCloud);
   let source = crate::infra::youtube::dispatch::build_source(app).await;
   // Fetch off the IoEvent pump: awaiting yt-dlp here would freeze every other
   // event (skips included, for every source) for its whole duration.
@@ -581,9 +585,23 @@ async fn play_queued_ytdlp(
   let name = track.name.clone();
   let track_for_fallback = track.clone();
   let handle = tokio::spawn(async move {
-    let result = crate::infra::youtube::dispatch::download_for_queue(&source, &uri)
+    let mut result = crate::infra::youtube::dispatch::download_for_queue(&source, &uri)
       .await
       .map(|tmp| (tmp, None));
+    // A YouTube or SoundCloud stream that is refused or drops out gets one try at the next
+    // copy of the recording, for this play only: nothing is marked, so the next play starts
+    // from the first copy again.
+    let transient =
+      matches!(&result, Err(error) if stream_site && is_transient_stream_failure(error));
+    if transient {
+      let copy =
+        crate::infra::youtube::cross::stream_fallback_copy(&uri, &track_for_fallback).await;
+      if let Some(next_uri) = copy.and_then(|copy| copy.uri) {
+        result = crate::infra::youtube::dispatch::download_for_queue(&source, &next_uri)
+          .await
+          .map(|tmp| (tmp, None));
+      }
+    }
     // A Bandcamp copy with no streamable audio hands the track to its next copy
     // in the cross-playlist file, instead of ending the track.
     let fallback = match &result {
@@ -824,6 +842,24 @@ async fn publish_pending_decoded(
 #[cfg(feature = "queue-download")]
 /// Whether a download failed because a Bandcamp copy has no streamable audio.
 #[cfg(feature = "youtube")]
+/// Whether a stream failure may pass on its own: a refused request (HTTP 403) or a network
+/// error. Such a failure is not a verdict on the copy, so nothing is marked for it.
+#[cfg(feature = "youtube")]
+fn is_transient_stream_failure(error: &anyhow::Error) -> bool {
+  let text = format!("{error:#}").to_ascii_lowercase();
+  [
+    "403",
+    "forbidden",
+    "unable to download",
+    "timed out",
+    "connection",
+    "network",
+    "temporary failure",
+  ]
+  .iter()
+  .any(|needle| text.contains(needle))
+}
+
 fn is_not_streamable(error: &anyhow::Error) -> bool {
   matches!(
     error.downcast_ref::<crate::infra::youtube::YtdlpError>(),

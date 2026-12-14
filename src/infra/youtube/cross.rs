@@ -27,7 +27,7 @@ use crate::core::app::App;
 use crate::core::cross_playlists::resolver;
 use crate::core::cross_playlists::store;
 use crate::core::cross_playlists::{
-  is_confident_match, Candidate, CandidateSite, CrossEntry, CrossFile,
+  candidate_site_for_uri, is_confident_match, Candidate, CandidateSite, CrossEntry, CrossFile,
 };
 use crate::core::plugin_api::TrackInfo;
 
@@ -179,7 +179,7 @@ fn cross_path() -> Result<PathBuf> {
 /// lookup. Otherwise a missing YouTube copy is searched for on YouTube Music,
 /// and a missing SoundCloud copy is searched for only when YouTube has none.
 /// The found copies are set on `entry` and returned for the write-back.
-async fn complete_entry(
+pub(crate) async fn complete_entry(
   app: &Arc<Mutex<App>>,
   entry: &mut CrossEntry,
 ) -> Vec<(CandidateSite, Candidate)> {
@@ -433,6 +433,45 @@ pub(crate) async fn bandcamp_fallback(
   }
   Some(TrackInfo {
     uri: Some(next),
+    ..track.clone()
+  })
+}
+
+/// The copy to try once when a YouTube or SoundCloud stream fails for a reason that may pass
+/// (see `is_transient_stream_failure` in the queue dispatch). Copies are tried in the resolver's
+/// order, Bandcamp, SoundCloud, YouTube, skipping the failed site. Nothing is marked: the copy
+/// is tried again on the next play. `None` when the URI is not in the file or no other copy
+/// exists.
+pub(crate) async fn stream_fallback_copy(failed_uri: &str, track: &TrackInfo) -> Option<TrackInfo> {
+  let failed = failed_uri.to_string();
+  let entry = tokio::task::spawn_blocking(move || -> Result<Option<CrossEntry>> {
+    let file = store::load(&cross_path()?)?;
+    Ok(
+      file
+        .playlists
+        .iter()
+        .flat_map(|list| list.entries.iter())
+        .find(|entry| {
+          [
+            CandidateSite::Bandcamp,
+            CandidateSite::SoundCloud,
+            CandidateSite::YouTube,
+          ]
+          .into_iter()
+          .any(|site| entry.candidates.get(site).is_some_and(|c| c.uri == failed))
+        })
+        .cloned(),
+    )
+  })
+  .await
+  .ok()?
+  .ok()??;
+  let failed_site = candidate_site_for_uri(failed_uri)?;
+  let next = resolver::play_order(&entry)
+    .into_iter()
+    .find(|planned| planned.site != failed_site)?;
+  Some(TrackInfo {
+    uri: Some(next.uri.to_string()),
     ..track.clone()
   })
 }

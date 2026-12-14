@@ -441,6 +441,7 @@ impl App {
     // moves to its next item. An empty queue falls through to the source's own next.
     if self.play_queue_owns_playback() {
       let next = self.play_queue.advance().map(|item| item.uri.clone());
+      self.request_play_queue_refill();
       if let Some(uri) = next {
         self.song_progress_ms = 0;
         self.apply(crate::core::action::Action::PlayUris {

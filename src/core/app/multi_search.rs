@@ -210,6 +210,7 @@ impl App {
     };
     self.play_queue.play_next(item);
     let next = self.play_queue.advance().map(|item| item.uri.clone());
+    self.request_play_queue_refill();
     if let Some(uri) = next {
       self.apply(crate::core::action::Action::PlayUris {
         uris: vec![uri],

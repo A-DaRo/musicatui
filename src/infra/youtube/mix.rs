@@ -16,13 +16,15 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use super::cross::queue_track;
+use super::cross::{complete_entry, queue_track};
 use super::dispatch::build_source;
 use super::site::Site;
 use super::{is_valid_video_id, uri_for_video_id, video_id_from_uri, YouTubeSource};
 use crate::core::app::{App, HomeMixes, PlatformMix, PLATFORM_MIXES_PER_SITE, TOTAL_MIX_THEMES};
-use crate::core::cross_playlists::{resolver, store, CandidateSite, CrossFile};
-use crate::core::engine::{AlgoMode, QueueItem, RefillRequest};
+use crate::core::cross_playlists::{
+  resolver, store, Candidate, CandidateSite, Candidates, CrossEntry, CrossFile,
+};
+use crate::core::engine::{QueueItem, RefillRequest};
 use crate::core::mix::{
   dedupe, identity_key, interleave, MixCandidate, MixSource, MixWeights, HISTORY_WINDOW, MIX_SIZE,
 };
@@ -389,9 +391,9 @@ fn resolve_copy(file: &CrossFile, candidate: &MixCandidate) -> String {
 /// Builds the next mix from the listen history and appends it to the native
 /// queue. Returns how many tracks were added.
 pub(crate) async fn fill_native_queue(app: &Arc<Mutex<App>>) -> usize {
-  // A Home mix keeps following its engine when it drains: the play queue is in total mode.
-  if app.lock().await.play_queue().mode() == AlgoMode::Total {
-    return fill_home_mix(app).await;
+  // The play queue decides what plays next whenever it has something: a Home mix, or picks.
+  if app.lock().await.play_queue_has_next() {
+    return queue_next_from_play_queue(app).await;
   }
   let weights: MixWeights = app.lock().await.user_config.behavior.mix_weights;
   fill_native_queue_with(app, weights).await
@@ -563,6 +565,52 @@ fn home_seeds(request_seeds: &[QueueItem], site: CandidateSite, history: &[Seed]
     .collect()
 }
 
+/// Recommenders have no Bandcamp list, so a Bandcamp seed is first looked up by artist and title
+/// on YouTube Music or SoundCloud, with the same search the copy lookup uses. The copy found
+/// takes the seed's place; a seed with no copy found is dropped.
+async fn bridge_seeds(app: &Arc<Mutex<App>>, seeds: &[QueueItem]) -> Vec<QueueItem> {
+  let mut bridged = Vec::with_capacity(seeds.len());
+  for item in seeds {
+    if !item.needs_seed_bridge() {
+      bridged.push(item.clone());
+      continue;
+    }
+    let mut entry = CrossEntry {
+      artist: item.artist.clone(),
+      title: item.title.clone(),
+      duration_ms: item.duration_ms,
+      added: String::new(),
+      candidates: Candidates::default(),
+    };
+    // The Bandcamp copy is the one being bridged, so the lookup must not search for it again.
+    entry.candidates.set(
+      CandidateSite::Bandcamp,
+      Candidate {
+        uri: item.uri.clone(),
+        verified: false,
+        streamable: Some(false),
+      },
+    );
+    complete_entry(app, &mut entry).await;
+    let found = [CandidateSite::YouTube, CandidateSite::SoundCloud]
+      .into_iter()
+      .find_map(|site| {
+        entry
+          .candidates
+          .get(site)
+          .map(|copy| (site, copy.uri.clone()))
+      });
+    if let Some((site, uri)) = found {
+      bridged.push(QueueItem {
+        site,
+        uri,
+        ..item.clone()
+      });
+    }
+  }
+  bridged
+}
+
 /// Fetches one refill request's answer: each recommender the engine asks gets a list of its
 /// suggestions for the seeds, in the form [`PlayQueue::accept_refill`] takes.
 async fn fetch_refill_lists(
@@ -576,10 +624,11 @@ async fn fetch_refill_lists(
     .and_then(Result::ok)
     .map(|records| seeds(&records))
     .unwrap_or_default();
+  let seeds = bridge_seeds(app, &request.seeds).await;
   let mut lists = Vec::new();
   for site in &request.sites {
     let mut found = Vec::new();
-    for seed in home_seeds(&request.seeds, *site, &history) {
+    for seed in home_seeds(&seeds, *site, &history) {
       match seed {
         Seed::YouTube(id) => match fetch_youtube_next(INNERTUBE_BASE, &id).await {
           Ok(more) => found.extend(more),
@@ -602,52 +651,65 @@ async fn fetch_refill_lists(
   lists
 }
 
-/// Fills the native queue for a Home mix from the play queue: each round asks the play queue
-/// what to fetch (the engine decides the recommenders), fetches it, hands the answer back, and
-/// moves the buffered tracks to the native queue. Returns how many tracks were added.
-async fn fill_home_mix(app: &Arc<Mutex<App>>) -> usize {
-  let mut added = 0;
-  for _ in 0..HOME_FILL_ROUNDS {
-    let request = app.lock().await.play_queue_mut().refill_request();
-    let Some(request) = request else {
-      break;
-    };
-    let lists = fetch_refill_lists(app, &request).await;
-    let mut guard = app.lock().await;
-    guard
-      .play_queue_mut()
-      .accept_refill(request.generation, lists);
-    let buffered: Vec<QueueItem> = guard.play_queue().algo_buffer().cloned().collect();
-    if buffered.is_empty() {
-      break;
-    }
-    for _ in &buffered {
-      guard.play_queue_mut().remove_algo(0);
-    }
-    for item in buffered {
-      let track = queue_track(&item.uri, &item.title, &item.artist, item.duration_ms);
-      if guard.add_track_to_native_queue(track) {
-        added += 1;
-      }
-    }
-  }
-  added
+/// Answers one refill request: fetches the recommenders' lists and hands them to the play
+/// queue, which drops a stale answer (its generation has moved on). Returns how many
+/// suggestions were buffered.
+pub(crate) async fn refill_play_queue(app: &Arc<Mutex<App>>, request: &RefillRequest) -> usize {
+  let lists = fetch_refill_lists(app, request).await;
+  app
+    .lock()
+    .await
+    .play_queue_mut()
+    .accept_refill(request.generation, lists)
 }
 
-/// Starts a Home mix: the native queue is replaced by the mix's first fill, and the first
-/// track plays. With `shuffle`, the mix is dealt in a random order first. The play queue
-/// already holds the mix's mode and engine (set by the caller).
-pub(crate) async fn start_home_mix(app: &Arc<Mutex<App>>, shuffle: bool) {
+/// Takes the play queue's next track. The track that was playing goes into its recent plays
+/// first. When a refill is due, it is answered here, before the track is returned, so the
+/// buffer does not run dry. `None` when nothing is left to play.
+pub(crate) async fn play_queue_next(app: &Arc<Mutex<App>>) -> Option<QueueItem> {
+  let mut rounds = 0;
+  loop {
+    let (item, request) = {
+      let mut guard = app.lock().await;
+      let item = guard.play_queue_mut().advance().cloned();
+      let request = guard.play_queue_mut().refill_request();
+      (item, request)
+    };
+    let refilled = request.is_some();
+    if let Some(request) = request {
+      refill_play_queue(app, &request).await;
+    }
+    if item.is_some() {
+      return item;
+    }
+    rounds += 1;
+    if !refilled || rounds >= HOME_FILL_ROUNDS {
+      return None;
+    }
+  }
+}
+
+/// Puts the play queue's next track into the native queue, where the playback takes it.
+/// Returns 1 when a track was queued, 0 when the play queue has nothing left.
+async fn queue_next_from_play_queue(app: &Arc<Mutex<App>>) -> usize {
+  let Some(item) = play_queue_next(app).await else {
+    return 0;
+  };
+  let track = queue_track(&item.uri, &item.title, &item.artist, item.duration_ms);
+  usize::from(app.lock().await.add_track_to_native_queue(track))
+}
+
+/// Starts a Home mix: the native queue is cleared, the play queue's first track is queued and
+/// played. The play queue already holds the mix's mode and engine (set by the caller). The
+/// recommenders' order is kept, so the flag is not applied: a mix plays one track at a time
+/// from the play queue, which cannot be dealt in a random order.
+pub(crate) async fn start_home_mix(app: &Arc<Mutex<App>>, _shuffle: bool) {
   app.lock().await.clear_native_queue();
-  let added = fill_home_mix(app).await;
+  let added = queue_next_from_play_queue(app).await;
   let mut guard = app.lock().await;
   if added == 0 {
     guard.set_status_message("No tracks for this mix yet", 4);
     return;
-  }
-  if shuffle {
-    use rand::seq::SliceRandom;
-    guard.native_queue.shuffle(&mut rand::rng());
   }
   let Some(first) = guard.native_queue.first().and_then(|t| t.uri.clone()) else {
     return;
