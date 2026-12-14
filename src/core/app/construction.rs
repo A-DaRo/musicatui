@@ -50,6 +50,8 @@ impl Default for App {
       cross_playlists: Vec::new(),
       sign_ins: Default::default(),
       home_mixes: Default::default(),
+      home_mixes_generation: 0,
+      home_mixes_refresh_in: None,
       playlist_detail: None,
       save_overlay: None,
       copy_lookups: Vec::new(),

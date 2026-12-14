@@ -342,6 +342,13 @@ impl PlayQueue {
     self.invalidate_buffer();
   }
 
+  /// Starts a platform's mix with its own tracks as the user queue: the mode becomes total, so
+  /// the recommenders continue the mix after its last track.
+  pub fn start_mix_tracks(&mut self, engine: Option<Engine>, tracks: Vec<QueueItem>) {
+    self.start_mix(engine);
+    self.user = tracks.into();
+  }
+
   /// Moves to the next track and returns it. The track that was playing goes into the recent
   /// plays. The user queue comes first; the buffer only outside zero mode.
   pub fn advance(&mut self) -> Option<&QueueItem> {

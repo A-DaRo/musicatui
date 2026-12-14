@@ -137,8 +137,8 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       super::cross::play_cross_playlist(app, name, *start, *shuffle).await;
       true
     }
-    IoEvent::LoadHomeMixes => {
-      super::mix::load_home_mixes(app).await;
+    IoEvent::LoadHomeMixes(generation) => {
+      super::mix::load_home_mixes(app, *generation).await;
       true
     }
     IoEvent::StartHomeMix { shuffle } => {

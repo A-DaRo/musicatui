@@ -12,12 +12,16 @@ use crate::core::cross_playlists::{
   CrossPlaylist,
 };
 use crate::core::engine::{AlgoMode, Engine, Origin, QueueItem};
+use crate::core::mix::{interleave, MixCandidate, MixSource, MixWeights};
 
 /// The theme names of the three Total Mix rows when the listen history names none.
 pub const TOTAL_MIX_THEMES: [&str; 3] = ["Mix 1", "Mix 2", "Mix 3"];
 
-/// How many platform mixes each platform lists, newest seed first.
-pub const PLATFORM_MIXES_PER_SITE: usize = 3;
+/// How many platform mixes each platform lists, in the order its home page gives them.
+pub const PLATFORM_MIXES_PER_SITE: usize = 8;
+
+/// How often the autoplay mixes are read again while the app runs.
+pub const HOME_MIXES_REFRESH: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
 
 /// Which services have a sign-in. The Home header shows each one as signed in or out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,22 +34,49 @@ pub struct SignIns {
 /// The placeholder while the mix loader has not answered.
 pub const LOADING_MIXES_TEXT: &str = "Loading autoplay mixes...";
 
-/// The placeholder when the YouTube sign-in is missing.
-pub const YOUTUBE_SIGN_IN_HINT: &str = "YouTube Music: sign in with webtoken login youtube";
+/// Where a platform mix's tracks stand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MixLoad {
+  /// The tracks are being read.
+  Loading,
+  /// The tracks are in: the mix plays them.
+  Ready,
+  /// No sign-in for the platform; the text is the service name `webtoken login` takes.
+  SignIn(&'static str),
+  /// The read failed; the text is the short reason.
+  Failed(String),
+  /// A mix seeded from the listen history: it plays through the recommenders.
+  Seeded,
+}
 
-/// One platform mix: a YouTube or SoundCloud mix named after the listen that seeds it.
+impl MixLoad {
+  /// The row's state text, when the row is not playable: why it cannot play.
+  pub fn blocked_reason(&self) -> Option<String> {
+    match self {
+      MixLoad::Loading => Some("Loading…".to_string()),
+      MixLoad::SignIn(service) => Some(format!("sign in: webtoken login {service}")),
+      MixLoad::Failed(reason) => Some(format!("failed: {reason}")),
+      MixLoad::Ready | MixLoad::Seeded => None,
+    }
+  }
+}
+
+/// One platform mix: a YouTube or SoundCloud mix of the user's home page, or a status row for a
+/// platform that could not be listed, or a mix seeded from the listen history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlatformMix {
   pub site: CandidateSite,
   pub name: String,
   pub subtitle: String,
+  pub load: MixLoad,
+  /// The mix's tracks, once read (`MixLoad::Ready`).
+  pub tracks: Vec<MixCandidate>,
 }
 
 /// What the mix loader found. `loaded` stays false until the loader answers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HomeMixes {
   pub loaded: bool,
-  pub youtube_signed_in: bool,
   /// Theme names of the Total Mix rows, from the newest listens (empty: the defaults).
   pub themes: Vec<String>,
   pub platform: Vec<PlatformMix>,
@@ -54,8 +85,9 @@ pub struct HomeMixes {
 /// One row of the Autoplay Mixes pane.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HomeMixRow {
-  /// "Total Mix · <theme> (1:1 YT ↔ SC)": a cold start from both recommenders.
-  Total { theme: String },
+  /// "Total Mix · <theme> (1:1 YT ↔ SC)": the `index`-th blend of the platform mixes, or a cold
+  /// start from both recommenders while none is loaded.
+  Total { index: usize, theme: String },
   /// A YouTube or SoundCloud mix, locked to its platform.
   Platform(PlatformMix),
   /// A line that says why the pane has no mix to play yet. Not playable.
@@ -63,19 +95,24 @@ pub enum HomeMixRow {
 }
 
 impl HomeMixRow {
-  /// Whether Enter on this row starts a mix.
-  pub fn is_playable(&self) -> bool {
-    !matches!(self, HomeMixRow::Placeholder(_))
+  /// Why the row cannot play, for the status line. `None` for a playable row.
+  pub fn blocked_reason(&self) -> Option<String> {
+    match self {
+      HomeMixRow::Platform(mix) => mix.load.blocked_reason(),
+      HomeMixRow::Placeholder(text) => Some(text.clone()),
+      HomeMixRow::Total { .. } => None,
+    }
   }
 }
 
 /// The rows of the Autoplay Mixes pane, in draw order: the three Total Mixes, then the
-/// platform mixes, or a placeholder while loading or when YouTube is signed out.
+/// platform mixes, or a placeholder while the loader has not answered.
 pub fn home_mix_rows(mixes: &HomeMixes) -> Vec<HomeMixRow> {
   let mut rows: Vec<HomeMixRow> = TOTAL_MIX_THEMES
     .iter()
     .enumerate()
     .map(|(index, default)| HomeMixRow::Total {
+      index,
       theme: mixes
         .themes
         .get(index)
@@ -86,18 +123,63 @@ pub fn home_mix_rows(mixes: &HomeMixes) -> Vec<HomeMixRow> {
   if !mixes.loaded {
     rows.push(HomeMixRow::Placeholder(LOADING_MIXES_TEXT.to_string()));
   }
-  if mixes.loaded && !mixes.youtube_signed_in {
-    rows.push(HomeMixRow::Placeholder(YOUTUBE_SIGN_IN_HINT.to_string()));
-  }
-  rows.extend(
+  rows.extend(mixes.platform.iter().cloned().map(HomeMixRow::Platform));
+  rows
+}
+
+/// The platform mixes' tracks as queue items: each track plays on the mix's platform.
+pub fn mix_queue_items(mix: &PlatformMix) -> Vec<QueueItem> {
+  mix
+    .tracks
+    .iter()
+    .map(|track| QueueItem::recommended(mix.site, track.clone(), &mix.name))
+    .collect()
+}
+
+/// The 1:1 blend of the loaded platform mixes for Total Mix row `index`: the YouTube mix and the
+/// SoundCloud mix at that position (wrapping), interleaved track by track. Empty when neither
+/// platform has a loaded mix.
+pub fn total_mix_items(mixes: &HomeMixes, index: usize) -> Vec<QueueItem> {
+  let ready = |site: CandidateSite| -> Vec<&PlatformMix> {
     mixes
       .platform
       .iter()
-      .filter(|mix| mix.site != CandidateSite::YouTube || mixes.youtube_signed_in)
-      .cloned()
-      .map(HomeMixRow::Platform),
+      .filter(|mix| mix.site == site && mix.load == MixLoad::Ready)
+      .collect()
+  };
+  let pick = |list: Vec<&PlatformMix>| -> Vec<MixCandidate> {
+    if list.is_empty() {
+      Vec::new()
+    } else {
+      list[index % list.len()].tracks.clone()
+    }
+  };
+  let youtube = pick(ready(CandidateSite::YouTube));
+  let soundcloud = pick(ready(CandidateSite::SoundCloud));
+  let weights = MixWeights {
+    youtube: 1,
+    soundcloud: 1,
+    bandcamp: 0,
+  };
+  let blended = interleave(
+    vec![
+      (MixSource::YouTube, youtube.clone()),
+      (MixSource::SoundCloud, soundcloud.clone()),
+    ],
+    &weights,
+    usize::MAX,
   );
-  rows
+  blended
+    .into_iter()
+    .map(|candidate| {
+      let site = if candidate.uri.starts_with("soundcloud:") {
+        CandidateSite::SoundCloud
+      } else {
+        CandidateSite::YouTube
+      };
+      QueueItem::recommended(site, candidate, "Total Mix")
+    })
+    .collect()
 }
 
 /// The queue items of a playlist: each entry's first playable copy, in the resolver's order.
@@ -138,15 +220,50 @@ impl App {
     &self.home_mixes
   }
 
-  /// Stores the mix loader's answer for the startup screen.
-  pub(crate) fn set_home_mixes(&mut self, mixes: HomeMixes) {
-    self.home_mixes = mixes;
+  /// Stores the mix loader's answer for the startup screen, when `generation` is still the
+  /// current load. A superseded load stores nothing.
+  pub(crate) fn publish_home_mixes(&mut self, generation: u64, mixes: HomeMixes) {
+    if generation == self.home_mixes_generation {
+      self.home_mixes = mixes;
+    }
+  }
+
+  /// Starts a mix load: the newest load gets a new stamp, and any load still running is
+  /// superseded. Returns the stamp the loader publishes with.
+  pub(crate) fn begin_home_mixes_load(&mut self) -> u64 {
+    self.home_mixes_generation += 1;
+    self.home_mixes_generation
+  }
+
+  /// Reads the autoplay mixes again now, and schedules the next read for the refresh interval.
+  pub(crate) fn refresh_home_mixes(&mut self) {
+    let generation = self.begin_home_mixes_load();
+    self.home_mixes_refresh_in = Some(HOME_MIXES_REFRESH);
+    self.dispatch(IoEvent::LoadHomeMixes(generation));
+  }
+
+  /// Counts the refresh interval down by `elapsed`; the mixes are read again when it runs out.
+  pub(crate) fn tick_home_mixes_refresh(&mut self, elapsed: std::time::Duration) {
+    let Some(left) = self.home_mixes_refresh_in else {
+      return;
+    };
+    let left = left.saturating_sub(elapsed);
+    if left.is_zero() {
+      self.refresh_home_mixes();
+    } else {
+      self.home_mixes_refresh_in = Some(left);
+    }
   }
 
   /// At launch: the playlist names from the file, and the autoplay mixes from the loader.
   pub(crate) fn load_home_on_launch(&mut self) {
     self.refresh_home_playlists();
-    self.dispatch(IoEvent::LoadHomeMixes);
+    self.refresh_home_mixes();
+  }
+
+  /// The blend of the loaded platform mixes for Total Mix row `index`.
+  pub(crate) fn home_total_items(&self, index: usize) -> Vec<QueueItem> {
+    total_mix_items(&self.home_mixes, index)
   }
 
   /// Re-reads the playlist names and entry counts from the cross playlists file.
@@ -297,8 +414,13 @@ impl App {
   /// locks it to its platform. The mix is then filled from the autoplay fetch.
   pub(crate) fn start_home_mix(&mut self, row: &HomeMixRow, shuffle: bool) {
     let name = match row {
-      HomeMixRow::Total { theme } => {
-        self.play_queue.start_mix(None);
+      HomeMixRow::Total { index, theme } => {
+        let items = self.home_total_items(*index);
+        if items.is_empty() {
+          self.play_queue.start_mix(None);
+        } else {
+          self.play_queue.start_mix_tracks(None, items);
+        }
         format!("Total Mix · {theme}")
       }
       HomeMixRow::Platform(mix) => {
@@ -307,7 +429,17 @@ impl App {
           CandidateSite::SoundCloud => Engine::SoundCloudOnly,
           CandidateSite::Bandcamp => return,
         };
-        self.play_queue.start_mix(Some(engine));
+        match mix.load {
+          MixLoad::Ready => self
+            .play_queue
+            .start_mix_tracks(Some(engine), mix_queue_items(mix)),
+          MixLoad::Seeded => self.play_queue.start_mix(Some(engine)),
+          _ => {
+            let reason = row.blocked_reason().unwrap_or_default();
+            self.set_status_message(reason, 4);
+            return;
+          }
+        }
         mix.name.clone()
       }
       HomeMixRow::Placeholder(_) => return,
@@ -489,6 +621,8 @@ mod tests {
       site,
       name: "Seed Mix".into(),
       subtitle: "Seed Artist".into(),
+      load: MixLoad::Ready,
+      tracks: vec![],
     }
   }
 
@@ -496,7 +630,6 @@ mod tests {
   fn the_mix_pane_lists_three_total_mixes_before_the_platform_mixes() {
     let mixes = HomeMixes {
       loaded: true,
-      youtube_signed_in: true,
       themes: vec![],
       platform: vec![platform(CandidateSite::YouTube)],
     };
@@ -505,6 +638,7 @@ mod tests {
     assert_eq!(
       rows[0],
       HomeMixRow::Total {
+        index: 0,
         theme: "Mix 1".into()
       }
     );
@@ -512,31 +646,75 @@ mod tests {
   }
 
   #[test]
-  fn a_signed_out_youtube_shows_its_hint_and_no_youtube_mix() {
+  fn a_mix_row_says_why_it_cannot_play_and_a_ready_one_is_playable() {
+    let mut sign_in = platform(CandidateSite::YouTube);
+    sign_in.load = MixLoad::SignIn("youtube");
+    let mut failed = platform(CandidateSite::SoundCloud);
+    failed.load = MixLoad::Failed("HTTP 401".into());
+    let mut loading = platform(CandidateSite::YouTube);
+    loading.load = MixLoad::Loading;
     let mixes = HomeMixes {
       loaded: true,
-      youtube_signed_in: false,
       themes: vec![],
       platform: vec![
-        platform(CandidateSite::YouTube),
+        sign_in,
+        failed,
+        loading,
         platform(CandidateSite::SoundCloud),
       ],
     };
     let rows = home_mix_rows(&mixes);
-    assert!(rows.contains(&HomeMixRow::Placeholder(YOUTUBE_SIGN_IN_HINT.into())));
-    assert!(!rows
-      .iter()
-      .any(|row| matches!(row, HomeMixRow::Platform(m) if m.site == CandidateSite::YouTube)));
-    assert!(rows
-      .iter()
-      .any(|row| matches!(row, HomeMixRow::Platform(m) if m.site == CandidateSite::SoundCloud)));
+    let reasons: Vec<_> = rows[3..].iter().map(|row| row.blocked_reason()).collect();
+    assert_eq!(
+      reasons,
+      [
+        Some("sign in: webtoken login youtube".to_string()),
+        Some("failed: HTTP 401".to_string()),
+        Some("Loading…".to_string()),
+        None,
+      ]
+    );
   }
 
   #[test]
+  fn the_total_mix_blends_the_loaded_platform_mixes_one_to_one() {
+    let track = |artist: &str, title: &str| MixCandidate {
+      uri: format!("youtube:{artist}{title}"),
+      artist: artist.into(),
+      title: title.into(),
+      duration_ms: None,
+    };
+    let mut yt = platform(CandidateSite::YouTube);
+    yt.tracks = vec![track("y", "1"), track("y", "2")];
+    let mut sc = platform(CandidateSite::SoundCloud);
+    sc.tracks = vec![MixCandidate {
+      uri: "soundcloud:https://soundcloud.com/a/b".into(),
+      artist: "s".into(),
+      title: "1".into(),
+      duration_ms: None,
+    }];
+    let mixes = HomeMixes {
+      loaded: true,
+      themes: vec![],
+      platform: vec![yt, sc],
+    };
+    let items = total_mix_items(&mixes, 0);
+    let sites: Vec<_> = items.iter().map(|item| item.site).collect();
+    assert_eq!(
+      sites,
+      [
+        CandidateSite::YouTube,
+        CandidateSite::SoundCloud,
+        CandidateSite::YouTube
+      ]
+    );
+    assert!(total_mix_items(&HomeMixes::default(), 0).is_empty());
+  }
+
   fn a_mix_pane_that_is_still_loading_shows_a_placeholder() {
     let rows = home_mix_rows(&HomeMixes::default());
     assert_eq!(rows.len(), 4);
-    assert!(!rows[3].is_playable());
+    assert!(rows[3].blocked_reason().is_some());
   }
 
   #[test]
@@ -568,6 +746,8 @@ mod tests {
       site: CandidateSite::YouTube,
       name: "YouTube Mix 1".into(),
       subtitle: String::new(),
+      load: MixLoad::Seeded,
+      tracks: vec![],
     });
     app.start_home_mix(&row, false);
     assert_eq!(app.status_message(), Some("Playing YouTube Mix 1"));

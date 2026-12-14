@@ -8,7 +8,10 @@ use crate::tui::ui::home::{MIXES_PANE, PLAYLISTS_PANE};
 pub fn captures_key_before_globals(key: Key) -> bool {
   matches!(
     key,
-    Key::Char('h' | 'l' | 's' | 'e' | 'N' | 'v' | 'i' | 'P') | Key::Tab | Key::Enter
+    Key::Char('h' | 'l' | 's' | 'e' | 'N' | 'v' | 'i' | 'P')
+      | Key::Tab
+      | Key::Enter
+      | Key::Ctrl('r')
   )
 }
 
@@ -32,11 +35,12 @@ fn activate(app: &mut App, shuffle: bool) {
     }
     _ => {
       let rows = home_mix_rows(app.home_mixes());
-      if let Some(row) = rows.get(cursor).filter(|row| row.is_playable()).cloned() {
+      if let Some(row) = rows.get(cursor).cloned() {
         // A mix is already in recommendation order: `s` starts it as Enter does.
         if shuffle {
           app.set_status_message("Mixes are already in recommendation order", 3);
         }
+        // A row that cannot play says why on the status line.
         app.start_home_mix(&row, false);
       }
     }
@@ -90,6 +94,10 @@ pub fn handler(key: Key, app: &mut App) {
     }
     Key::Char('N') => open_new_playlist_prompt(app),
     Key::Char('v') => preview(app),
+    Key::Ctrl('r') => {
+      app.refresh_home_mixes();
+      app.set_status_message("Refreshing autoplay mixes...", 3);
+    }
     Key::Char('P') => app.open_save_overlay_for_now_playing(),
     Key::Char('i') if app.open_home_playlist_detail() => {
       app.push_navigation_stack(RouteId::PlaylistDetail, ActiveBlock::PlaylistDetail);
@@ -207,16 +215,20 @@ pub(crate) mod key_flow_tests {
   #[test]
   fn enter_on_a_soundcloud_mix_locks_the_engine_and_plays_in_total_mode() {
     let mut app = App::default();
-    app.set_home_mixes(HomeMixes {
-      loaded: true,
-      youtube_signed_in: true,
-      themes: vec![],
-      platform: vec![PlatformMix {
-        site: CandidateSite::SoundCloud,
-        name: "Song Mix".into(),
-        subtitle: "Artist".into(),
-      }],
-    });
+    app.publish_home_mixes(
+      0,
+      HomeMixes {
+        loaded: true,
+        themes: vec![],
+        platform: vec![PlatformMix {
+          site: CandidateSite::SoundCloud,
+          name: "Song Mix".into(),
+          subtitle: "Artist".into(),
+          load: crate::core::app::MixLoad::Seeded,
+          tracks: vec![],
+        }],
+      },
+    );
     app.view.home_pane = MIXES_PANE;
     // Three Total Mix rows come first, so the platform mix is row 3.
     app.view.home_cursor[MIXES_PANE] = 3;

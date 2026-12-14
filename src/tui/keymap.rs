@@ -661,6 +661,7 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
     row(help.home_preview, Literal("v"), help.context_general),
     row(help.home_shuffle, Literal("s"), help.context_general),
     row(help.home_engine, Literal("e"), help.context_general),
+    row(help.home_refresh, Literal("Ctrl+r"), help.context_general),
     row(
       help.queue_keys,
       Literal("a / e / c / d / J K / P"),
@@ -1066,6 +1067,7 @@ mod tests {
         "General",
       ),
       ("Cycle the mix engine", "e", "General"),
+      ("Read the autoplay mixes again", "Ctrl+r", "General"),
       (
         "Queue: mode, engine, reroll, drop, move, save",
         "a / e / c / d / J K / P",

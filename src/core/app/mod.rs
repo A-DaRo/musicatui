@@ -424,6 +424,10 @@ pub struct App {
   sign_ins: home::SignIns,
   /// The autoplay mixes the startup screen lists, as the mix loader last reported them.
   home_mixes: crate::core::app::HomeMixes,
+  /// The stamp of the newest autoplay mix load; a load with an older stamp publishes nothing.
+  home_mixes_generation: u64,
+  /// Time left before the autoplay mixes are read again; `None` until the first load.
+  home_mixes_refresh_in: Option<std::time::Duration>,
   /// The Playlist Detail screen's playlist, with its entries as the file last held them.
   playlist_detail: Option<crate::core::app::PlaylistDetail>,
   /// The Save overlay, when it is open.

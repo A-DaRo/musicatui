@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -18,9 +18,12 @@ use tokio::sync::Mutex;
 
 use super::cross::{complete_entry, queue_track};
 use super::dispatch::build_source;
+use super::platform_mix::{self, sapisid_hash, ListedMix, TrackSource};
 use super::site::Site;
 use super::{is_valid_video_id, uri_for_video_id, video_id_from_uri, YouTubeSource};
-use crate::core::app::{App, HomeMixes, PlatformMix, PLATFORM_MIXES_PER_SITE, TOTAL_MIX_THEMES};
+use crate::core::app::{
+  App, HomeMixes, MixLoad, PlatformMix, PLATFORM_MIXES_PER_SITE, TOTAL_MIX_THEMES,
+};
 use crate::core::cross_playlists::{
   resolver, store, Candidate, CandidateSite, Candidates, CrossEntry, CrossFile,
 };
@@ -28,6 +31,7 @@ use crate::core::engine::{AlgoMode, Engine, PlayQueue, QueueItem, RefillRequest}
 use crate::core::mix::{
   dedupe, identity_key, interleave, MixCandidate, MixSource, MixWeights, HISTORY_WINDOW, MIX_SIZE,
 };
+use crate::infra::credentials::{self, refused, Service};
 use crate::infra::history::{load_listens, ListenRecord};
 
 /// How many of the most recent qualified listens seed a mix.
@@ -168,19 +172,63 @@ pub(crate) async fn fetch_youtube_next(base: &str, video_id: &str) -> Result<Vec
     "videoId": video_id,
     "playlistId": format!("RDAMVM{video_id}"),
   });
+  let value = innertube_post_to(
+    base,
+    "/youtubei/v1/next?prettyPrint=false",
+    &body,
+    None,
+    NEXT_TIMEOUT,
+  )
+  .await?;
+  Ok(parse_next(&value, video_id))
+}
+
+/// The one InnerTube POST of this crate: `path` on music.youtube.com with a JSON body. With a
+/// cookie header (a signed-in call) the request carries the cookies and the SAPISIDHASH
+/// `Authorization`. A non-success status is a [`refused`] error.
+pub(crate) async fn innertube_post(
+  path: &str,
+  body: &Value,
+  cookie: Option<&str>,
+  timeout: Duration,
+) -> Result<Value> {
+  innertube_post_to(INNERTUBE_BASE, path, body, cookie, timeout).await
+}
+
+async fn innertube_post_to(
+  base: &str,
+  path: &str,
+  body: &Value,
+  cookie: Option<&str>,
+  timeout: Duration,
+) -> Result<Value> {
   let client = reqwest::Client::builder()
     .user_agent(USER_AGENT)
-    .timeout(NEXT_TIMEOUT)
+    .timeout(timeout)
     .build()?;
-  let response = client
-    .post(format!("{base}/youtubei/v1/next?prettyPrint=false"))
+  let mut request = client
+    .post(format!("{base}{path}"))
     .header("Origin", INNERTUBE_BASE)
-    .json(&body)
-    .send()
-    .await?
-    .error_for_status()?;
-  let value: Value = response.json().await?;
-  Ok(parse_next(&value, video_id))
+    .json(body);
+  if let Some(cookie) = cookie {
+    request = request.header("Cookie", cookie);
+    let timestamp = SystemTime::now()
+      .duration_since(UNIX_EPOCH)
+      .map(|d| d.as_secs())
+      .unwrap_or(0);
+    if let Some(auth) = sapisid_hash(cookie, INNERTUBE_BASE, timestamp) {
+      request = request.header("Authorization", auth);
+    }
+  }
+  let response = request.send().await?;
+  let status = response.status();
+  if !status.is_success() {
+    return Err(refused(
+      status,
+      format!("YouTube Music answered HTTP {status}"),
+    ));
+  }
+  Ok(response.json().await?)
 }
 
 /// Reads the entries of a SoundCloud `/recommended` flat listing. An entry
@@ -225,7 +273,7 @@ pub(crate) fn parse_related(stdout: &str) -> Vec<MixCandidate> {
 
 /// Whether `page` is on the public site host, not the API host, which lists
 /// tracks by id rather than by page.
-fn is_site_page(page: &str) -> bool {
+pub(crate) fn is_site_page(page: &str) -> bool {
   url::Url::parse(page)
     .ok()
     .and_then(|url| {
@@ -475,25 +523,212 @@ async fn fill_native_queue_with(app: &Arc<Mutex<App>>, weights: MixWeights) -> u
   added
 }
 
-/// Reads the listen history and the YouTube sign-in, and stores the startup screen's mixes.
-pub(crate) async fn load_home_mixes(app: &Arc<Mutex<App>>) {
-  let signed_in = build_source(app).await.youtube_signed_in();
+/// The reason a failed fetch shows on its row: the error's first line, shortened.
+fn short_reason(error: &anyhow::Error) -> String {
+  let text = format!("{error}");
+  text
+    .lines()
+    .next()
+    .unwrap_or_default()
+    .trim()
+    .chars()
+    .take(80)
+    .collect()
+}
+
+/// The tracks of one listed mix, read with the sign-in of its platform. A sign-in that is
+/// refused once is read again, by [`YouTubeSource::with_sign_in`].
+async fn fetch_mix_tracks(
+  source: &YouTubeSource,
+  tracks: TrackSource,
+) -> Result<Vec<MixCandidate>> {
+  match tracks {
+    TrackSource::Known(found) if !found.is_empty() => Ok(found),
+    TrackSource::Known(_) => Err(anyhow!("the mix has no tracks")),
+    TrackSource::YouTubePlaylist(playlist) => {
+      source
+        .with_sign_in(Service::YouTube, move |snapshot| {
+          let playlist = playlist.clone();
+          async move {
+            let path = snapshot
+              .youtube_cookies
+              .ok_or_else(|| anyhow!("no YouTube sign-in"))?;
+            let cookie = platform_mix::read_youtube_cookie(&path).await?;
+            platform_mix::fetch_youtube_mix_tracks(&cookie, &playlist).await
+          }
+        })
+        .await
+    }
+    TrackSource::SoundCloudPlaylist(urn) => {
+      source
+        .with_sign_in(Service::SoundCloud, move |snapshot| {
+          let urn = urn.clone();
+          async move {
+            let token = snapshot
+              .soundcloud_token
+              .ok_or_else(|| anyhow!("no SoundCloud sign-in"))?;
+            platform_mix::fetch_soundcloud_playlist_tracks(token.expose(), &urn).await
+          }
+        })
+        .await
+    }
+  }
+}
+
+/// Publishes the rows as they stand, when this load is still the current one.
+async fn publish_rows(
+  app: &Arc<Mutex<App>>,
+  generation: u64,
+  themes: &[String],
+  rows: &[(PlatformMix, Option<TrackSource>)],
+) {
+  let mixes = HomeMixes {
+    loaded: true,
+    themes: themes.to_vec(),
+    platform: rows.iter().map(|(mix, _)| mix.clone()).collect(),
+  };
+  app.lock().await.publish_home_mixes(generation, mixes);
+}
+
+/// The listing of one platform as rows. A platform that cannot be listed gives one status
+/// row: its sign-in, or the reason the listing failed.
+fn listing_rows(
+  site: CandidateSite,
+  signed_in: bool,
+  sign_in: &'static str,
+  listed: Result<Vec<ListedMix>>,
+  label: &str,
+) -> Vec<(PlatformMix, Option<TrackSource>)> {
+  let status = |load: MixLoad| {
+    vec![(
+      PlatformMix {
+        site,
+        name: label.to_string(),
+        subtitle: String::new(),
+        load,
+        tracks: Vec::new(),
+      },
+      None,
+    )]
+  };
+  if !signed_in {
+    return status(MixLoad::SignIn(sign_in));
+  }
+  match listed {
+    Ok(mixes) => mixes
+      .into_iter()
+      .map(|mix| {
+        (
+          PlatformMix {
+            site,
+            name: mix.name,
+            subtitle: mix.subtitle,
+            load: MixLoad::Loading,
+            tracks: Vec::new(),
+          },
+          Some(mix.tracks),
+        )
+      })
+      .collect(),
+    Err(error) => {
+      log::warn!("{label} listing failed: {error:#}");
+      status(MixLoad::Failed(short_reason(&error)))
+    }
+  }
+}
+
+/// Reads the Home screen's autoplay mixes. The platform mixes of the YouTube Music home page
+/// and the SoundCloud selections are listed first, then each one's tracks are read, and each
+/// row is published as it changes. The listen history only seeds rows when no platform gives
+/// a playable mix. `generation` is the load's stamp: a superseded load publishes nothing.
+pub(crate) async fn load_home_mixes(app: &Arc<Mutex<App>>, generation: u64) {
+  let source = build_source(app).await;
+  // The sign-ins are read before they are looked at: a service not yet read reads as signed out.
+  if tokio::task::spawn_blocking(|| credentials::shared().load_all())
+    .await
+    .is_err()
+  {
+    log::warn!("home mixes: reading the sign-ins failed");
+  }
   let records = tokio::task::spawn_blocking(load_listens)
     .await
     .ok()
     .and_then(Result::ok)
     .unwrap_or_default();
-  let mixes = home_mixes_from_history(&records, signed_in);
-  app.lock().await.set_home_mixes(mixes);
+  let history = home_mixes_from_history(&records);
+  let themes = history.themes.clone();
+
+  let youtube_listed = if source.youtube_signed_in() {
+    source
+      .with_sign_in(Service::YouTube, |snapshot| async move {
+        let path = snapshot
+          .youtube_cookies
+          .ok_or_else(|| anyhow!("no YouTube sign-in"))?;
+        let cookie = platform_mix::read_youtube_cookie(&path).await?;
+        platform_mix::fetch_youtube_home(&cookie).await
+      })
+      .await
+  } else {
+    Err(anyhow!("no YouTube sign-in"))
+  };
+  let mut rows = listing_rows(
+    CandidateSite::YouTube,
+    source.youtube_signed_in(),
+    "youtube",
+    youtube_listed,
+    "YouTube Music mixes",
+  );
+
+  let soundcloud_listed = if source.soundcloud_signed_in() {
+    source
+      .with_sign_in(Service::SoundCloud, |snapshot| async move {
+        let token = snapshot
+          .soundcloud_token
+          .ok_or_else(|| anyhow!("no SoundCloud sign-in"))?;
+        platform_mix::fetch_soundcloud_home(token.expose()).await
+      })
+      .await
+  } else {
+    Err(anyhow!("no SoundCloud sign-in"))
+  };
+  rows.extend(listing_rows(
+    CandidateSite::SoundCloud,
+    source.soundcloud_signed_in(),
+    "soundcloud",
+    soundcloud_listed,
+    "SoundCloud mixes",
+  ));
+  publish_rows(app, generation, &themes, &rows).await;
+
+  for index in 0..rows.len() {
+    let Some(tracks) = rows[index].1.take() else {
+      continue;
+    };
+    let name = rows[index].0.name.clone();
+    match fetch_mix_tracks(&source, tracks).await {
+      Ok(found) => {
+        rows[index].0.tracks = found;
+        rows[index].0.load = MixLoad::Ready;
+      }
+      Err(error) => {
+        log::warn!("autoplay mix {name} failed: {error:#}");
+        rows[index].0.load = MixLoad::Failed(short_reason(&error));
+      }
+    }
+    publish_rows(app, generation, &themes, &rows).await;
+  }
+
+  let mut platform: Vec<(PlatformMix, Option<TrackSource>)> = rows;
+  if !platform.iter().any(|(mix, _)| mix.load == MixLoad::Ready) {
+    platform.extend(history.platform.into_iter().map(|mix| (mix, None)));
+    publish_rows(app, generation, &themes, &platform).await;
+  }
 }
 
-/// The startup screen's mixes from the listen history. Each platform's newest qualified
-/// listens name its mixes (the mix is titled after the listen, subtitled with its artist);
-/// the newest artists name the Total Mix rows.
-pub(crate) fn home_mixes_from_history(
-  records: &[ListenRecord],
-  youtube_signed_in: bool,
-) -> HomeMixes {
+/// The startup screen's mixes from the listen history, as seeded rows: each platform's newest
+/// qualified listens name its mixes (the mix is titled after the listen, subtitled with its
+/// artist); the newest artists name the Total Mix rows.
+pub(crate) fn home_mixes_from_history(records: &[ListenRecord]) -> HomeMixes {
   let mut themes: Vec<String> = Vec::new();
   let mut platform: Vec<PlatformMix> = Vec::new();
   let mut per_site = [0usize; 2];
@@ -518,11 +753,12 @@ pub(crate) fn home_mixes_from_history(
       site,
       name: format!("{} Mix", record.title),
       subtitle: artist,
+      load: MixLoad::Seeded,
+      tracks: Vec::new(),
     });
   }
   HomeMixes {
     loaded: true,
-    youtube_signed_in,
     themes,
     platform,
   }
