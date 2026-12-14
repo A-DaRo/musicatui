@@ -336,6 +336,12 @@ pub fn handle_app(key: Key, app: &mut App) {
       app.view.input_context = input_context;
       app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
     }
+    // Screen key 2 opens the combined search screen, unless a text input has focus.
+    Key::Char('2') if app.get_current_route().active_block != ActiveBlock::Input => {
+      app.push_navigation_stack(RouteId::Search, ActiveBlock::Input);
+      app.view.input_context = InputContext::GlobalSearch;
+      app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
+    }
     _ if key == app.user_config.keys.search => {
       open_global_search(app);
     }
@@ -991,6 +997,38 @@ mod tests {
       app.get_current_route().active_block,
       ActiveBlock::Dialog(crate::core::app::DialogContext::RemovePlaylistSyncLinkConfirm)
     );
+  }
+
+  #[test]
+  fn digit_two_opens_the_search_screen_outside_text_input() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut app = App::new(
+      tx,
+      crate::core::user_config::UserConfig::new(),
+      Some(std::time::SystemTime::now()),
+    );
+
+    handle_app(Key::Char('2'), &mut app);
+
+    let route = app.get_current_route();
+    assert_eq!(route.id, RouteId::Search);
+    assert_eq!(route.active_block, ActiveBlock::Input);
+  }
+
+  #[test]
+  fn digit_two_is_typed_into_the_search_input() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut app = App::new(
+      tx,
+      crate::core::user_config::UserConfig::new(),
+      Some(std::time::SystemTime::now()),
+    );
+    app.push_navigation_stack(RouteId::Search, ActiveBlock::Input);
+    app.view.input_context = InputContext::GlobalSearch;
+
+    handle_app(Key::Char('2'), &mut app);
+
+    assert_eq!(app.view.input.iter().collect::<String>(), "2");
   }
 
   #[test]
