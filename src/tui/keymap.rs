@@ -1030,6 +1030,20 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
 
 #[cfg(test)]
 mod tests {
+  /// Without ai-dj no help row, sidebar row or settings row names the AI DJ.
+  #[cfg(not(feature = "ai-dj"))]
+  #[test]
+  fn a_build_without_ai_dj_lists_no_dj_help_rows() {
+    let rows = super::help_entries_for(&crate::core::i18n::EN);
+    for row in &rows {
+      assert!(
+        !row.description.contains("DJ") && !row.context.contains("DJ"),
+        "help row names the AI DJ: {}",
+        row.description
+      );
+    }
+  }
+
   use std::collections::BTreeSet;
   use std::path::{Path, PathBuf};
 
