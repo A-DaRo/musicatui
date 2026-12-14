@@ -624,6 +624,7 @@ impl LibraryTarget {
   ];
 
   /// The sidebar label in the selected language.
+  #[cfg(test)]
   pub fn localized_name(self, strings: &crate::core::i18n::Strings) -> &'static str {
     let sidebar = &strings.sidebar;
     match self {

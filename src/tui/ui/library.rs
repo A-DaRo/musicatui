@@ -1,37 +1,13 @@
 use crate::core::app::{ActiveBlock, App};
 use crate::core::source::Source;
-use crate::tui::layout::library_constraints;
 use ratatui::{
-  layout::{Layout, Rect},
+  layout::Rect,
   Frame,
 };
 
 use super::{
   util::{draw_selectable_list, FOLDER_ICON},
 };
-
-pub fn draw_library_block(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
-  let current_route = app.get_current_route();
-  let highlight_state = (
-    current_route.active_block == ActiveBlock::Library,
-    current_route.hovered_block == ActiveBlock::Library,
-  );
-  let rows: Vec<&str> = app
-    .library_rows()
-    .iter()
-    .map(|target| target.localized_name(app.strings()))
-    .collect();
-  draw_selectable_list(
-    f,
-    app,
-    layout_chunk,
-    app.strings().sidebar.library,
-    &rows,
-    highlight_state,
-    Some(app.library_cursor()),
-    &app.view.library_scroll_offset,
-  );
-}
 
 /// Sidebar label for the pinned community playlist.
 fn community_pin_label(app: &App) -> String {
@@ -50,7 +26,7 @@ pub fn draw_playlist_block(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
 
   // Local Files: the sidebar Playlists panel lists the local folders for the
   // active source instead of Spotify playlists (no write, so no "Add Playlist").
-  if app.active_source == Source::Local {
+  if cfg!(feature = "local-files") && app.active_source == Source::Local {
     let items: Vec<String> = if app.local_playlists().is_empty() {
       vec![strings.empty_local(&app.user_config.keys.manage_devices.to_string())]
     } else {
@@ -283,18 +259,16 @@ pub fn draw_playlist_block(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
   );
 }
 
+/// The sidebar. The Library panel (the Spotify library rows) is not part of this build, so
+/// the playlists panel takes the whole sidebar.
 pub fn draw_user_block(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
-  let lib_constraints = library_constraints(&app.runtime_state);
-  let [library_area, playlist_area] = layout_chunk.layout(&Layout::vertical(lib_constraints));
-  draw_library_block(f, app, library_area);
-  draw_playlist_block(f, app, playlist_area);
+  draw_playlist_block(f, app, layout_chunk);
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
   use crate::core::plugin_api::PlaylistInfo;
-  use crate::tui::event::Key;
   use ratatui::{backend::TestBackend, Terminal};
 
   fn rendered(app: &App, area: Rect) -> String {
@@ -305,6 +279,17 @@ mod tests {
       .flat_map(|y| (0..area.width).map(move |x| (x, y)))
       .filter_map(|(x, y)| buffer.cell((x, y)).map(|c| c.symbol().to_string()))
       .collect()
+  }
+
+  #[test]
+  fn sidebar_shows_no_library_or_local_files_panel_in_any_source() {
+    let mut app = App::default();
+    for source in [Source::YouTube, Source::Local] {
+      app.active_source = source;
+      let text = rendered(&app, Rect::new(0, 0, 40, 30));
+      assert!(!text.contains("Library"), "{source:?}: {text}");
+      assert!(!text.contains("Local Files"), "{source:?}: {text}");
+    }
   }
 
   #[test]
@@ -361,29 +346,6 @@ mod tests {
     }
   }
 
-  #[test]
-  fn local_source_sidebar_lists_folders_below_the_free_library_rows() {
-    let mut app = App::default_connected();
-    app.active_source = Source::Local;
-    *app.local_playlists_mut() = vec![folder("Jazz")];
-    let content = rendered(&app, Rect::new(0, 0, 32, 40));
-    assert!(
-      content.contains("Jazz"),
-      "local folder should render: {content}"
-    );
-    assert!(
-      content.contains("Local Files"),
-      "panel title should be Local Files: {content}"
-    );
-    assert!(
-      content.contains("Stats"),
-      "the free library rows stay under Local: {content}"
-    );
-    assert!(
-      !content.contains("Liked Songs"),
-      "Spotify library entries must be hidden under Local: {content}"
-    );
-  }
 
   /// The foreground of the first cell drawing `symbol`, if any cell does.
   fn fg_of(app: &App, area: Rect, symbol: &str) -> Option<ratatui::style::Color> {
@@ -424,87 +386,11 @@ mod tests {
     );
   }
 
-  #[test]
-  fn local_source_folder_icon_is_a_text_glyph_in_the_theme_text_color() {
-    use crate::core::theme::Color;
-    use crate::tui::ui::util::FOLDER_ICON;
-    let mut app = App::default_connected();
-    app.active_source = Source::Local;
-    app.user_config.theme.text = Color::Rgb(1, 2, 3);
-    *app.local_playlists_mut() = vec![folder("Jazz")];
-    let area = Rect::new(0, 0, 32, 40);
-    let content = rendered(&app, area);
-    assert!(!content.contains('\u{1F4C1}'), "{content}");
-    assert!(
-      content.contains(&format!("{FOLDER_ICON} Jazz")),
-      "{content}"
-    );
-    assert_eq!(
-      fg_of(&app, area, FOLDER_ICON),
-      Some(ratatui::style::Color::Rgb(1, 2, 3))
-    );
-  }
 
-  #[test]
-  fn empty_local_sidebar_names_the_configured_source_key() {
-    let mut app = App::default_connected();
-    app.active_source = Source::Local;
-    app.user_config.keys.manage_devices = Key::Char('D');
-    // 60 columns: the 32-column tests above cut this hint off.
-    let content = rendered(&app, Rect::new(0, 0, 60, 40));
-    assert!(
-      content.contains("press `D`"),
-      "empty Local hint should name the rebound key: {content}"
-    );
-    assert!(
-      !content.contains("press `d`"),
-      "empty Local hint must not still show the default key: {content}"
-    );
-  }
 
-  #[test]
-  fn spotify_source_sidebar_shows_library() {
-    let app = App::default_connected(); // Spotify is the default source
-    let content = rendered(&app, Rect::new(0, 0, 32, 40));
-    assert!(
-      content.contains("Liked Songs"),
-      "Spotify library entries should render: {content}"
-    );
-  }
 
-  #[test]
-  fn spotify_scope_without_a_session_keeps_only_the_free_library_rows() {
-    let app = App::default();
-    let content = rendered(&app, Rect::new(0, 0, 32, 40));
-    assert!(
-      content.contains("Stats") && !content.contains("Friends"),
-      "Stats needs no session and Friends needs one: {content}"
-    );
-    assert!(
-      !content.contains("Liked Songs"),
-      "Spotify rows need a session: {content}"
-    );
-  }
 
-  #[test]
-  fn spotify_scope_without_a_session_shows_the_login_hint_with_the_configured_key() {
-    let mut app = App::default();
-    app.user_config.keys.manage_devices = Key::Char('D');
-    app.view.selected_playlist_index = Some(0);
-    // The default sidebar on a 120-column terminal, with the cursor gutter.
-    let content = rendered(&app, Rect::new(0, 0, 24, 40));
-    assert!(
-      content.contains("(`D`: log in"),
-      "the hint names the rebound key: {content}"
-    );
-  }
 
-  #[test]
-  fn spotify_scope_with_a_session_shows_no_login_hint() {
-    let app = App::default_connected();
-    let content = rendered(&app, Rect::new(0, 0, 60, 40));
-    assert!(!content.contains("log in to Spotify"), "{content}");
-  }
 
   #[test]
   fn pinned_playlists_render_with_a_marker_below_the_community_pin() {
@@ -619,6 +505,7 @@ mod tests {
   }
 
   #[test]
+  #[cfg(feature = "local-files")]
   fn list_shrinking_after_scrolling_resets_offset_and_renders_items() {
     let mut app = App::default_connected();
     app.active_source = Source::Local;

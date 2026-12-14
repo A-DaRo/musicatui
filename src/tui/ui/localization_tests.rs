@@ -58,28 +58,7 @@ fn buffer_text(buffer: &Buffer) -> String {
 }
 
 #[test]
-fn chinese_sidebar_labels_fit_practical_narrow_widths_and_keep_source_gates() {
-  for (language, title, liked, sync) in [
-    (Language::ZhHans, "音乐库", "喜欢的歌曲", "播放列表同步"),
-    (Language::ZhHant, "音樂庫", "喜歡的歌曲", "播放清單同步"),
-  ] {
-    for width in [24, 40] {
-      let mut app = localized_app(language, true);
-      let text = buffer_text(&render_area(&app, width, 15, library::draw_library_block));
-      for expected in [title, liked, sync] {
-        assert!(text.contains(expected), "{language:?}/{width}: {text}");
-      }
-      assert!(!text.contains("Liked Songs"), "{text}");
-      app.active_source = Source::Local;
-      let text = buffer_text(&render_area(&app, width, 15, library::draw_library_block));
-      assert!(text.contains(title), "{text}");
-      assert!(text.contains(sync), "{text}");
-      assert!(!text.contains(liked), "Spotify-only row leaked: {text}");
-    }
-  }
-}
-
-#[test]
+#[cfg(feature = "local-files")]
 fn chinese_sidebar_empty_sources_name_the_rebound_key_and_keep_products() {
   for language in [Language::ZhHans, Language::ZhHant] {
     let mut app = localized_app(language, false);
@@ -116,6 +95,7 @@ fn chinese_sidebar_empty_sources_name_the_rebound_key_and_keep_products() {
 }
 
 #[test]
+#[cfg(feature = "local-files")]
 fn sidebar_preserves_user_names_that_look_like_template_placeholders() {
   for language in [Language::ZhHans, Language::ZhHant] {
     let mut app = localized_app(language, false);
@@ -394,6 +374,7 @@ fn chinese_empty_main_tables_show_translated_titles_at_narrow_widths() {
 }
 
 #[test]
+#[cfg(feature = "local-files")]
 fn cached_generated_names_change_in_both_terminal_library_views() {
   use crate::core::app::{PlaylistFolder, PlaylistFolderItem};
   use crate::core::plugin_api::GeneratedPlaylistName;
