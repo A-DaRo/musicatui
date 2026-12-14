@@ -1,31 +1,77 @@
 use super::common_key_events;
-use crate::core::app::App;
+use crate::core::app::{home_mix_rows, ActiveBlock, App, InputContext};
 use crate::tui::event::Key;
+use crate::tui::ui::home::{MIXES_PANE, PLAYLISTS_PANE};
 
-const LARGE_SCROLL: u16 = 10;
-const SMALL_SCROLL: u16 = 1;
+/// The keys the startup screen takes before the global bindings: they are local to the screen
+/// and would otherwise be claimed by a global binding (`v` opens audio analysis, for example).
+pub fn captures_key_before_globals(key: Key) -> bool {
+  matches!(
+    key,
+    Key::Char('h' | 'l' | 's' | 'e' | 'N' | 'v') | Key::Tab | Key::Enter
+  )
+}
 
-pub fn handler(key: Key, app: &mut App) {
-  match key {
-    k if common_key_events::toward_sidebar_event(k, &app.user_config) => {
-      common_key_events::focus_sidebar(app)
-    }
-    k if common_key_events::down_event(k, &app.user_config.keys) => {
-      app.view.home_scroll += SMALL_SCROLL;
-    }
-    k if common_key_events::up_event(k, &app.user_config.keys) && app.view.home_scroll > 0 => {
-      app.view.home_scroll -= SMALL_SCROLL;
-    }
-    k if k == app.user_config.keys.next_page => {
-      app.view.home_scroll += LARGE_SCROLL;
-    }
-    k if k == app.user_config.keys.previous_page => {
-      if app.view.home_scroll > LARGE_SCROLL {
-        app.view.home_scroll -= LARGE_SCROLL;
-      } else {
-        app.view.home_scroll = 0;
+/// How many rows a pane has.
+fn pane_len(app: &App, pane: usize) -> usize {
+  match pane {
+    PLAYLISTS_PANE => app.cross_playlists().len(),
+    _ => home_mix_rows(app.home_mixes()).len(),
+  }
+}
+
+/// Enter or `s` on the focused row.
+fn activate(app: &mut App, shuffle: bool) {
+  let pane = app.view.home_pane;
+  let cursor = app.view.home_cursor[pane];
+  match pane {
+    PLAYLISTS_PANE => {
+      if cursor < app.cross_playlists().len() {
+        app.play_home_playlist(cursor, shuffle);
       }
     }
+    _ => {
+      let rows = home_mix_rows(app.home_mixes());
+      if let Some(row) = rows.get(cursor).filter(|row| row.is_playable()).cloned() {
+        app.start_home_mix(&row, shuffle);
+      }
+    }
+  }
+}
+
+/// `N`: the name prompt, typed into the input box, which closes back to the screen on Enter
+/// or Esc.
+fn open_new_playlist_prompt(app: &mut App) {
+  app.view.input.clear();
+  app.view.input_idx = 0;
+  app.view.input_cursor_position = 0;
+  app.view.input_context = InputContext::NewPlaylistName;
+  app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
+}
+
+pub fn handler(key: Key, app: &mut App) {
+  let pane = app.view.home_pane;
+  match key {
+    Key::Char('h') => app.view.home_pane = PLAYLISTS_PANE,
+    Key::Char('l') => app.view.home_pane = MIXES_PANE,
+    Key::Tab => app.view.home_pane = (pane + 1) % 2,
+    k if common_key_events::down_event(k, &app.user_config.keys) => {
+      let len = pane_len(app, pane);
+      if len > 0 {
+        let cursor = app.view.home_cursor[pane];
+        app.view.home_cursor[pane] = (cursor + 1).min(len - 1);
+      }
+    }
+    k if common_key_events::up_event(k, &app.user_config.keys) => {
+      app.view.home_cursor[pane] = app.view.home_cursor[pane].saturating_sub(1);
+    }
+    Key::Enter => activate(app, false),
+    Key::Char('s') => activate(app, true),
+    Key::Char('e') => {
+      app.cycle_home_engine();
+    }
+    Key::Char('N') => open_new_playlist_prompt(app),
+    Key::Char('v') => app.set_status_message("Preview: coming soon", 4),
     _ => {}
   }
 }
@@ -35,63 +81,39 @@ mod tests {
   use super::*;
 
   #[test]
-  fn on_small_down_press() {
+  fn tab_and_h_l_move_between_the_panes() {
     let mut app = App::default();
-
-    handler(Key::Down, &mut app);
-    assert_eq!(app.view.home_scroll, SMALL_SCROLL);
-
-    handler(Key::Down, &mut app);
-    assert_eq!(app.view.home_scroll, SMALL_SCROLL * 2);
+    handler(Key::Char('l'), &mut app);
+    assert_eq!(app.view.home_pane, MIXES_PANE);
+    handler(Key::Char('h'), &mut app);
+    assert_eq!(app.view.home_pane, PLAYLISTS_PANE);
+    handler(Key::Tab, &mut app);
+    assert_eq!(app.view.home_pane, MIXES_PANE);
   }
 
   #[test]
-  fn on_small_up_press() {
+  fn the_cursor_stops_at_the_last_mix_row() {
     let mut app = App::default();
-
-    handler(Key::Up, &mut app);
-    assert_eq!(app.view.home_scroll, 0);
-
-    app.view.home_scroll = 1;
-
-    handler(Key::Up, &mut app);
-    assert_eq!(app.view.home_scroll, 0);
-
-    // Check that smashing the up button doesn't go to negative scroll (which would cause a crash)
-    handler(Key::Up, &mut app);
-    handler(Key::Up, &mut app);
-    handler(Key::Up, &mut app);
-    assert_eq!(app.view.home_scroll, 0);
+    app.view.home_pane = MIXES_PANE;
+    for _ in 0..20 {
+      handler(Key::Char('j'), &mut app);
+    }
+    let rows = home_mix_rows(app.home_mixes()).len();
+    assert_eq!(app.view.home_cursor[MIXES_PANE], rows - 1);
   }
 
   #[test]
-  fn on_large_down_press() {
+  fn n_opens_the_name_prompt_in_the_input_box() {
     let mut app = App::default();
-
-    handler(Key::Ctrl('d'), &mut app);
-    assert_eq!(app.view.home_scroll, LARGE_SCROLL);
-
-    handler(Key::Ctrl('d'), &mut app);
-    assert_eq!(app.view.home_scroll, LARGE_SCROLL * 2);
+    handler(Key::Char('N'), &mut app);
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
+    assert_eq!(app.view.input_context, InputContext::NewPlaylistName);
   }
 
   #[test]
-  fn on_large_up_press() {
+  fn v_shows_the_preview_placeholder() {
     let mut app = App::default();
-
-    let scroll = 37;
-    app.view.home_scroll = scroll;
-
-    handler(Key::Ctrl('u'), &mut app);
-    assert_eq!(app.view.home_scroll, scroll - LARGE_SCROLL);
-
-    handler(Key::Ctrl('u'), &mut app);
-    assert_eq!(app.view.home_scroll, scroll - LARGE_SCROLL * 2);
-
-    // Check that smashing the up button doesn't go to negative scroll (which would cause a crash)
-    handler(Key::Ctrl('u'), &mut app);
-    handler(Key::Ctrl('u'), &mut app);
-    handler(Key::Ctrl('u'), &mut app);
-    assert_eq!(app.view.home_scroll, 0);
+    handler(Key::Char('v'), &mut app);
+    assert_eq!(app.status_message(), Some("Preview: coming soon"));
   }
 }

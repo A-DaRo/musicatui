@@ -124,6 +124,8 @@ pub enum InputContext {
   GlobalSearch,
   SavedTrackSearch,
   PlaylistTrackSearch,
+  /// The name of a playlist being created on the startup screen.
+  NewPlaylistName,
 }
 
 #[derive(Clone, PartialEq, Debug)]

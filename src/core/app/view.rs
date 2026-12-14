@@ -49,7 +49,10 @@ pub struct ViewState {
   pub input_scroll_offset: Cell<u16>,
 
   // Sidebar, library and table cursors
-  pub home_scroll: u16,
+  /// The startup screen pane with focus: 0 Playlists, 1 Autoplay Mixes.
+  pub home_pane: usize,
+  /// Each startup pane's cursor: the playlist or mix row under the highlight.
+  pub home_cursor: [usize; 2],
   pub selected_playlist_index: Option<usize>,
   pub active_playlist_index: Option<usize>,
   pub saved_album_tracks_index: usize,

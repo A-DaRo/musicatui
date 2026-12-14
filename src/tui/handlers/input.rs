@@ -78,6 +78,7 @@ pub fn handler(key: Key, app: &mut App) {
       InputContext::GlobalSearch => {
         app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
       }
+      InputContext::NewPlaylistName => close_new_playlist_prompt(app),
     },
     Key::Enter => {
       let input_str: String = app.view.input.iter().collect();
@@ -103,7 +104,26 @@ pub fn handler(key: Key, app: &mut App) {
   }
 }
 
+/// Back to the startup screen, with the prompt's text dropped.
+fn close_new_playlist_prompt(app: &mut App) {
+  app.view.input_context = InputContext::GlobalSearch;
+  app.set_current_route_state(Some(ActiveBlock::Home), Some(ActiveBlock::Home));
+}
+
+/// Enter in the name prompt: creates the playlist and selects it in the Playlists pane.
+fn process_new_playlist(app: &mut App, input: String) {
+  close_new_playlist_prompt(app);
+  if let Some(index) = app.create_home_playlist(&input) {
+    app.view.home_pane = crate::tui::ui::home::PLAYLISTS_PANE;
+    app.view.home_cursor[crate::tui::ui::home::PLAYLISTS_PANE] = index;
+  }
+}
+
 fn process_input(app: &mut App, input: String) {
+  if app.view.input_context == InputContext::NewPlaylistName {
+    process_new_playlist(app, input);
+    return;
+  }
   if app.view.input_context == InputContext::PlaylistTrackSearch {
     process_playlist_track_search(app, input);
     return;

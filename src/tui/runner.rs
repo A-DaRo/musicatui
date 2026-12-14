@@ -132,10 +132,6 @@ fn frame_cursor_position(app: &App, active_block: ActiveBlock) -> Option<(u16, u
 /// Whether this frame moves and needs the animation tick rate.
 fn animation_active(app: &App) -> bool {
   let current_route = app.get_current_route();
-  // The banner animates whenever the Home screen is displayed, regardless
-  // of which block has focus (on Home the focused block is usually Empty
-  // or Library, not Home), so gate the fast tick on the route. A disabled
-  // banner gradient renders statically and needs no fast tick.
   // A pane animates only while it moves: the visualizer while a track
   // plays or its bars fall, the lyrics while they follow playback, ease,
   // or are browsed by hand.
@@ -143,8 +139,7 @@ fn animation_active(app: &App) -> bool {
   let lyrics_pane_moves = app.playing_as_of_last_tick()
     || app.view.lyrics_view.is_easing()
     || app.view.lyrics_view.manual_index.is_some();
-  (current_route.id == RouteId::Home && app.user_config.behavior.banner_gradient)
-    || current_route.active_block == ActiveBlock::Analysis
+  current_route.active_block == ActiveBlock::Analysis
     || (app.visualizer_moves() && pane_shows(Pane::Visualizer))
     || ((current_route.id == RouteId::LyricsView
       || (lyrics_pane_moves && pane_shows(Pane::Lyrics)))
@@ -355,6 +350,8 @@ pub async fn start_ui(
   }
   {
     let mut app = app.lock().await;
+    // The startup screen lists the playlists file and the autoplay mixes at launch.
+    app.load_home_on_launch();
     app.view.terminal_input_caps.keyboard_enhancement_supported = keyboard_enhancement_supported;
     app.view.terminal_input_caps.keyboard_enhancement_enabled = keyboard_enhancement_enabled;
     app.view.terminal_input_caps.ctrl_punct_reliable = app::CapabilityState::Unknown;

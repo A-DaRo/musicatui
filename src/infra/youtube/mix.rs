@@ -20,8 +20,9 @@ use super::cross::queue_track;
 use super::dispatch::build_source;
 use super::site::Site;
 use super::{is_valid_video_id, uri_for_video_id, video_id_from_uri, YouTubeSource};
-use crate::core::app::App;
-use crate::core::cross_playlists::{resolver, store, CrossFile};
+use crate::core::app::{App, HomeMixes, PlatformMix, PLATFORM_MIXES_PER_SITE, TOTAL_MIX_THEMES};
+use crate::core::cross_playlists::{resolver, store, CandidateSite, CrossFile};
+use crate::core::engine::Engine;
 use crate::core::mix::{
   dedupe, identity_key, interleave, MixCandidate, MixSource, MixWeights, HISTORY_WINDOW, MIX_SIZE,
 };
@@ -389,6 +390,11 @@ fn resolve_copy(file: &CrossFile, candidate: &MixCandidate) -> String {
 /// queue. Returns how many tracks were added.
 pub(crate) async fn fill_native_queue(app: &Arc<Mutex<App>>) -> usize {
   let weights: MixWeights = app.lock().await.user_config.behavior.mix_weights;
+  fill_native_queue_with(app, weights).await
+}
+
+/// [`fill_native_queue`] with the weights given: a source whose weight is zero is not fetched.
+async fn fill_native_queue_with(app: &Arc<Mutex<App>>, weights: MixWeights) -> usize {
   let records = tokio::task::spawn_blocking(load_listens)
     .await
     .ok()
@@ -401,18 +407,23 @@ pub(crate) async fn fill_native_queue(app: &Arc<Mutex<App>>) -> usize {
   let mut bandcamp = Vec::new();
   for seed in seeds {
     match seed {
-      Seed::YouTube(id) => match fetch_youtube_next(INNERTUBE_BASE, &id).await {
-        Ok(found) => youtube.extend(found),
-        Err(error) => log::info!("autoplay mix: YouTube Music next failed: {error}"),
-      },
-      Seed::SoundCloud(page) => match fetch_soundcloud_related(&source, &page).await {
-        Ok(found) => soundcloud.extend(found),
-        Err(error) => log::info!("autoplay mix: SoundCloud related failed: {error:#}"),
-      },
-      Seed::Bandcamp(page) => match fetch_bandcamp_related(&page).await {
+      Seed::YouTube(id) if weights.youtube > 0 => {
+        match fetch_youtube_next(INNERTUBE_BASE, &id).await {
+          Ok(found) => youtube.extend(found),
+          Err(error) => log::info!("autoplay mix: YouTube Music next failed: {error}"),
+        }
+      }
+      Seed::SoundCloud(page) if weights.soundcloud > 0 => {
+        match fetch_soundcloud_related(&source, &page).await {
+          Ok(found) => soundcloud.extend(found),
+          Err(error) => log::info!("autoplay mix: SoundCloud related failed: {error:#}"),
+        }
+      }
+      Seed::Bandcamp(page) if weights.bandcamp > 0 => match fetch_bandcamp_related(&page).await {
         Ok(found) => bandcamp.extend(found),
         Err(error) => log::info!("autoplay mix: Bandcamp related failed: {error:#}"),
       },
+      _ => {}
     }
   }
   let mut seen = recent_identities(&records);
@@ -456,6 +467,79 @@ pub(crate) async fn fill_native_queue(app: &Arc<Mutex<App>>) -> usize {
     guard.add_track_to_native_queue(track);
   }
   added
+}
+
+/// Reads the listen history and the YouTube sign-in, and stores the startup screen's mixes.
+pub(crate) async fn load_home_mixes(app: &Arc<Mutex<App>>) {
+  let signed_in = build_source(app).await.youtube_signed_in();
+  let records = tokio::task::spawn_blocking(load_listens)
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or_default();
+  let mixes = home_mixes_from_history(&records, signed_in);
+  app.lock().await.set_home_mixes(mixes);
+}
+
+/// The startup screen's mixes from the listen history. Each platform's newest qualified
+/// listens name its mixes (the mix is titled after the listen, subtitled with its artist);
+/// the newest artists name the Total Mix rows.
+pub(crate) fn home_mixes_from_history(
+  records: &[ListenRecord],
+  youtube_signed_in: bool,
+) -> HomeMixes {
+  let mut themes: Vec<String> = Vec::new();
+  let mut platform: Vec<PlatformMix> = Vec::new();
+  let mut per_site = [0usize; 2];
+  for record in records.iter().rev().filter(|record| record.qualified) {
+    let artist = record.artists.first().cloned().unwrap_or_default();
+    if themes.len() < TOTAL_MIX_THEMES.len() && !artist.is_empty() && !themes.contains(&artist) {
+      themes.push(artist.clone());
+    }
+    let Some(uri) = record.item_uri.as_deref() else {
+      continue;
+    };
+    let (site, slot) = match Site::from_uri(uri) {
+      Some(Site::YouTube) => (CandidateSite::YouTube, 0),
+      Some(Site::SoundCloud) => (CandidateSite::SoundCloud, 1),
+      _ => continue,
+    };
+    if per_site[slot] >= PLATFORM_MIXES_PER_SITE {
+      continue;
+    }
+    per_site[slot] += 1;
+    platform.push(PlatformMix {
+      site,
+      name: format!("{} Mix", record.title),
+      subtitle: artist,
+    });
+  }
+  HomeMixes {
+    loaded: true,
+    youtube_signed_in,
+    themes,
+    platform,
+  }
+}
+
+/// Starts an autoplay mix limited to `engine`: the native queue is replaced by the fill, and
+/// the first track plays. With `shuffle`, the mix is dealt in a random order first.
+pub(crate) async fn start_home_mix(app: &Arc<Mutex<App>>, engine: Engine, shuffle: bool) {
+  app.lock().await.clear_native_queue();
+  let added = fill_native_queue_with(app, engine.mix_weights()).await;
+  let mut guard = app.lock().await;
+  if added == 0 {
+    guard.set_status_message("No tracks for this mix yet", 4);
+    return;
+  }
+  if shuffle {
+    use rand::seq::SliceRandom;
+    guard.native_queue.shuffle(&mut rand::rng());
+  }
+  let Some(first) = guard.native_queue.first().and_then(|t| t.uri.clone()) else {
+    return;
+  };
+  guard.play_queue_item(&first, 0);
 }
 
 #[cfg(test)]

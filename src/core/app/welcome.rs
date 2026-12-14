@@ -2,6 +2,7 @@ use super::*;
 
 impl App {
   /// The listening streak and its note for the Home page; `None` without a streak.
+  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
   pub fn welcome_streak(&self) -> Option<(String, String)> {
     let streaks = self.listening_streaks.as_ref()?;
     if streaks.current_days == 0 {
@@ -20,6 +21,7 @@ impl App {
   }
 
   /// The global song counter line in its current state.
+  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
   pub fn global_counter_line(&self) -> String {
     let screens = &self.strings().screens;
     if !cfg!(feature = "telemetry") {

@@ -1396,6 +1396,6 @@ fn cross_playlists_path() -> anyhow::Result<std::path::PathBuf> {
   crate::core::cross_playlists::store::default_path()
 }
 
-fn cross_playlists_file() -> anyhow::Result<crate::core::cross_playlists::CrossFile> {
+pub(super) fn cross_playlists_file() -> anyhow::Result<crate::core::cross_playlists::CrossFile> {
   crate::core::cross_playlists::store::load(&cross_playlists_path()?)
 }

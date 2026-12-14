@@ -142,6 +142,16 @@ pub enum IoEvent {
   /// `infra::youtube::dispatch::route_youtube_event`.
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
   PlayCrossPlaylist(String, usize, bool),
+  /// Reads the listen history and the YouTube sign-in into the startup screen's mix panes.
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  LoadHomeMixes,
+  /// Fills the native queue with an autoplay mix limited to `engine`, and starts it (shuffled
+  /// when the flag is set).
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  StartHomeMix {
+    engine: crate::core::engine::Engine,
+    shuffle: bool,
+  },
   /// Advance the native cross-source queue: play the next queued item, or resume
   /// the suspended per-source context when the queue drains. Consumed by
   /// `infra::queue::dispatch::route_queue_event` (wired first in the pump); it
@@ -647,6 +657,8 @@ impl Network {
         | IoEvent::GetSiteSearchResults(..)
         | IoEvent::GetMultiSourceSearch(..)
         | IoEvent::GetYouTubePlaylists
+        | IoEvent::LoadHomeMixes
+        | IoEvent::StartHomeMix { .. }
         | IoEvent::GetYouTubeTracks(..)
         | IoEvent::CreateYouTubePlaylist(_)
         | IoEvent::DeleteYouTubePlaylist(_)
@@ -1092,6 +1104,7 @@ impl Network {
       // here if the router somehow let it through. No Spotify work to do.
       IoEvent::AdvanceNativeQueue | IoEvent::FinishNativeQueue => {}
       IoEvent::PlayCrossPlaylist(..) => {}
+      IoEvent::LoadHomeMixes | IoEvent::StartHomeMix { .. } => {}
       #[cfg(feature = "queue-download")]
       IoEvent::AdvanceNativeQueueAfterFetchFailure(_) => {}
       #[cfg(feature = "local-files")]

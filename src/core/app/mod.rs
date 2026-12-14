@@ -107,6 +107,7 @@ mod display_revisions;
 mod dj;
 mod friends;
 mod help;
+mod home;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod keep_awake;
 mod keybindings;
@@ -160,6 +161,7 @@ pub use discover::*;
 pub use display_revisions::*;
 pub use friends::*;
 pub use help::*;
+pub use home::*;
 pub use keybindings::*;
 pub use library::*;
 pub use lyrics::*;
@@ -413,6 +415,8 @@ pub struct App {
   /// The cross playlists of `cross_playlists.yml`, listed under the YouTube
   /// sidebar after the local YouTube playlists.
   cross_playlists: Vec<crate::core::cross_playlists::CrossPlaylistSummary>,
+  /// The autoplay mixes the startup screen lists, as the mix loader last reported them.
+  home_mixes: crate::core::app::HomeMixes,
   /// The `youtube:playlist:` URI currently open in the shared track table, so
   /// the remove-track flow knows which playlist to edit.
   pub youtube_open_playlist: Option<String>,

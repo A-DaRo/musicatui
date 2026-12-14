@@ -67,7 +67,7 @@ pub fn draw_input_and_help_box(
   let base_title = match app.view.input_context {
     InputContext::PlaylistTrackSearch => app.strings().screens.search_playlist,
     InputContext::SavedTrackSearch => app.strings().screens.search_liked,
-    InputContext::GlobalSearch => app.strings().screens.search,
+    InputContext::GlobalSearch | InputContext::NewPlaylistName => app.strings().screens.search,
   };
   // A combined search shows how many results each music source has so far.
   let input_title = match app.multi_search() {

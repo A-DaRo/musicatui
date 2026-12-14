@@ -26,7 +26,7 @@ use std::collections::VecDeque;
 use serde::{Deserialize, Serialize};
 
 use super::cross_playlists::CandidateSite;
-use super::mix::{identity_key, MixCandidate};
+use super::mix::{identity_key, MixCandidate, MixWeights};
 
 /// How many of the most recent plays the buffer must not repeat.
 pub const RECENT_WINDOW: usize = 30;
@@ -120,6 +120,22 @@ impl Engine {
       Engine::Alternate => &[CandidateSite::YouTube, CandidateSite::SoundCloud],
       Engine::YouTubeOnly => &[CandidateSite::YouTube],
       Engine::SoundCloudOnly => &[CandidateSite::SoundCloud],
+    }
+  }
+
+  /// The mix weights of this engine's autoplay mix: 1:1 takes one track from each of YouTube
+  /// Music and SoundCloud in turn, a platform engine takes that platform only. Bandcamp has no
+  /// mix on the startup screen and never takes part.
+  pub fn mix_weights(self) -> MixWeights {
+    let weights = |youtube, soundcloud| MixWeights {
+      youtube,
+      soundcloud,
+      bandcamp: 0,
+    };
+    match self {
+      Engine::Alternate => weights(1, 1),
+      Engine::YouTubeOnly => weights(1, 0),
+      Engine::SoundCloudOnly => weights(0, 1),
     }
   }
 
