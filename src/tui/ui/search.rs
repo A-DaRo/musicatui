@@ -643,6 +643,77 @@ mod tests {
     }
   }
 
+  /// The search screen drawn at `width` x 40: the input box on top, the results below.
+  /// Returns one string per terminal row.
+  fn screen_rows(app: &App, width: u16) -> Vec<String> {
+    let height = 40;
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal
+      .draw(|f| {
+        let input = Rect::new(0, 0, width - 20, 3);
+        let help = Rect::new(width - 20, 0, 10, 3);
+        let settings = Rect::new(width - 10, 0, 10, 3);
+        draw_input_and_help_box(f, app, input, help, settings);
+        draw_search_results(f, app, Rect::new(0, 3, width, height - 3));
+      })
+      .unwrap();
+    let buffer = terminal.backend().buffer();
+    (0..height)
+      .map(|y| {
+        (0..width)
+          .filter_map(|x| buffer.cell((x, y)).map(|c| c.symbol().to_string()))
+          .collect()
+      })
+      .collect()
+  }
+
+  fn row_with(rows: &[String], text: &str) -> Option<usize> {
+    rows.iter().position(|row| row.contains(text))
+  }
+
+  #[test]
+  fn multi_search_snapshot_at_140_columns_puts_the_three_sources_side_by_side() {
+    let app = multi_app();
+    let rows = screen_rows(&app, 140);
+    let yt = row_with(&rows, "YouTube Music (1)").expect("YouTube Music title");
+    let sc = row_with(&rows, "SoundCloud - unavailable").expect("SoundCloud title");
+    let bc = row_with(&rows, "Bandcamp (0)").expect("Bandcamp title");
+    assert_eq!(yt, sc, "the first two columns share a row");
+    assert_eq!(sc, bc, "the third column shares it too");
+    assert!(rows[0].contains("YT:1  SC:-  BC:0"), "{}", rows[0]);
+    assert!(
+      rows.iter().any(|row| row.contains("┏")),
+      "focused column has a thick border"
+    );
+    assert!(
+      rows.iter().any(|row| row.contains("╭")),
+      "other columns have rounded borders"
+    );
+    assert!(
+      rows.iter().any(|row| row.contains("Firestone")),
+      "the YouTube result is listed"
+    );
+    assert!(
+      rows.iter().any(|row| row.contains("yt-dlp failed")),
+      "the failure is shown in its column"
+    );
+  }
+
+  #[test]
+  fn multi_search_snapshot_at_90_columns_stacks_the_three_sources() {
+    let app = multi_app();
+    let rows = screen_rows(&app, 90);
+    let yt = row_with(&rows, "YouTube Music (1)").expect("YouTube Music title");
+    let sc = row_with(&rows, "SoundCloud - unavailable").expect("SoundCloud title");
+    let bc = row_with(&rows, "Bandcamp (0)").expect("Bandcamp title");
+    assert!(yt < sc && sc < bc, "stacked top to bottom: {yt} {sc} {bc}");
+    assert!(rows[0].contains("YT:1  SC:-  BC:0"), "{}", rows[0]);
+    assert!(
+      rows.iter().any(|row| row.contains("┏")),
+      "focused column has a thick border"
+    );
+  }
+
   fn rendered(app: &App, area: Rect) -> String {
     let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
     terminal
