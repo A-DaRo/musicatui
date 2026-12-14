@@ -96,7 +96,7 @@ pub fn draw_play_queue(f: &mut Frame<'_>, app: &App, area: Rect) {
   let now_line = match queue.now_playing() {
     Some(item) => {
       let (tag, accent) = site_badge(item.site);
-      let position = millis_to_minutes(u128::from(app.playback_position_ms().unwrap_or(0)));
+      let position = millis_to_minutes(app.playback_position_ms().unwrap_or(0));
       let mut spans = vec![
         Span::raw("NOW PLAYING ▶ "),
         Span::styled(
@@ -256,6 +256,124 @@ mod tests {
     assert_eq!(
       header_text("Partial", "1:1 YT ↔ SC"),
       "Queue · Mode: [Partial] · Engine: [1:1 YT ↔ SC]"
+    );
+  }
+
+  use crate::core::app::App;
+  use crate::core::cross_playlists::CandidateSite;
+  use crate::core::engine::{AlgoMode, Engine, Origin, QueueItem};
+  use crate::core::mix::MixCandidate;
+  use ratatui::{backend::TestBackend, Terminal};
+
+  fn item(site: CandidateSite, artist: &str, title: &str) -> QueueItem {
+    QueueItem {
+      site,
+      uri: format!("youtube:{title}"),
+      artist: artist.into(),
+      title: title.into(),
+      duration_ms: Some(102_000),
+      origin: Origin::Pick,
+    }
+  }
+
+  fn candidate(artist: &str, title: &str) -> MixCandidate {
+    MixCandidate {
+      uri: format!("youtube:{title}"),
+      artist: artist.into(),
+      title: title.into(),
+      duration_ms: Some(151_000),
+    }
+  }
+
+  /// The rendered screen as text, one line per row, at `width` by `height`.
+  fn screen(app: &App, width: u16, height: u16) -> Vec<String> {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal
+      .draw(|f| draw_play_queue(f, app, f.area()))
+      .unwrap();
+    let buffer = terminal.backend().buffer();
+    (0..height)
+      .map(|y| {
+        (0..width)
+          .filter_map(|x| buffer.cell((x, y)))
+          .map(|cell| cell.symbol())
+          .collect::<String>()
+          .trim_end()
+          .to_string()
+      })
+      .collect()
+  }
+
+  #[test]
+  fn the_live_screen_lists_the_user_queue_and_the_continuation_at_140_by_40() {
+    let mut app = App::default();
+    app.play_queue_mut().set_mode(AlgoMode::Partial);
+    app
+      .play_queue_mut()
+      .enqueue(item(CandidateSite::Bandcamp, "Nina", "Blue"));
+    let request = app.play_queue_mut().refill_request().unwrap();
+    app.play_queue_mut().accept_refill(
+      request.generation,
+      vec![
+        (
+          CandidateSite::YouTube,
+          "YTM Up Next".into(),
+          vec![candidate("Ola", "Dusk")],
+        ),
+        (
+          CandidateSite::SoundCloud,
+          "SC Related".into(),
+          vec![candidate("Pim", "Tide")],
+        ),
+      ],
+    );
+    app
+      .play_queue_mut()
+      .enqueue(item(CandidateSite::SoundCloud, "Kai", "Low"));
+    let lines = screen(&app, 140, 40);
+    let text = lines.join("\n");
+    assert!(
+      lines[0].contains("Queue · Mode: [Partial] · Engine: [1:1 YT ↔ SC]"),
+      "{text}"
+    );
+    assert!(lines[1].contains("NOTHING PLAYING"), "{text}");
+    assert!(text.contains("[BC] 1. Nina — Blue  1:42"), "{text}");
+    assert!(text.contains("[SC] 2. Kai — Low  1:42"), "{text}");
+    assert!(text.contains("USER QUEUE (2)"), "{text}");
+    assert!(
+      text.contains("──── Algo Continuation [1:1 YT ↔ SC · seeded from #2] ────"),
+      "{text}"
+    );
+    assert!(
+      text.contains("[SC] Pim — Tide  2:31  (← SC Related)"),
+      "{text}"
+    );
+    assert!(
+      text.contains("[a] Mode  [e] Engine  [c] Reroll  [d] Drop  [J/K] Move  [P] Save  [1] Home"),
+      "{text}"
+    );
+  }
+
+  #[test]
+  fn the_preview_screen_names_the_mix_and_says_the_audio_keeps_playing_at_140_by_40() {
+    let mut app = App::default();
+    app.install_preview(
+      "Deep Focus",
+      "YTM Focus Mix + SC Ambient",
+      Some(Engine::YouTubeOnly),
+      vec![item(CandidateSite::YouTube, "Ola", "Dusk")],
+    );
+    let lines = screen(&app, 140, 40);
+    let text = lines.join("\n");
+    assert!(
+      lines[0].contains("PREVIEW: Deep Focus [Current audio keeps playing]"),
+      "{text}"
+    );
+    assert!(lines[1].contains("YTM Focus Mix + SC Ambient"), "{text}");
+    assert!(text.contains("[YT] 1. Ola — Dusk  1:42"), "{text}");
+    assert!(
+      text.contains("[Enter] Play  [c] Reroll  [d] Drop  [e] Engine  [Esc] Discard"),
+      "{text}"
     );
   }
 }

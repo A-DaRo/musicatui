@@ -62,11 +62,143 @@ fn preview_handler(key: Key, app: &mut App) {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::core::app::ActiveBlock;
+  use crate::core::cross_playlists::CandidateSite;
+  use crate::core::engine::{AlgoMode, Origin, QueueItem};
+  use crate::core::mix::MixCandidate;
+  use crate::core::user_config::UserConfig;
+  use crate::tui::handlers::handle_escape;
+  use std::sync::mpsc::channel;
+
+  fn item(site: CandidateSite, artist: &str, title: &str) -> QueueItem {
+    QueueItem {
+      site,
+      uri: format!("youtube:{title}"),
+      artist: artist.into(),
+      title: title.into(),
+      duration_ms: Some(200_000),
+      origin: Origin::Pick,
+    }
+  }
+
+  fn candidate(artist: &str, title: &str) -> MixCandidate {
+    MixCandidate {
+      uri: format!("youtube:{title}"),
+      artist: artist.into(),
+      title: title.into(),
+      duration_ms: Some(200_000),
+    }
+  }
+
+  /// Fills `app`'s play queue with a partial-mode queue: one user pick (`1`) and a buffer of
+  /// three recommendations (`2`, `3` from YouTube Music, `4` from SoundCloud).
+  fn set_up_algo_rows(app: &mut App) {
+    app
+      .play_queue_mut()
+      .enqueue(item(CandidateSite::YouTube, "a", "1"));
+    let request = app
+      .play_queue_mut()
+      .refill_request()
+      .expect("one pick left, so the buffer is due");
+    app.play_queue_mut().accept_refill(
+      request.generation,
+      vec![
+        (
+          CandidateSite::YouTube,
+          "YTM Up Next".into(),
+          vec![candidate("b", "2"), candidate("c", "3")],
+        ),
+        (
+          CandidateSite::SoundCloud,
+          "SC Related".into(),
+          vec![candidate("d", "4")],
+        ),
+      ],
+    );
+  }
+
+  /// What the screen would play: the mode, the track playing, and both parts of the queue.
+  fn queue_titles(app: &App) -> Vec<String> {
+    let queue = app.play_queue();
+    let mut titles = vec![queue.mode().label().to_string()];
+    titles.extend(queue.now_playing().map(|item| item.title.clone()));
+    titles.extend(queue.user_queue().map(|item| item.title.clone()));
+    titles.extend(queue.algo_buffer().map(|item| item.title.clone()));
+    titles
+  }
 
   #[test]
   fn the_screen_keys_are_captured_before_the_globals() {
     assert!(captures_key_before_globals(Key::Char('d')));
     assert!(captures_key_before_globals(Key::Enter));
     assert!(!captures_key_before_globals(Key::Char('j')));
+  }
+
+  #[test]
+  fn d_on_an_algo_row_drops_it_and_asks_for_a_refill() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    set_up_algo_rows(&mut app);
+    app.view.play_queue_cursor = 1; // row 0 is the user pick, row 1 the first recommendation
+    handler(Key::Char('d'), &mut app);
+    assert_eq!(app.play_queue().algo_len(), 2);
+    assert!(app.play_queue().refill_pending(), "the buffer is topped up");
+  }
+
+  #[test]
+  fn esc_in_a_preview_leaves_the_play_queue_unchanged() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    set_up_algo_rows(&mut app);
+    let before = queue_titles(&app);
+    app.install_preview(
+      "Deep Focus",
+      "YTM Focus Mix",
+      None,
+      vec![
+        item(CandidateSite::YouTube, "x", "8"),
+        item(CandidateSite::SoundCloud, "y", "9"),
+      ],
+    );
+    handler(Key::Char('d'), &mut app);
+    handle_escape(&mut app);
+    assert!(app.preview().is_none());
+    assert!(app.get_current_route().active_block != ActiveBlock::PlayQueue);
+    assert_eq!(queue_titles(&app), before);
+  }
+
+  #[test]
+  fn enter_in_a_preview_commits_it_and_starts_the_queue() {
+    let (tx, rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    set_up_algo_rows(&mut app);
+    while rx.try_recv().is_ok() {}
+    let before = queue_titles(&app);
+    app.install_preview(
+      "Deep Focus",
+      "YTM Focus Mix",
+      None,
+      vec![
+        item(CandidateSite::YouTube, "x", "8"),
+        item(CandidateSite::SoundCloud, "y", "9"),
+      ],
+    );
+    assert_eq!(
+      queue_titles(&app),
+      before,
+      "the preview does not touch the queue"
+    );
+    handler(Key::Enter, &mut app);
+    assert!(app.preview().is_none());
+    assert_eq!(app.play_queue().mode(), AlgoMode::Total);
+    assert_eq!(
+      app
+        .play_queue()
+        .user_queue()
+        .next()
+        .map(|item| item.title.as_str()),
+      Some("8")
+    );
+    assert!(rx.try_recv().is_ok(), "Enter starts the playback");
   }
 }

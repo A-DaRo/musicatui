@@ -274,11 +274,70 @@ impl App {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::core::cross_playlists::CandidateSite;
+  use crate::core::engine::Origin;
+  use crate::core::mix::MixCandidate;
+  use crate::core::user_config::UserConfig;
+  use std::sync::mpsc::channel;
+
+  fn item(artist: &str, title: &str) -> QueueItem {
+    QueueItem {
+      site: CandidateSite::YouTube,
+      uri: format!("youtube:{title}"),
+      artist: artist.into(),
+      title: title.into(),
+      duration_ms: Some(200_000),
+      origin: Origin::Pick,
+    }
+  }
+
+  fn candidate(artist: &str, title: &str) -> MixCandidate {
+    MixCandidate {
+      uri: format!("youtube:{title}"),
+      artist: artist.into(),
+      title: title.into(),
+      duration_ms: Some(200_000),
+    }
+  }
 
   #[test]
   fn zero_mode_has_a_next_track_only_while_the_user_queue_has_one() {
     let mut app = App::default();
     app.play_queue.set_mode(AlgoMode::Zero);
     assert!(!app.play_queue_has_next());
+    app.play_queue.enqueue(item("a", "1"));
+    assert!(app.play_queue_has_next());
+  }
+
+  #[test]
+  fn a_track_played_earlier_is_not_recommended_again() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    app.play_queue_mut().enqueue(item("a", "1"));
+    app.play_queue_mut().enqueue(item("b", "2"));
+    app.play_queue_mut().advance(); // plays "1"
+    app.play_queue_mut().advance(); // "1" goes into the recent plays; "2" plays
+    let request = app
+      .play_queue_mut()
+      .refill_request()
+      .expect("one pick (the playing track) left to seed from");
+    let added = app.play_queue_mut().accept_refill(
+      request.generation,
+      vec![(
+        CandidateSite::YouTube,
+        "YTM Up Next".into(),
+        vec![candidate("A", "1"), candidate("c", "3")],
+      )],
+    );
+    assert_eq!(
+      added, 1,
+      "the recommendation of the played track is dropped"
+    );
+    let next = app
+      .play_queue()
+      .algo_buffer()
+      .next()
+      .expect("one buffered track");
+    assert_eq!(next.title, "3");
   }
 }
