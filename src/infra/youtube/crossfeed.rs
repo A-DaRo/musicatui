@@ -49,7 +49,7 @@ const MIN_DURATION_MS: u32 = 30_000;
 pub(crate) const DAILY_LIMIT: usize = 200;
 /// Consecutive SoundCloud send failures that switch the SoundCloud side off.
 pub(crate) const SOUNDCLOUD_FAILURE_LIMIT: u32 = 5;
-const SOUNDCLOUD_API_BASE: &str = "https://api-v2.soundcloud.com";
+pub(crate) const SOUNDCLOUD_API_BASE: &str = "https://api-v2.soundcloud.com";
 const PLAY_HISTORY_TIMEOUT: Duration = Duration::from_secs(15);
 const LEDGER_FILE_NAME: &str = "crossfeed-state.json";
 const LOG_FILE_NAME: &str = "crossfeed.jsonl";

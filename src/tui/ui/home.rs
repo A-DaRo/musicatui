@@ -223,7 +223,7 @@ fn draw_playlists_pane(f: &mut Frame<'_>, app: &App, area: Rect) {
 fn mix_item(app: &App, row: &HomeMixRow) -> ListItem<'static> {
   let muted = Style::default().fg(app.user_config.theme.inactive.into());
   match row {
-    HomeMixRow::Total { theme } => ListItem::new(Text::from(vec![
+    HomeMixRow::Total { theme, .. } => ListItem::new(Text::from(vec![
       Line::from(format!("▶ Total Mix · {theme} (1:1 YT ↔ SC)")),
       Line::from(Span::styled("  YTM + SC", muted)),
     ])),
@@ -233,10 +233,24 @@ fn mix_item(app: &App, row: &HomeMixRow) -> ListItem<'static> {
         CandidateSite::SoundCloud => ("[SC]", source_accent::SOUNDCLOUD.into()),
         CandidateSite::Bandcamp => ("[BC]", source_accent::BANDCAMP.into()),
       };
-      ListItem::new(Span::styled(
-        format!("{tag} {} — {}", mix.name, mix.subtitle),
-        Style::default().fg(accent),
-      ))
+      let (state, style) = match mix.load.blocked_reason() {
+        Some(reason) => (reason, muted),
+        None => match mix.load {
+          crate::core::app::MixLoad::Seeded => (String::new(), Style::default().fg(accent)),
+          _ => (
+            format!("{} tracks", mix.tracks.len()),
+            Style::default().fg(accent),
+          ),
+        },
+      };
+      let mut text = format!("{tag} {}", mix.name);
+      if !mix.subtitle.is_empty() {
+        text.push_str(&format!(" — {}", mix.subtitle));
+      }
+      if !state.is_empty() {
+        text.push_str(&format!("  [{state}]"));
+      }
+      ListItem::new(Span::styled(text, style))
     }
     HomeMixRow::Placeholder(text) => ListItem::new(Span::styled(text.clone(), muted)),
   }
@@ -338,23 +352,29 @@ pub(crate) mod snapshot_tests {
         entries: 1,
       },
     ]);
-    app.set_home_mixes(HomeMixes {
-      loaded: true,
-      youtube_signed_in: true,
-      themes: vec!["Kygo".into()],
-      platform: vec![
-        PlatformMix {
-          site: CandidateSite::SoundCloud,
-          name: "Gold Mix".into(),
-          subtitle: "Avicii".into(),
-        },
-        PlatformMix {
-          site: CandidateSite::YouTube,
-          name: "Lovely Mix".into(),
-          subtitle: "Billie".into(),
-        },
-      ],
-    });
+    app.publish_home_mixes(
+      0,
+      HomeMixes {
+        loaded: true,
+        themes: vec!["Kygo".into()],
+        platform: vec![
+          PlatformMix {
+            site: CandidateSite::SoundCloud,
+            name: "Gold Mix".into(),
+            subtitle: "Avicii".into(),
+            load: crate::core::app::MixLoad::Seeded,
+            tracks: vec![],
+          },
+          PlatformMix {
+            site: CandidateSite::YouTube,
+            name: "Lovely Mix".into(),
+            subtitle: "Billie".into(),
+            load: crate::core::app::MixLoad::Seeded,
+            tracks: vec![],
+          },
+        ],
+      },
+    );
     app
   }
 

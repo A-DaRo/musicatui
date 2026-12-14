@@ -184,20 +184,49 @@ impl App {
     self.open_play_queue_screen();
   }
 
-  /// Asks for a mix row's opening (`v` on Home). The preview opens when the answer comes back.
+  /// Asks for a mix row's opening (`v` on Home). A mix whose tracks are loaded shows its own
+  /// opening at once; otherwise the preview opens when the loader's answer comes back.
   pub(crate) fn open_home_mix_preview(&mut self, row: &HomeMixRow) {
-    let (title, origin, engine) = match row {
-      HomeMixRow::Total { theme } => (theme.clone(), "Total Mix (1:1 YT ↔ SC)".to_string(), None),
+    let (title, origin, engine, tracks) = match row {
+      HomeMixRow::Total { index, theme } => (
+        theme.clone(),
+        "Total Mix (1:1 YT ↔ SC)".to_string(),
+        None,
+        self.home_total_items(*index),
+      ),
       HomeMixRow::Platform(mix) => {
         let engine = match mix.site {
           crate::core::cross_playlists::CandidateSite::YouTube => Engine::YouTubeOnly,
           crate::core::cross_playlists::CandidateSite::SoundCloud => Engine::SoundCloudOnly,
           crate::core::cross_playlists::CandidateSite::Bandcamp => return,
         };
-        (mix.name.clone(), mix.subtitle.clone(), Some(engine))
+        match mix.load {
+          MixLoad::Ready => (
+            mix.name.clone(),
+            mix.subtitle.clone(),
+            Some(engine),
+            mix_queue_items(mix),
+          ),
+          MixLoad::Seeded => (
+            mix.name.clone(),
+            mix.subtitle.clone(),
+            Some(engine),
+            Vec::new(),
+          ),
+          _ => {
+            let reason = row.blocked_reason().unwrap_or_default();
+            self.set_status_message(reason, 4);
+            return;
+          }
+        }
       }
       HomeMixRow::Placeholder(_) => return,
     };
+    if !tracks.is_empty() {
+      let items: Vec<QueueItem> = tracks.into_iter().take(PREVIEW_RANGE.1).collect();
+      self.install_preview(&title, &origin, engine, items);
+      return;
+    }
     self.set_status_message("Building preview...", 3);
     self.dispatch(IoEvent::PreviewMix {
       title,

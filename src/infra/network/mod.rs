@@ -144,7 +144,8 @@ pub enum IoEvent {
   PlayCrossPlaylist(String, usize, bool),
   /// Reads the listen history and the YouTube sign-in into the startup screen's mix panes.
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
-  LoadHomeMixes,
+  /// Reads the autoplay mixes; the stamp says which load this is (see `App::publish_home_mixes`).
+  LoadHomeMixes(u64),
   /// Looks up the copies of one entry on the other platforms and writes the ones found to the
   /// playlist file.
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
@@ -678,7 +679,7 @@ impl Network {
         | IoEvent::GetSiteSearchResults(..)
         | IoEvent::GetMultiSourceSearch(..)
         | IoEvent::GetYouTubePlaylists
-        | IoEvent::LoadHomeMixes
+        | IoEvent::LoadHomeMixes(_)
         | IoEvent::StartHomeMix { .. }
         | IoEvent::RefillPlayQueue(_)
         | IoEvent::PreviewMix { .. }
@@ -1128,7 +1129,7 @@ impl Network {
       // here if the router somehow let it through. No Spotify work to do.
       IoEvent::AdvanceNativeQueue | IoEvent::FinishNativeQueue => {}
       IoEvent::PlayCrossPlaylist(..) => {}
-      IoEvent::LoadHomeMixes
+      IoEvent::LoadHomeMixes(_)
       | IoEvent::StartHomeMix { .. }
       | IoEvent::RefillPlayQueue(_)
       | IoEvent::PreviewMix { .. }

@@ -43,6 +43,7 @@ pub(crate) mod crossfeed;
 pub mod dispatch;
 pub(crate) mod mix;
 mod music;
+pub(crate) mod platform_mix;
 pub mod playlists;
 pub mod site;
 mod site_search;
