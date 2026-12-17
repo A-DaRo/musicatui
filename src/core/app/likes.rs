@@ -90,6 +90,9 @@ impl App {
     self.cross_file_stamp = None;
     self.refresh_cross_file_cache();
     self.refresh_home_playlists();
+    if liked {
+      self.offline_entry_added(LIKED_PLAYLIST);
+    }
     if self
       .playlist_detail
       .as_ref()

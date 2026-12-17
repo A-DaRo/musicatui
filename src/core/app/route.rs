@@ -42,6 +42,9 @@ pub enum DialogContext {
   /// Confirm deleting a cross playlist from the startup screen or its detail screen: `y` deletes,
   /// any other key keeps it.
   DeleteCrossPlaylistConfirm,
+  /// Confirm turning an offline playlist back to online, which deletes its downloaded copies:
+  /// `y` does it, any other key keeps the copies.
+  OfflineOffConfirm,
   /// Confirm removing one entry from the open Playlist Detail: `y` removes it, any other key
   /// keeps it.
   RemoveCrossEntryConfirm,

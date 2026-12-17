@@ -151,6 +151,7 @@ mod tests {
       duration_ms: Some(214_000),
       added: "2026-12-13T12:00:00Z".into(),
       candidates: Default::default(),
+      local_path: None,
     }
   }
 

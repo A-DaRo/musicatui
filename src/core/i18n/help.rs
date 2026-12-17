@@ -187,6 +187,7 @@ pub struct HelpStrings {
   /// The Playlists view (key 5): its context and the keys that make, rename and re-scan playlists.
   pub context_playlists_view: &'static str,
   pub cross_list_keys: &'static str,
+  pub cross_offline_keys: &'static str,
   pub cross_detail_keys: &'static str,
   pub library_sidebar: &'static str,
   pub title: &'static str,
@@ -387,6 +388,7 @@ pub const EN: HelpStrings = HelpStrings {
   context_cross_playlists: "Home playlists / Playlist detail",
   context_playlists_view: "Playlists view",
   cross_list_keys: "Playlists view: new, rename, re-scan copies",
+  cross_offline_keys: "Playlists view: keep offline (downloads copies)",
   cross_detail_keys: "Playlist detail: move, remove, add playing track, re-scan, queue",
   library_sidebar: "Library sidebar",
   title: "Help",

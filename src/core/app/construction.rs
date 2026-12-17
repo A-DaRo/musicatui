@@ -62,6 +62,7 @@ impl Default for App {
       cross_file: Default::default(),
       cross_file_stamp: None,
       copy_lookups: Vec::new(),
+      offline_jobs: Vec::new(),
       youtube_open_playlist: None,
       active_source: Source::default(),
       artists: vec![],

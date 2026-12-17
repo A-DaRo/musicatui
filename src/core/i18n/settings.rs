@@ -12,6 +12,8 @@ pub use zh_hant::ZH_HANT;
 pub struct SettingsStrings {
   pub behavior_ytdlp_path_description: &'static str,
   pub behavior_ytdlp_path_name: &'static str,
+  pub behavior_offline_dir_description: &'static str,
+  pub behavior_offline_dir_name: &'static str,
   pub behavior_playback_engine_name: &'static str,
   pub behavior_playback_engine_description: &'static str,
   pub behavior_soloist_path_name: &'static str,
@@ -408,6 +410,10 @@ impl SettingsStrings {
       "behavior.ytdlp_path" => (
         self.behavior_ytdlp_path_name,
         self.behavior_ytdlp_path_description,
+      ),
+      "behavior.offline_dir" => (
+        self.behavior_offline_dir_name,
+        self.behavior_offline_dir_description,
       ),
       "behavior.playback_engine" => (
         self.behavior_playback_engine_name,

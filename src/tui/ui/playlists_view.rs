@@ -16,7 +16,20 @@ use ratatui::{
 
 /// The hint line under the list.
 pub const PLAYLISTS_VIEW_HINTS: &str =
-  "[Enter] Play [s] Shuffle [i] Open [N] New [r] Rename [D] Delete [x] Re-scan [1] Home";
+  "[Enter] Play [s] Shuffle [i] Open [N] New [r] Rename [D] Delete [O] Offline [x] Re-scan [1] Home";
+
+/// A byte count as the row shows it: whole megabytes, or gigabytes with a decimal.
+pub fn human_size(bytes: u64) -> String {
+  const MB: u64 = 1024 * 1024;
+  const GB: u64 = 1024 * MB;
+  if bytes >= GB {
+    format!("{:.1} GB", bytes as f64 / GB as f64)
+  } else if bytes >= MB {
+    format!("{} MB", bytes / MB)
+  } else {
+    format!("{} KB", bytes / 1024)
+  }
+}
 
 /// The platforms in coverage order, with the short label each one shows.
 const COVERAGE: [(CandidateSite, &str); 3] = [
@@ -69,6 +82,24 @@ fn row_line(app: &App, list: &CrossPlaylistSummary) -> Line<'static> {
       format!("{label} {}/{}", list.copies.get(*site), list.entries),
       Style::default().fg(accent(*site)),
     ));
+  }
+  let active = Style::default().fg(app.user_config.theme.active.into());
+  let job = app.offline_job(&list.name);
+  match job.filter(|job| job.running) {
+    Some(job) => spans.push(Span::styled(
+      format!("  ⇣ {}/{}", job.done, job.total),
+      active,
+    )),
+    None if list.offline => {
+      spans.push(Span::styled(
+        format!("  ● {}", human_size(list.offline_bytes)),
+        active,
+      ));
+      if let Some(failed) = job.map(|job| job.failed).filter(|failed| *failed > 0) {
+        spans.push(Span::styled(format!("  ⚠ {failed} failed"), muted));
+      }
+    }
+    None => {}
   }
   if app.copy_lookups_running_in(&list.name) {
     spans.push(Span::styled("  ⟳", muted));
@@ -149,6 +180,7 @@ mod tests {
       duration_ms: Some(200_000),
       added: "2026-12-14T10:00:00Z".into(),
       candidates: copies,
+      local_path: None,
     }
   }
 
@@ -235,6 +267,67 @@ mod tests {
     let hint: String = rows.join(" ");
     assert!(hint.contains("[x] Re-scan"), "{hint}");
     assert!(hint.contains("[1] Home"), "{hint}");
+  }
+
+  /// The Playlists view with "Inbox" set offline at `bytes` on disk, and nothing running.
+  fn offline_inbox(dir: &tempfile::TempDir, bytes: u64) -> App {
+    let mut app = app_with_two_playlists(dir);
+    let mut summaries = app.cross_playlists().to_vec();
+    summaries[0].offline = true;
+    summaries[0].offline_bytes = bytes;
+    app.set_cross_playlists(summaries);
+    app
+  }
+
+  #[test]
+  fn an_offline_playlist_shows_its_mark_and_the_size_on_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = offline_inbox(&dir, 412 * 1024 * 1024);
+    for (width, height) in [(140, 40), (90, 30)] {
+      let rows = screen_rows_with(&app, width, height, draw_playlists_view);
+      let inbox = rows.iter().find(|row| row.contains("Inbox")).unwrap();
+      assert!(inbox.contains("● 412 MB"), "{width}x{height}: {inbox}");
+      assert!(!inbox.contains("⇣"), "{width}x{height}: {inbox}");
+    }
+  }
+
+  #[test]
+  fn a_running_download_shows_its_progress_in_place_of_the_mark() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = offline_inbox(&dir, 0);
+    assert!(app.begin_offline_job("Inbox", 12, 24));
+    for (width, height) in [(140, 40), (90, 30)] {
+      let rows = screen_rows_with(&app, width, height, draw_playlists_view);
+      let inbox = rows.iter().find(|row| row.contains("Inbox")).unwrap();
+      assert!(inbox.contains("⇣ 12/24"), "{width}x{height}: {inbox}");
+      assert!(!inbox.contains("●"), "{width}x{height}: {inbox}");
+    }
+  }
+
+  #[test]
+  fn a_finished_download_with_failures_says_how_many_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = offline_inbox(&dir, 3 * 1024 * 1024);
+    assert!(app.begin_offline_job("Inbox", 0, 3));
+    app.finish_offline_job("Inbox", 2);
+    // Finishing reloads the file, which does not yet mark the playlist offline in this test.
+    let mut summaries = app.cross_playlists().to_vec();
+    summaries[0].offline = true;
+    summaries[0].offline_bytes = 3 * 1024 * 1024;
+    app.set_cross_playlists(summaries);
+    for (width, height) in [(140, 40), (90, 30)] {
+      let rows = screen_rows_with(&app, width, height, draw_playlists_view);
+      let inbox = rows.iter().find(|row| row.contains("Inbox")).unwrap();
+      assert!(inbox.contains("● 3 MB"), "{width}x{height}: {inbox}");
+      assert!(inbox.contains("⚠ 2 failed"), "{width}x{height}: {inbox}");
+    }
+  }
+
+  #[test]
+  fn sizes_read_in_megabytes_and_gigabytes() {
+    assert_eq!(human_size(412 * 1024 * 1024), "412 MB");
+    assert_eq!(human_size(3 * 1024 * 1024 * 1024 / 2), "1.5 GB");
+    assert_eq!(human_size(900 * 1024), "900 KB");
   }
 
   #[test]

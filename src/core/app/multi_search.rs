@@ -566,7 +566,10 @@ impl App {
       )
     });
     match outcome {
-      Ok(message) => self.set_status_message(message, 4),
+      Ok(message) => {
+        self.set_status_message(message, 4);
+        self.offline_entry_added(crate::core::cross_playlists::DEFAULT_PLAYLIST);
+      }
       Err(error) => self.set_error_status_message(error.to_string(), 6),
     }
   }

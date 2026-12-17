@@ -440,6 +440,13 @@ impl App {
             self.user_config.behavior.ytdlp_path = trimmed(v);
           }
         }
+        "behavior.offline_dir" => {
+          if let SettingValue::String(v) = &setting.value {
+            if let Some(dir) = trimmed(v) {
+              self.user_config.behavior.offline_dir = dir;
+            }
+          }
+        }
         "behavior.announcement_feed_url" => {
           if let SettingValue::String(v) = &setting.value {
             let trimmed = v.trim();

@@ -3,6 +3,8 @@ use super::SettingsStrings;
 pub const EN: SettingsStrings = SettingsStrings {
   behavior_ytdlp_path_description: "The yt-dlp program YouTube runs; empty looks it up on PATH",
   behavior_ytdlp_path_name: "yt-dlp Path",
+  behavior_offline_dir_description: "Folder for offline copies of playlists; a leading ~ is your home folder",
+  behavior_offline_dir_name: "Offline Folder",
   behavior_playback_engine_name: "Playback Engine",
   behavior_playback_engine_description: "What plays Spotify behind the Native Streaming device. Soloist is Spotify's own player: get it with the Soloist Path button and enter its key in Soloist API Key.",
   behavior_soloist_path_name: "Soloist Path",

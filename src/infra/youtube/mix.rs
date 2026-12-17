@@ -817,6 +817,7 @@ async fn bridge_seeds(app: &Arc<Mutex<App>>, seeds: &[QueueItem]) -> Vec<QueueIt
       duration_ms: item.duration_ms,
       added: String::new(),
       candidates: Candidates::default(),
+      local_path: None,
     };
     // The Bandcamp copy is the one being bridged, so the lookup must not search for it again.
     entry.candidates.set(

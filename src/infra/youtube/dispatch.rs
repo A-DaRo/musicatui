@@ -196,6 +196,14 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       super::cross::fill_cross_copies(app, playlist, artist, title, *duration_ms).await;
       true
     }
+    // Downloads take minutes, so each playlist's run has its own task, off the pump.
+    IoEvent::DownloadOfflinePlaylist { playlist } => {
+      tokio::spawn(crate::infra::offline::run_download(
+        Arc::clone(app),
+        playlist.clone(),
+      ));
+      true
+    }
     // The platform call waits on the network, so it runs on its own task, off the pump.
     IoEvent::SetPlatformLike { uri, liked } => {
       tokio::spawn(super::likes::run_platform_like(

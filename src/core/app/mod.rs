@@ -121,6 +121,7 @@ mod multi_search;
 mod native_backend;
 mod native_recovery;
 mod native_shuffle;
+mod offline;
 mod party;
 mod persistence;
 mod play_queue;
@@ -179,6 +180,7 @@ pub use native_backend::*;
 pub use native_recovery::*;
 #[cfg(feature = "streaming")]
 pub(crate) use native_shuffle::*;
+pub use offline::*;
 pub use playback_routing::*;
 pub use player_view::*;
 pub use playlist_folders::*;
@@ -458,6 +460,8 @@ pub struct App {
   cross_file_stamp: Option<std::time::SystemTime>,
   /// Copy lookups still running for entries saved through the overlay.
   copy_lookups: Vec<crate::core::app::CopyLookup>,
+  /// Offline downloads of playlists, running or finished, with their progress.
+  offline_jobs: Vec<crate::core::app::OfflineJob>,
   /// The `youtube:playlist:` URI currently open in the shared track table, so
   /// the remove-track flow knows which playlist to edit.
   pub youtube_open_playlist: Option<String>,

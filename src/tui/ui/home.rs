@@ -365,11 +365,15 @@ pub(crate) mod snapshot_tests {
         name: "Inbox".into(),
         entries: 2,
         copies: Default::default(),
+        offline: false,
+        offline_bytes: 0,
       },
       CrossPlaylistSummary {
         name: "Late".into(),
         entries: 1,
         copies: Default::default(),
+        offline: false,
+        offline_bytes: 0,
       },
     ]);
     app.publish_home_mixes(
