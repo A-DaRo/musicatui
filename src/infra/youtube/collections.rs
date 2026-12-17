@@ -8,15 +8,18 @@
 
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
 use serde_json::Value;
 
+use super::crossfeed::SOUNDCLOUD_API_BASE;
+use super::platform_mix::soundcloud_get;
 use super::site::Site;
 use super::site_search::{BandcampSearch, SiteHit};
 use super::types::YtVideo;
 use super::YouTubeSource;
 use crate::core::app::{SearchCollection, SearchSite};
 use crate::core::plugin_api::TrackInfo;
+use crate::infra::credentials::Service;
 
 /// The page a YouTube Music playlist is listed from. The list id follows it.
 const YOUTUBE_MUSIC_PLAYLIST_URL: &str = "https://music.youtube.com/playlist?list=";
@@ -49,9 +52,146 @@ impl YouTubeSource {
           .await?;
         parse_bandcamp_album(&page, &collection.url)
       }
-      SearchSite::SoundCloud => bail!("SoundCloud sets are not listed"),
+      SearchSite::SoundCloud => self.soundcloud_set_tracks(&collection.url).await,
     }
   }
+
+  /// The SoundCloud sets (playlists and albums) the search finds. Without a SoundCloud sign-in,
+  /// or when the API refuses the token, there are no sets: the reason goes to the log only.
+  pub async fn soundcloud_set_collections(&self, query: &str) -> Result<Vec<SearchCollection>> {
+    if !self.soundcloud_signed_in() {
+      return Ok(Vec::new());
+    }
+    let query = query.to_string();
+    let answer = self
+      .with_sign_in(Service::SoundCloud, move |snapshot| {
+        let query = query.clone();
+        async move {
+          let token = snapshot
+            .soundcloud_token
+            .ok_or_else(|| anyhow!("no SoundCloud sign-in"))?;
+          sets_search(token.expose(), &query).await
+        }
+      })
+      .await;
+    match answer {
+      Ok(sets) => Ok(sets),
+      Err(error) => {
+        log::info!("SoundCloud sets skipped: {error:#}");
+        Ok(Vec::new())
+      }
+    }
+  }
+
+  /// The tracks of one SoundCloud set, resolved from its page address.
+  async fn soundcloud_set_tracks(&self, page: &str) -> Result<Vec<TrackInfo>> {
+    let page = Site::SoundCloud.watch_url(page)?;
+    self
+      .with_sign_in(Service::SoundCloud, move |snapshot| {
+        let page = page.clone();
+        async move {
+          let token = snapshot
+            .soundcloud_token
+            .ok_or_else(|| anyhow!("no SoundCloud sign-in"))?;
+          set_tracks_request(token.expose(), &page).await
+        }
+      })
+      .await
+  }
+}
+
+/// One `search/playlists` request with the OAuth token, read as sets.
+async fn sets_search(token: &str, query: &str) -> Result<Vec<SearchCollection>> {
+  let mut url = reqwest::Url::parse(&format!("{SOUNDCLOUD_API_BASE}/search/playlists"))?;
+  url
+    .query_pairs_mut()
+    .append_pair("q", query)
+    .append_pair("limit", &super::SEARCH_LIMIT.to_string());
+  let body = soundcloud_get(url, token).await?;
+  Ok(parse_soundcloud_sets(&body))
+}
+
+/// One `resolve` request for a set's page, read as its tracks.
+async fn set_tracks_request(token: &str, page: &str) -> Result<Vec<TrackInfo>> {
+  let mut url = reqwest::Url::parse(&format!("{SOUNDCLOUD_API_BASE}/resolve"))?;
+  url.query_pairs_mut().append_pair("url", page);
+  let body = soundcloud_get(url, token).await?;
+  Ok(parse_soundcloud_set_tracks(&body))
+}
+
+/// The sets of a SoundCloud `search/playlists` answer. A set without a page address or a
+/// title is left out.
+pub fn parse_soundcloud_sets(body: &Value) -> Vec<SearchCollection> {
+  body
+    .get("collection")
+    .and_then(Value::as_array)
+    .into_iter()
+    .flatten()
+    .filter_map(|item| {
+      let url = Site::SoundCloud
+        .watch_url(item.get("permalink_url")?.as_str()?)
+        .ok()?;
+      let title = item.get("title")?.as_str()?.trim().to_string();
+      if title.is_empty() {
+        return None;
+      }
+      Some(SearchCollection {
+        site: SearchSite::SoundCloud,
+        title,
+        artist: item
+          .pointer("/user/username")
+          .and_then(Value::as_str)
+          .unwrap_or_default()
+          .trim()
+          .to_string(),
+        track_count: item
+          .get("track_count")
+          .and_then(Value::as_u64)
+          .map(|count| count as usize),
+        url,
+      })
+    })
+    .collect()
+}
+
+/// The tracks of a SoundCloud set's resolved page. A track without a page address or a
+/// title is left out; an empty set lists nothing.
+pub fn parse_soundcloud_set_tracks(body: &Value) -> Vec<TrackInfo> {
+  body
+    .get("tracks")
+    .and_then(Value::as_array)
+    .into_iter()
+    .flatten()
+    .filter_map(|track| {
+      let page_url = Site::SoundCloud
+        .watch_url(track.get("permalink_url")?.as_str()?)
+        .ok()?;
+      let title = track.get("title")?.as_str()?.trim().to_string();
+      if title.is_empty() {
+        return None;
+      }
+      SiteHit {
+        site: Site::SoundCloud,
+        page_url,
+        title,
+        artist: track
+          .pointer("/user/username")
+          .and_then(Value::as_str)
+          .unwrap_or_default()
+          .trim()
+          .to_string(),
+        album: "SoundCloud".to_string(),
+        duration_ms: track.get("duration").and_then(Value::as_u64).unwrap_or(0),
+        id: track.get("id").and_then(|id| match id {
+          Value::String(s) => Some(s.clone()),
+          Value::Number(n) => Some(n.to_string()),
+          _ => None,
+        }),
+      }
+      .track_info()
+      .ok()
+    })
+    .collect()
 }
 
 impl YouTubeSource {
@@ -279,9 +419,89 @@ mod tests {
   }
 
   #[test]
+  fn soundcloud_sets_give_their_page_title_artist_and_track_count() {
+    let body = serde_json::json!({"collection": [
+      {"kind": "playlist", "title": "Lofi Set", "permalink_url": "https://soundcloud.com/someone/sets/lofi-set",
+       "track_count": 12, "user": {"username": "someone"}},
+      {"kind": "playlist", "title": "No Page", "user": {"username": "x"}},
+      {"kind": "playlist", "title": "Elsewhere", "permalink_url": "https://evil.example/sets/x"},
+      {"kind": "playlist", "title": "  ", "permalink_url": "https://soundcloud.com/a/sets/blank"}
+    ]});
+    let sets = parse_soundcloud_sets(&body);
+    assert_eq!(
+      sets,
+      vec![SearchCollection {
+        site: SearchSite::SoundCloud,
+        title: "Lofi Set".to_string(),
+        artist: "someone".to_string(),
+        track_count: Some(12),
+        url: "https://soundcloud.com/someone/sets/lofi-set".to_string(),
+      }]
+    );
+  }
+
+  #[test]
+  fn soundcloud_set_tracks_become_track_rows_with_their_length_in_milliseconds() {
+    let body = serde_json::json!({"tracks": [
+      {"id": 501, "title": "Intro", "permalink_url": "https://soundcloud.com/someone/intro",
+       "duration": 61000, "user": {"username": "someone"}},
+      {"id": 502, "permalink_url": "https://soundcloud.com/someone/untitled"},
+      {"id": 503, "title": "Stub"}
+    ]});
+    let tracks = parse_soundcloud_set_tracks(&body);
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].name, "Intro");
+    assert_eq!(tracks[0].artists, ["someone"]);
+    assert_eq!(tracks[0].duration_ms, 61_000);
+    assert!(tracks[0].uri.as_deref().unwrap().starts_with("soundcloud:"));
+  }
+
+  #[test]
   fn list_ids_are_checked_before_they_reach_a_url() {
     assert!(is_plain_list_id("OLAK5uy_abc-DEF"));
     assert!(!is_plain_list_id("abc&evil=1"));
     assert!(!is_plain_list_id(""));
+  }
+}
+
+#[cfg(test)]
+mod live_tests {
+  use super::super::site::SiteCredentials;
+  use super::*;
+
+  #[tokio::test]
+  #[ignore = "hits live YouTube Music"]
+  async fn live_music_collection_search_lists_album_and_playlist_rows() {
+    let source = YouTubeSource::for_tests(
+      "yt-dlp",
+      SiteCredentials::default(),
+      std::sync::Arc::new(super::super::music::MusicSearch::new(
+        "https://music.youtube.com",
+      )),
+    );
+    let rows = source
+      .search_music_collections("music has the right to children")
+      .await
+      .unwrap();
+    assert!(rows
+      .iter()
+      .any(|row| row.site == SearchSite::YouTubeMusic
+        && row.title == "Music Has The Right To Children"));
+    assert!(rows
+      .iter()
+      .all(|row| row.url.starts_with(YOUTUBE_MUSIC_PLAYLIST_URL)));
+  }
+
+  #[tokio::test]
+  #[ignore = "hits live Bandcamp"]
+  async fn live_bandcamp_album_search_returns_album_rows() {
+    let source = YouTubeSource::new(None);
+    let rows = source
+      .bandcamp_album_collections("music has the right to children")
+      .await
+      .unwrap();
+    assert!(rows.iter().any(
+      |row| row.title == "Music Has The Right To Children" && row.artist == "Boards of Canada"
+    ));
   }
 }

@@ -267,13 +267,53 @@ pub(super) fn multi_search_collection_row(collection: &SearchCollection) -> Stri
 
 /// One track row of a box: title, artists and duration.
 pub(super) fn multi_search_row(track: &TrackInfo, marked: bool, mark: &str) -> String {
-  let duration = millis_to_minutes(u128::from(track.duration_ms));
   let artists = track.artists.join(", ");
   let marker = if marked { "* " } else { "  " };
-  if artists.is_empty() {
-    format!("{mark}{marker}{}  {}", track.name, duration)
+  let title = if artists.is_empty() {
+    track.name.clone()
   } else {
-    format!("{mark}{marker}{} - {}  {}", track.name, artists, duration)
+    format!("{} - {}", track.name, artists)
+  };
+  // A source that gives no length (Bandcamp search rows) leaves the column out, not `0:00`.
+  if track.duration_ms == 0 {
+    format!("{mark}{marker}{title}")
+  } else {
+    let duration = millis_to_minutes(u128::from(track.duration_ms));
+    format!("{mark}{marker}{title}  {duration}")
+  }
+}
+
+#[cfg(test)]
+mod row_tests {
+  use super::*;
+
+  fn row(duration_ms: u64) -> TrackInfo {
+    TrackInfo {
+      generated_name: None,
+      uri: Some("bandcamp:x".to_string()),
+      name: "Opener".to_string(),
+      artists: vec!["Band".to_string()],
+      album: String::new(),
+      duration_ms,
+      id: None,
+      album_id: None,
+      artist_refs: vec![],
+      is_playable: true,
+      is_local: false,
+      track_number: 0,
+      explicit: false,
+      image_url: None,
+      release_date: None,
+    }
+  }
+
+  #[test]
+  fn a_track_without_a_length_shows_no_duration_column() {
+    assert_eq!(multi_search_row(&row(0), false, ""), "  Opener - Band");
+    assert_eq!(
+      multi_search_row(&row(185_000), false, ""),
+      "  Opener - Band  3:05"
+    );
   }
 }
 

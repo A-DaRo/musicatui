@@ -284,14 +284,12 @@ fn parse_collection_row(row: &Value, shape: CollectionShape) -> Option<MusicColl
     .cloned()
     .unwrap_or_default();
   let playlist_id = match shape {
-    CollectionShape::Album => row
-      .pointer("/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchPlaylistEndpoint/playlistId")
-      .and_then(Value::as_str)?
-      .to_string(),
+    CollectionShape::Album => album_playlist_id(row)?,
     CollectionShape::Playlist => column_runs(row, 0)?
       .iter()
       .find_map(|run| {
-        run.pointer("/navigationEndpoint/browseEndpoint/browseId")
+        run
+          .pointer("/navigationEndpoint/browseEndpoint/browseId")
           .and_then(Value::as_str)
       })?
       .strip_prefix("VL")?
@@ -306,6 +304,37 @@ fn parse_collection_row(row: &Value, shape: CollectionShape) -> Option<MusicColl
     artist,
     track_count,
   })
+}
+
+/// The album playlist of an album row: the `OLAK5uy_` id found anywhere in the row. The
+/// play button's own endpoint is the usual place, but the id also sits in the menu and the
+/// title links, so a row is not dropped for lacking the one path.
+fn album_playlist_id(row: &Value) -> Option<String> {
+  let mut ids = Vec::new();
+  collect_playlist_ids(row, &mut ids);
+  ids.into_iter().find(|id| id.starts_with("OLAK5uy_"))
+}
+
+/// Every `playlistId` string under `node`, in document order.
+fn collect_playlist_ids(node: &Value, ids: &mut Vec<String>) {
+  match node {
+    Value::Object(map) => {
+      for (key, value) in map {
+        if key == "playlistId" {
+          if let Some(id) = value.as_str() {
+            ids.push(id.to_string());
+          }
+        }
+        collect_playlist_ids(value, ids);
+      }
+    }
+    Value::Array(items) => {
+      for item in items {
+        collect_playlist_ids(item, ids);
+      }
+    }
+    _ => {}
+  }
 }
 
 /// `42 songs` or `1 track` as a count; `None` for any other group.
@@ -684,6 +713,36 @@ mod collection_tests {
         artist: "Test Artist".to_string(),
         track_count: None,
       }]
+    );
+  }
+
+  #[test]
+  fn live_album_rows_keep_each_album_with_its_artist_and_its_album_playlist() {
+    let body: Value = serde_json::from_str(include_str!("music_search_albums.json")).unwrap();
+    let albums = parse_collections(&body, CollectionShape::Album).unwrap();
+    let titles: Vec<(&str, &str, &str)> = albums
+      .iter()
+      .map(|a| (a.title.as_str(), a.artist.as_str(), a.playlist_id.as_str()))
+      .collect();
+    assert_eq!(
+      titles,
+      vec![
+        (
+          "Music Has The Right To Children",
+          "Boards of Canada",
+          "OLAK5uy_mTZiCulgHFbzkIChf8KQbUL3DWh2PCmSI"
+        ),
+        (
+          "Geogaddi",
+          "Boards of Canada",
+          "OLAK5uy_kXVkPcdf0y9h8Im_G6XQ3YM_h18WBGrV0"
+        ),
+        (
+          "Music No Longer Has the Right to Children",
+          "Haunted Bunk Bed",
+          "OLAK5uy_lpJ3afKHGrC9zDdln04dIWNfxDvLqUHoo"
+        ),
+      ]
     );
   }
 

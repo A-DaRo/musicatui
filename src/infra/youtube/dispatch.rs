@@ -294,12 +294,21 @@ async fn search_one_site(
       Ok((tracks, collections))
     }
     SearchSite::SoundCloud => {
-      let hits = build_source(app).await.search_soundcloud(query).await?;
+      let source = build_source(app).await;
+      let (hits, collections) = tokio::join!(
+        source.search_soundcloud(query),
+        source.soundcloud_set_collections(query)
+      );
+      let hits = hits?;
       let tracks = hits
         .iter()
         .filter_map(|hit| hit.track_info().ok())
         .collect::<Vec<TrackInfo>>();
-      Ok((tracks, Vec::new()))
+      let collections = collections.unwrap_or_else(|error| {
+        log::info!("SoundCloud set search failed: {error:#}");
+        Vec::new()
+      });
+      Ok((tracks, collections))
     }
     SearchSite::Bandcamp => {
       let source = build_source(app).await;
