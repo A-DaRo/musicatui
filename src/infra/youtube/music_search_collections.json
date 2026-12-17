@@ -1,0 +1,67 @@
+{
+  "contents": {
+    "tabbedSearchResultsRenderer": {
+      "tabs": [
+        {
+          "tabRenderer": {
+            "content": {
+              "sectionListRenderer": {
+                "contents": [
+                  {
+                    "musicShelfRenderer": {
+                      "contents": [
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "overlay": {
+                              "musicItemThumbnailOverlayRenderer": {
+                                "content": {
+                                  "musicPlayButtonRenderer": {
+                                    "playNavigationEndpoint": {
+                                      "watchPlaylistEndpoint": { "playlistId": "OLAK5uy_fixturealbum1" }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "flexColumns": [
+                              { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "Test Album" } ] } } },
+                              { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [
+                                { "text": "Album" }, { "text": " • " }, { "text": "Test Artist" }, { "text": " • " }, { "text": "2024" }
+                              ] } } }
+                            ]
+                          }
+                        },
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "flexColumns": [
+                              { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [
+                                { "text": "Chill Mix", "navigationEndpoint": { "browseEndpoint": { "browseId": "VLPLfixture123" } } }
+                              ] } } },
+                              { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [
+                                { "text": "Playlist" }, { "text": " • " }, { "text": "Some Author" }, { "text": " • " }, { "text": "42 songs" }
+                              ] } } }
+                            ]
+                          }
+                        },
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "flexColumns": [
+                              { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "Album without a playlist" } ] } } },
+                              { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [
+                                { "text": "Album" }, { "text": " • " }, { "text": "Nobody" }
+                              ] } } }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

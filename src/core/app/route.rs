@@ -69,6 +69,8 @@ pub enum ActiveBlock {
   EpisodeTable,
   RecentlyPlayed,
   SearchResultBlock,
+  /// The Album/set detail: a collection's header and its tracks, under the Search view.
+  SearchCollection,
   SelectDevice,
   TrackTable,
   Discover,
@@ -159,6 +161,8 @@ pub enum RouteId {
   Playlists,
   RecentlyPlayed,
   Search,
+  /// The Album/set detail, pushed on the Search view.
+  SearchCollection,
   SelectedDevice,
   TrackTable,
   Discover,

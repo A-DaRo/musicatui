@@ -81,6 +81,14 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       });
       true
     }
+    IoEvent::GetCollectionTracks(collection, generation) => {
+      let task_app = Arc::clone(app);
+      let (collection, generation) = (collection.clone(), *generation);
+      tokio::spawn(async move {
+        run_collection_tracks(&task_app, collection, generation).await;
+      });
+      true
+    }
     IoEvent::GetYouTubePlaylists => {
       load_playlists(app).await;
       // The sidebar's cross playlists come from a file the CLI and the browser
@@ -243,8 +251,64 @@ fn is_direct_only_site_uri(uri: &str) -> bool {
 
 /// How long one source may take in the combined search. The source's own timeouts
 /// are shorter in most cases; this one bounds the rest, so one slow source never
-/// holds its box open for the others.
-const MULTI_SEARCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// holds its box open for the others. YouTube Music answers three filtered searches
+/// (songs, albums, playlists) one after another, so this bound covers all three.
+const MULTI_SEARCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How long a collection's track listing may take, the yt-dlp call and the page read each
+/// bounded by their own timeouts inside it.
+const COLLECTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// One source's tracks and the albums and playlists it found for a query.
+type SourceAnswer = (Vec<TrackInfo>, Vec<crate::core::app::SearchCollection>);
+
+/// Search one source for the combined search. A source's track search failing fails the box;
+/// a failed album or playlist search only leaves its rows out.
+async fn search_one_site(
+  app: &Arc<Mutex<App>>,
+  site: crate::core::app::SearchSite,
+  query: &str,
+) -> Result<SourceAnswer> {
+  use crate::core::app::SearchSite;
+  match site {
+    SearchSite::YouTubeMusic => {
+      let source = build_source(app).await;
+      let tracks = source.search_music_tracks(query).await?;
+      let collections = source
+        .search_music_collections(query)
+        .await
+        .unwrap_or_else(|error| {
+          log::info!("YouTube Music collection search failed: {error:#}");
+          Vec::new()
+        });
+      Ok((tracks, collections))
+    }
+    SearchSite::SoundCloud => {
+      let hits = build_source(app).await.search_soundcloud(query).await?;
+      let tracks = hits
+        .iter()
+        .filter_map(|hit| hit.track_info().ok())
+        .collect::<Vec<TrackInfo>>();
+      Ok((tracks, Vec::new()))
+    }
+    SearchSite::Bandcamp => {
+      let source = build_source(app).await;
+      let hits = source.search_bandcamp(query).await?;
+      let tracks = hits
+        .iter()
+        .filter_map(|hit| hit.track_info().ok())
+        .collect::<Vec<TrackInfo>>();
+      let collections = source
+        .bandcamp_album_collections(query)
+        .await
+        .unwrap_or_else(|error| {
+          log::info!("Bandcamp album search failed: {error:#}");
+          Vec::new()
+        });
+      Ok((tracks, collections))
+    }
+  }
+}
 
 /// Run one source's part of the combined search and report its outcome under
 /// `generation`. A failure or a timeout becomes that box's text, not an error
@@ -255,50 +319,45 @@ async fn run_multi_source_search(
   query: &str,
   generation: u64,
 ) {
-  use crate::core::app::SearchSite;
-  let search = async {
-    match site {
-      SearchSite::YouTubeMusic => build_source(app).await.search_music_tracks(query).await,
-      SearchSite::SoundCloud => {
-        build_source(app)
-          .await
-          .search_soundcloud(query)
-          .await
-          .map(|hits| {
-            hits
-              .iter()
-              .filter_map(|hit| hit.track_info().ok())
-              .collect::<Vec<TrackInfo>>()
-          })
+  let outcome =
+    match tokio::time::timeout(MULTI_SEARCH_TIMEOUT, search_one_site(app, site, query)).await {
+      Ok(Ok(answer)) => Ok(answer),
+      Ok(Err(error)) => {
+        let guard = app.lock().await;
+        Err(super::error_detail(&guard.strings().status.infra, &error))
       }
-      SearchSite::Bandcamp => build_source(app)
-        .await
-        .search_bandcamp(query)
-        .await
-        .map(|hits| {
-          hits
-            .iter()
-            .filter_map(|hit| hit.track_info().ok())
-            .collect::<Vec<TrackInfo>>()
-        }),
-    }
-  };
-  let outcome = match tokio::time::timeout(MULTI_SEARCH_TIMEOUT, search).await {
+      Err(_) => Err(format!(
+        "{} did not answer within {} seconds",
+        site.title(),
+        MULTI_SEARCH_TIMEOUT.as_secs()
+      )),
+    };
+  app
+    .lock()
+    .await
+    .set_multi_source_answer(generation, site, outcome);
+}
+
+/// List the tracks of an album or playlist the combined search found, and report them under
+/// the request's generation. A failure or a timeout is reported as the request's failure.
+async fn run_collection_tracks(
+  app: &Arc<Mutex<App>>,
+  collection: crate::core::app::SearchCollection,
+  generation: u64,
+) {
+  let listing = async { build_source(app).await.collection_tracks(&collection).await };
+  let outcome = match tokio::time::timeout(COLLECTION_TIMEOUT, listing).await {
     Ok(Ok(tracks)) => Ok(tracks),
     Ok(Err(error)) => {
       let guard = app.lock().await;
       Err(super::error_detail(&guard.strings().status.infra, &error))
     }
     Err(_) => Err(format!(
-      "{} did not answer within {} seconds",
-      site.title(),
-      MULTI_SEARCH_TIMEOUT.as_secs()
+      "listing did not answer within {} seconds",
+      COLLECTION_TIMEOUT.as_secs()
     )),
   };
-  app
-    .lock()
-    .await
-    .set_multi_source_results(generation, site, outcome);
+  app.lock().await.set_collection_tracks(generation, outcome);
 }
 
 /// Search SoundCloud or Bandcamp and publish the tracks if this search is still

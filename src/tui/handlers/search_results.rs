@@ -1,7 +1,8 @@
 use super::common_key_events;
 use crate::core::action::{Action, OpenTarget};
 use crate::core::app::{
-  next_focus, step_focus, ActiveBlock, App, DialogContext, RouteId, SearchResultBlock, SearchSite,
+  next_focus, step_focus, ActiveBlock, App, DialogContext, MultiSearchRow, RouteId,
+  SearchResultBlock, SearchSite,
 };
 use crate::core::plugin_api::{ShowInfo, TrackInfo};
 use crate::core::source::Source;
@@ -476,20 +477,31 @@ fn handle_radio_key(key: Key, app: &mut App) {
   }
 }
 
-/// The track under the cursor of one box of the combined search.
-fn selected_multi_track(app: &App, site: SearchSite) -> Option<TrackInfo> {
+/// The row under the cursor of one box of the combined search.
+fn selected_multi_row(app: &App, site: SearchSite) -> Option<MultiSearchRow> {
   let index = app.view.multi_search_cursor[site.index()]?;
-  app.multi_search_items(site).get(index).cloned()
+  app.multi_search_row(site, index)
+}
+
+/// The track under the cursor of one box, when the row there is a track.
+fn selected_multi_track(app: &App, site: SearchSite) -> Option<TrackInfo> {
+  match selected_multi_row(app, site)? {
+    MultiSearchRow::Track(track) => Some(track),
+    MultiSearchRow::Collection(_) => None,
+  }
 }
 
 /// Keys while the combined three-source search is on screen. Left and Right move
 /// between boxes, Tab moves on and wraps. Up and Down move the cursor in the
-/// focused box, and Enter plays from its highlighted track.
+/// focused box. Enter plays a track from its highlighted row, or opens an album or
+/// playlist. `a` queues a track, or every track of a collection, `A` queues the
+/// collection's tracks, and `i` opens a collection or adds a track to Inbox.
 fn handle_multi_search_key(key: Key, app: &mut App) {
   let last = SearchSite::ALL.len() - 1;
   let focus = app.view.multi_search_focus.min(last);
   let site = SearchSite::ALL[focus];
   let index = site.index();
+  let row = selected_multi_row(app, site);
   match key {
     k if common_key_events::left_event(k, &app.user_config.keys) && focus > 0 => {
       app.view.multi_search_focus = step_focus(focus, false);
@@ -506,50 +518,61 @@ fn handle_multi_search_key(key: Key, app: &mut App) {
         app.mark_multi_search_track(site, &track);
       }
     }
-    Key::Char('P') => {
-      if let Some(track) = selected_multi_track(app, site) {
-        app.open_save_overlay_for_track(&track);
-      }
-    }
+    Key::Char('P') => match row {
+      Some(MultiSearchRow::Track(track)) => app.open_save_overlay_for_track(&track),
+      Some(MultiSearchRow::Collection(_)) => app.set_status_message(
+        "Save one track at a time: open the album or set with Enter, then press P on a track",
+        4,
+      ),
+      None => {}
+    },
     k if common_key_events::toward_sidebar_event(k, &app.user_config) => {
       common_key_events::focus_sidebar(app);
     }
     k if common_key_events::down_event(k, &app.user_config.keys) => {
-      let items = app.multi_search_items(site);
-      if !items.is_empty() {
-        let next =
-          common_key_events::on_down_press_handler(items, app.view.multi_search_cursor[index]);
-        app.view.multi_search_cursor[index] = Some(next);
+      let count = app.multi_search_row_count(site);
+      if count > 0 {
+        let cursor = app.view.multi_search_cursor[index];
+        app.view.multi_search_cursor[index] = Some(match cursor {
+          Some(i) if i + 1 < count => i + 1,
+          _ => 0,
+        });
       }
     }
     k if common_key_events::up_event(k, &app.user_config.keys) => {
-      let items = app.multi_search_items(site);
-      if !items.is_empty() {
-        let next =
-          common_key_events::on_up_press_handler(items, app.view.multi_search_cursor[index]);
-        app.view.multi_search_cursor[index] = Some(next);
+      let count = app.multi_search_row_count(site);
+      if count > 0 {
+        let cursor = app.view.multi_search_cursor[index];
+        app.view.multi_search_cursor[index] = Some(match cursor {
+          Some(i) if i > 0 => i - 1,
+          _ => count - 1,
+        });
       }
     }
     k if common_key_events::high_event(k) => {
-      if !app.multi_search_items(site).is_empty() {
+      if app.multi_search_row_count(site) > 0 {
         app.view.multi_search_cursor[index] = Some(common_key_events::on_high_press_handler());
       }
     }
     k if common_key_events::low_event(k) => {
-      let items = app.multi_search_items(site);
-      if !items.is_empty() {
-        let next = common_key_events::on_low_press_handler(items);
-        app.view.multi_search_cursor[index] = Some(next);
+      let count = app.multi_search_row_count(site);
+      if count > 0 {
+        app.view.multi_search_cursor[index] = Some(count - 1);
       }
     }
-    Key::Enter => {
-      if let Some(track) = selected_multi_track(app, site) {
-        app.play_multi_search_track(&track);
-      }
-    }
-    Key::Char('a') => {
-      if let Some(track) = selected_multi_track(app, site) {
-        app.enqueue_multi_search_track(&track);
+    Key::Enter => match row {
+      Some(MultiSearchRow::Track(track)) => app.play_multi_search_track(&track),
+      Some(MultiSearchRow::Collection(collection)) => app.open_search_collection(collection),
+      None => {}
+    },
+    Key::Char('a') => match row {
+      Some(MultiSearchRow::Track(track)) => app.enqueue_multi_search_track(&track),
+      Some(MultiSearchRow::Collection(collection)) => app.queue_search_collection(collection),
+      None => {}
+    },
+    Key::Char('A') => {
+      if let Some(MultiSearchRow::Collection(collection)) = row {
+        app.queue_search_collection(collection);
       }
     }
     Key::Char('w') => {
@@ -557,16 +580,18 @@ fn handle_multi_search_key(key: Key, app: &mut App) {
         app.begin_multi_search_playlist_add(&track);
       }
     }
-    Key::Char('i') => {
-      if let Some(track) = selected_multi_track(app, site) {
-        app.add_multi_search_track_to_inbox(&track);
-      }
-    }
-    _ if key == app.user_config.keys.add_item_to_queue => {
-      if let Some(track) = selected_multi_track(app, site) {
+    Key::Char('i') => match row {
+      Some(MultiSearchRow::Track(track)) => app.add_multi_search_track_to_inbox(&track),
+      Some(MultiSearchRow::Collection(collection)) => app.open_search_collection(collection),
+      None => {}
+    },
+    _ if key == app.user_config.keys.add_item_to_queue => match row {
+      Some(MultiSearchRow::Track(track)) => {
         app.apply(Action::QueueTrack(track));
       }
-    }
+      Some(MultiSearchRow::Collection(collection)) => app.queue_search_collection(collection),
+      None => {}
+    },
     _ => {}
   }
 }
@@ -1103,6 +1128,73 @@ mod tests {
     app.view.multi_search_focus = SearchSite::YouTubeMusic.index();
     handler(Key::Char('P'), &mut app);
     assert!(app.save_overlay().is_some());
+  }
+
+  /// The combined search on the Search view, Bandcamp's box holding one album and focused on it.
+  fn collection_row_app() -> App {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    app.switch_view(crate::core::app::View::Search);
+    app.start_multi_source_search("kygo".to_string());
+    app.set_multi_source_answer(
+      1,
+      SearchSite::Bandcamp,
+      Ok((
+        vec![],
+        vec![crate::core::app::SearchCollection {
+          site: SearchSite::Bandcamp,
+          title: "Album".to_string(),
+          artist: "Band".to_string(),
+          track_count: Some(2),
+          url: "https://band.bandcamp.com/album/album".to_string(),
+        }],
+      )),
+    );
+    app.view.multi_search_focus = SearchSite::Bandcamp.index();
+    app
+  }
+
+  #[test]
+  fn enter_on_a_collection_row_opens_its_detail() {
+    let mut app = collection_row_app();
+    handler(Key::Enter, &mut app);
+    assert_eq!(app.get_current_route().id, RouteId::SearchCollection);
+    assert_eq!(
+      app.get_current_route().active_block,
+      ActiveBlock::SearchCollection
+    );
+  }
+
+  #[test]
+  fn i_on_a_collection_row_also_opens_its_detail() {
+    let mut app = collection_row_app();
+    handler(Key::Char('i'), &mut app);
+    assert_eq!(app.get_current_route().id, RouteId::SearchCollection);
+  }
+
+  #[test]
+  fn capital_a_on_a_collection_row_queues_all_its_tracks_without_opening_it() {
+    let mut app = collection_row_app();
+    handler(Key::Char('A'), &mut app);
+    let generation = app.latest_collection_request();
+
+    app.set_collection_tracks(
+      generation,
+      Ok(vec![result_track("one"), result_track("two")]),
+    );
+
+    assert_eq!(app.play_queue().user_len(), 2);
+    assert_eq!(app.get_current_route().id, RouteId::Search);
+  }
+
+  #[test]
+  fn capital_a_on_a_track_row_does_nothing() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    app.start_multi_source_search("kygo".to_string());
+    app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![result_track("one")]));
+    handler(Key::Char('A'), &mut app);
+    assert_eq!(app.play_queue().user_len(), 0);
   }
 
   #[test]

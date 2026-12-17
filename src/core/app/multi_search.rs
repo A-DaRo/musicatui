@@ -54,6 +54,26 @@ pub enum SiteResults {
   Unavailable(String),
 }
 
+/// An album or playlist a source's search found. Its row opens into the tracks it lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchCollection {
+  /// The source whose search found it; its tracks are listed by that source.
+  pub site: SearchSite,
+  pub title: String,
+  pub artist: String,
+  /// The track count the search answer gave; `None` when the answer gave none.
+  pub track_count: Option<usize>,
+  /// The page the tracks are listed from. The source validates it before listing.
+  pub url: String,
+}
+
+/// One row of a source's box: a track, or an album or playlist.
+#[derive(Clone, Debug)]
+pub enum MultiSearchRow {
+  Track(TrackInfo),
+  Collection(SearchCollection),
+}
+
 /// The query being answered and each source's result for it.
 #[derive(Debug)]
 pub struct MultiSourceSearch {
@@ -61,6 +81,8 @@ pub struct MultiSourceSearch {
   query: String,
   generation: u64,
   results: [SiteResults; 3],
+  /// The albums and playlists each source found, listed after its tracks.
+  collections: [Vec<SearchCollection>; 3],
 }
 
 impl MultiSourceSearch {
@@ -74,7 +96,13 @@ impl MultiSourceSearch {
         SiteResults::Loading,
         SiteResults::Loading,
       ],
+      collections: Default::default(),
     }
+  }
+
+  /// The albums and playlists a source found; empty while it loads or after it failed.
+  pub fn collections(&self, site: SearchSite) -> &[SearchCollection] {
+    &self.collections[site.index()]
   }
 
   #[cfg_attr(not(test), allow(dead_code))]
@@ -92,12 +120,56 @@ impl MultiSourceSearch {
   }
 
   /// Store one source's outcome. Only that source's slot changes.
+  #[cfg_attr(not(test), allow(dead_code))]
   pub fn set(&mut self, site: SearchSite, outcome: Result<Vec<TrackInfo>, String>) {
-    self.results[site.index()] = match outcome {
-      Ok(tracks) => SiteResults::Ready(tracks),
-      Err(reason) => SiteResults::Unavailable(reason),
-    };
+    self.set_answer(site, outcome.map(|tracks| (tracks, Vec::new())));
   }
+
+  /// Store one source's tracks and the albums and playlists it found. A failure leaves
+  /// no albums or playlists in that source's box.
+  pub fn set_answer(
+    &mut self,
+    site: SearchSite,
+    outcome: Result<(Vec<TrackInfo>, Vec<SearchCollection>), String>,
+  ) {
+    let index = site.index();
+    match outcome {
+      Ok((tracks, collections)) => {
+        self.results[index] = SiteResults::Ready(tracks);
+        self.collections[index] = collections;
+      }
+      Err(reason) => {
+        self.results[index] = SiteResults::Unavailable(reason);
+        self.collections[index] = Vec::new();
+      }
+    }
+  }
+}
+
+/// Whether a collection's tracks are being loaded for the detail screen or to queue them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CollectionPurpose {
+  /// The Album/set detail screen is showing the tracks.
+  Show,
+  /// `a` or `A` on the collection's row: the tracks join the queue when they arrive.
+  QueueAll,
+}
+
+/// What a collection's track list is at the moment.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CollectionTracks {
+  Loading,
+  Ready(Vec<TrackInfo>),
+  Failed(String),
+}
+
+/// A track-list request for one collection, answered under its generation.
+#[derive(Clone, Debug)]
+pub struct CollectionLoad {
+  pub generation: u64,
+  pub collection: SearchCollection,
+  pub purpose: CollectionPurpose,
+  pub tracks: CollectionTracks,
 }
 
 impl App {
@@ -131,11 +203,23 @@ impl App {
 
   /// Store one source's outcome when `generation` still names the search on
   /// screen. Returns whether it was stored.
+  #[cfg_attr(not(test), allow(dead_code))]
   pub(crate) fn set_multi_source_results(
     &mut self,
     generation: u64,
     site: SearchSite,
     outcome: Result<Vec<TrackInfo>, String>,
+  ) -> bool {
+    self.set_multi_source_answer(generation, site, outcome.map(|tracks| (tracks, Vec::new())))
+  }
+
+  /// Store one source's tracks and its albums and playlists when `generation` still names
+  /// the search on screen. Returns whether it was stored.
+  pub(crate) fn set_multi_source_answer(
+    &mut self,
+    generation: u64,
+    site: SearchSite,
+    outcome: Result<(Vec<TrackInfo>, Vec<SearchCollection>), String>,
   ) -> bool {
     let Some(search) = self.multi_search.as_mut() else {
       return false;
@@ -143,25 +227,187 @@ impl App {
     if search.generation() != generation {
       return false;
     }
-    search.set(site, outcome);
-    // The first track of a box that just filled is under the cursor.
+    search.set_answer(site, outcome);
+    // The first row of a box that just filled is under the cursor.
     let index = site.index();
-    if self.view.multi_search_cursor[index].is_none() && !self.multi_search_items(site).is_empty() {
+    if self.view.multi_search_cursor[index].is_none() && self.multi_search_row_count(site) > 0 {
       self.view.multi_search_cursor[index] = Some(0);
     }
     // A submitted search puts focus on the first box with results: when the box in focus is
-    // still empty, focus moves to the first box that has tracks.
+    // still empty, focus moves to the first box that has rows.
     let focused = SearchSite::ALL[self.view.multi_search_focus.min(SearchSite::ALL.len() - 1)];
-    if self.multi_search_items(focused).is_empty() {
+    if self.multi_search_row_count(focused) == 0 {
       if let Some(first) = SearchSite::ALL
         .into_iter()
-        .find(|candidate| !self.multi_search_items(*candidate).is_empty())
+        .find(|candidate| self.multi_search_row_count(*candidate) > 0)
       {
         self.view.multi_search_focus = first.index();
       }
     }
     self.display_revisions.bump(DisplayDomain::Search);
     true
+  }
+
+  /// The albums and playlists a source's box lists; empty while it loads or after it failed.
+  pub(crate) fn multi_search_collections(&self, site: SearchSite) -> &[SearchCollection] {
+    self
+      .multi_search
+      .as_ref()
+      .map(|search| search.collections(site))
+      .unwrap_or(&[])
+  }
+
+  /// How many rows a source's box has: its tracks, then its albums and playlists.
+  pub(crate) fn multi_search_row_count(&self, site: SearchSite) -> usize {
+    self.multi_search_items(site).len() + self.multi_search_collections(site).len()
+  }
+
+  /// The row at `index` of a source's box, in the box's order: tracks first, then albums
+  /// and playlists.
+  pub(crate) fn multi_search_row(&self, site: SearchSite, index: usize) -> Option<MultiSearchRow> {
+    let tracks = self.multi_search_items(site);
+    if let Some(track) = tracks.get(index) {
+      return Some(MultiSearchRow::Track(track.clone()));
+    }
+    self
+      .multi_search_collections(site)
+      .get(index - tracks.len())
+      .cloned()
+      .map(MultiSearchRow::Collection)
+  }
+
+  /// Whether the row under the cursor of the focused box is an album or playlist.
+  pub(crate) fn selected_multi_row_is_collection(&self) -> bool {
+    let site = SearchSite::ALL[self.view.multi_search_focus.min(SearchSite::ALL.len() - 1)];
+    self.view.multi_search_cursor[site.index()]
+      .and_then(|index| self.multi_search_row(site, index))
+      .is_some_and(|row| matches!(row, MultiSearchRow::Collection(_)))
+  }
+
+  /// Opens the Album/set detail for a collection: pushes its screen and starts listing its tracks.
+  pub(crate) fn open_search_collection(&mut self, collection: SearchCollection) {
+    self
+      .collection_loads
+      .retain(|load| load.purpose != CollectionPurpose::Show);
+    self.start_collection_load(collection, CollectionPurpose::Show);
+    self.view.collection_cursor = None;
+    self.push_navigation_stack(RouteId::SearchCollection, ActiveBlock::SearchCollection);
+    self.display_revisions.bump(DisplayDomain::Search);
+  }
+
+  /// `a` or `A` on a collection row: its tracks join the queue once they are listed.
+  pub(crate) fn queue_search_collection(&mut self, collection: SearchCollection) {
+    self.set_status_message(format!("Loading {}", collection.title), 3);
+    self.start_collection_load(collection, CollectionPurpose::QueueAll);
+  }
+
+  fn start_collection_load(&mut self, collection: SearchCollection, purpose: CollectionPurpose) {
+    self.collection_load_generation += 1;
+    let generation = self.collection_load_generation;
+    self.collection_loads.push(CollectionLoad {
+      generation,
+      collection: collection.clone(),
+      purpose,
+      tracks: CollectionTracks::Loading,
+    });
+    self.dispatch_without_spinner(IoEvent::GetCollectionTracks(collection, generation));
+  }
+
+  /// The generation of the newest collection track-list request, for tests that answer it.
+  #[cfg(test)]
+  pub(crate) fn latest_collection_request(&self) -> u64 {
+    self.collection_load_generation
+  }
+
+  /// The collection the Album/set detail shows, when that screen is open.
+  pub(crate) fn search_collection_load(&self) -> Option<&CollectionLoad> {
+    self
+      .collection_loads
+      .iter()
+      .find(|load| load.purpose == CollectionPurpose::Show)
+  }
+
+  /// The tracks the detail lists; empty while they load or after they failed.
+  pub(crate) fn search_collection_tracks(&self) -> &[TrackInfo] {
+    match self.search_collection_load().map(|load| &load.tracks) {
+      Some(CollectionTracks::Ready(tracks)) => tracks,
+      _ => &[],
+    }
+  }
+
+  /// Esc on the detail: drops its track list and pops its screen.
+  pub(crate) fn close_search_collection(&mut self) {
+    self
+      .collection_loads
+      .retain(|load| load.purpose != CollectionPurpose::Show);
+    self.pop_navigation_stack();
+    self.display_revisions.bump(DisplayDomain::Search);
+  }
+
+  /// Stores a collection's listed tracks under its generation. A detail shows them; a queue
+  /// request queues them all, or reports its failure. Returns whether a request matched.
+  pub(crate) fn set_collection_tracks(
+    &mut self,
+    generation: u64,
+    outcome: Result<Vec<TrackInfo>, String>,
+  ) -> bool {
+    let Some(position) = self
+      .collection_loads
+      .iter()
+      .position(|load| load.generation == generation)
+    else {
+      return false;
+    };
+    match self.collection_loads[position].purpose {
+      CollectionPurpose::Show => {
+        let load = &mut self.collection_loads[position];
+        load.tracks = match outcome {
+          Ok(tracks) => CollectionTracks::Ready(tracks),
+          Err(reason) => CollectionTracks::Failed(reason),
+        };
+        self.view.collection_cursor = (!self.search_collection_tracks().is_empty()).then_some(0);
+      }
+      CollectionPurpose::QueueAll => {
+        let load = self.collection_loads.remove(position);
+        match outcome {
+          Ok(tracks) => self.queue_collection_tracks(&load.collection.title, &tracks),
+          Err(reason) => {
+            self.set_error_status_message(format!("{}: failed: {reason}", load.collection.title), 6)
+          }
+        }
+      }
+    }
+    self.display_revisions.bump(DisplayDomain::Search);
+    true
+  }
+
+  /// `A` on the detail: every listed track joins the queue.
+  pub(crate) fn queue_open_collection_tracks(&mut self) {
+    let tracks = self.search_collection_tracks().to_vec();
+    let title = self
+      .search_collection_load()
+      .map(|load| load.collection.title.clone())
+      .unwrap_or_default();
+    self.queue_collection_tracks(&title, &tracks);
+  }
+
+  /// Appends the tracks that have a source URI to the user queue and says how many went in.
+  fn queue_collection_tracks(&mut self, title: &str, tracks: &[TrackInfo]) {
+    let mut queued = 0;
+    for track in tracks {
+      if let Some(item) = Self::queue_item_for_track(track) {
+        self.play_queue.enqueue(item);
+        queued += 1;
+      }
+    }
+    if queued == tracks.len() {
+      self.set_status_message(format!("Queued {queued} tracks from {title}"), 3);
+    } else {
+      self.set_status_message(
+        format!("Queued {queued} of {} tracks from {title}", tracks.len()),
+        4,
+      );
+    }
   }
 
   /// Drop the combined search, for a search that goes elsewhere.
@@ -503,6 +749,132 @@ mod tests {
     assert_eq!(step_focus(2, true), 2);
     assert_eq!(step_focus(1, true), 2);
     assert_eq!(step_focus(1, false), 0);
+  }
+
+  fn collection(title: &str, track_count: Option<usize>) -> SearchCollection {
+    SearchCollection {
+      site: SearchSite::Bandcamp,
+      title: title.to_string(),
+      artist: "Band".to_string(),
+      track_count,
+      url: format!("https://band.bandcamp.com/album/{title}"),
+    }
+  }
+
+  #[test]
+  fn a_box_lists_its_tracks_first_and_then_its_collections() {
+    let mut app = App::default();
+    app.start_multi_source_search("kygo".to_string());
+    app.set_multi_source_answer(
+      1,
+      SearchSite::Bandcamp,
+      Ok((
+        vec![track("t1"), track("t2")],
+        vec![collection("album", Some(9))],
+      )),
+    );
+
+    assert_eq!(app.multi_search_row_count(SearchSite::Bandcamp), 3);
+    assert!(matches!(
+      app.multi_search_row(SearchSite::Bandcamp, 1),
+      Some(MultiSearchRow::Track(t)) if t.name == "t2"
+    ));
+    assert!(matches!(
+      app.multi_search_row(SearchSite::Bandcamp, 2),
+      Some(MultiSearchRow::Collection(c)) if c.title == "album"
+    ));
+    assert!(app.multi_search_row(SearchSite::Bandcamp, 3).is_none());
+  }
+
+  #[test]
+  fn a_failed_source_keeps_no_collections() {
+    let mut app = App::default();
+    app.start_multi_source_search("kygo".to_string());
+    app.set_multi_source_answer(1, SearchSite::Bandcamp, Err("down".to_string()));
+    assert!(app
+      .multi_search_collections(SearchSite::Bandcamp)
+      .is_empty());
+  }
+
+  #[test]
+  fn opening_a_collection_pushes_its_detail_and_closing_it_returns_to_the_results() {
+    let mut app = App::default();
+    app.switch_view(View::Search);
+    app.start_multi_source_search("kygo".to_string());
+    app.open_search_collection(collection("album", Some(2)));
+
+    assert_eq!(app.get_current_route().id, RouteId::SearchCollection);
+    let load = app.search_collection_load().expect("the detail is open");
+    assert_eq!(load.tracks, CollectionTracks::Loading);
+
+    app.close_search_collection();
+
+    assert_eq!(app.get_current_route().id, RouteId::Search);
+    assert!(app.search_collection_load().is_none());
+  }
+
+  #[test]
+  fn a_listed_collection_shows_its_tracks_and_puts_the_cursor_on_the_first() {
+    let mut app = App::default();
+    app.open_search_collection(collection("album", None));
+    let generation = app.collection_load_generation;
+
+    assert!(app.set_collection_tracks(generation, Ok(vec![track("a"), track("b")])));
+
+    assert_eq!(app.search_collection_tracks().len(), 2);
+    assert_eq!(app.view.collection_cursor, Some(0));
+  }
+
+  #[test]
+  fn a_failed_listing_is_the_detail_failure_text() {
+    let mut app = App::default();
+    app.open_search_collection(collection("album", None));
+    let generation = app.collection_load_generation;
+
+    app.set_collection_tracks(generation, Err("yt-dlp failed".to_string()));
+
+    assert_eq!(
+      app.search_collection_load().map(|load| load.tracks.clone()),
+      Some(CollectionTracks::Failed("yt-dlp failed".to_string()))
+    );
+    assert!(app.search_collection_tracks().is_empty());
+  }
+
+  #[test]
+  fn queueing_a_collection_queues_every_listed_track_without_opening_the_detail() {
+    let mut app = App::default();
+    app.switch_view(View::Search);
+    app.start_multi_source_search("kygo".to_string());
+    app.queue_search_collection(collection("album", None));
+    let generation = app.collection_load_generation;
+
+    app.set_collection_tracks(generation, Ok(vec![track("a"), track("b"), track("c")]));
+
+    assert_eq!(app.play_queue().user_len(), 3);
+    assert!(app.search_collection_load().is_none());
+    assert_eq!(app.get_current_route().id, RouteId::Search);
+  }
+
+  #[test]
+  fn a_queue_request_that_fails_queues_nothing() {
+    let mut app = App::default();
+    app.queue_search_collection(collection("album", None));
+    let generation = app.collection_load_generation;
+
+    app.set_collection_tracks(generation, Err("no network".to_string()));
+
+    assert_eq!(app.play_queue().user_len(), 0);
+  }
+
+  #[test]
+  fn a_listing_for_an_unknown_generation_is_dropped() {
+    let mut app = App::default();
+    app.open_search_collection(collection("album", None));
+    assert!(!app.set_collection_tracks(999, Ok(vec![track("a")])));
+    assert!(matches!(
+      app.search_collection_load().map(|load| &load.tracks),
+      Some(CollectionTracks::Loading)
+    ));
   }
 
   #[test]

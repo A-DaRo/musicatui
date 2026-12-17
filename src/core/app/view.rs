@@ -98,6 +98,8 @@ pub struct ViewState {
   pub multi_search_focus: usize,
   /// ...and each box's cursor, the track under the highlight.
   pub multi_search_cursor: [Option<usize>; 3],
+  /// The track under the cursor of the Album/set detail.
+  pub collection_cursor: Option<usize>,
 
   // The `d` device/source picker
   pub selected_device_index: Option<usize>,

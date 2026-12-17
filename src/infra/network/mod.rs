@@ -367,6 +367,10 @@ pub enum IoEvent {
   /// which reports the outcome back under that generation.
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
   GetMultiSourceSearch(crate::core::app::SearchSite, String, u64),
+  /// List the tracks of an album or playlist found by the combined search, under the
+  /// generation of its request. Handled by `infra::youtube::dispatch`.
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  GetCollectionTracks(crate::core::app::SearchCollection, u64),
   /// Load the local YouTube playlists file into the sidebar (handled by
   /// `infra::youtube::dispatch`; a no-op on the Spotify network).
   GetYouTubePlaylists,
@@ -678,6 +682,7 @@ impl Network {
         | IoEvent::GetYouTubeSearchResults(..)
         | IoEvent::GetSiteSearchResults(..)
         | IoEvent::GetMultiSourceSearch(..)
+        | IoEvent::GetCollectionTracks(..)
         | IoEvent::GetYouTubePlaylists
         | IoEvent::LoadHomeMixes(_)
         | IoEvent::StartHomeMix { .. }
@@ -1318,6 +1323,7 @@ impl Network {
       IoEvent::GetYouTubeSearchResults(..)
       | IoEvent::GetSiteSearchResults(..)
       | IoEvent::GetMultiSourceSearch(..)
+      | IoEvent::GetCollectionTracks(..)
       | IoEvent::GetYouTubePlaylists
       | IoEvent::GetYouTubeTracks(..)
       | IoEvent::CreateYouTubePlaylist(_)

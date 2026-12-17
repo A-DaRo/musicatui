@@ -42,6 +42,7 @@ mod recap_prompt;
 mod recently_played;
 pub mod resize;
 mod save_overlay;
+mod search_collection;
 mod search_results;
 mod select_device;
 mod settings;
@@ -242,11 +243,10 @@ pub fn handle_app(key: Key, app: &mut App) {
     return;
   }
 
-  // Save from a combined-search track: `P` is also the global previous-track key.
-  if app.get_current_route().active_block == ActiveBlock::SearchResultBlock
-    && app.get_current_route().id == RouteId::Search
-    && key == Key::Char('P')
-  {
+  // The combined search and its Album/set detail take keys that are also global: `P` (save,
+  // the global previous-track key) on both, and `A` (queue all, the global jump-to-artist-album
+  // key) on the detail and on a collection row of the combined search.
+  if search_screen_captures_key(app, key) {
     handle_block_events(key, app);
     return;
   }
@@ -643,6 +643,9 @@ fn handle_block_events(key: Key, app: &mut App) {
     ActiveBlock::SearchResultBlock => {
       search_results::handler(key, app);
     }
+    ActiveBlock::SearchCollection => {
+      search_collection::handler(key, app);
+    }
     ActiveBlock::Home => {
       home::handler(key, app);
     }
@@ -772,6 +775,24 @@ pub(crate) fn dismiss_dialog(app: &mut App, dialog_context: crate::core::app::Di
   app.clear_dialog_state();
 }
 
+/// Whether the combined search or its Album/set detail takes `key` ahead of the global keys.
+/// On the combined search `A` only does so on a collection row; elsewhere it stays the global key.
+fn search_screen_captures_key(app: &App, key: Key) -> bool {
+  let route = app.get_current_route();
+  match (route.id.clone(), route.active_block) {
+    (RouteId::SearchCollection, ActiveBlock::SearchCollection) => {
+      matches!(key, Key::Char('P' | 'A'))
+    }
+    (RouteId::Search, ActiveBlock::SearchResultBlock) => {
+      key == Key::Char('P')
+        || (key == Key::Char('A')
+          && app.multi_search().is_some()
+          && app.selected_multi_row_is_collection())
+    }
+    _ => false,
+  }
+}
+
 fn handle_escape(app: &mut App) {
   match app.get_current_route().active_block {
     // Delegated rather than duplicated, the way `ActiveBlock::Friends` is below.
@@ -787,6 +808,7 @@ fn handle_escape(app: &mut App) {
     ActiveBlock::SearchResultBlock => {
       app.view.search_selected_block = SearchResultBlock::Empty;
     }
+    ActiveBlock::SearchCollection => app.close_search_collection(),
     ActiveBlock::Home | ActiveBlock::Player | ActiveBlock::Playlists => {
       app.go_back();
     }
