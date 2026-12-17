@@ -1055,7 +1055,7 @@ fn draw_offline_off_dialog(f: &mut Frame<'_>, app: &App) {
   let bold = Style::default().add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD));
   let text = vec![
     Line::from(vec![
-      Span::raw("Take "),
+      Span::raw("Stop keeping "),
       Span::styled(format!("\"{name}\""), bold),
       Span::raw(" offline? Its downloaded copies are deleted."),
     ]),
