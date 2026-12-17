@@ -340,22 +340,9 @@ fn match_track(
       pending::site_name(expected)
     );
   }
-  let mismatch = matches
-    .get_one::<String>("artist")
-    .is_some_and(|artist| *artist != waiting.artist)
-    || matches
-      .get_one::<String>("title")
-      .is_some_and(|title| *title != waiting.title)
-    || matches
-      .get_one::<u64>("duration-ms")
-      .is_some_and(|ms| Some(*ms) != waiting.duration_ms);
-  if mismatch {
-    bail!(
-      "the waiting track is {} — {}, not the one given",
-      waiting.artist,
-      waiting.title
-    );
-  }
+  // --artist, --title and --duration-ms describe the copy as its site names it, which often
+  // differs from the waiting track ("Olson (Remastered)"): the user picked it, so they are
+  // not compared.
   let count = store::update(cross_path, |file: &mut CrossFile| {
     Ok(pending::apply(file, &waiting, site, &uri))
   })?;
@@ -948,11 +935,30 @@ mod match_command_tests {
   }
 
   #[test]
-  fn match_refuses_flags_that_name_another_track() {
+  fn match_accepts_a_copy_its_site_names_differently() {
     let dir = tempfile::tempdir().unwrap();
     let cross = dir.path().join("cross.yml");
     let waiting = dir.path().join("pending_match.json");
     let made = Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap();
+    store::save(
+      &cross,
+      &CrossFile {
+        playlists: vec![CrossPlaylist {
+          name: LIST.into(),
+          offline: false,
+          entries: vec![CrossEntry {
+            artist: "Lone".into(),
+            title: "Airglow".into(),
+            duration_ms: None,
+            added: String::new(),
+            candidates: Default::default(),
+            local_path: None,
+          }],
+        }],
+        ..Default::default()
+      },
+    )
+    .unwrap();
     pending::save(
       &waiting,
       &PendingMatch {
@@ -966,16 +972,23 @@ mod match_command_tests {
     )
     .unwrap();
     let url = "https://music.youtube.com/watch?v=dQw4w9WgXcQ";
-    let err = match_track(
-      &command(&["match", url, "--title", "Blue"]),
+    let text = match_track(
+      &command(&[
+        "match",
+        url,
+        "--artist",
+        "Lone - Topic",
+        "--title",
+        "Airglow (Remastered)",
+        "--duration-ms",
+        "200000",
+      ]),
       &cross,
       &waiting,
       made,
     )
-    .unwrap_err();
-    assert_eq!(
-      err.to_string(),
-      "the waiting track is Lone — Airglow, not the one given"
-    );
+    .unwrap();
+    assert_eq!(text, "matched: Lone — Airglow → YouTube Music copy");
+    assert!(pending::load(&waiting).unwrap().is_none());
   }
 }
