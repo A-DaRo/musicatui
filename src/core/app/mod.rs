@@ -127,6 +127,7 @@ mod playback_routing;
 pub(crate) use playback_routing::PlaybackOwner;
 #[cfg(test)]
 pub(crate) use playback_routing::NOTHING_PLAYING_STATUS;
+mod player_view;
 mod playlist_folders;
 mod playlist_pages;
 mod playlist_sync;
@@ -177,6 +178,7 @@ pub use native_recovery::*;
 #[cfg(feature = "streaming")]
 pub(crate) use native_shuffle::*;
 pub use playback_routing::*;
+pub use player_view::*;
 pub use playlist_folders::*;
 pub use playlists::*;
 pub use plugins::*;
@@ -434,6 +436,18 @@ pub struct App {
   playlist_detail: Option<crate::core::app::PlaylistDetail>,
   /// The Save overlay, when it is open.
   save_overlay: Option<crate::core::app::SaveOverlay>,
+  /// The most recent playback failure ("Skipped …" or a fetch error), for the Player view.
+  last_playback_error: Option<String>,
+  /// The track the Player view shows instead of the playing one, while a preview is open.
+  player_preview: Option<crate::core::plugin_api::TrackInfo>,
+  /// The 30-second sample of the previewed track, while one plays.
+  player_sample: Option<crate::core::app::PlayerSample>,
+  /// Counts the samples started, so a finished sample never ends a later one.
+  player_sample_count: u64,
+  /// The cross-playlist file as it was last read, kept current by the tick.
+  cross_file: crate::core::cross_playlists::CrossFile,
+  /// The modification time of the file `cross_file` was read from.
+  cross_file_stamp: Option<std::time::SystemTime>,
   /// Copy lookups still running for entries saved through the overlay.
   copy_lookups: Vec<crate::core::app::CopyLookup>,
   /// The `youtube:playlist:` URI currently open in the shared track table, so

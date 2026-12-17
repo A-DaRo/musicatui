@@ -38,6 +38,15 @@ pub fn handler(key: Key, app: &mut App) {
     Key::Char('x') if cursor < len => app.rescan_playlist_detail_entry(cursor),
     Key::Char('a') if cursor < len => app.enqueue_playlist_detail_entry(cursor),
     Key::Char('P') => app.open_save_overlay_from_detail(cursor),
+    Key::Char('i') => {
+      if let Some(entry) = app
+        .playlist_detail()
+        .and_then(|detail| detail.entries.get(cursor))
+      {
+        let track = crate::core::cross_playlists::table_row(entry);
+        app.open_player_preview(track);
+      }
+    }
     Key::Char('D') => {
       if let Some(name) = app.playlist_detail().map(|detail| detail.name.clone()) {
         app.begin_delete_cross_playlist(&name);

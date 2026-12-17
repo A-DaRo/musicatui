@@ -34,6 +34,21 @@ pub fn handler(key: Key, app: &mut App) {
     Key::Char('J') => app.play_queue_move(cursor, false),
     Key::Char('K') => app.play_queue_move(cursor, true),
     Key::Char('P') if rows > 0 => app.open_save_overlay_for_play_queue_row(cursor),
+    Key::Char('i') if rows > 0 => {
+      let user_len = app.play_queue().user_len();
+      let item = if cursor < user_len {
+        app.play_queue().user_queue().nth(cursor).cloned()
+      } else {
+        app
+          .play_queue()
+          .algo_buffer()
+          .nth(cursor - user_len)
+          .cloned()
+      };
+      if let Some(item) = item {
+        app.open_player_preview(crate::core::app::track_for_queue_item(&item));
+      }
+    }
     _ => {}
   }
 }

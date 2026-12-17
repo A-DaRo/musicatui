@@ -407,6 +407,52 @@ pub fn entry_rows(file: &CrossFile, name: &str) -> Option<Vec<TrackInfo>> {
     .map(|list| list.entries.iter().map(table_row).collect())
 }
 
+/// Whether `entry` carries one of `uris` as a copy on any platform.
+fn entry_has_copy(entry: &CrossEntry, uris: &[&str]) -> bool {
+  [
+    CandidateSite::Bandcamp,
+    CandidateSite::YouTube,
+    CandidateSite::SoundCloud,
+  ]
+  .into_iter()
+  .filter_map(|site| entry.candidates.get(site))
+  .any(|candidate| uris.contains(&candidate.uri.as_str()))
+}
+
+/// The Playlists that hold a track, in file order, each named once. A Playlist holds the track
+/// when one of its entries has one of `uris` as a copy, or is the same recording by normalised
+/// artist and title (see [`crate::core::mix::identity_key`]). A title that normalises to nothing
+/// matches by copy only, so two untitled entries are never taken for one track.
+pub fn playlists_holding(
+  file: &CrossFile,
+  uris: &[&str],
+  artist: &str,
+  title: &str,
+) -> Vec<String> {
+  let by_identity = !normalise(title).is_empty();
+  let wanted = crate::core::mix::identity_key(artist, title);
+  file
+    .playlists
+    .iter()
+    .filter(|list| {
+      list.entries.iter().any(|entry| {
+        entry_has_copy(entry, uris)
+          || (by_identity && crate::core::mix::identity_key(&entry.artist, &entry.title) == wanted)
+      })
+    })
+    .map(|list| list.name.clone())
+    .collect()
+}
+
+/// The entry of the first Playlist, in file order, that carries `uri` as one of its copies.
+pub fn entry_with_copy<'a>(file: &'a CrossFile, uri: &str) -> Option<&'a CrossEntry> {
+  file
+    .playlists
+    .iter()
+    .flat_map(|list| list.entries.iter())
+    .find(|entry| entry_has_copy(entry, &[uri]))
+}
+
 /// Adds one copy of a track to playlist `playlist_name` in the file at `path`.
 /// An entry for the same artist and title gets this copy on `site`; otherwise a
 /// new entry is appended. Returns the line the CLI and the TUI report.
@@ -896,5 +942,105 @@ mod table_tests {
 
     assert!(move_entry(&path, "Inbox", 9, true).is_err());
     assert!(move_entry(&path, "Missing", 0, true).is_err());
+  }
+}
+
+#[cfg(test)]
+mod holding_tests {
+  use super::*;
+
+  fn copy(uri: &str) -> Candidate {
+    Candidate {
+      uri: uri.to_string(),
+      verified: true,
+      streamable: None,
+    }
+  }
+
+  fn entry(artist: &str, title: &str, candidates: Candidates) -> CrossEntry {
+    CrossEntry {
+      artist: artist.to_string(),
+      title: title.to_string(),
+      duration_ms: None,
+      added: String::new(),
+      candidates,
+    }
+  }
+
+  fn file() -> CrossFile {
+    let mut both = Candidates::default();
+    both.set(CandidateSite::SoundCloud, copy("soundcloud:sc-1"));
+    both.set(CandidateSite::YouTube, copy("youtube:yt-1"));
+    let mut bandcamp_only = Candidates::default();
+    bandcamp_only.set(CandidateSite::Bandcamp, copy("bandcamp:bc-9"));
+    CrossFile {
+      version: FILE_VERSION,
+      playlists: vec![
+        CrossPlaylist {
+          name: "Late Focus".into(),
+          entries: vec![entry("Lone", "Airglow Fires", both)],
+        },
+        CrossPlaylist {
+          name: "Liked".into(),
+          entries: vec![
+            entry("Other", "Thing", Candidates::default()),
+            entry("Nina Kraviz", "Blue (Official Video)", bandcamp_only),
+          ],
+        },
+        CrossPlaylist {
+          name: "Empty".into(),
+          entries: Vec::new(),
+        },
+      ],
+    }
+  }
+
+  #[test]
+  fn a_track_is_in_every_playlist_holding_one_of_its_copies() {
+    assert_eq!(
+      playlists_holding(&file(), &["soundcloud:sc-1"], "Lone", "Airglow Fires"),
+      vec!["Late Focus".to_string()]
+    );
+  }
+
+  #[test]
+  fn a_playlist_matches_by_normalised_artist_and_title_without_a_shared_copy() {
+    // Another URI; the same recording once the parenthesised note is dropped.
+    assert_eq!(
+      playlists_holding(&file(), &["youtube:unknown"], "nina kraviz", "Blue"),
+      vec!["Liked".to_string()]
+    );
+  }
+
+  #[test]
+  fn a_track_in_no_playlist_matches_nothing() {
+    assert!(playlists_holding(&file(), &["youtube:none"], "Nobody", "Nothing").is_empty());
+  }
+
+  #[test]
+  fn an_untitled_track_matches_by_copy_only() {
+    let mut file = file();
+    file.playlists[1]
+      .entries
+      .push(entry("", "", Candidates::default()));
+    assert!(playlists_holding(&file, &["youtube:none"], "", "").is_empty());
+  }
+
+  #[test]
+  fn several_playlists_holding_the_track_are_all_named_in_file_order() {
+    let mut file = file();
+    file.playlists[1].entries[0] = entry("Lone", "Airglow Fires", Candidates::default());
+    assert_eq!(
+      playlists_holding(&file, &["youtube:yt-1"], "Lone", "Airglow Fires"),
+      vec!["Late Focus".to_string(), "Liked".to_string()]
+    );
+  }
+
+  #[test]
+  fn the_entry_for_a_copy_uri_is_found_in_its_playlist() {
+    let file = file();
+    let found = entry_with_copy(&file, "youtube:yt-1").expect("the Late Focus entry");
+    assert_eq!(found.title, "Airglow Fires");
+    assert!(entry_with_copy(&file, "youtube:missing").is_none());
   }
 }

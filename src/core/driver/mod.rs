@@ -622,7 +622,9 @@ impl Driver {
       };
       if let Some((name, reason)) = failed {
         log::warn!("playback: {name} could not be played: {reason}");
-        app.set_error_status_message(format!("Skipped {name}: {reason}"), 8);
+        let message = format!("Skipped {name}: {reason}");
+        app.set_last_playback_error(Some(message.clone()));
+        app.set_error_status_message(message, 8);
       }
       if advance {
         app.dispatch_decoded_followup(IoEvent::AdvanceNativeQueue);

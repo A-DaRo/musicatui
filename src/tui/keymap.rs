@@ -704,6 +704,17 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       Literal("J / K / d / + / x / a"),
       help.context_playlist,
     ),
+    row(help.player_preview_open, Literal("i"), help.context_queue),
+    row(
+      help.player_keys,
+      Literal("P / o / r / v"),
+      help.context_player,
+    ),
+    row(
+      help.player_preview_keys,
+      Literal("Enter / a / v / P / o"),
+      help.context_player,
+    ),
   ]
 }
 

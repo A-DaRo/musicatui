@@ -174,6 +174,13 @@ pub enum IoEvent {
     origin: String,
     engine: Option<crate::core::engine::Engine>,
   },
+  /// Starts the 30-second sample of a previewed track's copy, as sample `id` of the app's
+  /// sample counter. Consumed by `infra::youtube::dispatch::route_youtube_event`.
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  StartPlayerSample {
+    id: u64,
+    uri: String,
+  },
   /// Advance the native cross-source queue: play the next queued item, or resume
   /// the suspended per-source context when the queue drains. Consumed by
   /// `infra::queue::dispatch::route_queue_event` (wired first in the pump); it
@@ -1133,6 +1140,7 @@ impl Network {
       | IoEvent::StartHomeMix { .. }
       | IoEvent::RefillPlayQueue(_)
       | IoEvent::PreviewMix { .. }
+      | IoEvent::StartPlayerSample { .. }
       | IoEvent::FillCrossCopies { .. } => {}
       #[cfg(feature = "queue-download")]
       IoEvent::AdvanceNativeQueueAfterFetchFailure(_) => {}

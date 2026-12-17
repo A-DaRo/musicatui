@@ -190,7 +190,7 @@ fn cover_area(inner: Rect, text_rows: u16) -> Rect {
 /// Draw the cover centered in `area` and return how many rows it took,
 /// including the blank row under it.
 #[cfg(feature = "cover-art")]
-fn draw_cover(f: &mut Frame<'_>, app: &App, area: Rect) -> u16 {
+pub(crate) fn draw_cover(f: &mut Frame<'_>, app: &App, area: Rect) -> u16 {
   use crate::tui::theme::ThemeExt;
   use ratatui::widgets::Clear;
   if area.height < 3 || area.width < 6 {
@@ -240,7 +240,7 @@ fn draw_cover(f: &mut Frame<'_>, app: &App, area: Rect) -> u16 {
 
 /// Without the cover-art feature the panel is text only.
 #[cfg(not(feature = "cover-art"))]
-fn draw_cover(_f: &mut Frame<'_>, _app: &App, _area: Rect) -> u16 {
+pub(crate) fn draw_cover(_f: &mut Frame<'_>, _app: &App, _area: Rect) -> u16 {
   0
 }
 

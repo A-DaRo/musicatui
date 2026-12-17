@@ -875,24 +875,24 @@ fn report_fetch_failure(app: &mut App, track_name: &str, err: &anyhow::Error) {
     .downcast_ref::<crate::infra::qobuz::NoFullStream>()
     .is_some()
   {
-    app.set_error_status_message(strings.status.infra.qobuz_no_full_stream, 8);
+    let message = strings.status.infra.qobuz_no_full_stream.to_string();
+    app.set_last_playback_error(Some(message.clone()));
+    app.set_error_status_message(message, 8);
     return;
   }
   #[cfg(feature = "youtube")]
   if let Some(detail) = crate::infra::youtube::ytdlp_error_detail(&strings.status.infra, err) {
-    app.set_error_status_message(
-      strings.status.infra.queue_play_failed(track_name, &detail),
-      8,
-    );
+    let message = strings.status.infra.queue_play_failed(track_name, &detail);
+    app.set_last_playback_error(Some(message.clone()));
+    app.set_error_status_message(message, 8);
     return;
   }
-  app.set_status_message(
-    strings
-      .status
-      .infra
-      .queue_play_failed(track_name, &err.to_string()),
-    4,
-  );
+  let message = strings
+    .status
+    .infra
+    .queue_play_failed(track_name, &err.to_string());
+  app.set_last_playback_error(Some(message.clone()));
+  app.set_status_message(message, 4);
 }
 
 /// Complete a background queue fetch: if the slot still carries `fetch_id`,

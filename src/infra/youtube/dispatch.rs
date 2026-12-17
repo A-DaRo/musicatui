@@ -170,6 +170,15 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       super::mix::preview_mix(app, title, origin, *engine).await;
       true
     }
+    // The sample sleeps for its whole length, so it runs on its own task, off the pump.
+    IoEvent::StartPlayerSample { id, uri } => {
+      tokio::spawn(super::sample::run_player_sample(
+        Arc::clone(app),
+        *id,
+        uri.clone(),
+      ));
+      true
+    }
     IoEvent::FillCrossCopies {
       playlist,
       artist,
