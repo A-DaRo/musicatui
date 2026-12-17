@@ -982,7 +982,7 @@ fn song_to_track_info(song: MusicTrack) -> TrackInfo {
     song.title,
     song.artists,
     song.album.unwrap_or_default(),
-    song.duration_ms,
+    song.duration_ms.unwrap_or(0),
     song.cover_url,
   )
 }

@@ -1,0 +1,294 @@
+{
+  "responseContext": { "visitorData": "fixtureVisitor" },
+  "contents": {
+    "tabbedSearchResultsRenderer": {
+      "tabs": [
+        {
+          "tabRenderer": {
+            "content": {
+              "sectionListRenderer": {
+                "contents": [
+                  {
+                    "itemSectionRenderer": {
+                      "contents": [
+                        {
+                          "musicCardShelfRenderer": {
+                            "header": {
+                              "musicCardShelfHeaderBasicRenderer": {
+                                "title": { "runs": [{ "text": "Top result" }] }
+                              }
+                            },
+                            "title": {
+                              "runs": [
+                                {
+                                  "text": ".Vril - Miami Mall Incident [T3R030]",
+                                  "navigationEndpoint": {
+                                    "watchEndpoint": { "videoId": "cardVid0001" }
+                                  }
+                                }
+                              ]
+                            },
+                            "subtitle": {
+                              "runs": [
+                                { "text": "Video" },
+                                { "text": " • " },
+                                { "text": "Analogue Network" }
+                              ]
+                            },
+                            "thumbnail": {
+                              "musicThumbnailRenderer": {
+                                "thumbnail": {
+                                  "thumbnails": [
+                                    { "url": "https://yt3.googleusercontent.com/card-0=w60-h60-l90-rj" },
+                                    { "url": "https://yt3.googleusercontent.com/card-0=w226-h226-l90-rj" }
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "itemSectionRenderer": {
+                      "contents": [
+                        {
+                          "musicShelfRenderer": {
+                            "contents": [
+                              {
+                                "musicResponsiveListItemRenderer": {
+                                  "thumbnail": {
+                                    "musicThumbnailRenderer": {
+                                      "thumbnail": {
+                                        "thumbnails": [
+                                          { "url": "https://yt3.googleusercontent.com/all-1=w120-h120-l90-rj" }
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "overlay": {
+                                    "musicItemThumbnailOverlayRenderer": {
+                                      "content": {
+                                        "musicPlayButtonRenderer": {
+                                          "playNavigationEndpoint": {
+                                            "watchEndpoint": {
+                                              "videoId": "songVid0001",
+                                              "watchEndpointMusicSupportedConfigs": {
+                                                "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  "flexColumns": [
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Song One" }] } } },
+                                    {
+                                      "musicResponsiveListItemFlexColumnRenderer": {
+                                        "text": {
+                                          "runs": [
+                                            { "text": "Song" },
+                                            { "text": " • " },
+                                            { "text": "Artist A", "navigationEndpoint": { "browseEndpoint": { "browseId": "UCartistA" } } },
+                                            { "text": " • " },
+                                            { "text": "Album X", "navigationEndpoint": { "browseEndpoint": { "browseId": "MPREb_albumX" } } },
+                                            { "text": " • " },
+                                            { "text": "3:05" }
+                                          ]
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
+                              {
+                                "musicResponsiveListItemRenderer": {
+                                  "flexColumns": [
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Artist Row", "navigationEndpoint": { "browseEndpoint": { "browseId": "UCartistRow" } } }] } } },
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Artist" }, { "text": " • " }, { "text": "2.1M subscribers" }] } } }
+                                  ]
+                                }
+                              },
+                              {
+                                "musicResponsiveListItemRenderer": {
+                                  "overlay": {
+                                    "musicItemThumbnailOverlayRenderer": {
+                                      "content": {
+                                        "musicPlayButtonRenderer": {
+                                          "playNavigationEndpoint": {
+                                            "watchEndpoint": {
+                                              "videoId": "videoVid0002",
+                                              "watchEndpointMusicSupportedConfigs": {
+                                                "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_UGC_VIDEO" }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  "flexColumns": [
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Miami Mall Video" }] } } },
+                                    {
+                                      "musicResponsiveListItemFlexColumnRenderer": {
+                                        "text": {
+                                          "runs": [
+                                            { "text": "Video" },
+                                            { "text": " • " },
+                                            { "text": ".VRIL", "navigationEndpoint": { "browseEndpoint": { "browseId": "UCvril" } } },
+                                            { "text": " • " },
+                                            { "text": "1.2M views" }
+                                          ]
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
+                              {
+                                "musicResponsiveListItemRenderer": {
+                                  "overlay": {
+                                    "musicItemThumbnailOverlayRenderer": {
+                                      "content": {
+                                        "musicPlayButtonRenderer": {
+                                          "playNavigationEndpoint": {
+                                            "watchEndpoint": {
+                                              "videoId": "episodeVid03",
+                                              "watchEndpointMusicSupportedConfigs": {
+                                                "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE" }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  "flexColumns": [
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Episode Talk" }] } } },
+                                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Episode" }, { "text": " • " }, { "text": "Some Show" }] } } }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "musicShelfRenderer": {
+                      "contents": [
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "overlay": {
+                              "musicItemThumbnailOverlayRenderer": {
+                                "content": {
+                                  "musicPlayButtonRenderer": {
+                                    "playNavigationEndpoint": {
+                                      "watchEndpoint": {
+                                        "videoId": "songVid0003",
+                                        "watchEndpointMusicSupportedConfigs": {
+                                          "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "flexColumns": [
+                              { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Song Two" }] } } },
+                              {
+                                "musicResponsiveListItemFlexColumnRenderer": {
+                                  "text": {
+                                    "runs": [
+                                      { "text": "Song" },
+                                      { "text": " • " },
+                                      { "text": "Artist C" },
+                                      { "text": " & " },
+                                      { "text": "Artist D" },
+                                      { "text": " • " },
+                                      { "text": "Album Y", "navigationEndpoint": { "browseEndpoint": { "browseId": "MPREb_albumY" } } },
+                                      { "text": " • " },
+                                      { "text": "1:02:03" }
+                                    ]
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "overlay": {
+                              "musicItemThumbnailOverlayRenderer": {
+                                "content": {
+                                  "musicPlayButtonRenderer": {
+                                    "playNavigationEndpoint": {
+                                      "watchEndpoint": {
+                                        "videoId": "videoVid0004",
+                                        "watchEndpointMusicSupportedConfigs": {
+                                          "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_OMV" }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "flexColumns": [
+                              { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Long Video" }] } } },
+                              {
+                                "musicResponsiveListItemFlexColumnRenderer": {
+                                  "text": {
+                                    "runs": [
+                                      { "text": "Video" },
+                                      { "text": " • " },
+                                      { "text": "Channel Z" },
+                                      { "text": " • " },
+                                      { "text": "12:04" }
+                                    ]
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "overlay": {
+                              "musicItemThumbnailOverlayRenderer": {
+                                "content": {
+                                  "musicPlayButtonRenderer": {
+                                    "playNavigationEndpoint": {
+                                      "watchEndpoint": {
+                                        "videoId": "profileVid05",
+                                        "watchEndpointMusicSupportedConfigs": {
+                                          "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "flexColumns": [
+                              { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Profile Row" }] } } },
+                              { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Profile" }, { "text": " • " }, { "text": "Someone" }] } } }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

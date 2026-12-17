@@ -22,6 +22,8 @@ use crate::infra::credentials::{self, CredentialSource, Service};
 const BASE_URL: &str = "https://music.youtube.com";
 /// The server still accepts versions from years ago; bump it with the web client now and then.
 const CLIENT_VERSION: &str = "1.20261206.14.00";
+/// The unfiltered search: the page's top result, then its shelves of songs, videos and more.
+const SEARCH_ALL: &str = "";
 /// The "Songs" filter of the search page.
 const SONGS_PARAMS: &str = "EgWKAQIIAWoMEA4QChADEAQQCRAF";
 /// The "Albums" filter of the search page.
@@ -119,13 +121,14 @@ impl fmt::Display for RateLimited {
 
 impl std::error::Error for RateLimited {}
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MusicTrack {
   pub video_id: String,
   pub title: String,
   pub artists: Vec<String>,
   pub album: Option<String>,
-  pub duration_ms: u64,
+  /// The length the row shows; `None` for a video row that shows none.
+  pub duration_ms: Option<u64>,
   pub cover_url: Option<String>,
 }
 
@@ -207,8 +210,18 @@ impl MusicSearch {
 
   /// The song rows of the first result page, one request at a time.
   pub(crate) async fn search_songs(&self, query: &str) -> Result<Vec<MusicTrack>> {
-    let body = self.search_body(query, SONGS_PARAMS).await?;
-    parse_songs(&body).ok_or_else(|| anyhow!("YouTube Music search answered in an unknown shape"))
+    let body = self.search_body(query, SEARCH_ALL).await?;
+    let songs = parse_songs(&body)
+      .ok_or_else(|| anyhow!("YouTube Music search answered in an unknown shape"))?;
+    // The songs filter lists more songs than the page does, so its rows are added after the
+    // page's. A failure of that second request keeps the page's rows.
+    match self.search_body(query, SONGS_PARAMS).await {
+      Ok(filtered) => Ok(merge_songs(
+        songs,
+        parse_songs(&filtered).unwrap_or_default(),
+      )),
+      Err(_) => Ok(songs),
+    }
   }
 
   /// The album rows of the first result page. Albums with no playlist to list them from
@@ -265,11 +278,13 @@ impl MusicSearch {
     if let Some(region) = &locale.gl {
       client["gl"] = json!(region);
     }
-    let body = json!({
+    let mut body = json!({
       "context": { "client": client },
       "query": query,
-      "params": params,
     });
+    if !params.is_empty() {
+      body["params"] = json!(params);
+    }
     // The consent cookie is merged into the sign-in: it accepts the cookie notice, so EU
     // requests get results and not a consent page.
     let cookie = match &signed_in {
@@ -477,76 +492,132 @@ fn is_plain_id(id: &str) -> bool {
       .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// The song rows of a search response, or `None` when the response has no section list.
-fn parse_songs(body: &Value) -> Option<Vec<MusicTrack>> {
+/// One item of a search response, in the order the page shows it: a top-result card, or a row
+/// of a shelf.
+enum SearchItem<'a> {
+  Card(&'a Value),
+  Row(&'a Value),
+}
+
+/// The items of a search response, walking its sections in page order. A section is either an
+/// item section holding cards and shelves, or a bare shelf. `None` when the response has no
+/// section list.
+fn search_items(body: &Value) -> Option<Vec<SearchItem<'_>>> {
   let sections = body
     .pointer("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")?
     .as_array()?;
-  // A search with no match has only message sections.
-  let Some(shelf) = sections
-    .iter()
-    .find_map(|section| section.pointer("/musicShelfRenderer/contents"))
-  else {
-    return Some(vec![]);
-  };
-  let shelf = shelf.as_array()?;
+  let mut items = Vec::new();
+  for section in sections {
+    match section
+      .pointer("/itemSectionRenderer/contents")
+      .and_then(Value::as_array)
+    {
+      Some(contents) => contents
+        .iter()
+        .for_each(|item| push_shelf_items(item, &mut items)),
+      None => push_shelf_items(section, &mut items),
+    }
+  }
+  Some(items)
+}
+
+fn push_shelf_items<'a>(section: &'a Value, items: &mut Vec<SearchItem<'a>>) {
+  if let Some(card) = section.get("musicCardShelfRenderer") {
+    items.push(SearchItem::Card(card));
+  }
+  if let Some(rows) = section
+    .pointer("/musicShelfRenderer/contents")
+    .and_then(Value::as_array)
+  {
+    items.extend(
+      rows
+        .iter()
+        .filter_map(|item| item.get("musicResponsiveListItemRenderer"))
+        .map(SearchItem::Row),
+    );
+  }
+}
+
+/// The song and video rows of a search response, in page order, with the top-result card first
+/// where the page shows one. Artist, album, playlist, episode, podcast and profile rows are left
+/// out. `None` when the response has no section list.
+fn parse_songs(body: &Value) -> Option<Vec<MusicTrack>> {
+  // A search with no match has only message sections, which give no items.
   Some(
-    shelf
-      .iter()
-      .filter_map(|item| item.get("musicResponsiveListItemRenderer"))
-      .filter_map(parse_row)
+    search_items(body)?
+      .into_iter()
+      .filter_map(|item| match item {
+        SearchItem::Card(card) => parse_card(card),
+        SearchItem::Row(row) => parse_row(row),
+      })
       .collect(),
   )
 }
 
-fn parse_row(row: &Value) -> Option<MusicTrack> {
-  if row["musicItemRendererDisplayPolicy"] == "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT" {
-    return None;
-  }
-  let watch = row
-    .pointer("/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint")?;
-  let kind = watch
-    .pointer("/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType")
-    .and_then(Value::as_str)?;
-  if kind != "MUSIC_VIDEO_TYPE_ATV" && kind != "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK" {
-    return None;
-  }
-  let video_id = watch["videoId"]
-    .as_str()
-    .filter(|id| super::is_valid_video_id(id))?;
-  let title: String = column_runs(row, 0)?
-    .iter()
-    .filter_map(|run| run["text"].as_str())
-    .collect();
-  let details = column_runs(row, 1)?;
-  let groups: Vec<&[Value]> = details
+/// The kinds a search row can name as its first subtitle group that are not tracks.
+const NOT_TRACK_KINDS: [&str; 8] = [
+  "Artist", "Album", "Single", "EP", "Playlist", "Episode", "Podcast", "Profile",
+];
+
+/// The `•`-separated groups of a subtitle, without the empty ones.
+fn split_groups(runs: &[Value]) -> Vec<&[Value]> {
+  runs
     .split(|run| run["text"] == " • ")
     .filter(|group| !group.is_empty())
-    .collect();
-  let (duration, groups) = groups.split_last()?;
-  let duration_ms = Some(duration)
+    .collect()
+}
+
+/// The kind word a subtitle leads with, when its first group is one plain word: `Song`, `Video`,
+/// `Artist`…
+fn kind_word<'a>(groups: &[&'a [Value]]) -> Option<&'a str> {
+  let group = groups.first()?;
+  if group.len() != 1 {
+    return None;
+  }
+  group[0]["text"].as_str()
+}
+
+/// The duration, artists and album of a track from its subtitle groups after the kind word: the
+/// duration is the last group when it reads as `m:ss`, the artists the first group that is not an
+/// album, and the album the group that links to one. A video names its channel there, and
+/// carries no duration unless its row shows one.
+fn track_fields(groups: &[&[Value]]) -> (Option<u64>, Vec<String>, Option<String>) {
+  let mut groups = groups.to_vec();
+  let duration_ms = groups
+    .last()
     .filter(|group| group.len() == 1 && group[0].get("navigationEndpoint").is_none())
     .and_then(|group| group[0]["text"].as_str())
-    .and_then(parse_duration_ms)?;
+    .and_then(parse_duration_ms);
+  if duration_ms.is_some() {
+    groups.pop();
+  }
   let artists = groups
     .first()
     .filter(|group| !is_album(group))
-    .map(|group| {
-      group
-        .iter()
-        .filter_map(|run| run["text"].as_str())
-        .map(str::trim)
-        .filter(|text| !matches!(*text, "" | "&" | ","))
-        .map(str::to_string)
-        .collect()
-    })
+    .map(|group| artist_names(group))
     .unwrap_or_default();
   let album = groups
     .iter()
     .find(|group| is_album(group))
     .and_then(|group| group[0]["text"].as_str())
     .map(str::to_string);
-  let cover_url = row
+  (duration_ms, artists, album)
+}
+
+/// The artist names of one subtitle group, without the joining `&` and `,`.
+fn artist_names(group: &[Value]) -> Vec<String> {
+  group
+    .iter()
+    .filter_map(|run| run["text"].as_str())
+    .map(str::trim)
+    .filter(|text| !matches!(*text, "" | "&" | ","))
+    .map(str::to_string)
+    .collect()
+}
+
+/// The cover of a row or card: its largest thumbnail, asked for at [`COVER_SIZE`].
+fn cover_url(node: &Value) -> Option<String> {
+  node
     .pointer("/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails")
     .and_then(Value::as_array)
     .and_then(|thumbnails| thumbnails.last())
@@ -554,15 +625,100 @@ fn parse_row(row: &Value) -> Option<MusicTrack> {
     .map(|url| match url.rsplit_once("=w") {
       Some((base, _)) => format!("{base}{COVER_SIZE}"),
       None => url.to_string(),
-    });
+    })
+}
+
+/// The top-result card as a track: a card whose subtitle leads with `Song` or `Video`.
+fn parse_card(card: &Value) -> Option<MusicTrack> {
+  let watch = card
+    .pointer("/title/runs/0/navigationEndpoint/watchEndpoint")
+    .or_else(|| card.pointer("/onTap/watchEndpoint"))?;
+  let video_id = watch["videoId"]
+    .as_str()
+    .filter(|id| super::is_valid_video_id(id))?;
+  let subtitle = card.pointer("/subtitle/runs")?.as_array()?;
+  let mut groups = split_groups(subtitle);
+  match kind_word(&groups) {
+    Some("Song" | "Video") => {
+      groups.remove(0);
+    }
+    _ => return None,
+  }
+  let (duration_ms, artists, album) = track_fields(&groups);
+  let title: String = card
+    .pointer("/title/runs")?
+    .as_array()?
+    .iter()
+    .filter_map(|run| run["text"].as_str())
+    .collect();
   Some(MusicTrack {
     video_id: video_id.to_string(),
     title: title.trim().to_string(),
     artists,
     album,
     duration_ms,
-    cover_url,
+    cover_url: cover_url(card),
   })
+}
+
+/// A song or video row as a track. A row whose subtitle leads with `Song` or `Video` is one of
+/// those whatever its player says; a row with no kind word must be a song the player plays.
+fn parse_row(row: &Value) -> Option<MusicTrack> {
+  if row["musicItemRendererDisplayPolicy"] == "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT" {
+    return None;
+  }
+  let watch = row
+    .pointer("/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint")?;
+  let video_id = watch["videoId"]
+    .as_str()
+    .filter(|id| super::is_valid_video_id(id))?;
+  let mut groups = split_groups(column_runs(row, 1)?);
+  match kind_word(&groups) {
+    Some(word) if NOT_TRACK_KINDS.contains(&word) => return None,
+    Some("Song" | "Video") => {
+      groups.remove(0);
+    }
+    _ => {
+      let kind = watch
+        .pointer("/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType")
+        .and_then(Value::as_str)?;
+      if kind != "MUSIC_VIDEO_TYPE_ATV" && kind != "MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK" {
+        return None;
+      }
+    }
+  }
+  let title: String = column_runs(row, 0)?
+    .iter()
+    .filter_map(|run| run["text"].as_str())
+    .collect();
+  let (duration_ms, artists, album) = track_fields(&groups);
+  Some(MusicTrack {
+    video_id: video_id.to_string(),
+    title: title.trim().to_string(),
+    artists,
+    album,
+    duration_ms,
+    cover_url: cover_url(row),
+  })
+}
+
+/// The unfiltered search's tracks, then the songs filter's tracks the page does not list. A track
+/// both lists keeps the page's place, and takes the length the page did not show.
+fn merge_songs(mut songs: Vec<MusicTrack>, more: Vec<MusicTrack>) -> Vec<MusicTrack> {
+  for song in more {
+    match songs
+      .iter_mut()
+      .find(|known| known.video_id == song.video_id)
+    {
+      Some(known) => {
+        if known.duration_ms.is_none() {
+          known.duration_ms = song.duration_ms;
+        }
+      }
+      None => songs.push(song),
+    }
+  }
+  songs
 }
 
 fn column_runs(row: &Value, column: usize) -> Option<&Vec<Value>> {
@@ -658,6 +814,84 @@ pub(super) mod tests {
     (base_url, handle)
   }
 
+  const ALL_FIXTURE: &str = include_str!("music_search_all.json");
+
+  fn all_fixture() -> Value {
+    serde_json::from_str(ALL_FIXTURE).unwrap()
+  }
+
+  #[test]
+  fn the_unfiltered_page_gives_its_card_then_its_song_and_video_rows_in_page_order() {
+    let songs = parse_songs(&all_fixture()).unwrap();
+    let ids: Vec<&str> = songs.iter().map(|song| song.video_id.as_str()).collect();
+    assert_eq!(
+      ids,
+      [
+        "cardVid0001",
+        "songVid0001",
+        "videoVid0002",
+        "songVid0003",
+        "videoVid0004"
+      ],
+      "artist, episode and profile rows are left out"
+    );
+    assert_eq!(
+      songs[0],
+      MusicTrack {
+        video_id: "cardVid0001".into(),
+        title: ".Vril - Miami Mall Incident [T3R030]".into(),
+        artists: vec!["Analogue Network".into()],
+        album: None,
+        duration_ms: None,
+        cover_url: Some("https://yt3.googleusercontent.com/card-0=w544-h544-l90-rj".into()),
+      }
+    );
+    assert_eq!(songs[1].artists, vec!["Artist A".to_string()]);
+    assert_eq!(songs[1].album.as_deref(), Some("Album X"));
+    assert_eq!(songs[1].duration_ms, Some(185_000));
+    // A video names its channel where a song names its artist, and a row without a length keeps
+    // none.
+    assert_eq!(songs[2].artists, vec![".VRIL".to_string()]);
+    assert_eq!(songs[2].duration_ms, None);
+    assert_eq!(
+      songs[3].artists,
+      vec!["Artist C".to_string(), "Artist D".into()]
+    );
+    assert_eq!(songs[3].duration_ms, Some(3_723_000));
+    assert_eq!(songs[4].artists, vec!["Channel Z".to_string()]);
+    assert_eq!(songs[4].duration_ms, Some(724_000));
+  }
+
+  #[test]
+  fn the_songs_filter_adds_only_the_tracks_the_page_does_not_list() {
+    let page = parse_songs(&all_fixture()).unwrap();
+    let filtered = parse_songs(&fixture()).unwrap();
+    // The filter lists the video the page showed without a length, with one.
+    let with_length = MusicTrack {
+      duration_ms: Some(42_000),
+      ..page[2].clone()
+    };
+    let merged = merge_songs(page.clone(), vec![with_length, filtered[0].clone()]);
+    let ids: Vec<&str> = merged.iter().map(|song| song.video_id.as_str()).collect();
+    assert_eq!(
+      ids,
+      [
+        "cardVid0001",
+        "songVid0001",
+        "videoVid0002",
+        "songVid0003",
+        "videoVid0004",
+        "fixtureVid1"
+      ]
+    );
+    assert_eq!(merged[2].duration_ms, Some(42_000));
+    assert_eq!(
+      merged[1].duration_ms,
+      Some(185_000),
+      "a known length is kept"
+    );
+  }
+
   #[test]
   fn a_search_response_gives_its_song_rows_with_artists_album_and_duration() {
     let songs = parse_songs(&fixture()).unwrap();
@@ -669,7 +903,7 @@ pub(super) mod tests {
           title: "Song One".into(),
           artists: vec!["Artist A".into(), "Artist B".into()],
           album: Some("Album X".into()),
-          duration_ms: 117_000,
+          duration_ms: Some(117_000),
           cover_url: Some("https://yt3.googleusercontent.com/fixture-0=w544-h544-l90-rj".into()),
         },
         MusicTrack {
@@ -677,7 +911,7 @@ pub(super) mod tests {
           title: "Song Two".into(),
           artists: vec!["Artist C".into(), "Artist D".into()],
           album: Some("Album Y".into()),
-          duration_ms: 3_663_000,
+          duration_ms: Some(3_663_000),
           cover_url: Some("https://yt3.googleusercontent.com/fixture-1=w544-h544-l90-rj".into()),
         },
       ]
@@ -711,7 +945,7 @@ pub(super) mod tests {
       ],
     });
     let song = parse_row(&row).unwrap();
-    assert_eq!((song.artists, song.duration_ms), (vec![], 194_000));
+    assert_eq!((song.artists, song.duration_ms), (vec![], Some(194_000)));
   }
 
   #[tokio::test]
@@ -746,7 +980,7 @@ pub(super) mod tests {
         "{song:?}"
       );
       assert!(
-        song.duration_ms > 0 && song.video_id.len() == 11,
+        song.duration_ms.is_some_and(|ms| ms > 0) && song.video_id.len() == 11,
         "{song:?}"
       );
     }
@@ -763,7 +997,10 @@ pub(super) mod tests {
 
   #[tokio::test]
   async fn a_search_reuses_the_visitor_id_the_server_gave() {
+    // Each search asks the page first, then the songs filter.
     let (base_url, server) = serve(vec![
+      ("200 OK", "application/json", FIXTURE),
+      ("200 OK", "application/json", FIXTURE),
       ("200 OK", "application/json", FIXTURE),
       ("200 OK", "application/json", FIXTURE),
     ])
@@ -773,9 +1010,13 @@ pub(super) mod tests {
     assert_eq!(search.search_songs("two").await.unwrap().len(), 2);
     let heads = server.await.unwrap();
     assert!(heads[0].contains("\"query\":\"one\""));
-    assert!(heads[0].contains(SONGS_PARAMS));
+    assert!(
+      !heads[0].contains("\"params\""),
+      "the page is the unfiltered search"
+    );
+    assert!(heads[1].contains(SONGS_PARAMS));
     assert!(!heads[0].to_ascii_lowercase().contains("x-goog-visitor-id"));
-    assert!(heads[1]
+    assert!(heads[2]
       .to_ascii_lowercase()
       .contains("x-goog-visitor-id: fixturevisitor"));
   }

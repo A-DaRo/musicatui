@@ -285,7 +285,7 @@ impl Crossfeed {
         let Some(hit) = confident_youtube_hit(&job.artist, &job.title, duration, &hits) else {
           return "no match";
         };
-        *delta = Some(hit.duration_ms.abs_diff(job.duration_ms));
+        *delta = hit.duration_ms.map(|ms| ms.abs_diff(job.duration_ms));
         hit.video_id.clone()
       }
     };

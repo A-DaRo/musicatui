@@ -82,7 +82,7 @@ pub(crate) fn confident_youtube_hit<'a>(
       duration_ms,
       hit_artist,
       &hit.title,
-      (hit.duration_ms > 0).then_some(hit.duration_ms),
+      hit.duration_ms,
     )
   })
 }
@@ -647,7 +647,7 @@ mod tests {
       title: title.into(),
       artists: vec![artist.into()],
       album: None,
-      duration_ms,
+      duration_ms: Some(duration_ms),
       cover_url: None,
     }
   }
