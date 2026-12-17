@@ -217,6 +217,7 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
   let spotify = boot.spotify;
   let restore_playback = boot.restore_playback;
   let restore_queue = boot.restore_queue;
+  let restore_play_queue = boot.restore_play_queue;
   let initial_shuffle_enabled = boot.initial_shuffle_enabled;
   let initial_startup_behavior = boot.initial_startup_behavior;
   let startup_notice = boot.startup_notice;
@@ -666,6 +667,11 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
     // starts, independent of whether a source playback is resumed.
     if !restore_queue.is_empty() {
       network.app.lock().await.native_queue = restore_queue;
+    }
+    // The saved play queue comes back paused: its picks wait in the user queue until the user
+    // starts them. Nothing is loaded or played here.
+    if let Some(saved) = restore_play_queue {
+      network.app.lock().await.restore_play_queue(saved);
     }
     let radio_restore = RadioRestore::new();
     #[cfg(feature = "internet-radio")]

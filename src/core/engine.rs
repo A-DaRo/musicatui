@@ -398,6 +398,25 @@ impl PlayQueue {
     self.invalidate_buffer();
   }
 
+  /// Puts a saved queue back: the modes, and `picks` as the user queue. Nothing is playing and
+  /// the suggestions are empty until the next refill; the playlist a list repeat would replay is
+  /// not kept, so a list repeat starts off after a restore.
+  pub fn restore(
+    &mut self,
+    mode: AlgoMode,
+    engine: Engine,
+    repeat: PlayRepeat,
+    picks: Vec<QueueItem>,
+  ) {
+    self.mode = mode;
+    self.engine = engine;
+    self.repeat = repeat;
+    self.now = None;
+    self.origin.clear();
+    self.user = picks.into();
+    self.invalidate_buffer();
+  }
+
   /// Empties the user queue (the playing track and the suggestions stay). A playlist's list
   /// repeat stops too, so the cleared tracks do not come back.
   pub fn clear_user(&mut self) {

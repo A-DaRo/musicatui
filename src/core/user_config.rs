@@ -487,6 +487,11 @@ fn parse_key(key: String) -> Result<Key> {
     }
   }
 
+  // "unknown" is the disabled binding: the key string a binding with no key shows.
+  if key.eq_ignore_ascii_case("unknown") {
+    return Ok(Key::Unknown);
+  }
+
   let mut chars = key.chars();
   if let (Some(c), None) = (chars.next(), chars.next()) {
     return Ok(Key::Char(c));
@@ -1498,7 +1503,7 @@ impl UserConfig {
         listening_party: Key::Ctrl('p'),
         like_track: Key::Char('F'),
         pin_playlist: Key::Char('t'),
-        generate_recap: Key::Char('R'),
+        generate_recap: Key::Unknown,
         detach_pane: Key::Alt('d'),
         close_pane: Key::Alt('x'),
         focus_pane_left: Key::Alt('h'),

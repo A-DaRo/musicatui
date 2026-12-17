@@ -198,7 +198,12 @@ impl App {
   ) -> Option<crate::core::persisted_playback::PersistedSession> {
     let playback = self.current_persisted_playback();
     let queue_now_track = self.queue_now_track();
-    if playback.is_none() && self.native_queue.is_empty() && queue_now_track.is_none() {
+    let play_queue = self.persisted_play_queue();
+    if playback.is_none()
+      && self.native_queue.is_empty()
+      && queue_now_track.is_none()
+      && play_queue.is_none()
+    {
       return None;
     }
     // A track playing through the queue slot has been popped off `native_queue`;
@@ -208,7 +213,55 @@ impl App {
     if let Some(track) = queue_now_track {
       queue.insert(0, track.clone());
     }
-    Some(crate::core::persisted_playback::PersistedSession { playback, queue })
+    // The play queue keeps its own tracks; they are not saved a second time in the native queue.
+    if let Some(saved) = play_queue.as_ref() {
+      let kept: std::collections::HashSet<&str> = saved
+        .now
+        .iter()
+        .chain(saved.picks.iter())
+        .map(|track| track.uri.as_str())
+        .collect();
+      queue.retain(|track| !matches!(track.uri.as_deref(), Some(uri) if kept.contains(uri)));
+    }
+    Some(crate::core::persisted_playback::PersistedSession {
+      playback,
+      queue,
+      play_queue,
+    })
+  }
+
+  /// The play queue as it is saved: the picks, the track that plays, the modes and the position.
+  /// `None` when the queue holds nothing to come back to.
+  pub fn persisted_play_queue(
+    &self,
+  ) -> Option<crate::core::persisted_playback::PersistedPlayQueue> {
+    let queue = &self.play_queue;
+    if queue.now_playing().is_none() && queue.user_len() == 0 {
+      return None;
+    }
+    Some(crate::core::persisted_playback::PersistedPlayQueue {
+      mode: queue.mode(),
+      engine: queue.engine(),
+      repeat: queue.repeat(),
+      now: queue.now_playing().map(persisted_queue_track),
+      position_ms: self
+        .playback_position_ms()
+        .map_or(0, |ms| u64::try_from(ms).unwrap_or(u64::MAX)),
+      picks: queue.user_queue().map(persisted_queue_track).collect(),
+    })
+  }
+
+  /// Puts a saved play queue back, paused: the track that was playing becomes the first pick.
+  pub fn restore_play_queue(&mut self, saved: crate::core::persisted_playback::PersistedPlayQueue) {
+    let picks: Vec<crate::core::engine::QueueItem> = saved
+      .now
+      .into_iter()
+      .chain(saved.picks)
+      .map(queue_item_from_persisted)
+      .collect();
+    self
+      .play_queue
+      .restore(saved.mode, saved.engine, saved.repeat, picks);
   }
 
   /// Cheap presence check for `current_persisted_session`: same decision
@@ -218,6 +271,8 @@ impl App {
     self.has_persistable_playback()
       || !self.native_queue.is_empty()
       || self.queue_now_track().is_some()
+      || self.play_queue.now_playing().is_some()
+      || self.play_queue.user_len() > 0
   }
 
   fn has_persistable_playback(&self) -> bool {
@@ -541,6 +596,41 @@ impl App {
   }
 }
 
+/// A play queue track as it is saved.
+fn persisted_queue_track(
+  item: &crate::core::engine::QueueItem,
+) -> crate::core::persisted_playback::PersistedQueueTrack {
+  crate::core::persisted_playback::PersistedQueueTrack {
+    uri: item.uri.clone(),
+    artist: item.artist.clone(),
+    title: item.title.clone(),
+    duration_ms: item.duration_ms,
+    playlist: match &item.origin {
+      crate::core::engine::Origin::Playlist(name) => Some(name.clone()),
+      _ => None,
+    },
+  }
+}
+
+/// A saved play queue track back as a queue item. The copy's platform comes from its URI.
+fn queue_item_from_persisted(
+  track: crate::core::persisted_playback::PersistedQueueTrack,
+) -> crate::core::engine::QueueItem {
+  let site = crate::core::cross_playlists::candidate_site_for_uri(&track.uri)
+    .unwrap_or(crate::core::cross_playlists::CandidateSite::YouTube);
+  crate::core::engine::QueueItem {
+    site,
+    uri: track.uri,
+    artist: track.artist,
+    title: track.title,
+    duration_ms: track.duration_ms,
+    origin: match track.playlist {
+      Some(name) => crate::core::engine::Origin::Playlist(name),
+      None => crate::core::engine::Origin::Pick,
+    },
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -655,5 +745,151 @@ mod tests {
     app.flush_state_save(false);
 
     assert!(!app.state_save_error_reported);
+  }
+
+  mod play_queue_restore {
+    use super::*;
+    use crate::core::cross_playlists::CandidateSite;
+    use crate::core::engine::{AlgoMode, Engine, Origin, PlayRepeat, QueueItem};
+    use crate::core::plugin_api::TrackInfo;
+
+    fn pick(title: &str) -> QueueItem {
+      QueueItem {
+        site: CandidateSite::YouTube,
+        uri: format!("youtube:{title}"),
+        artist: "Artist".into(),
+        title: title.into(),
+        duration_ms: Some(200_000),
+        origin: Origin::Pick,
+      }
+    }
+
+    fn native_track(title: &str) -> TrackInfo {
+      TrackInfo {
+        generated_name: None,
+        uri: Some(format!("youtube:{title}")),
+        name: title.to_string(),
+        artists: vec!["Artist".to_string()],
+        album: String::new(),
+        duration_ms: 200_000,
+        id: None,
+        album_id: None,
+        artist_refs: vec![],
+        is_playable: true,
+        is_local: false,
+        track_number: 0,
+        explicit: false,
+        image_url: None,
+        release_date: None,
+      }
+    }
+
+    fn app() -> App {
+      let (tx, _rx) = std::sync::mpsc::channel();
+      App::new(tx, crate::core::user_config::UserConfig::new(), None)
+    }
+
+    #[test]
+    fn a_saved_queue_keeps_its_picks_and_the_playing_track_once() {
+      let mut app = app();
+      app.play_queue_mut().set_mode(AlgoMode::Partial);
+      app.play_queue_mut().set_engine(Engine::YouTubeOnly);
+      app.play_queue_mut().enqueue(pick("a"));
+      app.play_queue_mut().enqueue(pick("b"));
+      app.play_queue_mut().advance(); // "a" plays
+      app.native_queue = vec![native_track("a"), native_track("x")];
+      let saved = app.current_persisted_session().expect("a session to save");
+      let play_queue = saved.play_queue.expect("the play queue is saved");
+      assert_eq!(play_queue.now.map(|t| t.title), Some("a".into()));
+      assert_eq!(
+        play_queue
+          .picks
+          .iter()
+          .map(|t| t.title.as_str())
+          .collect::<Vec<_>>(),
+        vec!["b"]
+      );
+      assert_eq!(play_queue.mode, AlgoMode::Partial);
+      assert_eq!(play_queue.engine, Engine::YouTubeOnly);
+      let titles: Vec<&str> = saved
+        .queue
+        .iter()
+        .filter_map(|t| t.uri.as_deref())
+        .collect();
+      assert_eq!(
+        titles,
+        vec!["youtube:x"],
+        "the play queue's own tracks are not saved twice"
+      );
+    }
+
+    #[test]
+    fn restoring_puts_the_playing_track_first_among_the_picks_and_stays_paused() {
+      let mut app = app();
+      let saved = crate::core::persisted_playback::PersistedPlayQueue {
+        mode: AlgoMode::Zero,
+        engine: Engine::Alternate,
+        repeat: PlayRepeat::List,
+        now: Some(crate::core::persisted_playback::PersistedQueueTrack {
+          uri: "youtube:a".into(),
+          artist: "Artist".into(),
+          title: "a".into(),
+          duration_ms: Some(200_000),
+          playlist: Some("Late".into()),
+        }),
+        position_ms: 5_000,
+        picks: vec![crate::core::persisted_playback::PersistedQueueTrack {
+          uri: "youtube:b".into(),
+          artist: "Artist".into(),
+          title: "b".into(),
+          duration_ms: None,
+          playlist: None,
+        }],
+      };
+      app.restore_play_queue(saved);
+      let titles: Vec<&str> = app
+        .play_queue()
+        .user_queue()
+        .map(|item| item.title.as_str())
+        .collect();
+      assert_eq!(titles, vec!["a", "b"]);
+      assert!(
+        app.play_queue().now_playing().is_none(),
+        "nothing is loaded or playing"
+      );
+      assert_eq!(app.play_queue().repeat(), PlayRepeat::List);
+      assert_eq!(app.play_queue().mode(), AlgoMode::Zero);
+      assert!(app.loading_track_uri().is_none());
+      assert!(
+        app.native_queue.is_empty(),
+        "the picks are not copied into the native queue"
+      );
+      let first = app.play_queue().user_queue().next().unwrap();
+      assert_eq!(
+        first.origin,
+        Origin::Playlist("Late".into()),
+        "the playlist the track came from is kept"
+      );
+    }
+
+    #[test]
+    fn a_restored_queue_plays_each_pick_once() {
+      let mut app = app();
+      app.restore_play_queue(crate::core::persisted_playback::PersistedPlayQueue {
+        picks: vec![crate::core::persisted_playback::PersistedQueueTrack {
+          uri: "youtube:a".into(),
+          artist: "Artist".into(),
+          title: "a".into(),
+          duration_ms: None,
+          playlist: None,
+        }],
+        ..Default::default()
+      });
+      assert!(app.play_queue_mut().advance().is_some());
+      assert!(
+        app.play_queue_mut().advance().is_none(),
+        "one pick, played once"
+      );
+    }
   }
 }

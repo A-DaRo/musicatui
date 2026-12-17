@@ -458,13 +458,15 @@ pub fn handle_app(key: Key, app: &mut App) {
         app.queue_plugin_command(name);
       }
     }
-    _ if key == app.user_config.keys.generate_recap => {
+    _ if key != Key::Unknown && key == app.user_config.keys.generate_recap => {
       if is_input_mode(app) {
         handle_block_events(key, app);
       } else {
         app.apply(Action::GenerateRecap);
       }
     }
+    // The play queue's repeat cycles from anywhere outside a text field.
+    Key::Char('R') if !is_input_mode(app) => app.play_queue_cycle_repeat(),
     // Resize sidebar: { decreases, } increases width
     Key::Char('{') => {
       if is_input_mode(app) {

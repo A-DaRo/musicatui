@@ -50,6 +50,45 @@ pub struct PersistedSession {
   pub playback: Option<PersistedPlayback>,
   #[serde(default)]
   pub queue: Vec<TrackInfo>,
+  /// The play queue's picks, the track it was on and its modes. Absent in files written before
+  /// the play queue was saved.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub play_queue: Option<PersistedPlayQueue>,
+}
+
+/// One track of the play queue, with what the queue screen shows for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersistedQueueTrack {
+  pub uri: String,
+  pub artist: String,
+  pub title: String,
+  #[serde(default)]
+  pub duration_ms: Option<u64>,
+  /// The cross playlist the track came from, when it did.
+  #[serde(default)]
+  pub playlist: Option<String>,
+}
+
+/// The play queue as it stood at the last save. Suggestions are not kept: the recommenders
+/// refill them. On restore the picks come back in the user queue, paused, with the track that
+/// was playing first among them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct PersistedPlayQueue {
+  #[serde(default)]
+  pub mode: crate::core::engine::AlgoMode,
+  #[serde(default)]
+  pub engine: crate::core::engine::Engine,
+  #[serde(default)]
+  pub repeat: crate::core::engine::PlayRepeat,
+  /// The track that was playing, if any.
+  #[serde(default)]
+  pub now: Option<PersistedQueueTrack>,
+  /// Where in the track that was playing the save happened.
+  #[serde(default)]
+  pub position_ms: u64,
+  /// The user queue, in order.
+  #[serde(default)]
+  pub picks: Vec<PersistedQueueTrack>,
 }
 
 /// Environment override for users who keep their session elsewhere.
@@ -158,6 +197,7 @@ pub fn load(path: &Path) -> Result<Option<PersistedSession>> {
           Some(PersistedSession {
             playback: Some(playback),
             queue: Vec::new(),
+            play_queue: None,
           })
         })
         .with_context(|| format!("malformed session file: {}", path.display()))
@@ -214,7 +254,11 @@ mod tests {
   }
 
   fn session(playback: Option<PersistedPlayback>, queue: Vec<TrackInfo>) -> PersistedSession {
-    PersistedSession { playback, queue }
+    PersistedSession {
+      playback,
+      queue,
+      play_queue: None,
+    }
   }
 
   #[test]
@@ -437,5 +481,45 @@ mod tests {
     let path = dir.path().join("last_session.yml");
     std::fs::write(&path, "this: is: not: valid: yaml: for: our: enum").unwrap();
     assert!(load(&path).is_err());
+  }
+
+  fn queue_track(uri: &str, title: &str) -> PersistedQueueTrack {
+    PersistedQueueTrack {
+      uri: uri.to_string(),
+      artist: "Artist".to_string(),
+      title: title.to_string(),
+      duration_ms: Some(200_000),
+      playlist: None,
+    }
+  }
+
+  #[test]
+  fn a_saved_play_queue_round_trips_with_its_picks_position_and_modes() {
+    use crate::core::engine::{AlgoMode, Engine, PlayRepeat};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("last_session.yml");
+    let saved = PersistedPlayQueue {
+      mode: AlgoMode::Zero,
+      engine: Engine::SoundCloudOnly,
+      repeat: PlayRepeat::Track,
+      now: Some(queue_track("youtube:now", "Now")),
+      position_ms: 61_000,
+      picks: vec![queue_track("youtube:a", "A"), queue_track("youtube:b", "B")],
+    };
+    let mut s = session(None, Vec::new());
+    s.play_queue = Some(saved.clone());
+    save(&path, &s).unwrap();
+    let loaded = load(&path).unwrap().expect("session loads");
+    assert_eq!(loaded.play_queue, Some(saved));
+  }
+
+  #[test]
+  fn a_session_file_without_a_play_queue_still_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("last_session.yml");
+    std::fs::write(&path, "queue: []\n").unwrap();
+    let loaded = load(&path).unwrap().expect("old-style session loads");
+    assert_eq!(loaded.play_queue, None);
+    assert!(loaded.queue.is_empty());
   }
 }
