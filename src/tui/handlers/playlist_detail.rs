@@ -1,5 +1,5 @@
 use super::common_key_events;
-use crate::core::app::App;
+use crate::core::app::{App, LikeTarget};
 use crate::tui::event::Key;
 
 /// The keys the detail screen takes before the global bindings that share their letters
@@ -50,6 +50,15 @@ pub fn handler(key: Key, app: &mut App) {
     Key::Char('D') => {
       if let Some(name) = app.playlist_detail().map(|detail| detail.name.clone()) {
         app.begin_delete_cross_playlist(&name);
+      }
+    }
+    Key::Char('L') => {
+      let track = app
+        .playlist_detail()
+        .and_then(|detail| detail.entries.get(cursor))
+        .map(crate::core::cross_playlists::table_row);
+      if let Some(track) = track {
+        app.toggle_like(LikeTarget::from_track(&track));
       }
     }
     _ => {}

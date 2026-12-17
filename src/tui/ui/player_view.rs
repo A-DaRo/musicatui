@@ -58,6 +58,8 @@ pub(crate) struct PlayerFacts {
   /// Bandcamp, SoundCloud, YouTube, in that order.
   pub copies: Vec<CopyMark>,
   pub in_playlists: Vec<String>,
+  /// The ♥ line for the last like of the shown track, when there was one.
+  pub like: Option<String>,
   pub up_next: Vec<(CandidateSite, String)>,
   pub from: Option<String>,
   pub mode: &'static str,
@@ -144,6 +146,15 @@ pub(crate) fn player_facts(app: &App) -> PlayerFacts {
     .map(|t| playlists_holding(cross, &uris, &t.artists, &t.title))
     .unwrap_or_default();
 
+  let like = app
+    .like_state()
+    .filter(|state| {
+      track
+        .as_ref()
+        .is_some_and(|t| t.uri == state.uri && t.title == state.title)
+    })
+    .map(|state| app.like_label(&state.report));
+
   let queue = app.play_queue();
   let up_next = queue
     .user_queue()
@@ -171,6 +182,7 @@ pub(crate) fn player_facts(app: &App) -> PlayerFacts {
     track,
     copies,
     in_playlists,
+    like,
     up_next,
     from,
     mode: queue.mode().label(),
@@ -416,6 +428,9 @@ fn info_lines(
     label(strings.player_in_playlists),
     Span::styled(playlists, text_style),
   ]));
+  if let Some(like) = facts.like.as_ref() {
+    lines.push(Line::from(Span::styled(like.clone(), text_style)));
+  }
 
   let mut next = vec![label(strings.player_up_next)];
   if facts.up_next.is_empty() {
@@ -510,6 +525,7 @@ mod tests {
       track: None,
       copies: Vec::new(),
       in_playlists: Vec::new(),
+      like: None,
       up_next: Vec::new(),
       from: None,
       mode: "Partial",
@@ -555,6 +571,7 @@ mod tests {
         },
       ],
       in_playlists: vec!["Late Focus".into(), "Liked".into()],
+      like: None,
       up_next: vec![
         (CandidateSite::SoundCloud, "Lone — Lone Two".into()),
         (CandidateSite::YouTube, "Nina — Blue".into()),
@@ -589,6 +606,7 @@ mod tests {
         playing: false,
       }],
       in_playlists: Vec::new(),
+      like: None,
       up_next: Vec::new(),
       from: None,
       mode: "Partial",
@@ -655,5 +673,29 @@ mod tests {
     let text = screen(&preview(), 90, 30);
     assert!(text.contains("[Esc] Back"), "{text}");
     assert!(text.contains("Blue"), "{text}");
+  }
+
+  fn with_like(report: &str) -> PlayerFacts {
+    let mut facts = playing();
+    facts.like = Some(report.to_string());
+    facts
+  }
+
+  #[test]
+  fn the_heart_line_shows_synced_at_wide_and_narrow_sizes() {
+    let wide = screen(&with_like("♥ synced"), 140, 40);
+    assert!(wide.contains("♥ synced"), "{wide}");
+    assert!(wide.contains("[L] Like"), "{wide}");
+    let narrow = screen(&with_like("♥ synced"), 90, 30);
+    assert!(narrow.contains("♥ synced"), "{narrow}");
+    assert!(narrow.contains("[L] Like"), "{narrow}");
+  }
+
+  #[test]
+  fn the_heart_line_shows_a_local_only_reason_and_is_absent_without_a_like() {
+    let text = screen(&with_like("♥ local only: not signed in"), 140, 40);
+    assert!(text.contains("♥ local only: not signed in"), "{text}");
+    let none = screen(&playing(), 140, 40);
+    assert!(!none.contains("♥"), "{none}");
   }
 }

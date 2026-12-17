@@ -715,6 +715,8 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       Literal("Enter / a / v / P / o"),
       help.context_player,
     ),
+    row(help.player_like, Literal("L"), help.context_player),
+    row(help.player_like, Literal("L"), help.context_playlist),
   ]
 }
 
@@ -1235,6 +1237,8 @@ mod tests {
         "Enter / a / v / P / o",
         en.context_player,
       ),
+      (en.player_like, "L", en.context_player),
+      (en.player_like, "L", en.context_playlist),
     ] {
       player_rows.push(vec![
         description.to_string(),

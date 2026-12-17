@@ -55,6 +55,7 @@ impl Default for App {
       playlist_detail: None,
       save_overlay: None,
       last_playback_error: None,
+      like_state: None,
       player_preview: None,
       player_sample: None,
       player_sample_count: 0,

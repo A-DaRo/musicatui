@@ -37,7 +37,7 @@ use crate::infra::history::{load_listens, ListenRecord};
 /// How many of the most recent qualified listens seed a mix.
 const SEED_COUNT: usize = 5;
 
-const INNERTUBE_BASE: &str = "https://music.youtube.com";
+pub(super) const INNERTUBE_BASE: &str = "https://music.youtube.com";
 const CLIENT_VERSION: &str = "1.20261206.14.00";
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
 const NEXT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -195,7 +195,7 @@ pub(crate) async fn innertube_post(
   innertube_post_to(INNERTUBE_BASE, path, body, cookie, timeout).await
 }
 
-async fn innertube_post_to(
+pub(super) async fn innertube_post_to(
   base: &str,
   path: &str,
   body: &Value,
@@ -311,7 +311,7 @@ const BANDCAMP_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The value of attribute `name` in the markup that follows `text`, with the
 /// HTML entities of an attribute undone.
-fn attr_after(text: &str, name: &str) -> Option<String> {
+pub(super) fn attr_after(text: &str, name: &str) -> Option<String> {
   let start = text.find(&format!("{name}=\""))? + name.len() + 2;
   let end = text[start..].find('"')? + start;
   Some(unescape_attr(&text[start..end]))

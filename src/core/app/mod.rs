@@ -113,6 +113,7 @@ mod keep_awake;
 mod keybindings;
 mod layout;
 mod library;
+mod likes;
 mod localization;
 mod lyrics;
 mod models;
@@ -169,6 +170,7 @@ pub use help::*;
 pub use home::*;
 pub use keybindings::*;
 pub use library::*;
+pub use likes::*;
 pub use lyrics::*;
 pub use models::*;
 pub use multi_search::*;
@@ -442,6 +444,8 @@ pub struct App {
   save_overlay: Option<crate::core::app::SaveOverlay>,
   /// The most recent playback failure ("Skipped …" or a fetch error), for the Player view.
   last_playback_error: Option<String>,
+  /// The last like, with its platform state, for the Player view's ♥ line.
+  like_state: Option<crate::core::app::LikeState>,
   /// The track the Player view shows instead of the playing one, while a preview is open.
   player_preview: Option<crate::core::plugin_api::TrackInfo>,
   /// The 30-second sample of the previewed track, while one plays.

@@ -42,6 +42,7 @@ mod collections;
 pub mod cross;
 pub(crate) mod crossfeed;
 pub mod dispatch;
+mod likes;
 pub(crate) mod mix;
 mod music;
 pub(crate) mod platform_mix;

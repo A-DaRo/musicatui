@@ -26,6 +26,10 @@ pub const FILE_VERSION: u32 = 1;
 /// Name of the playlist that `spotatui cross add` uses when none is given.
 pub const DEFAULT_PLAYLIST: &str = "Inbox";
 
+/// Name of the built-in playlist of liked tracks. It is created on the first like, is listed
+/// first, and cannot be renamed or deleted.
+pub const LIKED_PLAYLIST: &str = "Liked";
+
 /// Two durations count as the same recording within this many milliseconds.
 pub const DURATION_TOLERANCE_MS: u64 = 3_000;
 
@@ -162,9 +166,10 @@ pub struct CrossPlaylistSummary {
 }
 
 impl CrossFile {
-  /// The name and entry count of every playlist, in file order.
+  /// The name and entry count of every playlist: the Liked playlist first, then the rest in
+  /// file order.
   pub fn summaries(&self) -> Vec<CrossPlaylistSummary> {
-    self
+    let mut summaries: Vec<CrossPlaylistSummary> = self
       .playlists
       .iter()
       .map(|list| {
@@ -180,7 +185,9 @@ impl CrossFile {
           copies,
         }
       })
-      .collect()
+      .collect();
+    summaries.sort_by_key(|summary| summary.name != LIKED_PLAYLIST);
+    summaries
   }
 
   /// Checks what a file on disk may hold: the version, and that every
@@ -419,29 +426,87 @@ fn entry_has_copy(entry: &CrossEntry, uris: &[&str]) -> bool {
   .any(|candidate| uris.contains(&candidate.uri.as_str()))
 }
 
+/// Whether `entry` is the track `uris` and `artist` and `title` name: it carries one of `uris`
+/// as a copy, or it is the same recording by normalised artist and title (see
+/// [`crate::core::mix::identity_key`]). A title that normalises to nothing matches by copy only,
+/// so two untitled entries are never taken for one track.
+fn entry_is_track(entry: &CrossEntry, uris: &[&str], artist: &str, title: &str) -> bool {
+  let by_identity = !normalise(title).is_empty();
+  entry_has_copy(entry, uris)
+    || (by_identity
+      && crate::core::mix::identity_key(&entry.artist, &entry.title)
+        == crate::core::mix::identity_key(artist, title))
+}
+
 /// The Playlists that hold a track, in file order, each named once. A Playlist holds the track
-/// when one of its entries has one of `uris` as a copy, or is the same recording by normalised
-/// artist and title (see [`crate::core::mix::identity_key`]). A title that normalises to nothing
-/// matches by copy only, so two untitled entries are never taken for one track.
+/// when one of its entries is the track (see [`entry_is_track`]).
 pub fn playlists_holding(
   file: &CrossFile,
   uris: &[&str],
   artist: &str,
   title: &str,
 ) -> Vec<String> {
-  let by_identity = !normalise(title).is_empty();
-  let wanted = crate::core::mix::identity_key(artist, title);
   file
     .playlists
     .iter()
     .filter(|list| {
-      list.entries.iter().any(|entry| {
-        entry_has_copy(entry, uris)
-          || (by_identity && crate::core::mix::identity_key(&entry.artist, &entry.title) == wanted)
-      })
+      list
+        .entries
+        .iter()
+        .any(|entry| entry_is_track(entry, uris, artist, title))
     })
     .map(|list| list.name.clone())
     .collect()
+}
+
+/// Likes or unlikes a track in the Liked playlist, in the file at `path`. A track already in
+/// Liked (see [`entry_is_track`]) is removed; otherwise it is added, carrying `uri` as its copy
+/// when that copy belongs to a known platform. Returns true when the track is now liked.
+pub fn toggle_liked(
+  path: &Path,
+  artist: &str,
+  title: &str,
+  duration_ms: Option<u64>,
+  uri: Option<&str>,
+) -> Result<bool> {
+  store::update(path, |file: &mut CrossFile| {
+    let uris: Vec<&str> = uri.into_iter().collect();
+    if let Some(list) = file
+      .playlists
+      .iter_mut()
+      .find(|list| list.name == LIKED_PLAYLIST)
+    {
+      if let Some(index) = list
+        .entries
+        .iter()
+        .position(|entry| entry_is_track(entry, &uris, artist, title))
+      {
+        list.entries.remove(index);
+        return Ok(false);
+      }
+    }
+    let mut entry = CrossEntry {
+      artist: artist.to_string(),
+      title: title.to_string(),
+      duration_ms,
+      added: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+      candidates: Default::default(),
+    };
+    if let Some(uri) = uri {
+      if let Some(site) = candidate_site_for_uri(uri) {
+        entry.candidates.set(
+          site,
+          Candidate {
+            uri: uri.to_string(),
+            verified: true,
+            streamable: None,
+          },
+        );
+      }
+    }
+    file.playlist_or_create(LIKED_PLAYLIST).entries.push(entry);
+    Ok(true)
+  })
 }
 
 /// The entry of the first Playlist, in file order, that carries `uri` as one of its copies.
@@ -518,6 +583,9 @@ pub fn candidate_site_for_uri(uri: &str) -> Option<CandidateSite> {
 /// Deletes playlist `name` from the file at `path`, and returns how many entries it held.
 pub fn delete_playlist(path: &Path, name: &str) -> Result<usize> {
   store::update(path, |file: &mut CrossFile| {
+    if name == LIKED_PLAYLIST {
+      bail!("\"{LIKED_PLAYLIST}\" is built in and cannot be deleted");
+    }
     let index = file
       .playlists
       .iter()
@@ -548,6 +616,9 @@ pub fn remove_entry_at(path: &Path, name: &str, index: usize) -> Result<String> 
 pub fn rename_playlist(path: &Path, old: &str, new: &str) -> Result<()> {
   let new = new.trim();
   store::update(path, |file: &mut CrossFile| {
+    if old == LIKED_PLAYLIST {
+      bail!("\"{LIKED_PLAYLIST}\" is built in and cannot be renamed");
+    }
     if new.is_empty() {
       bail!("the playlist needs a name");
     }
@@ -789,7 +860,11 @@ mod table_tests {
     }
   }
 
-  fn candidate(uri: &str, verified: bool, streamable: Option<bool>) -> Option<Candidate> {
+  pub(super) fn candidate(
+    uri: &str,
+    verified: bool,
+    streamable: Option<bool>,
+  ) -> Option<Candidate> {
     Some(Candidate {
       uri: uri.into(),
       verified,
@@ -878,7 +953,7 @@ mod table_tests {
     assert_eq!(titles, ["Two"]);
   }
 
-  fn titles_in(path: &Path, name: &str) -> Vec<String> {
+  pub(super) fn titles_in(path: &Path, name: &str) -> Vec<String> {
     store::load(path)
       .unwrap()
       .playlist(name)
@@ -947,6 +1022,7 @@ mod table_tests {
 
 #[cfg(test)]
 mod holding_tests {
+  use super::table_tests::{candidate, titles_in};
   use super::*;
 
   fn copy(uri: &str) -> Candidate {
@@ -1042,5 +1118,88 @@ mod holding_tests {
     let found = entry_with_copy(&file, "youtube:yt-1").expect("the Late Focus entry");
     assert_eq!(found.title, "Airglow Fires");
     assert!(entry_with_copy(&file, "youtube:missing").is_none());
+  }
+
+  #[test]
+  fn the_first_like_creates_liked_and_a_second_like_of_the_same_track_removes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cross_playlists.yml");
+    let uri = Some("youtube:abcdefghijk");
+
+    assert!(toggle_liked(&path, "Artist", "Song", Some(200_000), uri).unwrap());
+    assert_eq!(titles_in(&path, LIKED_PLAYLIST), ["Song"]);
+    assert!(!toggle_liked(&path, "Artist", "Song", Some(200_000), uri).unwrap());
+    assert!(titles_in(&path, LIKED_PLAYLIST).is_empty());
+  }
+
+  #[test]
+  fn a_like_matches_an_entry_by_any_copy_url_or_by_normalised_artist_and_title() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cross_playlists.yml");
+    let mut file = CrossFile::default();
+    file.playlist_or_create(LIKED_PLAYLIST).entries.push(entry(
+      "Artist",
+      "Song (Official Video)",
+      Candidates {
+        youtube: candidate("youtube:abcdefghijk", false, None),
+        ..Candidates::default()
+      },
+    ));
+    store::save(&path, &file).unwrap();
+
+    // Same copy URL, different artist text: removed by the copy.
+    assert!(!toggle_liked(
+      &path,
+      "Other",
+      "Unrelated",
+      None,
+      Some("youtube:abcdefghijk")
+    )
+    .unwrap());
+    assert!(titles_in(&path, LIKED_PLAYLIST).is_empty());
+
+    // Different copy, same recording by normalised artist and title: removed by the identity.
+    toggle_liked(&path, "Artist", "Song", None, Some("bandcamp:x")).unwrap();
+    assert!(!toggle_liked(
+      &path,
+      "ARTIST!",
+      "song [feat. X]",
+      None,
+      Some("youtube:other")
+    )
+    .unwrap());
+    assert!(titles_in(&path, LIKED_PLAYLIST).is_empty());
+  }
+
+  #[test]
+  fn a_like_without_a_known_platform_copy_stores_the_track_without_a_candidate() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cross_playlists.yml");
+    toggle_liked(&path, "A", "Local", None, Some("file:///music/a.flac")).unwrap();
+    let file = store::load(&path).unwrap();
+    let liked = file.playlist(LIKED_PLAYLIST).unwrap();
+    assert_eq!(liked.entries.len(), 1);
+    assert_eq!(liked.entries[0].candidates, Candidates::default());
+  }
+
+  #[test]
+  fn liked_cannot_be_renamed_or_deleted_and_the_file_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cross_playlists.yml");
+    toggle_liked(&path, "A", "Song", None, None).unwrap();
+
+    assert!(rename_playlist(&path, LIKED_PLAYLIST, "Favourites").is_err());
+    assert!(delete_playlist(&path, LIKED_PLAYLIST).is_err());
+    assert_eq!(titles_in(&path, LIKED_PLAYLIST), ["Song"]);
+  }
+
+  #[test]
+  fn liked_is_listed_first_and_the_other_playlists_keep_their_file_order() {
+    let mut file = CrossFile::default();
+    file.playlist_or_create("Late");
+    file.playlist_or_create("Early");
+    file.playlist_or_create(LIKED_PLAYLIST);
+    let names: Vec<String> = file.summaries().into_iter().map(|s| s.name).collect();
+    assert_eq!(names, [LIKED_PLAYLIST, "Late", "Early"]);
   }
 }

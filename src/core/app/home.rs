@@ -288,6 +288,11 @@ impl App {
 
   /// Opens the confirmation for deleting cross playlist `name`. Only `y` deletes it.
   pub(crate) fn begin_delete_cross_playlist(&mut self, name: &str) {
+    if name == crate::core::cross_playlists::LIKED_PLAYLIST {
+      let message = self.strings().screens.liked_cannot_delete;
+      self.set_status_message(message, 4);
+      return;
+    }
     self.view.dialog = Some(name.to_string());
     self.view.confirm = false;
     self.push_navigation_stack(
@@ -698,6 +703,11 @@ impl App {
     else {
       return false;
     };
+    if name == crate::core::cross_playlists::LIKED_PLAYLIST {
+      let message = self.strings().screens.liked_cannot_rename;
+      self.set_status_message(message, 4);
+      return false;
+    }
     self.view.playlist_rename_target = Some(name);
     true
   }
