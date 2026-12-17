@@ -66,7 +66,7 @@ pub(crate) fn render_home(f: &mut Frame<'_>, app: &App, facts: &PlayerFacts, are
     Paragraph::new(sign_in_header(app)).style(app.user_config.theme.base_style()),
     header,
   );
-  let [now, mixes, playlists, recent] = card_areas(body, area.width);
+  let [now, mixes, playlists, recent] = card_areas(body, f.area().width);
   for (card, rect) in [now, mixes, playlists, recent].into_iter().enumerate() {
     click_regions::record(app, rect, ClickTarget::HomeCard(card));
   }
