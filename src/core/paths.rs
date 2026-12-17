@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use std::{
-  ffi::OsString,
+  ffi::{OsStr, OsString},
   path::{Path, PathBuf},
 };
 
@@ -14,6 +14,42 @@ const FALLBACK_STATE_DIR: [&str; 2] = [".local", "state"];
 const XDG_CACHE_HOME_ENV: &str = "XDG_CACHE_HOME";
 const XDG_CONFIG_HOME_ENV: &str = "XDG_CONFIG_HOME";
 const XDG_STATE_HOME_ENV: &str = "XDG_STATE_HOME";
+
+/// The directory helper processes (yt-dlp, mpv, the web opener) start in: the user's home,
+/// or `/` when there is none. A helper inherits the launch folder otherwise, and a deleted
+/// launch folder breaks yt-dlp's JavaScript runtime lookup.
+pub fn helper_working_dir() -> PathBuf {
+  helper_working_dir_from(dirs::home_dir())
+}
+
+fn helper_working_dir_from(home: Option<PathBuf>) -> PathBuf {
+  home
+    .filter(|home| home.is_absolute())
+    .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// Moves this process into [`helper_working_dir`]. Called when an interactive frontend
+/// launches, so the process itself never runs from a folder that may disappear.
+pub fn enter_helper_working_dir() {
+  let dir = helper_working_dir();
+  if let Err(error) = std::env::set_current_dir(&dir) {
+    log::warn!("cannot enter {}: {error}", dir.display());
+  }
+}
+
+/// A `std` command for a helper process, started in [`helper_working_dir`].
+pub fn helper_std_command(program: impl AsRef<OsStr>) -> std::process::Command {
+  let mut command = std::process::Command::new(program);
+  command.current_dir(helper_working_dir());
+  command
+}
+
+/// A `tokio` command for a helper process, started in [`helper_working_dir`].
+pub fn helper_tokio_command(program: impl AsRef<OsStr>) -> tokio::process::Command {
+  let mut command = tokio::process::Command::new(program);
+  command.current_dir(helper_working_dir());
+  command
+}
 
 /// Resolve spotatui's app config directory.
 ///
@@ -338,6 +374,30 @@ fn valid_xdg_home(value: OsString) -> Option<PathBuf> {
 mod tests {
   use super::*;
   use chrono::TimeZone;
+
+  #[test]
+  fn helper_working_dir_is_the_home_directory_or_root_without_one() {
+    let home = test_home();
+    assert_eq!(helper_working_dir_from(Some(home.clone())), home);
+    assert_eq!(helper_working_dir_from(None), PathBuf::from("/"));
+    assert_eq!(
+      helper_working_dir_from(Some(PathBuf::from("relative"))),
+      PathBuf::from("/")
+    );
+  }
+
+  #[test]
+  fn helper_commands_start_in_the_helper_working_dir() {
+    let expected = helper_working_dir();
+    assert_eq!(
+      helper_std_command("yt-dlp").get_current_dir(),
+      Some(expected.as_path())
+    );
+    assert_eq!(
+      helper_tokio_command("yt-dlp").as_std().get_current_dir(),
+      Some(expected.as_path())
+    );
+  }
 
   #[cfg(unix)]
   #[test]

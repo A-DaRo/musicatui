@@ -24,7 +24,7 @@ pub fn open_page(command: &str, site: &str, url: &str) -> Receiver<Result<(), St
     let _ = tx.send(result);
     return rx;
   };
-  let spawned = Command::new(program)
+  let spawned = crate::core::paths::helper_std_command(program)
     .args(leading)
     .arg(site)
     .arg(url)

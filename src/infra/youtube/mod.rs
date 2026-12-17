@@ -688,7 +688,7 @@ impl YouTubeSource {
     timeout: Duration,
     creds: &SiteCredentials,
   ) -> Result<String> {
-    let mut command = Command::new(&self.ytdlp);
+    let mut command = crate::core::paths::helper_tokio_command(&self.ytdlp);
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
     let mut child = command

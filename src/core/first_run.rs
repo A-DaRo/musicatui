@@ -322,7 +322,7 @@ fn configure_youtube(user_config: &UserConfig, onboarding: &dyn Onboarding) {
     .unwrap_or_else(|| "yt-dlp".to_string());
 
   onboarding.progress(strings.checking_ytdlp);
-  let mut command = std::process::Command::new(&ytdlp);
+  let mut command = crate::core::paths::helper_std_command(&ytdlp);
   #[cfg(windows)]
   {
     use std::os::windows::process::CommandExt;

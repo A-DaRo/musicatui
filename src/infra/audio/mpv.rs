@@ -111,7 +111,7 @@ impl Mpv {
     let _ = std::fs::remove_file(&socket_path);
 
     let mpv = find_mpv().context("mpv is not on PATH")?;
-    let mut command = Command::new(mpv);
+    let mut command = crate::core::paths::helper_std_command(&mpv);
     command
       .args([
         "--no-config",

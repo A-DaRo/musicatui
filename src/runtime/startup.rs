@@ -748,6 +748,7 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
 #[cfg(feature = "tui")]
 pub(super) async fn launch_ui(boot: Boot) -> Result<()> {
   info!("launching interactive terminal ui");
+  crate::core::paths::enter_helper_working_dir();
   let FrontendHandles {
     app,
     user_config,

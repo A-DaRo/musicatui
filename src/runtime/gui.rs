@@ -171,6 +171,7 @@ fn preload_language(path: Option<&Path>, system: Language) -> Language {
 }
 
 async fn launch_gui(host: Option<GuiHost>) -> Result<()> {
+  crate::core::paths::enter_helper_working_dir();
   let hosted = host.is_some();
   #[cfg(all(feature = "macos-media", target_os = "macos"))]
   if hosted {
