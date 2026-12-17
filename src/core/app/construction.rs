@@ -67,6 +67,7 @@ impl Default for App {
       web_open_waits: Vec::new(),
       player_rematch: None,
       player_find: None,
+      track_art: std::collections::HashMap::new(),
       offline_jobs: Vec::new(),
       import_picker: Default::default(),
       youtube_open_playlist: None,

@@ -8,6 +8,9 @@ use super::*;
 /// How long a preview's sample plays before it stops by itself.
 pub const SAMPLE_SECONDS: u64 = 30;
 
+/// The most artwork addresses kept for the cover lookup before the record starts again.
+const TRACK_ART_LIMIT: usize = 512;
+
 /// A running sample of the previewed track.
 #[derive(Debug)]
 pub struct PlayerSample {
@@ -130,6 +133,7 @@ impl App {
 
   /// Shows `track` on the Player view, in place of the playing track, until the view is left.
   pub(crate) fn open_player_preview(&mut self, track: TrackInfo) {
+    self.remember_track_art(&track);
     self.switch_view(View::Player);
     self.player_preview = Some(track);
   }
@@ -418,6 +422,32 @@ impl App {
       &[("site", crate::core::pending_match::site_name(site))],
     );
     self.web_open_waits.push(WebOpenWait { outcome, opened });
+  }
+}
+
+impl App {
+  /// Remembers the artwork address of a track the user picked (played, queued or previewed), so
+  /// the cover lookup finds it whichever queue entry plays the track later.
+  pub(crate) fn remember_track_art(&mut self, track: &TrackInfo) {
+    let (Some(uri), Some(image)) = (track.uri.as_ref(), track.image_url.as_ref()) else {
+      return;
+    };
+    if self.track_art.len() >= TRACK_ART_LIMIT {
+      self.track_art.clear();
+    }
+    self.track_art.insert(uri.clone(), image.clone());
+  }
+
+  /// The artwork address of a track URI: one the user picked, or the one a visible search row
+  /// carries.
+  pub(crate) fn known_track_art(&self, uri: &str) -> Option<String> {
+    self.track_art.get(uri).cloned().or_else(|| {
+      self
+        .multi_search_rows()
+        .into_iter()
+        .find(|track| track.uri.as_deref() == Some(uri))
+        .and_then(|track| track.image_url.clone())
+    })
   }
 }
 

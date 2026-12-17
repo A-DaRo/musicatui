@@ -472,6 +472,8 @@ pub struct App {
   player_rematch: Option<crate::core::app::PlayerRematch>,
   /// The track the Player's find chooser is open for, while it is up.
   player_find: Option<crate::core::app::PlayerFind>,
+  /// The artwork address of each track the user picked, by URI, for the cover lookup.
+  track_art: std::collections::HashMap<String, String>,
   /// Offline downloads of playlists, running or finished, with their progress.
   offline_jobs: Vec<crate::core::app::OfflineJob>,
   /// The import prompt's picker: the playlists of the signed-in accounts.

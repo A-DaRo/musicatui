@@ -556,6 +556,7 @@ impl App {
 
   /// Enter on a combined-search track: it plays next, through the play queue.
   pub(crate) fn play_multi_search_track(&mut self, track: &TrackInfo) {
+    self.remember_track_art(track);
     let Some(item) = Self::queue_item_for_track(track) else {
       self.set_status_message(self.strings().status.app.track_cannot_add.to_string(), 4);
       return;
@@ -620,6 +621,7 @@ impl App {
 
   /// `a` on a combined-search track: it joins the end of the user queue.
   pub(crate) fn enqueue_multi_search_track(&mut self, track: &TrackInfo) {
+    self.remember_track_art(track);
     let Some(item) = Self::queue_item_for_track(track) else {
       self.set_status_message(self.strings().status.app.track_cannot_add.to_string(), 4);
       return;

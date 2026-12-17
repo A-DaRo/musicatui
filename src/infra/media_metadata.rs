@@ -401,9 +401,7 @@ pub fn cover_fetch_url(app: &App, snapshot: &PlaybackSnapshot) -> Option<String>
       }
     }
   }
-  #[cfg(not(any(feature = "audio-decode-queue", feature = "subsonic")))]
-  let _ = app;
-  fallback_art_url(uri)
+  app.known_track_art(uri).or_else(|| fallback_art_url(uri))
 }
 
 /// The cover address a track's URI implies when the track carries none: a YouTube video's
