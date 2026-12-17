@@ -371,6 +371,15 @@ impl LocalPlayer {
     self.stage_generation.load(Ordering::SeqCst) == stage
   }
 
+  /// Hands `load` to mpv for `stage`, unless a later stage started since it began. The check and
+  /// the load run under the stage lock, so a stale stage cannot pass the check and then load
+  /// after a newer stage did.
+  fn load_for_stage(&self, stage: u64, load: impl FnOnce() -> Result<()>) -> Result<()> {
+    let _transition = self.stage_transition.lock().unwrap();
+    anyhow::ensure!(self.stage_is_current(stage), "superseded by a later track");
+    load()
+  }
+
   /// Clear the sink for `stage`, unless a later stage started since it began.
   fn clear_for_stage(&self, stage: u64, sink: &Arc<Player>) -> Result<()> {
     let _transition = self.stage_transition.lock().unwrap();
@@ -636,8 +645,7 @@ impl LocalPlayer {
   /// later stage started.
   pub(crate) fn stage_file_at(&self, stage: u64, path: &Path) -> Result<()> {
     if let Some(mpv) = &self.mpv {
-      anyhow::ensure!(self.stage_is_current(stage), "superseded by a later track");
-      return mpv.load(path);
+      return self.load_for_stage(stage, || mpv.load(path));
     }
     let sink = self.live_player()?;
     // Stop whatever is currently playing *before* any fallible step (open or
