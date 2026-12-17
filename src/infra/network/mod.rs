@@ -167,6 +167,8 @@ pub enum IoEvent {
   SetPlatformLike {
     uri: String,
     liked: bool,
+    /// Whether the Liked entry's Bandcamp copy was wishlisted as its album; a removal then takes the album out.
+    album_wishlisted: bool,
   },
   /// Looks up the cover of a Bandcamp or SoundCloud track that has none in the app. The answer comes
   /// back to the App under `generation`; a late answer for an earlier lookup is dropped there.

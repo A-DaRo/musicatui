@@ -329,6 +329,7 @@ mod tests {
   async fn copies_are_tried_bandcamp_then_soundcloud_then_youtube_and_the_first_that_works_wins() {
     let dir = tempfile::tempdir().unwrap();
     let all = entry(Candidates {
+      bandcamp_album_wishlisted: false,
       bandcamp: copy("bandcamp:bc"),
       soundcloud: copy("soundcloud:sc"),
       youtube: copy("youtube:yt"),
@@ -349,6 +350,7 @@ mod tests {
   async fn a_failing_copy_falls_through_to_the_next_and_all_failures_are_reported() {
     let dir = tempfile::tempdir().unwrap();
     let all = entry(Candidates {
+      bandcamp_album_wishlisted: false,
       bandcamp: copy("bandcamp:bc"),
       soundcloud: None,
       youtube: copy("youtube:yt"),
@@ -402,6 +404,7 @@ mod tests {
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("01 - Artist - Song.m4a"), b"audio").unwrap();
     let mut with_copy = entry(Candidates {
+      bandcamp_album_wishlisted: false,
       youtube: copy("youtube:yt"),
       ..Candidates::default()
     });

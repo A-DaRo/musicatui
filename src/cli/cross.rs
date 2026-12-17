@@ -591,6 +591,7 @@ mod tests {
       duration_ms: None,
       added: "2026-12-13T12:00:00Z".into(),
       candidates: crate::core::cross_playlists::Candidates {
+        bandcamp_album_wishlisted: false,
         bandcamp: Some(Candidate {
           uri: "bandcamp:x".into(),
           verified: true,

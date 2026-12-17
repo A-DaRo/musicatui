@@ -3,20 +3,32 @@
 //! that plays runs afterwards and reports back through [`App::finish_platform_like`].
 
 use super::*;
-use crate::core::cross_playlists::{candidate_site_for_uri, store, toggle_liked, LIKED_PLAYLIST};
+use crate::core::cross_playlists::{
+  candidate_site_for_uri, liked_bandcamp_album_wishlisted, store, toggle_liked, LIKED_PLAYLIST,
+};
 use crate::core::plugin_api::TrackInfo;
 
-/// Why a like stayed on this machine only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Why a like stayed on this machine only. The text carries the platform's own reason (its error
+/// text and HTTP status) when it gave one.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LikeReason {
   /// The shown track has no copy on a platform spotatui can like on.
   NoPlatformCopy,
   /// The platform's sign-in is missing.
   NotSignedIn,
   /// The platform answered with a refusal.
-  Refused,
+  Refused(String),
   /// The request failed for another reason, such as a timeout or a network error.
-  Failed,
+  Failed(String),
+}
+
+/// What the platform call for a copy ended with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LikeOutcome {
+  Synced,
+  /// The copy was wishlisted through its album, because the track is sold only with it.
+  SyncedAlbum,
+  LocalOnly(LikeReason),
 }
 
 /// Where the platform side of a like stands.
@@ -24,6 +36,7 @@ pub enum LikeReason {
 pub enum LikeReport {
   Pending,
   Synced,
+  SyncedAlbum,
   LocalOnly(LikeReason),
 }
 
@@ -73,6 +86,11 @@ impl App {
         return;
       }
     };
+    // Read before the toggle: a removal takes the entry, and with it the album's mark.
+    let album_wishlisted = target
+      .uri
+      .as_deref()
+      .is_some_and(|uri| liked_bandcamp_album_wishlisted(&path, uri));
     let liked = match toggle_liked(
       &path,
       &target.artist,
@@ -113,6 +131,7 @@ impl App {
       self.dispatch(IoEvent::SetPlatformLike {
         uri: uri.to_string(),
         liked,
+        album_wishlisted,
       });
     }
 
@@ -132,7 +151,7 @@ impl App {
 
   /// The platform call for `uri` has ended: `None` when it liked the copy, else the reason it did
   /// not. Only the last like's copy is updated, so a late answer never changes a newer like.
-  pub(crate) fn finish_platform_like(&mut self, uri: &str, reason: Option<LikeReason>) {
+  pub(crate) fn finish_platform_like(&mut self, uri: &str, outcome: LikeOutcome) {
     let Some(state) = self
       .like_state
       .as_mut()
@@ -140,9 +159,10 @@ impl App {
     else {
       return;
     };
-    state.report = match reason {
-      None => LikeReport::Synced,
-      Some(reason) => LikeReport::LocalOnly(reason),
+    state.report = match outcome {
+      LikeOutcome::Synced => LikeReport::Synced,
+      LikeOutcome::SyncedAlbum => LikeReport::SyncedAlbum,
+      LikeOutcome::LocalOnly(reason) => LikeReport::LocalOnly(reason),
     };
     let report = state.report.clone();
     let text = self.like_label(&report);
@@ -155,16 +175,28 @@ impl App {
     match report {
       LikeReport::Pending => strings.player_like_pending.to_string(),
       LikeReport::Synced => strings.player_like_synced.to_string(),
+      LikeReport::SyncedAlbum => strings.player_like_synced_album.to_string(),
       LikeReport::LocalOnly(reason) => {
         let reason = match reason {
-          LikeReason::NoPlatformCopy => strings.player_like_reason_no_copy,
-          LikeReason::NotSignedIn => strings.player_like_reason_not_signed_in,
-          LikeReason::Refused => strings.player_like_reason_refused,
-          LikeReason::Failed => strings.player_like_reason_failed,
+          LikeReason::NoPlatformCopy => strings.player_like_reason_no_copy.to_string(),
+          LikeReason::NotSignedIn => strings.player_like_reason_not_signed_in.to_string(),
+          LikeReason::Refused(detail) => with_detail(strings.player_like_reason_refused, detail),
+          LikeReason::Failed(detail) => with_detail(strings.player_like_reason_failed, detail),
         };
-        crate::core::i18n::format_template(strings.player_like_local_only, &[("reason", reason)])
+        crate::core::i18n::format_template(strings.player_like_local_only, &[("reason", &reason)])
       }
     }
+  }
+}
+
+/// A platform's reason with its own text after it, as `reason: text`; the bare reason when the
+/// platform sent none.
+fn with_detail(reason: &str, detail: &str) -> String {
+  let detail = detail.trim();
+  if detail.is_empty() {
+    reason.to_string()
+  } else {
+    format!("{reason}: {detail}")
   }
 }
 
@@ -202,7 +234,7 @@ mod tests {
       rx.try_recv(),
       Ok(IoEvent::SetPlatformLike { liked: true, .. })
     ));
-    app.finish_platform_like("youtube:abcdefghijk", None);
+    app.finish_platform_like("youtube:abcdefghijk", LikeOutcome::Synced);
     assert_eq!(app.like_state().unwrap().report, LikeReport::Synced);
     assert_eq!(app.like_label(&LikeReport::Synced), "♥ synced");
   }
@@ -248,8 +280,27 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, _rx) = app_with_file(&dir);
     app.toggle_like(target(Some("youtube:newer")));
-    app.finish_platform_like("youtube:older", Some(LikeReason::Refused));
+    app.finish_platform_like(
+      "youtube:older",
+      LikeOutcome::LocalOnly(LikeReason::Refused(String::new())),
+    );
     assert_eq!(app.like_state().unwrap().report, LikeReport::Pending);
+  }
+
+  #[test]
+  fn a_refusal_shows_the_platform_text_and_an_album_copy_has_its_own_label() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _rx) = app_with_file(&dir);
+    assert_eq!(
+      app.like_label(&LikeReport::LocalOnly(LikeReason::Refused(
+        "Bandcamp collect_item_cb answered HTTP 403 Forbidden: sign in again".to_string()
+      ))),
+      "♥ local only: the platform refused it: Bandcamp collect_item_cb answered HTTP 403 Forbidden: sign in again"
+    );
+    assert_eq!(
+      app.like_label(&LikeReport::SyncedAlbum),
+      "♥ album wishlisted on Bandcamp (this track is sold with its album)"
+    );
   }
 
   #[test]
@@ -257,11 +308,11 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let (app, _rx) = app_with_file(&dir);
     assert_eq!(
-      app.like_label(&LikeReport::LocalOnly(LikeReason::Refused)),
+      app.like_label(&LikeReport::LocalOnly(LikeReason::Refused(String::new()))),
       "♥ local only: the platform refused it"
     );
     assert_eq!(
-      app.like_label(&LikeReport::LocalOnly(LikeReason::Failed)),
+      app.like_label(&LikeReport::LocalOnly(LikeReason::Failed(String::new()))),
       "♥ local only: the request failed"
     );
   }

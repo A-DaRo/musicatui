@@ -229,11 +229,16 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       true
     }
     // The platform call waits on the network, so it runs on its own task, off the pump.
-    IoEvent::SetPlatformLike { uri, liked } => {
+    IoEvent::SetPlatformLike {
+      uri,
+      liked,
+      album_wishlisted,
+    } => {
       tokio::spawn(super::likes::run_platform_like(
         Arc::clone(app),
         uri.clone(),
         *liked,
+        *album_wishlisted,
       ));
       true
     }

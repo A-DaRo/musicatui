@@ -71,6 +71,7 @@ mod tests {
   #[test]
   fn bandcamp_then_soundcloud_then_youtube_music() {
     let fixture = entry(Candidates {
+      bandcamp_album_wishlisted: false,
       bandcamp: Some(candidate("bandcamp:bc", true, None)),
       youtube: Some(candidate("youtube:yt", false, None)),
       soundcloud: Some(candidate("soundcloud:sc", false, None)),
@@ -88,6 +89,7 @@ mod tests {
   #[test]
   fn an_unverified_bandcamp_copy_keeps_its_place_first() {
     let fixture = entry(Candidates {
+      bandcamp_album_wishlisted: false,
       bandcamp: Some(candidate("bandcamp:bc", false, None)),
       youtube: Some(candidate("youtube:yt", false, None)),
       soundcloud: None,
@@ -99,6 +101,7 @@ mod tests {
   #[test]
   fn a_failed_bandcamp_copy_is_never_planned_even_when_verified() {
     let fixture = entry(Candidates {
+      bandcamp_album_wishlisted: false,
       bandcamp: Some(candidate("bandcamp:bc", true, Some(false))),
       youtube: Some(candidate("youtube:yt", false, None)),
       soundcloud: None,
@@ -112,6 +115,7 @@ mod tests {
   #[test]
   fn a_candidate_marked_not_streamable_is_skipped_on_every_platform() {
     let fixture = entry(Candidates {
+      bandcamp_album_wishlisted: false,
       bandcamp: None,
       youtube: Some(candidate("youtube:yt", false, Some(false))),
       soundcloud: Some(candidate("soundcloud:sc", false, None)),
@@ -130,6 +134,7 @@ mod tests {
   #[test]
   fn a_streamable_bandcamp_copy_still_plays_before_the_others() {
     let fixture = entry(Candidates {
+      bandcamp_album_wishlisted: false,
       bandcamp: Some(candidate("bandcamp:bc", false, Some(true))),
       youtube: None,
       soundcloud: Some(candidate("soundcloud:sc", false, None)),

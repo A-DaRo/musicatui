@@ -90,6 +90,10 @@ pub struct Candidates {
   pub youtube: Option<Candidate>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub soundcloud: Option<Candidate>,
+  /// A Liked entry whose Bandcamp copy was wishlisted as its album, because the track is sold only
+  /// with it. Removing the like then removes the album from the wishlist too.
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub bandcamp_album_wishlisted: bool,
 }
 
 /// One playable copy. `verified` means the user picked this copy, or its
@@ -479,6 +483,49 @@ pub fn playlists_holding(
 /// Likes or unlikes a track in the Liked playlist, in the file at `path`. A track already in
 /// Liked (see [`entry_is_track`]) is removed; otherwise it is added, carrying `uri` as its copy
 /// when that copy belongs to a known platform. Returns true when the track is now liked.
+/// Whether the Liked entry whose Bandcamp copy is `uri` was wishlisted as its album.
+pub fn liked_bandcamp_album_wishlisted(path: &Path, uri: &str) -> bool {
+  store::load(path).is_ok_and(|file| {
+    file
+      .playlists
+      .iter()
+      .filter(|list| list.name == LIKED_PLAYLIST)
+      .flat_map(|list| list.entries.iter())
+      .any(|entry| {
+        entry.candidates.bandcamp_album_wishlisted
+          && entry
+            .candidates
+            .bandcamp
+            .as_ref()
+            .is_some_and(|c| c.uri == uri)
+      })
+  })
+}
+
+/// Records on the Liked entry whose Bandcamp copy is `uri` whether that copy was wishlisted as its
+/// album. A file with no such entry is left as it is.
+pub fn set_liked_bandcamp_album_wishlisted(path: &Path, uri: &str, wishlisted: bool) -> Result<()> {
+  store::update(path, |file: &mut CrossFile| {
+    for list in file
+      .playlists
+      .iter_mut()
+      .filter(|list| list.name == LIKED_PLAYLIST)
+    {
+      for entry in list.entries.iter_mut() {
+        if entry
+          .candidates
+          .bandcamp
+          .as_ref()
+          .is_some_and(|c| c.uri == uri)
+        {
+          entry.candidates.bandcamp_album_wishlisted = wishlisted;
+        }
+      }
+    }
+    Ok(())
+  })
+}
+
 pub fn toggle_liked(
   path: &Path,
   artist: &str,
@@ -860,6 +907,7 @@ mod tests {
       duration_ms: None,
       added: "2026-12-13T12:00:00Z".into(),
       candidates: Candidates {
+        bandcamp_album_wishlisted: false,
         bandcamp: Some(Candidate {
           uri: "youtube:abc".into(),
           verified: false,
