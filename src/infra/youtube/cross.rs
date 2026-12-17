@@ -682,6 +682,7 @@ mod tests {
       album: String::new(),
       duration_ms: 250_000,
       id: None,
+      image_url: None,
     };
     let other = SiteHit {
       site: Site::Bandcamp,

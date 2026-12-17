@@ -383,25 +383,39 @@ pub fn cover_fetch_url(app: &App, snapshot: &PlaybackSnapshot) -> Option<String>
   if snapshot.metadata.image_url.is_some() {
     return snapshot.metadata.image_url.clone();
   }
-  let uri = snapshot
-    .item_uri
-    .as_deref()
-    .filter(|uri| is_subsonic(uri))?;
+  let uri = snapshot.item_uri.as_deref()?;
   #[cfg(feature = "audio-decode-queue")]
   if let Some(crate::infra::queue::QueueNowPlaying::Decoded(d)) = app.queue_now.as_ref() {
     if d.track.uri.as_deref() == Some(uri) {
-      return d.track.image_url.clone();
+      if let Some(url) = d.track.image_url.clone() {
+        return Some(url);
+      }
     }
   }
   #[cfg(feature = "subsonic")]
-  if let Some(subsonic) = app.subsonic_playback.as_ref() {
-    let track = subsonic.current()?;
-    if track.uri.as_deref() == Some(uri) {
-      return track.image_url.clone();
+  if is_subsonic(uri) {
+    if let Some(subsonic) = app.subsonic_playback.as_ref() {
+      let track = subsonic.current()?;
+      if track.uri.as_deref() == Some(uri) {
+        return track.image_url.clone();
+      }
     }
   }
   #[cfg(not(any(feature = "audio-decode-queue", feature = "subsonic")))]
-  let _ = (app, uri);
+  let _ = app;
+  fallback_art_url(uri)
+}
+
+/// The cover address a track's URI implies when the track carries none: a YouTube video's
+/// thumbnail. SoundCloud and Bandcamp covers come only from their search answers.
+#[cfg(all(any(feature = "art-decode", feature = "gui"), feature = "youtube"))]
+fn fallback_art_url(uri: &str) -> Option<String> {
+  let video_id = uri.strip_prefix("youtube:")?;
+  Some(crate::infra::youtube::thumbnail_url_for_video_id(video_id))
+}
+
+#[cfg(all(any(feature = "art-decode", feature = "gui"), not(feature = "youtube")))]
+fn fallback_art_url(_uri: &str) -> Option<String> {
   None
 }
 
@@ -1118,5 +1132,16 @@ pub(crate) mod tests {
     use super::select_media_metadata;
 
     assert_eq!(select_media_metadata(None, None), None);
+  }
+
+  #[cfg(all(any(feature = "art-decode", feature = "gui"), feature = "youtube"))]
+  #[test]
+  fn a_youtube_track_without_an_image_falls_back_to_its_thumbnail() {
+    assert_eq!(
+      fallback_art_url("youtube:abc123def45").as_deref(),
+      Some("https://i.ytimg.com/vi/abc123def45/hqdefault.jpg")
+    );
+    assert_eq!(fallback_art_url("soundcloud:lone/airglow"), None);
+    assert_eq!(fallback_art_url("bandcamp:lone/airglow"), None);
   }
 }

@@ -380,6 +380,10 @@ fn soundcloud_track(track: &Value) -> Option<TrackInfo> {
       .to_string(),
     album: "SoundCloud".to_string(),
     duration_ms: track.get("duration").and_then(Value::as_u64).unwrap_or(0),
+    image_url: track
+      .get("artwork_url")
+      .and_then(Value::as_str)
+      .map(str::to_string),
     id: track.get("id").and_then(|id| match id {
       Value::String(s) => Some(s.clone()),
       Value::Number(n) => Some(n.to_string()),
@@ -541,6 +545,7 @@ fn bandcamp_track(
     title: title.to_string(),
     artist: artist.to_string(),
     album: album.to_string(),
+    image_url: None,
     duration_ms: track
       .get("duration")
       .and_then(Value::as_f64)

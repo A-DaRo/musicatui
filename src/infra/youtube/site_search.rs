@@ -41,6 +41,8 @@ pub struct SiteHit {
   pub duration_ms: u64,
   /// The site's own numeric id for the track, when the search gave one.
   pub id: Option<String>,
+  /// The cover image address the site gave for the track, when its search answered with one.
+  pub image_url: Option<String>,
 }
 
 impl SiteHit {
@@ -66,7 +68,7 @@ impl SiteHit {
       is_local: false,
       track_number: 0,
       explicit: false,
-      image_url: None,
+      image_url: self.image_url.clone(),
       release_date: None,
     })
   }
@@ -212,6 +214,10 @@ pub fn parse_soundcloud_search(stdout: &str) -> Vec<SiteHit> {
           Value::Number(n) => Some(n.to_string()),
           _ => None,
         }),
+        image_url: entry
+          .get("artwork_url")
+          .and_then(Value::as_str)
+          .map(str::to_string),
       })
     })
     .collect()
@@ -438,6 +444,15 @@ fn parse_autocomplete_rows(value: &Value, row_type: &str) -> Vec<SiteHit> {
         album: text(row, "album_name"),
         duration_ms: 0,
         id: None,
+        image_url: row
+          .get("art_id")
+          .and_then(|id| {
+            id.as_u64()
+              .map(|id| id.to_string())
+              .or_else(|| id.as_str().map(str::to_string))
+          })
+          .filter(|id| !id.is_empty())
+          .map(|id| format!("https://f4.bcbits.com/img/a{id}_10.jpg")),
       })
     })
     .collect()
@@ -484,6 +499,7 @@ pub fn parse_search_html(html: &str) -> Vec<SiteHit> {
       album: String::new(),
       duration_ms: 0,
       id: None,
+      image_url: None,
     });
   }
   hits
@@ -812,5 +828,40 @@ printf '%s' '{"entries":[{"id":1,"title":"Ok","uploader":"U","duration":12,"webp
       .await
       .unwrap_err();
     assert!(!error.to_string().is_empty());
+  }
+
+  #[test]
+  fn a_soundcloud_search_hit_keeps_its_artwork_address() {
+    let hits = parse_soundcloud_search(
+      r#"{"entries":[{"webpage_url":"https://soundcloud.com/lone/airglow","title":"Airglow","uploader":"Lone","duration":151.0,"artwork_url":"https://i1.sndcdn.com/artworks-a-large.jpg"}]}"#,
+    );
+    assert_eq!(hits.len(), 1);
+    assert_eq!(
+      hits[0].image_url.as_deref(),
+      Some("https://i1.sndcdn.com/artworks-a-large.jpg")
+    );
+    assert_eq!(hits[0].track_info().unwrap().image_url, hits[0].image_url);
+  }
+
+  #[test]
+  fn a_bandcamp_autocomplete_track_row_gets_its_cover_from_art_id() {
+    let value: Value = serde_json::from_str(
+      r#"{"auto":{"results":[{"type":"t","item_url_path":"https://lone.bandcamp.com/track/airglow","name":"Airglow","band_name":"Lone","album_name":"Dusk","art_id":1234567890}]}}"#,
+    )
+    .unwrap();
+    let hits = parse_autocomplete(&value);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(
+      hits[0].image_url.as_deref(),
+      Some("https://f4.bcbits.com/img/a1234567890_10.jpg")
+    );
+  }
+
+  #[test]
+  fn a_bandcamp_search_page_link_has_no_cover_address() {
+    let hits =
+      parse_search_html(r#"<a href="https://lone.bandcamp.com/track/airglow?from=search">x</a>"#);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].image_url, None);
   }
 }

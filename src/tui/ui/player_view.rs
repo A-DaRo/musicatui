@@ -267,7 +267,7 @@ pub(crate) fn render(f: &mut Frame<'_>, app: &App, facts: &PlayerFacts, area: Re
   };
 
   let accent = track.site.map(site_color);
-  let text_area = if body.width >= WIDE_FROM {
+  let text_area = if area.width >= WIDE_FROM {
     let cover_width = (body.height * 2).min(body.width / 3).max(6);
     let cover = Rect {
       width: cover_width,
@@ -285,6 +285,18 @@ pub(crate) fn render(f: &mut Frame<'_>, app: &App, facts: &PlayerFacts, area: Re
           None => Style::default().bg(theme.inactive.into()),
         }),
         cover,
+      );
+      // No art to draw: a dimmed label in the lower half of the cover column.
+      f.render_widget(
+        Paragraph::new(strings.player_no_cover)
+          .style(Style::default().fg(theme.inactive.into()))
+          .wrap(Wrap { trim: true })
+          .alignment(ratatui::layout::Alignment::Center),
+        Rect {
+          y: cover.y + cover.height / 2,
+          height: cover.height - cover.height / 2,
+          ..cover
+        },
       );
     }
     Rect {
@@ -766,5 +778,28 @@ mod tests {
       .collect();
     assert!(text.contains("Copies matched: 2"), "{text}");
     assert!(!text.contains("[r] Re-match"), "{text}");
+  }
+
+  #[test]
+  fn a_wide_playing_track_reserves_a_cover_column_and_says_when_it_has_no_art() {
+    let text = screen(&playing(), 140, 40);
+    assert!(text.contains("no cover art"), "{text}");
+    let row = text
+      .lines()
+      .find(|line| line.contains("Airglow Fires"))
+      .unwrap_or_default();
+    let column = row.find("Airglow Fires").unwrap_or(0);
+    assert!(column >= 48, "title starts at column {column}:\n{text}");
+  }
+
+  #[test]
+  fn a_narrow_player_keeps_the_text_full_width_without_a_cover_column() {
+    let text = screen(&playing(), 90, 30);
+    assert!(!text.contains("no cover art"), "{text}");
+    let row = text
+      .lines()
+      .find(|line| line.contains("Airglow Fires"))
+      .unwrap_or_default();
+    assert!(row.find("Airglow Fires").unwrap_or(99) < 4, "{text}");
   }
 }
