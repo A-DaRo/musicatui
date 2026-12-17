@@ -173,6 +173,17 @@ impl App {
   /// entry point for every queue-ownership check; reduces to `false` in a build
   /// where the slot cannot exist (slim, or one whose only decoded source is
   /// internet radio, which is never queueable).
+  /// The URI of the track the queue is fetching or decoding before it plays, while it loads.
+  pub fn loading_track_uri(&self) -> Option<String> {
+    #[cfg(feature = "audio-decode-queue")]
+    if let Some(crate::infra::queue::QueueNowPlaying::Decoded(decoded)) = self.queue_now.as_ref() {
+      if decoded.advancing {
+        return decoded.track.uri.clone();
+      }
+    }
+    None
+  }
+
   pub fn queue_owns_playback(&self) -> bool {
     #[cfg(feature = "queue")]
     {

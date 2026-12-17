@@ -674,6 +674,12 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       help.context_queue,
     ),
     row(
+      help.queue_more_keys,
+      Literal("Enter / + / C / S / R"),
+      help.context_queue,
+    ),
+    row(help.queue_mode_key, Literal("M"), help.context_general),
+    row(
       help.preview_keys,
       Literal("Enter / c / d / e / Esc"),
       help.context_queue,
@@ -1136,6 +1142,12 @@ mod tests {
         "Queue",
       ),
       (
+        "Queue: play now, promote, clear picks, save as playlist, repeat",
+        "Enter / + / C / S / R",
+        "Queue",
+      ),
+      ("Cycle the queue mode", "M", "General"),
+      (
         "Preview: play, reroll, drop, engine, discard",
         "Enter / c / d / e / Esc",
         "Queue",
@@ -1197,6 +1209,13 @@ mod tests {
       .filter(|row| row[0] == "Mirror playlist onto another source")
     {
       row[1] = "M".to_string();
+    }
+    // The recap key is unbound by default: the table shows the raw key, as for every binding.
+    for row in entries
+      .iter_mut()
+      .filter(|row| row[0] == crate::core::i18n::EN.help.listening_recap)
+    {
+      row[1] = crate::tui::event::Key::Unknown.to_string();
     }
     // New rows append to the historical table so its indexed views stay valid.
     let sidebar_sort = vec![
@@ -1391,6 +1410,13 @@ mod tests {
       expected.push(cross_detail.clone());
       expected.extend(player_rows.iter().cloned());
       expected.extend(home_rows.iter().cloned());
+      // Per-screen rows show a disabled binding as "disabled"; the raw table above shows its key.
+      for row in expected
+        .iter_mut()
+        .filter(|row| row[0] == crate::core::i18n::EN.help.listening_recap)
+      {
+        row[1] = crate::core::i18n::EN.help.key_disabled.to_string();
+      }
       assert_eq!(
         help_rows(&app),
         expected,

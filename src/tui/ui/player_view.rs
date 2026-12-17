@@ -172,7 +172,13 @@ pub(crate) fn player_facts(app: &App) -> PlayerFacts {
       Origin::Pick => strings.player_from_search.to_string(),
     });
 
+  // The play queue's own repeat (off, list, track) is the one in force while it plays.
   let repeat = match snapshot.as_ref().and_then(|s| s.repeat.as_ref()) {
+    _ if app.play_queue_owns_playback() => match queue.repeat() {
+      crate::core::engine::PlayRepeat::Off => strings.off,
+      crate::core::engine::PlayRepeat::List => strings.repeat_all,
+      crate::core::engine::PlayRepeat::Track => strings.repeat_track,
+    },
     Some(RepeatState::Track) => strings.repeat_track,
     Some(RepeatState::Context) => strings.repeat_all,
     _ => strings.off,

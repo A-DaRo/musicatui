@@ -87,6 +87,7 @@ pub fn handler(key: Key, app: &mut App) {
       InputContext::NewPlaylistName
       | InputContext::RenamePlaylist
       | InputContext::ImportPlaylist => close_playlist_prompt(app),
+      InputContext::SaveQueueName => app.close_save_play_queue_prompt(),
     },
     Key::Enter => {
       let input_str: String = app.view.input.iter().collect();
@@ -192,6 +193,11 @@ fn process_input(app: &mut App, input: String) {
   }
   if app.view.input_context == InputContext::RenamePlaylist {
     process_rename_playlist(app, input);
+    return;
+  }
+  if app.view.input_context == InputContext::SaveQueueName {
+    app.close_save_play_queue_prompt();
+    app.begin_save_play_queue_suggestions(&input);
     return;
   }
   if app.view.input_context == InputContext::PlaylistTrackSearch {

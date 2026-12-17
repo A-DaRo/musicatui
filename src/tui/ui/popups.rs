@@ -929,6 +929,8 @@ pub fn draw_dialog(f: &mut Frame<'_>, app: &App) {
     DialogContext::DeleteCrossPlaylistConfirm => draw_delete_cross_playlist_dialog(f, app),
     DialogContext::OfflineOffConfirm => draw_offline_off_dialog(f, app),
     DialogContext::RemoveCrossEntryConfirm => draw_remove_cross_entry_dialog(f, app),
+    DialogContext::ClearPlayQueueConfirm => draw_clear_play_queue_dialog(f, app),
+    DialogContext::SavePlayQueueConfirm => draw_save_play_queue_dialog(f, app),
     DialogContext::PlaylistWindow
     | DialogContext::PlaylistSearch
     | DialogContext::YouTubePlaylistWindow => {
@@ -1115,6 +1117,59 @@ fn draw_delete_cross_playlist_dialog(f: &mut Frame<'_>, app: &App) {
       .style(app.user_config.theme.base_style())
       .alignment(Alignment::Center),
     inner,
+  );
+}
+
+/// The play queue's two confirmations, drawn as the delete-playlist box is.
+fn draw_play_queue_confirm(f: &mut Frame<'_>, app: &App, title: &str, lines: Vec<Line<'_>>) {
+  let rect = centered_modal_rect(f.area(), 60, 9);
+  f.render_widget(Clear, rect);
+  let block = Block::default()
+    .title(Span::styled(
+      format!(" {title} "),
+      Style::default()
+        .fg(app.user_config.theme.header.into())
+        .add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD)),
+    ))
+    .borders(Borders::ALL)
+    .style(app.user_config.theme.base_style())
+    .border_style(Style::default().fg(app.user_config.theme.inactive.into()));
+  let inner = block.inner(rect);
+  f.render_widget(block, rect);
+  f.render_widget(
+    Paragraph::new(lines)
+      .wrap(Wrap { trim: true })
+      .style(app.user_config.theme.base_style())
+      .alignment(Alignment::Center),
+    inner,
+  );
+}
+
+fn draw_clear_play_queue_dialog(f: &mut Frame<'_>, app: &App) {
+  let count = app.play_queue().user_len();
+  draw_play_queue_confirm(
+    f,
+    app,
+    "Clear queue",
+    vec![
+      Line::from(format!("Clear the {count} picks from your queue?")),
+      Line::from(""),
+      Line::from("[y] Clear  [n] Cancel"),
+    ],
+  );
+}
+
+fn draw_save_play_queue_dialog(f: &mut Frame<'_>, app: &App) {
+  let name = app.view.dialog.clone().unwrap_or_default();
+  draw_play_queue_confirm(
+    f,
+    app,
+    "Save queue",
+    vec![
+      Line::from(format!("Save to \"{name}\". Include the suggestions too?")),
+      Line::from(""),
+      Line::from("[y] Yes  [n] Picks only  [Esc] Cancel"),
+    ],
   );
 }
 

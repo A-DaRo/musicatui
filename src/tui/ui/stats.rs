@@ -210,7 +210,10 @@ fn draw_help_bar(f: &mut Frame<'_>, app: &App, area: Rect) {
     hint_span("[ / ]", theme),
     label(app.strings().screens.period_hint),
     Span::styled(
-      app.user_config.keys.generate_recap.to_string(),
+      match app.user_config.keys.generate_recap {
+        crate::tui::event::Key::Unknown => String::new(),
+        key => key.to_string(),
+      },
       Style::default()
         .fg(theme.hint.into())
         .add_modifier(Modifier::BOLD),

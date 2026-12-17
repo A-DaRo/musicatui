@@ -67,6 +67,9 @@ impl StatusSource {
 pub struct NowStatus {
   /// A track is loaded, playing or paused.
   pub loaded: bool,
+  /// The queue is fetching or decoding the track before it plays.
+  #[serde(default)]
+  pub loading: bool,
   /// The site the track comes from; `None` for sources without an accent.
   pub source: Option<StatusSource>,
   pub artist: String,
@@ -90,6 +93,7 @@ pub fn current(app: &App) -> NowStatus {
     engine: queue.engine().label().to_string(),
     ..NowStatus::default()
   };
+  status.loading = app.loading_track_uri().is_some();
   let Some(snapshot) = crate::infra::media_metadata::tracking_playback_snapshot(app) else {
     return status;
   };
@@ -166,7 +170,9 @@ fn tooltip(status: &NowStatus) -> String {
 /// The one JSON line for an ashell custom module. Idle when nothing plays or the
 /// playback is paused; the dim colour and `alt` say so.
 pub fn status_line(status: &NowStatus) -> String {
-  let (alt, color, tooltip) = if !status.loaded {
+  let (alt, color, tooltip) = if status.loading {
+    ("loading", OTHER_COLOR, tooltip(status))
+  } else if !status.loaded {
     ("idle", IDLE_COLOR, "Nothing playing".to_string())
   } else if status.paused {
     ("idle", IDLE_COLOR, tooltip(status))
@@ -201,6 +207,7 @@ mod tests {
   fn bandcamp_paused() -> NowStatus {
     NowStatus {
       loaded: true,
+      loading: false,
       source: Some(StatusSource::Bandcamp),
       artist: "Artist".into(),
       title: "Title".into(),
@@ -237,6 +244,7 @@ mod tests {
   fn playing_youtube_uses_its_accent_and_play_glyph() {
     let status = NowStatus {
       loaded: true,
+      loading: false,
       source: Some(StatusSource::YouTube),
       artist: "Band".into(),
       title: "Song".into(),
@@ -255,6 +263,20 @@ mod tests {
         r##"Mode: Partial   [Click: expand | Middle: pause]"}"##
       )
     );
+  }
+
+  #[test]
+  fn a_track_being_fetched_reports_the_loading_state() {
+    let status = NowStatus {
+      loading: true,
+      ..NowStatus::default()
+    };
+    assert!(status_line(&status).starts_with(r##"{"text":"","alt":"loading""##));
+    let paused = NowStatus {
+      loading: false,
+      ..bandcamp_paused()
+    };
+    assert!(status_line(&paused).starts_with(r##"{"text":"","alt":"idle""##));
   }
 
   #[test]

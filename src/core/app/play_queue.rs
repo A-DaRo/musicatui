@@ -12,8 +12,11 @@ impl App {
   /// itself.
   pub(crate) fn play_queue_has_next(&self) -> bool {
     let queue = &self.play_queue;
+    if queue.repeat_track_replays() {
+      return true;
+    }
     match queue.mode() {
-      AlgoMode::Zero => queue.user_len() > 0,
+      AlgoMode::Zero => queue.user_len() > 0 || queue.list_repeats(),
       AlgoMode::Partial => queue.user_len() > 0 || queue.algo_len() > 0,
       AlgoMode::Total => true,
     }
@@ -291,6 +294,153 @@ impl App {
     self.dispatch(IoEvent::StartHomeMix { shuffle: false });
   }
 
+  /// `R` on the play queue screen: the next repeat mode (off, list, track).
+  pub(crate) fn play_queue_cycle_repeat(&mut self) {
+    let repeat = self.play_queue.cycle_repeat();
+    self.set_status_message(format!("Repeat: {}", repeat.label()), 3);
+  }
+
+  /// Enter on row `index`: that track plays now. The user-queue tracks before it are dropped
+  /// (for a suggestion, the whole user queue and the suggestions before it).
+  pub(crate) fn play_queue_play_row(&mut self, index: usize) {
+    if !self.play_queue.skip_to(index) {
+      return;
+    }
+    self.view.play_queue_cursor = 0;
+    self.request_play_queue_refill();
+    self.dispatch(IoEvent::StartHomeMix { shuffle: false });
+  }
+
+  /// `+` on suggestion row `index`: it moves to the end of the user queue.
+  pub(crate) fn play_queue_promote(&mut self, index: usize) {
+    let user_len = self.play_queue.user_len();
+    if index < user_len {
+      return;
+    }
+    let Some(title) = self
+      .play_queue
+      .algo_buffer()
+      .nth(index - user_len)
+      .map(|item| item.title.clone())
+    else {
+      return;
+    };
+    if self.play_queue.promote_algo(index - user_len) {
+      self.set_status_message(format!("Added {title} to your queue"), 3);
+    }
+    self.request_play_queue_refill();
+    self.view.play_queue_cursor = self.play_queue_cursor();
+  }
+
+  /// `C` on the play queue screen: asks before the user queue is cleared.
+  pub(crate) fn begin_clear_play_queue(&mut self) {
+    if self.play_queue.user_len() == 0 {
+      self.set_status_message("Your queue has no picks to clear", 3);
+      return;
+    }
+    self.view.confirm = false;
+    self.push_navigation_stack(
+      RouteId::Dialog,
+      ActiveBlock::Dialog(DialogContext::ClearPlayQueueConfirm),
+    );
+  }
+
+  /// `y` in the clear confirmation: the user queue is emptied; the playing track and the
+  /// suggestions stay.
+  pub(crate) fn clear_play_queue_picks(&mut self) {
+    let count = self.play_queue.user_len();
+    self.play_queue.clear_user();
+    self.request_play_queue_refill();
+    self.view.play_queue_cursor = self.play_queue_cursor();
+    self.set_status_message(format!("Cleared {count} picks"), 3);
+  }
+
+  /// `S` on the play queue screen: asks for the name of the new playlist.
+  pub(crate) fn begin_save_play_queue_name(&mut self) {
+    if self.play_queue.user_len() == 0 {
+      self.set_status_message("Your queue has no picks to save", 3);
+      return;
+    }
+    self.view.input.clear();
+    self.view.input_idx = 0;
+    self.view.input_cursor_position = 0;
+    self.view.input_context = InputContext::SaveQueueName;
+    self.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
+  }
+
+  /// Leaves the name prompt of the save and returns to the play queue screen.
+  pub(crate) fn close_save_play_queue_prompt(&mut self) {
+    self.view.input_context = InputContext::GlobalSearch;
+    self.set_current_route_state(Some(ActiveBlock::PlayQueue), Some(ActiveBlock::PlayQueue));
+  }
+
+  /// Enter in the name prompt: asks whether the suggestions are saved too.
+  pub(crate) fn begin_save_play_queue_suggestions(&mut self, name: &str) {
+    let name = name.trim();
+    if name.is_empty() {
+      self.set_status_message("Name the playlist first", 3);
+      return;
+    }
+    self.view.dialog = Some(name.to_string());
+    self.view.confirm = false;
+    self.push_navigation_stack(
+      RouteId::Dialog,
+      ActiveBlock::Dialog(DialogContext::SavePlayQueueConfirm),
+    );
+  }
+
+  /// Creates playlist `name` from the user queue, and from the suggestions when
+  /// `include_suggestions`. Tracks without a copy on YouTube Music or SoundCloud are skipped.
+  pub(crate) fn save_play_queue_as(&mut self, name: &str, include_suggestions: bool) {
+    let items: Vec<QueueItem> = self
+      .play_queue
+      .user_queue()
+      .chain(
+        include_suggestions
+          .then(|| self.play_queue.algo_buffer())
+          .into_iter()
+          .flatten(),
+      )
+      .cloned()
+      .collect();
+    let entries: Vec<crate::core::cross_playlists::CrossEntry> = items
+      .iter()
+      .filter_map(|item| entry_for_copy(&item.artist, &item.title, item.duration_ms, &item.uri))
+      .collect();
+    if entries.is_empty() {
+      self.set_status_message("Nothing to save: no track has a copy to save", 4);
+      return;
+    }
+    let skipped = items.len() - entries.len();
+    let path = match crate::core::cross_playlists::store::default_path() {
+      Ok(path) => path,
+      Err(error) => {
+        self.set_error_status_message(format!("{error:#}"), 6);
+        return;
+      }
+    };
+    let outcome = crate::core::cross_playlists::store::update(&path, |file| {
+      if file.playlist(name).is_some() {
+        anyhow::bail!("a playlist named \"{name}\" already exists");
+      }
+      let list = file.playlist_or_create(name);
+      list.entries.extend(entries.iter().cloned());
+      Ok(entries.len())
+    });
+    match outcome {
+      Ok(saved) => {
+        self.refresh_home_playlists();
+        let note = if skipped > 0 {
+          format!(", {skipped} without a copy left out")
+        } else {
+          String::new()
+        };
+        self.set_status_message(format!("Saved {saved} tracks to \"{name}\"{note}"), 4);
+      }
+      Err(error) => self.set_error_status_message(format!("{error:#}"), 6),
+    }
+  }
+
   /// Puts the play queue screen on top of the navigation stack, with its block focused.
   fn open_play_queue_screen(&mut self) {
     if self.get_current_route().id != RouteId::PlayQueue {
@@ -368,5 +518,113 @@ mod tests {
       .next()
       .expect("one buffered track");
     assert_eq!(next.title, "3");
+  }
+
+  /// An app with two picks and one suggestion, and the cross playlists file in a temp dir.
+  fn app_with_picks_and_a_suggestion(dir: &tempfile::TempDir) -> App {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    crate::core::cross_playlists::store::set_test_path(dir.path().join("cross.yml"));
+    app.play_queue_mut().set_mode(AlgoMode::Partial);
+    app.play_queue_mut().enqueue(item("a", "1"));
+    let request = app.play_queue_mut().refill_request().unwrap();
+    app.play_queue_mut().accept_refill(
+      request.generation,
+      vec![(
+        CandidateSite::YouTube,
+        "YTM Up Next".into(),
+        vec![candidate("c", "3")],
+      )],
+    );
+    app.play_queue_mut().enqueue(item("b", "2"));
+    app
+  }
+
+  #[test]
+  fn playing_a_pick_from_the_queue_starts_the_queue_from_the_network_side() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    app.play_queue_mut().set_mode(AlgoMode::Zero);
+    app.play_queue_mut().enqueue(item("a", "1"));
+    app.play_queue_mut().enqueue(item("b", "2"));
+    while rx.try_recv().is_ok() {}
+    app.play_queue_play_row(1);
+    assert!(matches!(rx.try_recv(), Ok(IoEvent::StartHomeMix { .. })));
+    let titles: Vec<String> = app
+      .play_queue()
+      .user_queue()
+      .map(|item| item.title.clone())
+      .collect();
+    assert_eq!(titles, vec!["2"]);
+  }
+
+  #[test]
+  fn saving_the_queue_without_suggestions_writes_only_the_picks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_with_picks_and_a_suggestion(&dir);
+    app.save_play_queue_as("Mix", false);
+    let file = crate::core::cross_playlists::store::load(&dir.path().join("cross.yml")).unwrap();
+    assert_eq!(file.playlist("Mix").map(|list| list.entries.len()), Some(2));
+    assert!(app
+      .status_message()
+      .unwrap_or_default()
+      .contains("Saved 2 tracks"));
+  }
+
+  #[test]
+  fn saving_the_queue_with_suggestions_writes_them_after_the_picks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_with_picks_and_a_suggestion(&dir);
+    app.save_play_queue_as("Mix", true);
+    let file = crate::core::cross_playlists::store::load(&dir.path().join("cross.yml")).unwrap();
+    let titles: Vec<String> = file
+      .playlist("Mix")
+      .unwrap()
+      .entries
+      .iter()
+      .map(|entry| entry.title.clone())
+      .collect();
+    assert_eq!(titles, vec!["1", "2", "3"]);
+  }
+
+  #[test]
+  fn saving_to_an_existing_playlist_name_says_so_and_keeps_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_with_picks_and_a_suggestion(&dir);
+    app.save_play_queue_as("Mix", false);
+    app.save_play_queue_as("Mix", false);
+    let file = crate::core::cross_playlists::store::load(&dir.path().join("cross.yml")).unwrap();
+    assert_eq!(file.playlist("Mix").map(|list| list.entries.len()), Some(2));
+  }
+
+  #[test]
+  fn an_empty_save_name_does_not_open_the_confirmation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_with_picks_and_a_suggestion(&dir);
+    app.begin_save_play_queue_suggestions("   ");
+    assert_ne!(
+      app.get_current_route().active_block,
+      ActiveBlock::Dialog(DialogContext::SavePlayQueueConfirm)
+    );
+  }
+
+  #[test]
+  fn clearing_with_no_picks_says_so_and_opens_no_confirmation() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    app.begin_clear_play_queue();
+    assert_ne!(
+      app.get_current_route().active_block,
+      ActiveBlock::Dialog(DialogContext::ClearPlayQueueConfirm)
+    );
+  }
+
+  #[test]
+  fn promoting_a_pick_does_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_with_picks_and_a_suggestion(&dir);
+    app.play_queue_promote(0);
+    assert_eq!(app.play_queue().user_len(), 2);
+    assert_eq!(app.play_queue().algo_len(), 1);
   }
 }
