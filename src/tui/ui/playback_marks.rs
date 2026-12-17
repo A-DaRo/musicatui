@@ -111,14 +111,7 @@ impl PlaybackMarks {
 /// The track the native queue is fetching or decoding before it plays, while its download or
 /// decode runs. The slot is published before the fetch, so this is true for the whole wait.
 fn loading_uri(app: &App) -> Option<String> {
-  #[cfg(feature = "audio-decode-queue")]
-  if let Some(crate::infra::queue::QueueNowPlaying::Decoded(decoded)) = app.queue_now.as_ref() {
-    if decoded.advancing {
-      return decoded.track.uri.clone();
-    }
-  }
-  let _ = app;
-  None
+  app.loading_track_uri()
 }
 
 /// Whether the frame loop must keep ticking for the marks: an item plays or loads.
