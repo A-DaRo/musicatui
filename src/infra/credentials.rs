@@ -383,12 +383,14 @@ impl CredentialSource {
   /// Runs `webtoken get <service>` and turns its output into a credential. A cookie
   /// file's contents are written to the cookie directory.
   fn read_webtoken(&self, service: Service) -> Option<Fetched> {
-    let output = Command::new(&self.command)
-      .args(["get", service.name()])
-      .stdin(Stdio::null())
-      .stderr(Stdio::null())
-      .output()
-      .ok()?;
+    let output = run_retrying_busy(|| {
+      Command::new(&self.command)
+        .args(["get", service.name()])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    })
+    .ok()?;
     if !output.status.success() {
       return None;
     }
@@ -438,6 +440,25 @@ impl CredentialSource {
     }
     slot.owned_file = new_owned;
     slot.credential = fetched.map(|fetched| fetched.credential);
+  }
+}
+
+/// Runs `spawn`, trying again a few times when the program is "text file busy" (ETXTBSY): a
+/// program written a moment ago can still be open for writing in a child another thread forked
+/// before its exec, which is the case for the stand-in `webtoken` the tests write.
+fn run_retrying_busy(
+  mut spawn: impl FnMut() -> std::io::Result<std::process::Output>,
+) -> std::io::Result<std::process::Output> {
+  const ETXTBSY: i32 = 26;
+  let mut tries = 0;
+  loop {
+    match spawn() {
+      Err(error) if error.raw_os_error() == Some(ETXTBSY) && tries < 5 => {
+        tries += 1;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+      }
+      result => return result,
+    }
   }
 }
 
