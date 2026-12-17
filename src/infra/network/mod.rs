@@ -391,6 +391,14 @@ pub enum IoEvent {
   /// generation of its request. Handled by `infra::youtube::dispatch`.
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
   GetCollectionTracks(crate::core::app::SearchCollection, u64),
+  /// List the signed-in accounts' playlists for the import picker, under the request's
+  /// generation. Handled by `infra::youtube::dispatch`.
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  GetImportPicker(u64),
+  /// List a playlist and import it as a new cross playlist. Handled by
+  /// `infra::youtube::dispatch`.
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  ImportPlaylist(crate::core::app::SearchCollection),
   /// Load the local YouTube playlists file into the sidebar (handled by
   /// `infra::youtube::dispatch`; a no-op on the Spotify network).
   GetYouTubePlaylists,
@@ -703,6 +711,8 @@ impl Network {
         | IoEvent::GetSiteSearchResults(..)
         | IoEvent::GetMultiSourceSearch(..)
         | IoEvent::GetCollectionTracks(..)
+        | IoEvent::GetImportPicker(_)
+        | IoEvent::ImportPlaylist(_)
         | IoEvent::GetYouTubePlaylists
         | IoEvent::LoadHomeMixes(_)
         | IoEvent::StartHomeMix { .. }
@@ -1349,6 +1359,8 @@ impl Network {
       | IoEvent::GetSiteSearchResults(..)
       | IoEvent::GetMultiSourceSearch(..)
       | IoEvent::GetCollectionTracks(..)
+      | IoEvent::GetImportPicker(_)
+      | IoEvent::ImportPlaylist(_)
       | IoEvent::GetYouTubePlaylists
       | IoEvent::GetYouTubeTracks(..)
       | IoEvent::CreateYouTubePlaylist(_)

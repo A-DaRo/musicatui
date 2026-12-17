@@ -146,6 +146,9 @@ pub enum InputContext {
   NewPlaylistName,
   /// The new name of a playlist being renamed on the Playlists view.
   RenamePlaylist,
+  /// The address of a playlist to import on the Playlists view, with the picker of the
+  /// signed-in accounts' playlists below it.
+  ImportPlaylist,
 }
 
 #[derive(Clone, PartialEq, Debug)]

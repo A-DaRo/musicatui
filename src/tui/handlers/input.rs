@@ -9,6 +9,13 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 // Handle event when the search input block is active
 pub fn handler(key: Key, app: &mut App) {
+  // Typing on the picked list moves focus back to the address line, which takes the letter.
+  if app.view.input_context == InputContext::ImportPlaylist
+    && app.view.import_on_list
+    && matches!(key, Key::Char(_))
+  {
+    app.view.import_on_list = false;
+  }
   match key {
     Key::Ctrl('k') => {
       app
@@ -77,12 +84,34 @@ pub fn handler(key: Key, app: &mut App) {
       }
       // Leaving the query banner keeps the Search view: focus moves to the results.
       InputContext::GlobalSearch => leave_search_banner(app),
-      InputContext::NewPlaylistName | InputContext::RenamePlaylist => close_playlist_prompt(app),
+      InputContext::NewPlaylistName
+      | InputContext::RenamePlaylist
+      | InputContext::ImportPlaylist => close_playlist_prompt(app),
     },
     Key::Enter => {
       let input_str: String = app.view.input.iter().collect();
 
       process_input(app, input_str);
+    }
+    Key::Tab if app.view.input_context == InputContext::ImportPlaylist => {
+      app.toggle_import_focus();
+    }
+    // Down from the address line enters the picked list; Up at its top returns to the address line.
+    Key::Down if app.view.input_context == InputContext::ImportPlaylist => {
+      if app.view.import_on_list {
+        app.move_import_cursor(true);
+      } else if !app.import_picker().rows.is_empty() {
+        app.toggle_import_focus();
+      }
+    }
+    Key::Up
+      if app.view.input_context == InputContext::ImportPlaylist && app.view.import_on_list =>
+    {
+      if app.view.import_cursor == 0 {
+        app.toggle_import_focus();
+      } else {
+        app.move_import_cursor(false);
+      }
     }
     Key::Down if app.view.input_context == InputContext::GlobalSearch => leave_search_banner(app),
     Key::Char(c) => {
@@ -122,7 +151,16 @@ fn close_playlist_prompt(app: &mut App) {
   };
   app.view.input_context = InputContext::GlobalSearch;
   app.view.playlist_rename_target = None;
+  app.view.import_on_list = false;
   app.set_current_route_state(Some(back), Some(back));
+}
+
+/// Enter in the import prompt: closes it, then imports the picked playlist when the list has
+/// focus, else the address typed.
+fn process_import_playlist(app: &mut App, input: String) {
+  let from_list = app.view.import_on_list;
+  close_playlist_prompt(app);
+  app.submit_import(&input, from_list);
 }
 
 /// Enter in the name prompt: creates the playlist and selects it in the Playlists pane.
@@ -144,6 +182,10 @@ fn process_rename_playlist(app: &mut App, input: String) {
 }
 
 fn process_input(app: &mut App, input: String) {
+  if app.view.input_context == InputContext::ImportPlaylist {
+    process_import_playlist(app, input);
+    return;
+  }
   if app.view.input_context == InputContext::NewPlaylistName {
     process_new_playlist(app, input);
     return;
