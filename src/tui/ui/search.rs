@@ -1,6 +1,6 @@
 use crate::core::app::{
-  ActiveBlock, App, ClickTarget, MultiSourceSearch, SearchCollection, SearchResultBlock,
-  SearchSite, SiteResults,
+  ActiveBlock, App, ClickTarget, MultiSearchRow, MultiSourceSearch, SearchCollection,
+  SearchResultBlock, SearchSite, SiteResults,
 };
 use crate::core::format::millis_to_minutes;
 use crate::core::plugin_api::TrackInfo;
@@ -20,7 +20,7 @@ use rspotify::model::PlayableItem;
 use rspotify::prelude::Id;
 
 use super::util::{
-  draw_selectable_list, get_color, get_search_results_highlight_state, join_artist_names,
+  draw_selectable_list, get_color, get_search_results_highlight_state, hint_span, join_artist_names,
 };
 
 /// The query banner's height: a bordered row with the query in it.
@@ -505,10 +505,89 @@ fn draw_multi_search_box(
 
 /// The Search view: the query banner over the results of the search.
 pub fn draw_search_results(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
-  let (banner, body) = split_banner(layout_chunk);
+  let [main, footer] = layout_chunk.layout(&Layout::vertical([
+    Constraint::Min(0),
+    Constraint::Length(1),
+  ]));
+  let (banner, body) = split_banner(main);
   click_regions::record(app, banner, ClickTarget::SearchBanner);
   draw_search_banner(f, app, banner);
   draw_search_body(f, app, body);
+  draw_search_footer(f, app, footer);
+}
+
+/// The keys the footer names for what has focus, each with what it does.
+fn footer_keys(app: &App) -> Vec<(&'static str, &'static str)> {
+  if app.link_overlay().is_some() {
+    return vec![
+      ("Enter", "link"),
+      ("Esc", "close"),
+      ("↑/↓", "move"),
+      ("type", "filter"),
+    ];
+  }
+  if banner_focused(app) {
+    return vec![("Enter", "search"), ("Esc", "back"), ("↓", "results")];
+  }
+  if app.multi_search().is_some() {
+    let site = SearchSite::ALL[app.view.multi_search_focus.min(SearchSite::ALL.len() - 1)];
+    let row = app.view.multi_search_cursor[site.index()]
+      .and_then(|index| app.multi_search_row(site, index));
+    return match row {
+      Some(MultiSearchRow::Track(_)) => vec![
+        ("Enter", "play"),
+        ("a", "queue"),
+        ("i", "inbox"),
+        ("w", "playlist"),
+        ("P", "save"),
+        ("m", "link"),
+        ("^H", "help"),
+      ],
+      Some(MultiSearchRow::Collection(_)) => vec![
+        ("Enter", "open"),
+        ("a", "queue"),
+        ("A", "queue all"),
+        ("^H", "help"),
+      ],
+      None => vec![("Enter", "play"), ("Esc", "back"), ("^H", "help")],
+    };
+  }
+  vec![("Enter", "play"), ("Esc", "back"), ("^H", "help")]
+}
+
+/// The footer line for `keys`, cut to `width` cells: a key in the hint colour, its word muted,
+/// the pairs joined by `·`. A pair that does not fit ends the line with `…`.
+fn footer_line(keys: &[(&'static str, &'static str)], app: &App, width: u16) -> Line<'static> {
+  let theme = app.user_config.theme;
+  let muted = Style::default().fg(theme.inactive.into());
+  let width = width as usize;
+  let mut spans = Vec::new();
+  let mut used = 0;
+  for (index, (key, what)) in keys.iter().enumerate() {
+    let separator = if index == 0 { "" } else { " · " };
+    let cells = separator.width() + key.width() + 1 + what.width();
+    if used + cells > width {
+      if used < width {
+        spans.push(Span::styled("…", muted));
+      }
+      break;
+    }
+    if index > 0 {
+      spans.push(Span::styled(separator, muted));
+    }
+    spans.push(hint_span(key, theme));
+    spans.push(Span::styled(format!(" {what}"), muted));
+    used += cells;
+  }
+  Line::from(spans)
+}
+
+fn draw_search_footer(f: &mut Frame<'_>, app: &App, area: Rect) {
+  if area.height == 0 {
+    return;
+  }
+  let line = footer_line(&footer_keys(app), app, area.width);
+  f.render_widget(Paragraph::new(line), area);
 }
 
 /// The results under the banner: the three source boxes, or the Spotify-style lists.
@@ -769,7 +848,7 @@ mod tests {
 
   /// A combined search where YouTube Music found one track, SoundCloud failed
   /// and Bandcamp found nothing.
-  fn multi_app() -> App {
+  pub(super) fn multi_app() -> App {
     let mut app = App::default();
     app.start_multi_source_search("kygo".to_string());
     app.set_multi_source_results(
@@ -1076,6 +1155,46 @@ mod banner_tests {
     app.view.animation_tick = 3;
     let rows = lines(&app, 140, 30);
     assert!(rows[1].contains("YT ⠸  SC ⠸  BC ⠸"), "{rows:?}");
+  }
+
+  #[test]
+  fn the_footer_names_the_banner_keys_at_140_by_40() {
+    let mut app = searched_app();
+    app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
+    let rows = lines(&app, 140, 40);
+    assert!(
+      rows[39].contains("Enter search · Esc back · ↓ results"),
+      "{rows:?}"
+    );
+  }
+
+  #[test]
+  fn the_footer_names_a_track_s_keys_at_90_by_30() {
+    let mut app = super::tests::multi_app();
+    app.view.multi_search_cursor[0] = Some(0);
+    let rows = lines(&app, 90, 30);
+    assert!(
+      rows[29].contains("Enter play · a queue · i inbox · w playlist"),
+      "{rows:?}"
+    );
+    assert!(rows[29].contains("P save · m link · ^H help"), "{rows:?}");
+  }
+
+  #[test]
+  fn a_footer_too_wide_for_its_line_ends_with_an_ellipsis() {
+    let app = App::default();
+    let line = footer_line(
+      &[("Enter", "play"), ("a", "queue"), ("m", "link")],
+      &app,
+      18,
+    );
+    let text: String = line
+      .spans
+      .iter()
+      .map(|span| span.content.as_ref())
+      .collect();
+    assert_eq!(text, "Enter play…");
+    assert!(text.width() <= 18);
   }
 
   #[test]
