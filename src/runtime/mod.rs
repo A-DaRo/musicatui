@@ -11,7 +11,7 @@ mod cli;
 #[cfg(feature = "gui")]
 mod gui;
 #[cfg(any(feature = "tui", feature = "gui"))]
-mod instance;
+pub(crate) mod instance;
 mod logging;
 mod pump;
 #[cfg(any(feature = "tui", feature = "gui"))]
@@ -175,7 +175,7 @@ async fn run_cli_inner() -> Result<()> {
   let mut instance_lock = None;
   #[cfg(feature = "tui")]
   if instance::takes_lock(matches.subcommand_name()) {
-    instance_lock = instance::acquire()?;
+    instance_lock = instance::acquire(matches.get_flag("replace"))?;
     if instance_lock.is_some() {
       crate::infra::audio::reap_stale_players();
     }

@@ -267,6 +267,9 @@ impl LocalPlayer {
   /// setup, off any latency-sensitive path. Returns an error if no output
   /// device is available (e.g. headless CI).
   pub fn new() -> Result<Self> {
+    if let Some(refusal) = crate::runtime::instance::player_refusal() {
+      anyhow::bail!("{refusal}");
+    }
     if super::mpv::enabled() {
       let mpv = super::mpv::Mpv::spawn()?;
       let mut player = Self::from_sink(unopened_sink());

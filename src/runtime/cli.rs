@@ -63,6 +63,12 @@ screens more often and cost more CPU. Animation-heavy views keep their separate 
         .help("Forget the cached Spotify login and log in again"),
     )
     .arg(
+      Arg::new("replace")
+        .long("replace")
+        .action(clap::ArgAction::SetTrue)
+        .help("Ask a running spotatui to quit (SIGTERM, up to 5 s) and take over, e.g. a headless leftover"),
+    )
+    .arg(
       Arg::new("play-file")
         .long("play-file")
         .value_name("PATH")
