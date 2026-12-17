@@ -29,7 +29,6 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use tokio::io::AsyncReadExt;
-use tokio::process::Command;
 
 use crate::core::i18n::status_infra::{self, InfraStatusStrings};
 use crate::core::playlist_sync::SyncTrack;

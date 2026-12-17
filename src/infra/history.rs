@@ -98,6 +98,8 @@ struct ActiveListenSession {
   context_uri: Option<String>,
   source: HistoryPlaybackSource,
   duration_ms: u32,
+  /// A live stream has no length to count against, so it never qualifies.
+  live: bool,
   listened_ms: u64,
   last_progress_ms: u128,
   /// Furthest position of this listen. Only movement past it is credited, so
@@ -1051,7 +1053,10 @@ impl HistoryCollector {
         }
 
         if let Some(current) = &mut self.current {
-          current.duration_ms = snapshot.metadata.duration_ms;
+          // A snapshot with no length keeps the last length that was known.
+          if snapshot.metadata.duration_ms > 0 {
+            current.duration_ms = snapshot.metadata.duration_ms;
+          }
           credit_listened_movement(current, &snapshot);
           current.last_progress_ms = snapshot.progress_ms;
         }
@@ -1168,6 +1173,7 @@ impl ActiveListenSession {
       context_uri,
       source: _,
       progress_ms,
+      is_live,
       ..
     } = snapshot;
     let title = metadata.title;
@@ -1187,6 +1193,7 @@ impl ActiveListenSession {
       context_uri,
       source,
       duration_ms,
+      live: is_live,
       listened_ms: 0,
       last_progress_ms: progress_ms,
       highest_progress_ms: progress_ms,
@@ -1211,7 +1218,7 @@ fn session_play(record: &ListenRecord) -> SessionPlay {
 
 impl ListenRecord {
   fn from_active_session(session: ActiveListenSession, ended_at: DateTime<Utc>) -> Self {
-    let qualified = qualifies_listen(session.duration_ms, session.listened_ms);
+    let qualified = !session.live && qualifies_listen(session.duration_ms, session.listened_ms);
     Self {
       started_at: session.started_at,
       ended_at,
@@ -1253,12 +1260,21 @@ fn append_listen_record(record: &ListenRecord) -> Result<()> {
   Ok(())
 }
 
+/// The most listened time a listen ever has to reach, and the length a listen of unknown
+/// duration is counted at.
+const LISTEN_CAP_MS: u64 = 240_000;
+
 fn qualifies_listen(duration_ms: u32, listened_ms: u64) -> bool {
+  if duration_ms == 0 {
+    // Streams from search carry no length, and neither does mpv's report until it reads
+    // the file: count the listen once it reaches the cap a known length would use.
+    return listened_ms >= LISTEN_CAP_MS;
+  }
   if duration_ms <= 30_000 {
     return false;
   }
 
-  let threshold_ms = u64::from(duration_ms / 2).min(240_000);
+  let threshold_ms = u64::from(duration_ms / 2).min(LISTEN_CAP_MS);
   listened_ms >= threshold_ms
 }
 
@@ -3401,6 +3417,40 @@ mod tests {
     assert!(!qualifies_listen(180_000, 80_000));
     assert!(qualifies_listen(180_000, 90_000));
     assert!(qualifies_listen(800_000, 240_000));
+  }
+
+  #[test]
+  fn a_listen_of_unknown_length_counts_once_it_reaches_the_cap() {
+    assert!(!qualifies_listen(0, 239_999));
+    assert!(qualifies_listen(0, 240_000));
+    assert!(qualifies_listen(0, 600_000));
+  }
+
+  #[test]
+  fn a_live_session_never_qualifies_even_past_the_cap() {
+    let mut snapshot = snapshot("Station", true);
+    snapshot.is_live = true;
+    snapshot.metadata.duration_ms = 0;
+    let started = Utc::now();
+    let mut session = ActiveListenSession::from_snapshot(snapshot, started);
+    session.listened_ms = 600_000;
+    let record = ListenRecord::from_active_session(session, started);
+    assert!(!record.qualified);
+  }
+
+  #[test]
+  fn a_snapshot_with_no_length_keeps_the_length_already_known() {
+    let mut collector = HistoryCollector {
+      current: None,
+      sink: discard_listen_record,
+    };
+    let mut first = snapshot("Stream", true);
+    first.metadata.duration_ms = 200_000;
+    collector.observe(Some(first)).unwrap();
+    let mut later = snapshot("Stream", true);
+    later.metadata.duration_ms = 0;
+    collector.observe(Some(later)).unwrap();
+    assert_eq!(collector.current.as_ref().unwrap().duration_ms, 200_000);
   }
 
   #[test]

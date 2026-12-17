@@ -7,7 +7,7 @@
 //! non-zero exit within [`EXIT_WAIT`] is an error, and a program still running after that counts
 //! as opened.
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 

@@ -330,7 +330,7 @@ fn source_playback_snapshot(
       track.name.clone(),
       track.artists.clone(),
       track.album.clone(),
-      track.duration_ms as u32,
+      duration_or_reported(track.duration_ms, youtube.player.mpv_duration()),
       track.uri.clone(),
       track.image_url.clone(),
       youtube.player.position().as_millis(),
@@ -415,6 +415,19 @@ fn fallback_art_url(uri: &str) -> Option<String> {
 #[cfg(all(any(feature = "art-decode", feature = "gui"), not(feature = "youtube")))]
 fn fallback_art_url(_uri: &str) -> Option<String> {
   None
+}
+
+/// The length of a track in milliseconds: the catalogue's value, or, when the catalogue has none
+/// (streams found by search carry no length), the length mpv reports for the loaded file.
+/// Zero when neither is known.
+#[cfg(feature = "youtube")]
+fn duration_or_reported(catalogue_ms: u64, reported: Option<std::time::Duration>) -> u32 {
+  if catalogue_ms > 0 {
+    return catalogue_ms as u32;
+  }
+  reported.map_or(0, |length| {
+    length.as_millis().min(u128::from(u32::MAX)) as u32
+  })
 }
 
 /// Assemble a [`PlaybackSnapshot`] from a decoded source's fields. `image_url`
@@ -602,6 +615,21 @@ pub fn select_media_metadata(
 
 #[cfg(test)]
 pub(crate) mod tests {
+  #[cfg(feature = "youtube")]
+  #[test]
+  fn a_track_without_a_catalogue_length_takes_the_length_mpv_reports() {
+    use std::time::Duration;
+    assert_eq!(
+      duration_or_reported(201_000, Some(Duration::from_secs(5))),
+      201_000
+    );
+    assert_eq!(
+      duration_or_reported(0, Some(Duration::from_millis(187_420))),
+      187_420
+    );
+    assert_eq!(duration_or_reported(0, None), 0);
+  }
+
   #[test]
   fn generated_display_titles_change_without_changing_tracking_metadata() {
     use crate::core::i18n::EN;

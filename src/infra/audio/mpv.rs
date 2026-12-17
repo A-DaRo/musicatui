@@ -16,7 +16,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -264,7 +264,6 @@ impl Mpv {
   }
 
   /// The length of the loaded file, once mpv knows it.
-  #[allow(dead_code)]
   pub fn duration(&self) -> Option<Duration> {
     self.state.lock().unwrap().duration
   }

@@ -813,6 +813,12 @@ impl LocalPlayer {
     self.player().set_volume(volume_gain(percent));
   }
 
+  /// The length mpv reports for the loaded file, once it has read the file's header. `None`
+  /// without mpv, and before the report arrives.
+  pub fn mpv_duration(&self) -> Option<Duration> {
+    self.mpv.as_ref().and_then(|mpv| mpv.duration())
+  }
+
   /// The playback position of the current source.
   pub fn position(&self) -> Duration {
     if let Some(mpv) = &self.mpv {
