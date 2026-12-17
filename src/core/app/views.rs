@@ -97,6 +97,8 @@ impl App {
     if view == View::Queue {
       self.discard_preview();
     }
+    // A track preview belongs to the Player view: any switch ends it.
+    self.close_player_preview();
     if view == View::Search {
       self.view.input_context = InputContext::GlobalSearch;
     }
@@ -125,6 +127,9 @@ impl App {
     let top = self.get_current_route().id.clone();
     if top == RouteId::PlayQueue {
       self.discard_preview();
+    }
+    if top == RouteId::Player {
+      self.close_player_preview();
     }
     if self.navigation_stack.len() > 1 {
       self.pop_navigation_stack();

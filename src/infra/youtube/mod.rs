@@ -45,6 +45,7 @@ pub(crate) mod mix;
 mod music;
 pub(crate) mod platform_mix;
 pub mod playlists;
+mod sample;
 pub mod site;
 mod site_search;
 mod types;

@@ -261,6 +261,8 @@ pub fn handle_app(key: Key, app: &mut App) {
       && play_queue::captures_key_before_globals(key))
     || (app.get_current_route().active_block == ActiveBlock::Playlists
       && playlists_view::captures_key_before_globals(key))
+    || (app.get_current_route().active_block == ActiveBlock::Player
+      && player_view::captures_key_before_globals(key))
   {
     handle_block_events(key, app);
     return;

@@ -31,6 +31,15 @@ pub fn handler(key: Key, app: &mut App) {
     }
     Key::Char('r') => app.set_status_message("Re-scan is not available yet", 4),
     Key::Char('P') => app.open_save_overlay_from_detail(cursor),
+    Key::Char('i') => {
+      if let Some(entry) = app
+        .playlist_detail()
+        .and_then(|detail| detail.entries.get(cursor))
+      {
+        let track = crate::core::cross_playlists::table_row(entry);
+        app.open_player_preview(track);
+      }
+    }
     Key::Char('D') => {
       if let Some(name) = app.playlist_detail().map(|detail| detail.name.clone()) {
         app.begin_delete_cross_playlist(&name);
