@@ -58,7 +58,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -95,9 +95,20 @@ pub struct LocalPlayer {
   /// The mpv process that plays instead of the rodio sink, when mpv is on `PATH`
   /// (see `super::mpv::enabled`). The sink then stays unopened and unused.
   mpv: Option<Arc<super::mpv::Mpv>>,
+  /// Set on the player that plays a 30-second sample (see [`LocalPlayer::register_sample`]).
+  sample: AtomicBool,
+  /// Set when main playback silenced this sample, so the sample's task does not resume the
+  /// main playback it was paused for.
+  yielded: AtomicBool,
   #[cfg(all(test, feature = "local-files", feature = "internet-radio"))]
   stop_calls: AtomicU64,
 }
+
+/// The sample that plays now, if any. Weak: the sample's task owns its player.
+///
+/// One audible player per process: a sample and the main playback never sound together. Every
+/// audible start of a main player silences this one (see [`LocalPlayer::resume`]).
+static ACTIVE_SAMPLE: Mutex<Option<Weak<LocalPlayer>>> = Mutex::new(None);
 
 /// One default-output read, keyed on the opened device's id so a swapped
 /// sink is never answered from the old sink's cache.
@@ -265,6 +276,19 @@ impl LocalPlayer {
     open_sink().map(Self::from_sink)
   }
 
+  /// [`new`](Self::new) for the sample player: an mpv of its own, so it never shares the main
+  /// player's process.
+  pub fn new_sample() -> Result<Self> {
+    Self::new()
+  }
+
+  /// Starts the staged sample, unless main playback already silenced it.
+  pub(crate) fn play_sample(&self) {
+    if !self.yielded_to_main() {
+      self.resume();
+    }
+  }
+
   /// Whether this player plays through mpv.
   #[allow(dead_code)]
   pub fn uses_mpv(&self) -> bool {
@@ -291,8 +315,63 @@ impl LocalPlayer {
       stage_generation: AtomicU64::new(0),
       stage_transition: Mutex::new(()),
       mpv: None,
+      sample: AtomicBool::new(false),
+      yielded: AtomicBool::new(false),
       #[cfg(all(test, feature = "local-files", feature = "internet-radio"))]
       stop_calls: AtomicU64::new(0),
+    }
+  }
+
+  /// Makes `player` the sample that plays now. A sample already playing is silenced first, so
+  /// two samples never sound together either.
+  pub(crate) fn register_sample(player: &Arc<Self>) {
+    player.sample.store(true, Ordering::SeqCst);
+    let previous = ACTIVE_SAMPLE
+      .lock()
+      .unwrap()
+      .replace(Arc::downgrade(player));
+    if let Some(previous) = previous.and_then(|weak| weak.upgrade()) {
+      if !Arc::ptr_eq(&previous, player) {
+        previous.silence();
+      }
+    }
+  }
+
+  /// Forgets `player` as the running sample, when its task ends.
+  pub(crate) fn unregister_sample(player: &Arc<Self>) {
+    let mut active = ACTIVE_SAMPLE.lock().unwrap();
+    let ours = active
+      .as_ref()
+      .and_then(Weak::upgrade)
+      .is_some_and(|current| Arc::ptr_eq(&current, player));
+    if ours {
+      *active = None;
+    }
+  }
+
+  /// Whether main playback silenced this sample while it played.
+  pub(crate) fn yielded_to_main(&self) -> bool {
+    self.yielded.load(Ordering::SeqCst)
+  }
+
+  /// Stops this player on a detached thread, marking it yielded. The stop waits on the audio
+  /// thread, so the caller (the pump, or the main playback that is about to start) does not.
+  fn silence(self: &Arc<Self>) {
+    self.yielded.store(true, Ordering::SeqCst);
+    let player = Arc::clone(self);
+    std::thread::spawn(move || player.stop());
+  }
+
+  /// Silences the running sample, if any, before main playback becomes audible. Only
+  /// [`LocalPlayer::resume`] of a non-sample player calls it.
+  fn silence_active_sample() {
+    let sample = ACTIVE_SAMPLE
+      .lock()
+      .unwrap()
+      .take()
+      .and_then(|weak| weak.upgrade());
+    if let Some(sample) = sample {
+      sample.silence();
     }
   }
 
@@ -341,7 +420,14 @@ impl LocalPlayer {
     }
   }
 
-  #[cfg(all(test, feature = "internet-radio"))]
+  /// A player standing in for a running sample, with no audio device: silencing only reads
+  /// its flags and stops it on a detached thread.
+  #[cfg(test)]
+  pub(crate) fn silent_sample_for_test() -> (Arc<Self>, ()) {
+    (Arc::new(Self::without_audio_device()), ())
+  }
+
+  #[cfg(test)]
   pub(crate) fn without_audio_device() -> Self {
     let (mixer, _) = rodio::mixer::mixer(
       std::num::NonZeroU16::new(1).unwrap(),
@@ -751,6 +837,10 @@ impl LocalPlayer {
 
   /// Resume playback from the current position.
   pub fn resume(&self) {
+    // Main playback becoming audible ends a running sample first (one audible player).
+    if !self.sample.load(Ordering::SeqCst) {
+      Self::silence_active_sample();
+    }
     if let Some(mpv) = &self.mpv {
       return mpv.play();
     }
@@ -1320,5 +1410,99 @@ pub(super) mod tests {
       after < Duration::from_secs(3),
       "position should not exceed the track duration, got {after:?}"
     );
+  }
+}
+
+#[cfg(test)]
+mod sample_silencing_tests {
+  use super::*;
+
+  /// The sample registry is process-wide; these tests take turns with it.
+  static REGISTRY: Mutex<()> = Mutex::new(());
+
+  #[test]
+  fn main_playback_silences_a_running_sample() {
+    let _turn = REGISTRY.lock().unwrap();
+    let (sample, _sample_output) = LocalPlayer::silent_sample_for_test();
+    LocalPlayer::register_sample(&sample);
+    let main = LocalPlayer::without_audio_device();
+
+    main.resume();
+
+    assert!(sample.yielded_to_main());
+    LocalPlayer::unregister_sample(&sample);
+  }
+
+  #[test]
+  fn a_sample_resuming_itself_is_not_silenced() {
+    let _turn = REGISTRY.lock().unwrap();
+    let (sample, _sample_output) = LocalPlayer::silent_sample_for_test();
+    LocalPlayer::register_sample(&sample);
+
+    sample.resume();
+
+    assert!(!sample.yielded_to_main());
+    LocalPlayer::unregister_sample(&sample);
+  }
+
+  #[test]
+  fn a_silenced_sample_never_starts_again() {
+    let _turn = REGISTRY.lock().unwrap();
+    let (sample, _sample_output) = LocalPlayer::silent_sample_for_test();
+    LocalPlayer::register_sample(&sample);
+    let main = LocalPlayer::without_audio_device();
+    main.resume();
+
+    // The sample task's own start after the silencing: no audible resume.
+    sample.play_sample();
+
+    assert!(sample.yielded_to_main());
+    LocalPlayer::unregister_sample(&sample);
+  }
+
+  #[test]
+  fn a_second_sample_silences_the_first() {
+    let _turn = REGISTRY.lock().unwrap();
+    let (first, _first_output) = LocalPlayer::silent_sample_for_test();
+    let (second, _second_output) = LocalPlayer::silent_sample_for_test();
+    LocalPlayer::register_sample(&first);
+
+    LocalPlayer::register_sample(&second);
+
+    assert!(first.yielded_to_main());
+    assert!(!second.yielded_to_main());
+    LocalPlayer::unregister_sample(&second);
+  }
+
+  #[test]
+  fn a_stale_stage_never_loads_after_a_newer_one() {
+    let player = LocalPlayer::without_audio_device();
+    let stale = player.begin_stage();
+    let _current = player.begin_stage();
+    let mut loaded = false;
+
+    let result = player.load_for_stage(stale, || {
+      loaded = true;
+      Ok(())
+    });
+
+    assert!(result.is_err());
+    assert!(!loaded);
+  }
+
+  #[test]
+  fn the_current_stage_loads() {
+    let player = LocalPlayer::without_audio_device();
+    let current = player.begin_stage();
+    let mut loaded = false;
+
+    player
+      .load_for_stage(current, || {
+        loaded = true;
+        Ok(())
+      })
+      .unwrap();
+
+    assert!(loaded);
   }
 }

@@ -206,9 +206,10 @@ impl App {
 
   /// Sample `id` has ended, by its length, by a stop, or by a failure. Its state goes, and the
   /// main playback resumes when it was playing before the sample.
-  pub(crate) fn finish_player_sample(&mut self, id: u64) {
+  pub(crate) fn finish_player_sample(&mut self, id: u64, yielded: bool) {
     let resume = match self.player_sample.as_ref() {
-      Some(sample) if sample.id == id => sample.resume_main,
+      // A sample that main playback silenced leaves the main playback to whatever started it.
+      Some(sample) if sample.id == id => sample.resume_main && !yielded,
       _ => return,
     };
     self.player_sample = None;
@@ -583,9 +584,9 @@ mod tests {
       stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
       started: None,
     });
-    app.finish_player_sample(1);
+    app.finish_player_sample(1, false);
     assert_eq!(app.player_sample().map(|s| s.id), Some(2));
-    app.finish_player_sample(2);
+    app.finish_player_sample(2, false);
     assert!(app.player_sample().is_none());
   }
 
