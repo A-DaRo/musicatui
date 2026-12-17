@@ -474,6 +474,12 @@ pub struct App {
   player_find: Option<crate::core::app::PlayerFind>,
   /// The artwork address of each track the user picked, by URI, for the cover lookup.
   track_art: std::collections::HashMap<String, String>,
+  /// The current cover lookup of a Bandcamp or SoundCloud track: its generation and URI.
+  track_art_pending: Option<(u64, String)>,
+  /// Generations handed to lookups so far; the newest one is the only one whose answer applies.
+  track_art_generation: u64,
+  /// Tracks whose lookup found no cover, so the session does not look them up again.
+  track_art_misses: std::collections::HashSet<String>,
   /// Offline downloads of playlists, running or finished, with their progress.
   offline_jobs: Vec<crate::core::app::OfflineJob>,
   /// The import prompt's picker: the playlists of the signed-in accounts.

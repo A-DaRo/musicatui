@@ -451,6 +451,69 @@ impl App {
   }
 }
 
+/// Whether a lookup answer applies: it must belong to the newest lookup, and to the same URI.
+/// Anything older was overtaken by a later track, and is dropped.
+pub(crate) fn track_art_answer_applies(
+  pending: Option<&(u64, String)>,
+  generation: u64,
+  uri: &str,
+) -> bool {
+  matches!(pending, Some((current, pending_uri)) if *current == generation && pending_uri == uri)
+}
+
+impl App {
+  /// Starts the cover lookup of a Bandcamp or SoundCloud track whose cover the app has nowhere.
+  /// Returns whether a lookup was started: none starts for another site, for a track already
+  /// known, for a track whose lookup is running, or for one that found no cover this session.
+  pub(crate) fn request_track_art(&mut self, uri: &str) -> bool {
+    let wanted = matches!(
+      crate::core::cross_playlists::candidate_site_for_uri(uri),
+      Some(
+        crate::core::cross_playlists::CandidateSite::Bandcamp
+          | crate::core::cross_playlists::CandidateSite::SoundCloud
+      )
+    );
+    if !wanted
+      || self.track_art.contains_key(uri)
+      || self.track_art_misses.contains(uri)
+      || self
+        .track_art_pending
+        .as_ref()
+        .is_some_and(|(_, pending)| pending == uri)
+    {
+      return false;
+    }
+    self.track_art_generation += 1;
+    let generation = self.track_art_generation;
+    self.track_art_pending = Some((generation, uri.to_string()));
+    self.dispatch_without_spinner(IoEvent::ResolveTrackArt {
+      uri: uri.to_string(),
+      generation,
+    });
+    true
+  }
+
+  /// A cover lookup has answered. An answer that does not apply is dropped; one that does is
+  /// kept under its URI, or remembered as a miss when the page had no cover.
+  pub(crate) fn finish_track_art(&mut self, generation: u64, uri: &str, art: Option<String>) {
+    if !track_art_answer_applies(self.track_art_pending.as_ref(), generation, uri) {
+      return;
+    }
+    self.track_art_pending = None;
+    match art {
+      Some(url) => {
+        if self.track_art.len() >= TRACK_ART_LIMIT {
+          self.track_art.clear();
+        }
+        self.track_art.insert(uri.to_string(), url);
+      }
+      None => {
+        self.track_art_misses.insert(uri.to_string());
+      }
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -614,5 +677,54 @@ mod tests {
       Some("Opened the track's page in the browser")
     );
     assert!(!app.status_message_is_error());
+  }
+
+  #[test]
+  fn a_late_cover_answer_for_an_earlier_track_is_ignored() {
+    let (tx, rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    let a = "bandcamp:https://nosdam.bandcamp.com/track/sisters";
+    let b = "soundcloud:https://soundcloud.com/forss/flickermood";
+    assert!(app.request_track_art(a));
+    assert!(app.request_track_art(b));
+    assert!(matches!(
+      rx.try_recv(),
+      Ok(IoEvent::ResolveTrackArt { generation: 1, .. })
+    ));
+    // The answer for A arrives after B became the current lookup: it does not apply.
+    app.finish_track_art(1, a, Some("https://f4.bcbits.com/img/a1_10.jpg".into()));
+    assert!(app.track_art.get(a).is_none());
+    assert!(app.track_art_pending.is_some());
+    app.finish_track_art(
+      2,
+      b,
+      Some("https://i1.sndcdn.com/artworks-x-t500x500.jpg".into()),
+    );
+    assert_eq!(
+      app.track_art.get(b).map(String::as_str),
+      Some("https://i1.sndcdn.com/artworks-x-t500x500.jpg")
+    );
+    assert!(app.track_art_pending.is_none());
+  }
+
+  #[test]
+  fn a_track_without_a_cover_is_not_looked_up_again_this_session() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    let uri = "bandcamp:https://nosdam.bandcamp.com/track/center";
+    assert!(app.request_track_art(uri));
+    // A second request while the first runs starts nothing.
+    assert!(!app.request_track_art(uri));
+    app.finish_track_art(1, uri, None);
+    assert!(!app.request_track_art(uri));
+  }
+
+  #[test]
+  fn only_bandcamp_and_soundcloud_tracks_get_a_lookup() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    assert!(!app.request_track_art("youtube:dQw4w9WgXcQ"));
+    assert!(!app.request_track_art("spotify:track:abc"));
+    assert!(app.track_art_pending.is_none());
   }
 }

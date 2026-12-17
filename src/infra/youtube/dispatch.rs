@@ -237,6 +237,15 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       ));
       true
     }
+    // The lookup is a signed-out page read, so it runs on its own task, off the pump.
+    IoEvent::ResolveTrackArt { uri, generation } => {
+      tokio::spawn(super::track_art::run_resolve_track_art(
+        Arc::clone(app),
+        uri.clone(),
+        *generation,
+      ));
+      true
+    }
     // Bare "resume current" — ours only while YouTube owns the session.
     IoEvent::StartPlayback(None, None, None) => set_paused(app, false).await,
     // Any other start is a local/Subsonic/radio/Spotify play: relinquish the

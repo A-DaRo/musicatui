@@ -404,6 +404,13 @@ impl Driver {
         } else {
           None
         };
+        // A Bandcamp or SoundCloud track with no cover anywhere gets one lookup; its answer lands
+        // in the per-URI record, which the next tick's cover request reads.
+        if enabled && desired.is_none() {
+          if let Some(uri) = snapshot.as_ref().and_then(|s| s.item_uri.as_deref()) {
+            app.request_track_art(uri);
+          }
+        }
         match plan::cover_art_action(
           desired.as_ref().map(|request| request.key()),
           self.last_cover_art_key.as_deref(),

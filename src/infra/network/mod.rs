@@ -168,6 +168,13 @@ pub enum IoEvent {
     uri: String,
     liked: bool,
   },
+  /// Looks up the cover of a Bandcamp or SoundCloud track that has none in the app. The answer comes
+  /// back to the App under `generation`; a late answer for an earlier lookup is dropped there.
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  ResolveTrackArt {
+    uri: String,
+    generation: u64,
+  },
   /// Starts the Home mix the play queue holds (its engine decides the recommenders); shuffled
   /// when the flag is set.
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
@@ -727,6 +734,7 @@ impl Network {
         | IoEvent::FillCrossCopies { .. }
         | IoEvent::DownloadOfflinePlaylist { .. }
         | IoEvent::SetPlatformLike { .. }
+        | IoEvent::ResolveTrackArt { .. }
         | IoEvent::GetYouTubeTracks(..)
         | IoEvent::CreateYouTubePlaylist(_)
         | IoEvent::DeleteYouTubePlaylist(_)
@@ -1179,7 +1187,8 @@ impl Network {
       | IoEvent::StartPlayerSample { .. }
       | IoEvent::FillCrossCopies { .. }
       | IoEvent::DownloadOfflinePlaylist { .. }
-      | IoEvent::SetPlatformLike { .. } => {}
+      | IoEvent::SetPlatformLike { .. }
+      | IoEvent::ResolveTrackArt { .. } => {}
       #[cfg(feature = "queue-download")]
       IoEvent::AdvanceNativeQueueAfterFetchFailure(_) => {}
       #[cfg(feature = "local-files")]

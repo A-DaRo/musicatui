@@ -50,6 +50,7 @@ pub mod playlists;
 mod sample;
 pub mod site;
 mod site_search;
+mod track_art;
 mod types;
 
 use crate::infra::credentials::{self, CredentialSource, Service};
