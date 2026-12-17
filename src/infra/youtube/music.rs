@@ -76,9 +76,28 @@ fn locale_from_lang(lang: Option<&str>) -> Locale {
   }
 }
 
-/// The locale this process runs in, from `LANG`.
+/// The environment variable naming the YouTube Music region (`gl`), two letters such as `NL`.
+const REGION_ENV: &str = "SPOTATUI_YOUTUBE_REGION";
+
+/// The search locale: the language from `LANG`, the region only from [`REGION_ENV`]. The region
+/// `LANG` names is often not where the listener is (`en_US` is a common default everywhere), and
+/// without a `gl` YouTube takes the region from the account and the address, as its web app does.
+fn locale_with(lang: Option<&str>, region: Option<&str>) -> Locale {
+  Locale {
+    hl: locale_from_lang(lang).hl,
+    gl: region
+      .map(str::trim)
+      .filter(|region| region.len() == 2 && region.bytes().all(|b| b.is_ascii_alphabetic()))
+      .map(str::to_ascii_uppercase),
+  }
+}
+
+/// The locale this process runs in; see [`locale_with`].
 fn locale_from_env() -> Locale {
-  locale_from_lang(std::env::var("LANG").ok().as_deref())
+  locale_with(
+    std::env::var("LANG").ok().as_deref(),
+    std::env::var(REGION_ENV).ok().as_deref(),
+  )
 }
 
 fn unix_seconds() -> u64 {
@@ -929,6 +948,22 @@ mod sign_in_tests {
       assert_eq!(locale_from_lang(lang).gl, None, "{lang:?}");
     }
     assert_eq!(locale_from_lang(None).hl, "en");
+  }
+
+  #[test]
+  fn the_search_region_comes_only_from_the_region_setting_never_from_lang() {
+    assert_eq!(
+      locale_with(Some("en_US.UTF-8"), None),
+      Locale {
+        hl: "en".into(),
+        gl: None
+      }
+    );
+    assert_eq!(
+      locale_with(Some("en_US.UTF-8"), Some(" nl ")).gl,
+      Some("NL".into())
+    );
+    assert_eq!(locale_with(None, Some("Netherlands")).gl, None);
   }
 
   #[tokio::test]
