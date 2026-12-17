@@ -49,6 +49,7 @@ mod settings;
 mod sort_menu;
 mod stats;
 mod track_table;
+mod view_mouse;
 
 use crate::core::action::{Action, CopyTarget, NavTarget};
 use crate::core::app::{
