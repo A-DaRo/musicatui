@@ -722,6 +722,27 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
     ),
     row(help.player_like, Literal("L"), help.context_player),
     row(help.player_like, Literal("L"), help.context_playlist),
+    // The Home cards, appended after the Player rows like them.
+    row(
+      help.home_cards,
+      Literal("Tab / h / l"),
+      help.context_general,
+    ),
+    row(
+      help.home_now_playing,
+      Literal("Enter"),
+      help.context_general,
+    ),
+    row(
+      help.home_top_playlists,
+      Literal("Enter / s / i / D"),
+      help.context_general,
+    ),
+    row(
+      help.home_recent,
+      Literal("Enter / a / P / i"),
+      help.context_general,
+    ),
   ]
 }
 
@@ -1261,6 +1282,22 @@ mod tests {
       ]);
     }
     entries.extend(player_rows.iter().cloned());
+    let home_rows: Vec<Vec<String>> = [
+      (en.home_cards, "Tab / h / l"),
+      (en.home_now_playing, "Enter"),
+      (en.home_top_playlists, "Enter / s / i / D"),
+      (en.home_recent, "Enter / a / P / i"),
+    ]
+    .into_iter()
+    .map(|(description, key)| {
+      vec![
+        description.to_string(),
+        key.to_string(),
+        en.context_general.to_string(),
+      ]
+    })
+    .collect();
+    entries.extend(home_rows.iter().cloned());
     let enabled = |row: &Vec<String>| {
       row[0] != "Move selection to middle of list"
         && (cfg!(feature = "cover-art") || row[0] != "Go to cover art view")
@@ -1338,6 +1375,7 @@ mod tests {
       expected.push(cross_offline.clone());
       expected.push(cross_detail.clone());
       expected.extend(player_rows.iter().cloned());
+      expected.extend(home_rows.iter().cloned());
       assert_eq!(
         help_rows(&app),
         expected,

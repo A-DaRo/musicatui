@@ -129,7 +129,7 @@ fn close_playlist_prompt(app: &mut App) {
 fn process_new_playlist(app: &mut App, input: String) {
   close_playlist_prompt(app);
   if let Some(index) = app.create_home_playlist(&input) {
-    app.view.home_pane = crate::tui::ui::home::PLAYLISTS_PANE;
+    app.view.home_card = crate::tui::ui::home::PLAYLISTS_PANE;
     app.view.home_cursor[crate::tui::ui::home::PLAYLISTS_PANE] = index;
   }
 }

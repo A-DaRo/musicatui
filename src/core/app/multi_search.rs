@@ -451,7 +451,7 @@ impl App {
   }
 
   /// The queue item for a combined-search track; `None` when its URI names no source.
-  fn queue_item_for_track(track: &TrackInfo) -> Option<crate::core::engine::QueueItem> {
+  pub(super) fn queue_item_for_track(track: &TrackInfo) -> Option<crate::core::engine::QueueItem> {
     let uri = track.uri.clone()?;
     let site = crate::core::cross_playlists::candidate_site_for_uri(&uri)?;
     Some(crate::core::engine::QueueItem {

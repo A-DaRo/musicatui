@@ -601,12 +601,15 @@ pub fn spawn_history_collector(app: Arc<Mutex<App>>) -> HistoryCollectorHandle {
       Ok::<_, anyhow::Error>((
         qualified_day_totals(&listens),
         latest_playlist_listens(&listens),
+        listens,
       ))
     })
     .await
     {
-      Ok(Ok((totals, playlist_listens))) => {
-        app.lock().await.set_playlist_last_listens(playlist_listens);
+      Ok(Ok((totals, playlist_listens, listens))) => {
+        let mut app = app.lock().await;
+        app.set_playlist_last_listens(playlist_listens);
+        app.set_home_listens(listens);
         Some(totals)
       }
       Ok(Err(error)) => {
@@ -724,6 +727,7 @@ pub fn spawn_history_collector(app: Arc<Mutex<App>>) -> HistoryCollectorHandle {
           {
             let mut app = app.lock().await;
             app.record_playlist_listen(&record);
+            app.record_home_listen(&record);
             app.record_session_play(session_play(&record));
           }
           if record.qualified {
