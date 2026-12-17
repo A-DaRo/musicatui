@@ -81,6 +81,14 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       });
       true
     }
+    IoEvent::GetBandcampDurations(generation, page_urls) => {
+      let task_app = Arc::clone(app);
+      let (generation, page_urls) = (*generation, page_urls.clone());
+      tokio::spawn(async move {
+        run_bandcamp_durations(&task_app, generation, page_urls).await;
+      });
+      true
+    }
     IoEvent::GetCollectionTracks(collection, generation) => {
       let task_app = Arc::clone(app);
       let (collection, generation) = (collection.clone(), *generation);
@@ -385,11 +393,46 @@ async fn run_multi_source_search(
         MULTI_SEARCH_TIMEOUT.as_secs()
       )),
     };
-  app
-    .lock()
-    .await
-    .set_multi_source_answer(generation, site, outcome);
+  let mut guard = app.lock().await;
+  let stored = guard.set_multi_source_answer(generation, site, outcome);
+  // Only the search on screen starts its Bandcamp lengths; a stale answer stored nothing.
+  if stored && site == crate::core::app::SearchSite::Bandcamp {
+    guard.request_bandcamp_durations();
+  }
 }
+
+/// Read the lengths of the Bandcamp track pages a combined search listed, at most
+/// [`BANDCAMP_DURATION_CONCURRENCY`] pages at a time. Each length is written back under
+/// `generation` as it arrives, and a page that fails leaves its row without a length. A
+/// page read for a search that is no longer on screen is skipped.
+async fn run_bandcamp_durations(app: &Arc<Mutex<App>>, generation: u64, page_urls: Vec<String>) {
+  use futures::StreamExt;
+  futures::stream::iter(page_urls)
+    .map(|page_url| async move {
+      if !app.lock().await.multi_search_is_current(generation) {
+        return (page_url, None);
+      }
+      let duration_ms = match super::site_search::bandcamp_track_duration_ms(&page_url).await {
+        Ok(duration_ms) => duration_ms,
+        Err(error) => {
+          log::info!("Bandcamp track length unavailable: {error:#}");
+          None
+        }
+      };
+      (page_url, duration_ms)
+    })
+    .buffer_unordered(BANDCAMP_DURATION_CONCURRENCY)
+    .for_each(|(page_url, duration_ms)| async move {
+      app
+        .lock()
+        .await
+        .set_multi_source_duration(generation, &page_url, duration_ms);
+    })
+    .await;
+}
+
+/// How many Bandcamp track pages a batch reads at the same time.
+const BANDCAMP_DURATION_CONCURRENCY: usize = 4;
 
 /// List the tracks of an album or playlist the combined search found, and report them under
 /// the request's generation. A failure or a timeout is reported as the request's failure.
