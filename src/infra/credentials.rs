@@ -469,6 +469,17 @@ fn cookie_path(credential: Option<Credential>) -> Option<PathBuf> {
   }
 }
 
+/// Logs at info, once per call, that `call` runs signed out because `service` has no sign-in.
+/// Names the call and the service only, never a credential value.
+pub fn log_signed_out_once(service: Service, call: &'static str) {
+  static LOGGED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+  let mut logged = LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+  if !logged.contains(&call) {
+    logged.push(call);
+    log::info!("{call} runs signed out: no {} sign-in", service.name());
+  }
+}
+
 /// Whether a failed call was refused for want of a valid sign-in.
 pub fn is_auth_failure(error: &anyhow::Error) -> bool {
   if let Some(refused) = error.downcast_ref::<Refused>() {

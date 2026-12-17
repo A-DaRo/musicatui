@@ -10,11 +10,14 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
-use reqwest::header::{CONTENT_TYPE, COOKIE, LOCATION, ORIGIN};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, LOCATION, ORIGIN};
 use reqwest::{redirect, StatusCode};
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
+
+use super::platform_mix::{self, sapisid_hash};
+use crate::infra::credentials::{self, CredentialSource, Service};
 
 const BASE_URL: &str = "https://music.youtube.com";
 /// The server still accepts versions from years ago; bump it with the web client now and then.
@@ -36,6 +39,54 @@ const FIRST_COOLDOWN: Duration = Duration::from_secs(60);
 const MAX_COOLDOWN: Duration = Duration::from_secs(30 * 60);
 /// The cover size asked for in place of the 60 or 120 px thumbnails of a row.
 const COVER_SIZE: &str = "=w544-h544-l90-rj";
+
+/// The consent cookie that accepts the cookie notice on every request.
+const CONSENT_COOKIE: &str = "SOCS=CAI";
+
+/// The request language and region, from the locale the process runs in.
+#[derive(Debug, PartialEq, Eq)]
+struct Locale {
+  /// The interface language (`hl`), `en` when the locale names none.
+  hl: String,
+  /// The region (`gl`), when the locale names one.
+  gl: Option<String>,
+}
+
+/// The locale of a `LANG`-style value such as `it_IT.UTF-8`: `hl` is the language and `gl` the
+/// region, both lower or upper case as the locale writes them. `C`, `POSIX` and unset values
+/// name no region.
+fn locale_from_lang(lang: Option<&str>) -> Locale {
+  let base = lang
+    .unwrap_or_default()
+    .split(['.', '@'])
+    .next()
+    .unwrap_or_default();
+  let mut parts = base.split('_');
+  let language = parts
+    .next()
+    .filter(|language| language.len() == 2 && language.bytes().all(|b| b.is_ascii_alphabetic()))
+    .map(str::to_ascii_lowercase);
+  let region = parts
+    .next()
+    .filter(|region| region.len() == 2 && region.bytes().all(|b| b.is_ascii_alphabetic()))
+    .map(str::to_ascii_uppercase);
+  Locale {
+    hl: language.unwrap_or_else(|| "en".to_string()),
+    gl: region,
+  }
+}
+
+/// The locale this process runs in, from `LANG`.
+fn locale_from_env() -> Locale {
+  locale_from_lang(std::env::var("LANG").ok().as_deref())
+}
+
+fn unix_seconds() -> u64 {
+  std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map(|d| d.as_secs())
+    .unwrap_or(0)
+}
 
 /// Its text contains "429", so `is_rate_limited_error` ends a playlist sync run on it.
 #[derive(Debug)]
@@ -70,6 +121,8 @@ pub(crate) struct MusicSearch {
   http: reqwest::Client,
   base_url: String,
   gate: Mutex<Gate>,
+  /// The YouTube sign-in each request is sent with. Signed out when it has none.
+  credentials: Arc<CredentialSource>,
 }
 
 impl MusicSearch {
@@ -80,10 +133,18 @@ impl MusicSearch {
       return Arc::new(Self::new("http://127.0.0.1:9"));
     }
     static SHARED: OnceLock<Arc<MusicSearch>> = OnceLock::new();
-    SHARED.get_or_init(|| Arc::new(Self::new(BASE_URL))).clone()
+    SHARED
+      .get_or_init(|| Arc::new(Self::with_credentials(BASE_URL, credentials::shared())))
+      .clone()
   }
 
+  /// A client that reads the process-wide sign-in.
   pub(crate) fn new(base_url: &str) -> Self {
+    Self::with_credentials(base_url, credentials::shared())
+  }
+
+  /// A client whose requests carry the sign-in of `credentials`.
+  pub(crate) fn with_credentials(base_url: &str, credentials: Arc<CredentialSource>) -> Self {
     let now = Instant::now();
     MusicSearch {
       http: reqwest::Client::builder()
@@ -100,6 +161,28 @@ impl MusicSearch {
         cooldown: FIRST_COOLDOWN,
         visitor_id: None,
       }),
+      credentials,
+    }
+  }
+
+  /// The YouTube cookie header of the sign-in, or `None` when the process has none (logged
+  /// once). A cookie file that cannot be read counts as no sign-in.
+  async fn sign_in_cookie(&self) -> Option<String> {
+    let result = self
+      .credentials
+      .with_refresh(Service::YouTube, |snapshot| async move {
+        let path = snapshot
+          .youtube_cookies
+          .ok_or_else(|| anyhow!("no YouTube sign-in"))?;
+        platform_mix::read_youtube_cookie(&path).await
+      })
+      .await;
+    match result {
+      Ok(cookie) => Some(cookie),
+      Err(_) => {
+        credentials::log_signed_out_once(Service::YouTube, "YouTube Music search");
+        None
+      }
     }
   }
 
@@ -153,15 +236,27 @@ impl MusicSearch {
     params: &str,
     visitor_id: &mut Option<String>,
   ) -> Result<Value> {
+    let signed_in = self.sign_in_cookie().await;
+    let locale = locale_from_env();
+    let mut client = json!({
+      "clientName": "WEB_REMIX",
+      "clientVersion": CLIENT_VERSION,
+      "hl": locale.hl,
+    });
+    if let Some(region) = &locale.gl {
+      client["gl"] = json!(region);
+    }
     let body = json!({
-      "context": { "client": {
-        "clientName": "WEB_REMIX",
-        "clientVersion": CLIENT_VERSION,
-        "hl": "en",
-      } },
+      "context": { "client": client },
       "query": query,
       "params": params,
     });
+    // The consent cookie is merged into the sign-in: it accepts the cookie notice, so EU
+    // requests get results and not a consent page.
+    let cookie = match &signed_in {
+      Some(sign_in) => format!("{sign_in}; {CONSENT_COOKIE}"),
+      None => CONSENT_COOKIE.to_string(),
+    };
     let mut request = self
       .http
       .post(format!(
@@ -169,9 +264,14 @@ impl MusicSearch {
         self.base_url
       ))
       .header(ORIGIN, BASE_URL)
-      // Accepts the cookie notice, so EU requests get results and not a consent page.
-      .header(COOKIE, "SOCS=CAI")
+      .header(COOKIE, cookie.as_str())
       .json(&body);
+    if let Some(auth) = signed_in
+      .as_deref()
+      .and_then(|sign_in| sapisid_hash(sign_in, BASE_URL, unix_seconds()))
+    {
+      request = request.header(AUTHORIZATION, auth);
+    }
     if let Some(visitor_id) = visitor_id.as_deref() {
       request = request.header("X-Goog-Visitor-Id", visitor_id);
     }
@@ -784,5 +884,78 @@ mod collection_tests {
     assert_eq!(parse_track_count("1,204 songs"), Some(1204));
     assert_eq!(parse_track_count("Some Author"), None);
     assert_eq!(parse_track_count(" songs"), None);
+  }
+}
+
+#[cfg(test)]
+mod sign_in_tests {
+  use super::tests::{serve, FIXTURE};
+  use super::*;
+  use crate::infra::credentials::Snapshot;
+
+  /// A client whose sign-in is a cookie file holding a fake SAPISID.
+  fn signed_in_client(base: &str, dir: &tempfile::TempDir) -> MusicSearch {
+    let path = dir.path().join("youtube.txt");
+    std::fs::write(
+      &path,
+      ".youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tfake-sapisid\n",
+    )
+    .unwrap();
+    let snapshot = Snapshot {
+      youtube_cookies: Some(path),
+      ..Snapshot::default()
+    };
+    MusicSearch::with_credentials(base, Arc::new(CredentialSource::fixed(snapshot)))
+  }
+
+  #[test]
+  fn the_locale_gives_the_request_language_and_region() {
+    assert_eq!(
+      locale_from_lang(Some("it_IT.UTF-8")),
+      Locale {
+        hl: "it".into(),
+        gl: Some("IT".into())
+      }
+    );
+    assert_eq!(
+      locale_from_lang(Some("en_US@euro")),
+      Locale {
+        hl: "en".into(),
+        gl: Some("US".into())
+      }
+    );
+    // The C and POSIX locales name no region, and an unset LANG names neither.
+    for lang in [Some("C"), Some("POSIX"), Some("C.UTF-8"), None] {
+      assert_eq!(locale_from_lang(lang).gl, None, "{lang:?}");
+    }
+    assert_eq!(locale_from_lang(None).hl, "en");
+  }
+
+  #[tokio::test]
+  async fn a_signed_in_search_sends_the_sign_in_with_the_consent_cookie_and_authorization() {
+    let dir = tempfile::tempdir().unwrap();
+    let (base, server) = serve(vec![("200 OK", "application/json", FIXTURE)]).await;
+    let search = signed_in_client(&base, &dir);
+    assert_eq!(search.search_songs("song").await.unwrap().len(), 2);
+    let head = server.await.unwrap().remove(0).to_ascii_lowercase();
+    assert!(
+      head.contains("cookie: sapisid=fake-sapisid; socs=cai"),
+      "{head}"
+    );
+    assert!(head.contains("authorization: sapisidhash "), "{head}");
+  }
+
+  #[tokio::test]
+  async fn a_search_without_a_sign_in_is_signed_out_with_only_the_consent_cookie() {
+    let (base, server) = serve(vec![("200 OK", "application/json", FIXTURE)]).await;
+    let search = MusicSearch::with_credentials(
+      &base,
+      Arc::new(CredentialSource::fixed(Snapshot::default())),
+    );
+    assert_eq!(search.search_songs("song").await.unwrap().len(), 2);
+    let head = server.await.unwrap().remove(0).to_ascii_lowercase();
+    assert!(head.contains("cookie: socs=cai\r\n"), "{head}");
+    assert!(!head.contains("authorization:"), "{head}");
+    assert!(!head.contains("sapisid"), "{head}");
   }
 }

@@ -15,6 +15,27 @@
 //! - **SoundCloud** gets `--username oauth --password <token>` when
 //!   `SPOTATUI_SOUNDCLOUD_OAUTH_TOKEN` is set, and nothing else.
 //!
+//! Every request the app makes to YouTube and SoundCloud is signed in; Bandcamp is
+//! signed out only for the audio it streams or downloads. A call whose sign-in is
+//! missing falls back to signed out and logs that once, by call name. The table
+//! below is the audit of every network call, by module.
+//!
+//! | Call | Module | Sign-in |
+//! |------|--------|---------|
+//! | YouTube Music search (songs, albums, playlists) | `music` | YouTube cookies + SAPISIDHASH; consent cookie merged |
+//! | YouTube Music radio (`next`, Up Next) | `mix` (`fetch_youtube_next`) | YouTube cookies + SAPISIDHASH |
+//! | YouTube Music home, mix tracks, library, likes, collections | `platform_mix`, `likes`, `collections` | YouTube cookies + SAPISIDHASH |
+//! | YouTube audio stream, download, mark watched | `mod` (`run`) | YouTube cookies file (`--cookies`) |
+//! | YouTube cross copy lookups | `cross` (via `music`) | YouTube cookies + SAPISIDHASH |
+//! | SoundCloud mixed selections, system playlists, track lookup | `platform_mix` | OAuth token |
+//! | SoundCloud related tracks, search, audio stream | `mix`, `site_search`, `mod` (`run`) | OAuth token (`--username oauth`) |
+//! | SoundCloud likes, collections, play history | `likes`, `collections`, `crossfeed` | OAuth token |
+//! | SoundCloud cover art (oEmbed) | `track_art` | none: a public endpoint with no sign-in to send |
+//! | Bandcamp track related, album pages | `mix` (`fetch_bandcamp_related`) | Bandcamp cookie when present |
+//! | Bandcamp search, page reads | `site_search` | Bandcamp cookie when present |
+//! | Bandcamp cover art (track page) | `track_art` | Bandcamp cookie when present |
+//! | Bandcamp audio stream, download | `mod` (`run`) | none (`--no-cookies --no-cache-dir`) |
+//!
 //! The token is an argument of the yt-dlp process, so it is visible to
 //! anything that lists processes. Error text never carries it: see [`redact`].
 

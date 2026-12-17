@@ -2,8 +2,9 @@
 //!
 //! A track from a cross playlist, a mix or the restored queue has no image address, so its cover
 //! is looked up once: a Bandcamp track page's `og:image` and a SoundCloud oEmbed `thumbnail_url`.
-//! Both are public, signed-out reads. The answer goes into the App's per-URI record, where the
-//! cover lookup finds it.
+//! The Bandcamp page is read with the Bandcamp sign-in when the process has one; the SoundCloud
+//! oEmbed is a public endpoint with no sign-in to send. The answer goes into the App's per-URI
+//! record, where the cover lookup finds it.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,8 +14,10 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use super::site::Site;
+use super::site_search::bandcamp_sign_in_cookie;
 use crate::core::app::App;
 use crate::core::cross_playlists::{candidate_site_for_uri, CandidateSite};
+use crate::infra::credentials;
 
 /// The `og:image` address in a Bandcamp track page, whichever attribute comes first.
 pub(crate) fn parse_og_image(html: &str) -> Option<String> {
@@ -58,13 +61,12 @@ pub(crate) async fn resolve_track_art(uri: &str) -> Result<Option<String>> {
   let page = site_of_uri.watch_url(&target)?;
   match site {
     CandidateSite::Bandcamp => {
-      let html = client
-        .get(&page)
-        .send()
-        .await?
-        .error_for_status()?
-        .text()
-        .await?;
+      let cookie = bandcamp_sign_in_cookie(&credentials::shared(), "Bandcamp cover art").await;
+      let mut request = client.get(&page);
+      if let Some(cookie) = cookie {
+        request = request.header(reqwest::header::COOKIE, cookie);
+      }
+      let html = request.send().await?.error_for_status()?.text().await?;
       Ok(parse_og_image(&html))
     }
     CandidateSite::SoundCloud => {

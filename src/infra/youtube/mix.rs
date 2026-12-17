@@ -1,12 +1,12 @@
 //! Fetching autoplay mixes: the recommendations of the last few qualified
 //! listens, from YouTube Music (InnerTube `next`) and SoundCloud (the
 //! `/recommended` list of a track), and from Bandcamp (the "you may also like"
-//! list of a track page, read logged out). The de-duplication and interleave
-//! are in [`crate::core::mix`].
+//! list of a track page). The de-duplication and interleave are in
+//! [`crate::core::mix`].
 //!
-//! Every request is anonymous. YouTube Music's `next` is called without
-//! cookies, and SoundCloud's list goes through the site's own credential
-//! rules (see [`super::site`]).
+//! Every request is signed in when the site has a sign-in: YouTube Music's `next`
+//! carries the YouTube cookies, SoundCloud's list the OAuth token, and a Bandcamp
+//! page the Bandcamp cookie. The per-call rules are in the table of [`super::site`].
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -20,14 +20,16 @@ use super::cross::{complete_entry, queue_track};
 use super::dispatch::build_source;
 use super::platform_mix::{self, sapisid_hash, ListedMix, TrackSource};
 use super::site::Site;
+use super::site_search::bandcamp_sign_in_cookie;
 use super::{is_valid_video_id, uri_for_video_id, video_id_from_uri, YouTubeSource};
 use crate::core::app::{
   App, HomeMixes, MixLoad, PlatformMix, PLATFORM_MIXES_PER_SITE, TOTAL_MIX_THEMES,
 };
 use crate::core::cross_playlists::{
-  resolver, store, Candidate, CandidateSite, Candidates, CrossEntry, CrossFile,
+  candidate_site_for_uri, resolver, store, Candidate, CandidateSite, Candidates, CrossEntry,
+  CrossFile,
 };
-use crate::core::engine::{AlgoMode, Engine, PlayQueue, QueueItem, RefillRequest};
+use crate::core::engine::{AlgoMode, Engine, Origin, PlayQueue, QueueItem, RefillRequest};
 use crate::core::mix::{
   dedupe, identity_key, interleave, MixCandidate, MixSource, MixWeights, HISTORY_WINDOW, MIX_SIZE,
 };
@@ -158,11 +160,17 @@ fn clock_ms(text: &str) -> Option<u64> {
 }
 
 /// Calls the InnerTube `next` endpoint for `video_id`, with the radio playlist
-/// of that video (`RDAMVM<id>`). Anonymous: no cookies are sent.
-pub(crate) async fn fetch_youtube_next(base: &str, video_id: &str) -> Result<Vec<MixCandidate>> {
+/// of that video (`RDAMVM<id>`). Signed in with the YouTube cookies when the process has
+/// them, so the radio follows the account's taste; signed out otherwise.
+pub(crate) async fn fetch_youtube_next(
+  source: &YouTubeSource,
+  base: &str,
+  video_id: &str,
+) -> Result<Vec<MixCandidate>> {
   if !is_valid_video_id(video_id) {
     return Err(anyhow!("Invalid YouTube video id for a mix seed"));
   }
+  let cookie = youtube_sign_in_cookie(source).await;
   let body = json!({
     "context": { "client": {
       "clientName": "WEB_REMIX",
@@ -176,11 +184,31 @@ pub(crate) async fn fetch_youtube_next(base: &str, video_id: &str) -> Result<Vec
     base,
     "/youtubei/v1/next?prettyPrint=false",
     &body,
-    None,
+    cookie.as_deref(),
     NEXT_TIMEOUT,
   )
   .await?;
   Ok(parse_next(&value, video_id))
+}
+
+/// The YouTube cookie header of the process's sign-in, or `None` when there is none (logged
+/// once, by name of the call). Never the value.
+async fn youtube_sign_in_cookie(source: &YouTubeSource) -> Option<String> {
+  let result = source
+    .with_sign_in(Service::YouTube, |snapshot| async move {
+      let path = snapshot
+        .youtube_cookies
+        .ok_or_else(|| anyhow!("no YouTube sign-in"))?;
+      platform_mix::read_youtube_cookie(&path).await
+    })
+    .await;
+  match result {
+    Ok(cookie) => Some(cookie),
+    Err(_) => {
+      credentials::log_signed_out_once(Service::YouTube, "YouTube Music radio");
+      None
+    }
+  }
 }
 
 /// The one InnerTube POST of this crate: `path` on music.youtube.com with a JSON body. With a
@@ -386,14 +414,27 @@ pub(crate) fn parse_bandcamp_album_first_track(
 }
 
 /// The Bandcamp recommendations of a track page: the first track of each
-/// recommended album. Every request is logged out, with a client that keeps
-/// no cookies. An album that fails is skipped.
-pub(crate) async fn fetch_bandcamp_related(page: &str) -> Result<Vec<MixCandidate>> {
+/// recommended album. The requests carry the Bandcamp sign-in when the process
+/// has one, and none otherwise. A client keeps no cookies of its own. An album
+/// that fails is skipped.
+pub(crate) async fn fetch_bandcamp_related(
+  source: &YouTubeSource,
+  page: &str,
+) -> Result<Vec<MixCandidate>> {
   let track_url = Site::Bandcamp.watch_url(page)?;
-  let client = reqwest::Client::builder()
+  let cookie = bandcamp_sign_in_cookie(&source.credentials, "Bandcamp related tracks").await;
+  let mut builder = reqwest::Client::builder()
     .user_agent(USER_AGENT)
-    .timeout(BANDCAMP_TIMEOUT)
-    .build()?;
+    .timeout(BANDCAMP_TIMEOUT);
+  if let Some(cookie) = cookie {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+      reqwest::header::COOKIE,
+      reqwest::header::HeaderValue::from_str(&cookie)?,
+    );
+    builder = builder.default_headers(headers);
+  }
+  let client = builder.build()?;
   let html = client
     .get(&track_url)
     .send()
@@ -462,7 +503,7 @@ async fn fill_native_queue_with(app: &Arc<Mutex<App>>, weights: MixWeights) -> u
   for seed in seeds {
     match seed {
       Seed::YouTube(id) if weights.youtube > 0 => {
-        match fetch_youtube_next(INNERTUBE_BASE, &id).await {
+        match fetch_youtube_next(&source, INNERTUBE_BASE, &id).await {
           Ok(found) => youtube.extend(found),
           Err(error) => log::info!("autoplay mix: YouTube Music next failed: {error}"),
         }
@@ -473,10 +514,12 @@ async fn fill_native_queue_with(app: &Arc<Mutex<App>>, weights: MixWeights) -> u
           Err(error) => log::info!("autoplay mix: SoundCloud related failed: {error:#}"),
         }
       }
-      Seed::Bandcamp(page) if weights.bandcamp > 0 => match fetch_bandcamp_related(&page).await {
-        Ok(found) => bandcamp.extend(found),
-        Err(error) => log::info!("autoplay mix: Bandcamp related failed: {error:#}"),
-      },
+      Seed::Bandcamp(page) if weights.bandcamp > 0 => {
+        match fetch_bandcamp_related(&source, &page).await {
+          Ok(found) => bandcamp.extend(found),
+          Err(error) => log::info!("autoplay mix: Bandcamp related failed: {error:#}"),
+        }
+      }
       _ => {}
     }
   }
@@ -768,24 +811,11 @@ pub(crate) fn home_mixes_from_history(records: &[ListenRecord]) -> HomeMixes {
 /// recommenders' answer, and the tracks it buffers move to the native queue.
 const HOME_FILL_ROUNDS: usize = 3;
 
-/// The seeds one refill round fetches from: the play queue's seeds when it has them, otherwise
-/// the listen history's newest qualified listens for that platform (a cold start).
-fn home_seeds(request_seeds: &[QueueItem], site: CandidateSite, history: &[Seed]) -> Vec<Seed> {
-  if request_seeds.is_empty() {
-    return history
-      .iter()
-      .filter(|seed| {
-        matches!(
-          (seed, site),
-          (Seed::YouTube(_), CandidateSite::YouTube)
-            | (Seed::SoundCloud(_), CandidateSite::SoundCloud)
-        )
-      })
-      .take(2)
-      .cloned()
-      .collect();
-  }
-  request_seeds
+/// The seeds one refill round fetches from for `site`: the seeds of that platform, bridged
+/// (see [`bridge_seeds`]) so a seed from another platform steers this one too. The caller
+/// passes the play queue's seeds, or the listen history on a cold start.
+fn home_seeds(seeds: &[QueueItem], site: CandidateSite) -> Vec<Seed> {
+  seeds
     .iter()
     .filter_map(|item| match Site::from_uri(&item.uri) {
       Some(Site::YouTube) if site == CandidateSite::YouTube => video_id_from_uri(&item.uri)
@@ -801,51 +831,95 @@ fn home_seeds(request_seeds: &[QueueItem], site: CandidateSite, history: &[Seed]
     .collect()
 }
 
-/// Recommenders have no Bandcamp list, so a Bandcamp seed is first looked up by artist and title
-/// on YouTube Music or SoundCloud, with the same search the copy lookup uses. The copy found
-/// takes the seed's place; a seed with no copy found is dropped.
+/// The copy of `item` on one of the `wanted` platforms, found by artist and title with the copy
+/// lookup's search (the cross entry's copy first, then a confident match). `None` when no
+/// platform in `wanted` has a confident copy.
+async fn copy_of(
+  app: &Arc<Mutex<App>>,
+  item: &QueueItem,
+  wanted: &[CandidateSite],
+) -> Option<QueueItem> {
+  let mut entry = CrossEntry {
+    artist: item.artist.clone(),
+    title: item.title.clone(),
+    duration_ms: item.duration_ms,
+    added: String::new(),
+    candidates: Candidates::default(),
+    local_path: None,
+  };
+  // The item's own copy is known, so the lookup must not search for it again.
+  entry.candidates.set(
+    item.site,
+    Candidate {
+      uri: item.uri.clone(),
+      verified: false,
+      streamable: Some(false),
+    },
+  );
+  complete_entry(app, &mut entry).await;
+  wanted.iter().find_map(|site| {
+    entry.candidates.get(*site).map(|copy| QueueItem {
+      site: *site,
+      uri: copy.uri.clone(),
+      ..item.clone()
+    })
+  })
+}
+
+/// Bridges the seeds across platforms, so every platform's recommender hears every seed.
+///
+/// A Bandcamp seed has no recommender, so it is replaced by its YouTube Music or SoundCloud
+/// copy, and dropped when neither has a confident copy. A YouTube Music or SoundCloud seed
+/// stays, and its confident copy on the other platform joins it, so a SoundCloud listen steers
+/// YouTube Music's suggestions and the reverse. A seed with no copy steers only its own platform.
 async fn bridge_seeds(app: &Arc<Mutex<App>>, seeds: &[QueueItem]) -> Vec<QueueItem> {
   let mut bridged = Vec::with_capacity(seeds.len());
   for item in seeds {
-    if !item.needs_seed_bridge() {
-      bridged.push(item.clone());
+    if item.needs_seed_bridge() {
+      if let Some(copy) = copy_of(
+        app,
+        item,
+        &[CandidateSite::YouTube, CandidateSite::SoundCloud],
+      )
+      .await
+      {
+        bridged.push(copy);
+      }
       continue;
     }
-    let mut entry = CrossEntry {
-      artist: item.artist.clone(),
-      title: item.title.clone(),
-      duration_ms: item.duration_ms,
-      added: String::new(),
-      candidates: Candidates::default(),
-      local_path: None,
+    bridged.push(item.clone());
+    let other = match item.site {
+      CandidateSite::YouTube => CandidateSite::SoundCloud,
+      CandidateSite::SoundCloud => CandidateSite::YouTube,
+      CandidateSite::Bandcamp => continue,
     };
-    // The Bandcamp copy is the one being bridged, so the lookup must not search for it again.
-    entry.candidates.set(
-      CandidateSite::Bandcamp,
-      Candidate {
-        uri: item.uri.clone(),
-        verified: false,
-        streamable: Some(false),
-      },
-    );
-    complete_entry(app, &mut entry).await;
-    let found = [CandidateSite::YouTube, CandidateSite::SoundCloud]
-      .into_iter()
-      .find_map(|site| {
-        entry
-          .candidates
-          .get(site)
-          .map(|copy| (site, copy.uri.clone()))
-      });
-    if let Some((site, uri)) = found {
-      bridged.push(QueueItem {
-        site,
-        uri,
-        ..item.clone()
-      });
+    if let Some(copy) = copy_of(app, item, &[other]).await {
+      bridged.push(copy);
     }
   }
   bridged
+}
+
+/// The newest qualified listens of every platform as queue items, the seeds of a cold start.
+fn recent_seed_items(records: &[ListenRecord]) -> Vec<QueueItem> {
+  records
+    .iter()
+    .rev()
+    .filter(|record| record.qualified)
+    .take(SEED_COUNT)
+    .filter_map(|record| {
+      let uri = record.item_uri.clone()?;
+      let site = candidate_site_for_uri(&uri)?;
+      Some(QueueItem {
+        site,
+        uri,
+        artist: record.artists.join(", "),
+        title: record.title.clone(),
+        duration_ms: (record.duration_ms > 0).then_some(u64::from(record.duration_ms)),
+        origin: Origin::Pick,
+      })
+    })
+    .collect()
 }
 
 /// Fetches one refill request's answer: each recommender the engine asks gets a list of its
@@ -855,19 +929,33 @@ async fn fetch_refill_lists(
   request: &RefillRequest,
 ) -> Vec<(CandidateSite, String, Vec<MixCandidate>)> {
   let source = build_source(app).await;
-  let history = tokio::task::spawn_blocking(load_listens)
+  let records = tokio::task::spawn_blocking(load_listens)
     .await
     .ok()
     .and_then(Result::ok)
-    .map(|records| seeds(&records))
     .unwrap_or_default();
-  let seeds = bridge_seeds(app, &request.seeds).await;
+  // A cold start (the play queue has no seeds) takes the listen history's seeds of every platform.
+  let requested = if request.seeds.is_empty() {
+    recent_seed_items(&records)
+  } else {
+    request.seeds.clone()
+  };
+  let seeds = bridge_seeds(app, &requested).await;
   let mut lists = Vec::new();
   for site in &request.sites {
     let mut found = Vec::new();
-    for seed in home_seeds(&seeds, *site, &history) {
+    let hint = match site {
+      CandidateSite::YouTube => "YTM Up Next",
+      CandidateSite::SoundCloud => "SC Related",
+      CandidateSite::Bandcamp => "BC Related",
+    };
+    log::info!(
+      "home mix refill ({hint}): seeds [{}]",
+      seed_names(&seeds, *site)
+    );
+    for seed in home_seeds(&seeds, *site) {
       match seed {
-        Seed::YouTube(id) => match fetch_youtube_next(INNERTUBE_BASE, &id).await {
+        Seed::YouTube(id) => match fetch_youtube_next(&source, INNERTUBE_BASE, &id).await {
           Ok(more) => found.extend(more),
           Err(error) => log::info!("home mix: YouTube Music next failed: {error}"),
         },
@@ -878,14 +966,23 @@ async fn fetch_refill_lists(
         Seed::Bandcamp(_) => {}
       }
     }
-    let hint = match site {
-      CandidateSite::YouTube => "YTM Up Next",
-      CandidateSite::SoundCloud => "SC Related",
-      CandidateSite::Bandcamp => "BC Related",
-    };
+    log::info!(
+      "home mix refill ({hint}): fetched {} suggestions",
+      found.len()
+    );
     lists.push((*site, hint.to_string(), found));
   }
   lists
+}
+
+/// The seeds of `site` as `artist — title`, for the refill log.
+fn seed_names(seeds: &[QueueItem], site: CandidateSite) -> String {
+  seeds
+    .iter()
+    .filter(|item| item.site == site)
+    .map(|item| format!("{} — {}", item.artist, item.title))
+    .collect::<Vec<_>>()
+    .join("; ")
 }
 
 /// Answers one refill request: fetches the recommenders' lists and hands them to the play
@@ -1003,21 +1100,85 @@ pub(crate) async fn preview_mix(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::infra::youtube::music::MusicSearch;
+  use crate::infra::youtube::site::SiteCredentials;
+
+  fn seed_item(site: CandidateSite, uri: &str, artist: &str) -> QueueItem {
+    QueueItem {
+      site,
+      uri: uri.to_string(),
+      artist: artist.to_string(),
+      title: "T".to_string(),
+      duration_ms: None,
+      origin: Origin::Pick,
+    }
+  }
 
   #[test]
-  fn a_home_refill_without_seeds_takes_the_platforms_own_history() {
-    let history = vec![
-      Seed::YouTube("dQw4w9WgXcQ".into()),
-      Seed::SoundCloud("https://soundcloud.com/a/b".into()),
+  fn each_platform_takes_its_own_seeds_and_the_bridged_copies_of_the_others() {
+    let yt = Site::YouTube.page_uri("dQw4w9WgXcQ").unwrap();
+    let sc = Site::SoundCloud
+      .page_uri("https://soundcloud.com/a/b")
+      .unwrap();
+    // A SoundCloud listen bridged to a YouTube Music copy steers the YouTube list too.
+    let bridged_copy = seed_item(CandidateSite::YouTube, "youtube:copyCopyYYY", "A");
+    let seeds = vec![
+      seed_item(CandidateSite::YouTube, &yt, "Y"),
+      seed_item(CandidateSite::SoundCloud, &sc, "S"),
+      bridged_copy,
     ];
     assert_eq!(
-      home_seeds(&[], CandidateSite::SoundCloud, &history),
+      home_seeds(&seeds, CandidateSite::SoundCloud),
       vec![Seed::SoundCloud("https://soundcloud.com/a/b".into())]
     );
     assert_eq!(
-      home_seeds(&[], CandidateSite::YouTube, &history),
-      vec![Seed::YouTube("dQw4w9WgXcQ".into())]
+      home_seeds(&seeds, CandidateSite::YouTube),
+      vec![
+        Seed::YouTube("dQw4w9WgXcQ".into()),
+        Seed::YouTube("copyCopyYYY".into()),
+      ]
     );
+    assert_eq!(seed_names(&seeds, CandidateSite::SoundCloud), "S — T");
+  }
+
+  #[test]
+  fn a_cold_start_takes_the_newest_qualified_listens_of_every_platform() {
+    use crate::infra::history::{HistoryItemKind, HistoryPlaybackSource};
+    use chrono::Utc;
+    let record = |uri: Option<String>, qualified: bool| ListenRecord {
+      started_at: Utc::now(),
+      ended_at: Utc::now(),
+      listened_ms: 0,
+      duration_ms: 0,
+      qualified,
+      title: "T".into(),
+      artists: vec!["A".into(), "B".into()],
+      album: String::new(),
+      item_kind: HistoryItemKind::Track,
+      item_id: None,
+      item_uri: uri,
+      context_uri: None,
+      source: HistoryPlaybackSource::ExternalDevice,
+      image_url: None,
+    };
+    let yt = Site::YouTube.page_uri("aaaaaaaaaaa").unwrap();
+    let sc = Site::SoundCloud
+      .page_uri("https://soundcloud.com/a/one")
+      .unwrap();
+    let records = vec![
+      record(Some(yt.clone()), true),
+      record(Some(sc.clone()), true),
+      record(Some(yt), false),
+      record(None, true),
+    ];
+    let items = recent_seed_items(&records);
+    let sites: Vec<CandidateSite> = items.iter().map(|item| item.site).collect();
+    assert_eq!(
+      sites,
+      vec![CandidateSite::SoundCloud, CandidateSite::YouTube]
+    );
+    assert_eq!(items[0].artist, "A, B");
+    assert_eq!(items[0].title, "T");
   }
 
   fn row(id: &str, title: &str, artist: &str, length: &str) -> Value {
@@ -1071,7 +1232,14 @@ mod tests {
     );
     let (base, handle) =
       crate::infra::youtube::music::tests::serve(vec![("200 OK", "application/json", reply)]).await;
-    let rows = fetch_youtube_next(&base, "seed00000aa").await.unwrap();
+    let source = YouTubeSource::for_tests(
+      "yt-dlp",
+      SiteCredentials::default(),
+      Arc::new(MusicSearch::new(&base)),
+    );
+    let rows = fetch_youtube_next(&source, &base, "seed00000aa")
+      .await
+      .unwrap();
     let heads = handle.await.unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].uri, "youtube:aaaaaaaaaaa");
@@ -1081,6 +1249,34 @@ mod tests {
       heads[0]
     );
     assert!(!heads[0].to_ascii_lowercase().contains("cookie:"));
+  }
+
+  #[tokio::test]
+  async fn the_next_endpoint_is_signed_in_with_the_youtube_cookies() {
+    let reply: &'static str = Box::leak(
+      next_body(vec![row("aaaaaaaaaaa", "First", "Band", "3:00")])
+        .to_string()
+        .into_boxed_str(),
+    );
+    let (base, handle) =
+      crate::infra::youtube::music::tests::serve(vec![("200 OK", "application/json", reply)]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("youtube.txt");
+    std::fs::write(
+      &path,
+      ".youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tfake-sapisid\n",
+    )
+    .unwrap();
+    let creds = SiteCredentials::from_values(Some(path.to_string_lossy().into_owned()), None);
+    let source = YouTubeSource::for_tests("yt-dlp", creds, Arc::new(MusicSearch::new(&base)));
+    let rows = fetch_youtube_next(&source, &base, "seed00000aa")
+      .await
+      .unwrap();
+    let heads = handle.await.unwrap();
+    assert_eq!(rows.len(), 1);
+    let head = heads[0].to_ascii_lowercase();
+    assert!(head.contains("cookie: sapisid=fake-sapisid"), "{head}");
+    assert!(head.contains("authorization: sapisidhash "), "{head}");
   }
 
   #[test]

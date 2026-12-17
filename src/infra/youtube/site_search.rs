@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 use super::site::Site;
 use super::{YouTubeSource, SEARCH_LIMIT};
 use crate::core::plugin_api::TrackInfo;
-use crate::infra::credentials::{refused, Service};
+use crate::infra::credentials::{refused, CredentialSource, Service};
 
 pub(super) const BANDCAMP_BASE_URL: &str = "https://bandcamp.com";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -301,8 +301,8 @@ impl BandcampSearch {
     Ok(parse_album_autocomplete(&value))
   }
 
-  /// The text of one album or track page, read logged out. Only a page on Bandcamp's own
-  /// domain is fetched.
+  /// The text of one album or track page, read with the Bandcamp sign-in (the search client's
+  /// cookie, when the process has one). Only a page on Bandcamp's own domain is fetched.
   pub async fn fetch_page(&self, page_url: &str) -> Result<String> {
     let url = Site::Bandcamp.watch_url(page_url)?;
     let response = self.client()?.get(url).send().await?;
@@ -370,6 +370,29 @@ pub fn bandcamp_search_cookie(path: Option<&str>) -> Option<String> {
   let path = path.map(str::trim).filter(|path| !path.is_empty())?;
   let text = std::fs::read_to_string(path).ok()?;
   bandcamp_cookie_header(&text)
+}
+
+/// The Bandcamp `Cookie` header of the process's sign-in, read through `credentials`. `None`
+/// when there is none, which is logged once under `call`. The value is never logged.
+pub(crate) async fn bandcamp_sign_in_cookie(
+  credentials: &CredentialSource,
+  call: &'static str,
+) -> Option<String> {
+  let result = credentials
+    .with_refresh(Service::Bandcamp, |snapshot| async move {
+      let path = snapshot
+        .bandcamp_cookies
+        .ok_or_else(|| anyhow!("no Bandcamp sign-in"))?;
+      bandcamp_search_cookie(path.to_str()).ok_or_else(|| anyhow!("no Bandcamp sign-in"))
+    })
+    .await;
+  match result {
+    Ok(cookie) => Some(cookie),
+    Err(_) => {
+      crate::infra::credentials::log_signed_out_once(Service::Bandcamp, call);
+      None
+    }
+  }
 }
 
 /// The `identity` and `js_logged_in` cookies of the Bandcamp domain in a
