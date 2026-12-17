@@ -42,6 +42,7 @@ mod collections;
 pub mod cross;
 pub(crate) mod crossfeed;
 pub mod dispatch;
+mod likes;
 pub(crate) mod mix;
 mod music;
 pub(crate) mod platform_mix;
@@ -508,6 +509,56 @@ impl YouTubeSource {
     Ok(track_from_download_output(&stdout, target))
   }
 
+  /// Downloads a track's audio for an offline playlist into `dir` as `<stem>.<ext>`, in the format
+  /// the site serves (no re-encoding). Metadata and the thumbnail are embedded when the file's
+  /// format takes them; a post-processing failure retries with less embedded, and a network or
+  /// site failure ends the attempt. Returns the file written.
+  pub(crate) async fn download_offline_copy(
+    &self,
+    site: Site,
+    target: &str,
+    dir: &Path,
+    stem: &str,
+  ) -> Result<std::path::PathBuf> {
+    let url = site.watch_url(target)?;
+    let template = dir.join(format!("{stem}.%(ext)s"));
+    let template = template
+      .to_str()
+      .ok_or_else(|| anyhow!("Non-UTF-8 offline path"))?
+      .to_string();
+    let mut last: Option<anyhow::Error> = None;
+    for level in [EmbedLevel::Full, EmbedLevel::MetadataOnly, EmbedLevel::None] {
+      clear_stem_files(dir, stem).await;
+      let args = offline_download_args(&template, &url, level);
+      match self.run(site, &args, OFFLINE_DOWNLOAD_TIMEOUT).await {
+        Ok(stdout) => {
+          let written = stdout
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| anyhow!("yt-dlp did not report the file it wrote"))?;
+          let meta = tokio::fs::metadata(&written)
+            .await
+            .context("the downloaded file is missing")?;
+          anyhow::ensure!(
+            meta.is_file() && meta.len() > 0,
+            "the downloaded file is empty"
+          );
+          return Ok(written);
+        }
+        Err(error) if is_postprocess_failure(&error) => last = Some(error),
+        Err(error) => {
+          clear_stem_files(dir, stem).await;
+          return Err(error);
+        }
+      }
+    }
+    clear_stem_files(dir, stem).await;
+    Err(last.unwrap_or_else(|| anyhow!("offline download failed")))
+  }
+
   /// The stream URL of a track's audio for `site`, for a player that reads the stream itself
   /// (mpv). Nothing is downloaded: yt-dlp only resolves the format, with the site's sign-in,
   /// and a YouTube video that refuses the default clients is tried once more through the
@@ -780,6 +831,74 @@ async fn discard_partial_download(dest: &str) -> Result<()> {
     Ok(_) => Ok(()),
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
     Err(error) => Err(error.into()),
+  }
+}
+
+/// How much metadata an offline download embeds. Each level is tried only after the one before
+/// failed in post-processing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EmbedLevel {
+  Full,
+  MetadataOnly,
+  None,
+}
+
+/// How long one offline copy may take; a long album track on a slow link needs more than the
+/// streaming download's limit.
+const OFFLINE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(900);
+
+/// Arguments for one offline download. The format is `bestaudio` as the site serves it: nothing
+/// is re-encoded or extracted. The printed path is the file yt-dlp finished writing.
+pub(crate) fn offline_download_args<'a>(
+  template: &'a str,
+  url: &'a str,
+  level: EmbedLevel,
+) -> Vec<&'a str> {
+  let mut args: Vec<&str> = vec![
+    "--no-simulate",
+    "--print",
+    "after_move:filepath",
+    "-f",
+    "bestaudio",
+    "--no-playlist",
+    "--force-overwrites",
+    "--no-part",
+    "--no-warnings",
+    "--no-progress",
+    "--quiet",
+  ];
+  match level {
+    EmbedLevel::Full => args.extend_from_slice(&["--embed-metadata", "--embed-thumbnail"]),
+    EmbedLevel::MetadataOnly => args.push("--embed-metadata"),
+    EmbedLevel::None => {}
+  }
+  args.extend_from_slice(&["-o", template, url]);
+  args
+}
+
+/// Whether a failed yt-dlp run failed while embedding or post-processing, which a retry with less
+/// embedded can get past. A network or site failure is not one of these.
+fn is_postprocess_failure(error: &anyhow::Error) -> bool {
+  let text = format!("{error:#}").to_lowercase();
+  ["postprocess", "embed", "thumbnail", "ffmpeg", "mutagen"]
+    .iter()
+    .any(|marker| text.contains(marker))
+}
+
+/// Removes what an earlier attempt left in `dir` under `stem`, so only the attempt that succeeds
+/// supplies the file. Files are removed only when their name starts with the stem and a dot.
+async fn clear_stem_files(dir: &Path, stem: &str) {
+  let prefix = format!("{stem}.");
+  let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
+    return;
+  };
+  while let Ok(Some(entry)) = entries.next_entry().await {
+    let name = entry.file_name();
+    if name.to_string_lossy().starts_with(&prefix)
+      && entry.file_type().await.is_ok_and(|kind| kind.is_file())
+    {
+      let _ = tokio::fs::remove_file(entry.path()).await;
+    }
   }
 }
 

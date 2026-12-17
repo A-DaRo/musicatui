@@ -285,7 +285,7 @@ async fn load_file() -> Result<CrossFile> {
 /// file that cannot be read leaves the sidebar empty and says why.
 pub(crate) async fn load_summaries(app: &Arc<Mutex<App>>) {
   let summaries = match load_file().await {
-    Ok(file) => file.summaries(),
+    Ok(file) => app.lock().await.offline_summaries(&file),
     Err(error) => {
       set_status(app, format!("Cannot load cross playlists: {error:#}")).await;
       Vec::new()
@@ -375,6 +375,7 @@ pub(crate) async fn fill_cross_copies(
     duration_ms,
     added: String::new(),
     candidates: Default::default(),
+    local_path: None,
   });
   let found = complete_entry(app, &mut entry).await;
   let count = found.len();
@@ -604,6 +605,7 @@ mod tests {
       duration_ms: Some(249_000),
       added: "2026-12-13T12:00:00Z".into(),
       candidates: Candidates::default(),
+      local_path: None,
     }
   }
 

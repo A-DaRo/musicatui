@@ -155,6 +155,19 @@ pub enum IoEvent {
     title: String,
     duration_ms: Option<u64>,
   },
+  /// Downloads the entries of an offline playlist that have no copy on disk yet. Consumed by the
+  /// YouTube router, which runs the downloads on their own task.
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  DownloadOfflinePlaylist {
+    playlist: String,
+  },
+  /// Likes (`liked`) or unlikes the copy at `uri` on the platform it belongs to. Consumed by the
+  /// YouTube router, which runs the call on its own task and reports the result to the Player view.
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  SetPlatformLike {
+    uri: String,
+    liked: bool,
+  },
   /// Starts the Home mix the play queue holds (its engine decides the recommenders); shuffled
   /// when the flag is set.
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
@@ -696,6 +709,8 @@ impl Network {
         | IoEvent::RefillPlayQueue(_)
         | IoEvent::PreviewMix { .. }
         | IoEvent::FillCrossCopies { .. }
+        | IoEvent::DownloadOfflinePlaylist { .. }
+        | IoEvent::SetPlatformLike { .. }
         | IoEvent::GetYouTubeTracks(..)
         | IoEvent::CreateYouTubePlaylist(_)
         | IoEvent::DeleteYouTubePlaylist(_)
@@ -1146,7 +1161,9 @@ impl Network {
       | IoEvent::RefillPlayQueue(_)
       | IoEvent::PreviewMix { .. }
       | IoEvent::StartPlayerSample { .. }
-      | IoEvent::FillCrossCopies { .. } => {}
+      | IoEvent::FillCrossCopies { .. }
+      | IoEvent::DownloadOfflinePlaylist { .. }
+      | IoEvent::SetPlatformLike { .. } => {}
       #[cfg(feature = "queue-download")]
       IoEvent::AdvanceNativeQueueAfterFetchFailure(_) => {}
       #[cfg(feature = "local-files")]

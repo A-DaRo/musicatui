@@ -409,6 +409,12 @@ impl App {
         ),
       },
       SettingItem {
+        id: "behavior.offline_dir".to_string(),
+        name: strings.behavior_offline_dir_name.to_string(),
+        description: strings.behavior_offline_dir_description.to_string(),
+        value: SettingValue::String(self.user_config.behavior.offline_dir.clone()),
+      },
+      SettingItem {
         id: "behavior.playback_poll_seconds".to_string(),
         name: strings.behavior_playback_poll_seconds_name.to_string(),
         description: strings

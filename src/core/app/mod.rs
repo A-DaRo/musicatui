@@ -113,6 +113,7 @@ mod keep_awake;
 mod keybindings;
 mod layout;
 mod library;
+mod likes;
 mod localization;
 mod lyrics;
 mod models;
@@ -120,6 +121,7 @@ mod multi_search;
 mod native_backend;
 mod native_recovery;
 mod native_shuffle;
+mod offline;
 mod party;
 mod persistence;
 mod play_queue;
@@ -169,6 +171,7 @@ pub use help::*;
 pub use home::*;
 pub use keybindings::*;
 pub use library::*;
+pub use likes::*;
 pub use lyrics::*;
 pub use models::*;
 pub use multi_search::*;
@@ -177,6 +180,7 @@ pub use native_backend::*;
 pub use native_recovery::*;
 #[cfg(feature = "streaming")]
 pub(crate) use native_shuffle::*;
+pub use offline::*;
 pub use playback_routing::*;
 pub use player_view::*;
 pub use playlist_folders::*;
@@ -442,6 +446,8 @@ pub struct App {
   save_overlay: Option<crate::core::app::SaveOverlay>,
   /// The most recent playback failure ("Skipped …" or a fetch error), for the Player view.
   last_playback_error: Option<String>,
+  /// The last like, with its platform state, for the Player view's ♥ line.
+  like_state: Option<crate::core::app::LikeState>,
   /// The track the Player view shows instead of the playing one, while a preview is open.
   player_preview: Option<crate::core::plugin_api::TrackInfo>,
   /// The 30-second sample of the previewed track, while one plays.
@@ -454,6 +460,8 @@ pub struct App {
   cross_file_stamp: Option<std::time::SystemTime>,
   /// Copy lookups still running for entries saved through the overlay.
   copy_lookups: Vec<crate::core::app::CopyLookup>,
+  /// Offline downloads of playlists, running or finished, with their progress.
+  offline_jobs: Vec<crate::core::app::OfflineJob>,
   /// The `youtube:playlist:` URI currently open in the shared track table, so
   /// the remove-track flow knows which playlist to edit.
   pub youtube_open_playlist: Option<String>,

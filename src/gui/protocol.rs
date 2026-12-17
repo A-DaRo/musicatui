@@ -379,6 +379,7 @@ const GUI_SETTINGS: &[(&str, &str)] = &[
   ("behavior.subsonic_password", "sources"),
   ("behavior.local_music_path", "sources"),
   ("behavior.ytdlp_path", "sources"),
+  ("behavior.offline_dir", "sources"),
   ("behavior.qobuz_quality", "sources"),
   ("behavior.disable_auto_update", "updates"),
   ("behavior.auto_update_delay", "updates"),

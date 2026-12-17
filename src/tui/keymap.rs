@@ -700,6 +700,11 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       help.context_playlists_view,
     ),
     row(
+      help.cross_offline_keys,
+      Literal("O"),
+      help.context_playlists_view,
+    ),
+    row(
       help.cross_detail_keys,
       Literal("J / K / d / + / x / a"),
       help.context_playlist,
@@ -715,6 +720,8 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       Literal("Enter / a / v / P / o"),
       help.context_player,
     ),
+    row(help.player_like, Literal("L"), help.context_player),
+    row(help.player_like, Literal("L"), help.context_playlist),
   ]
 }
 
@@ -1219,6 +1226,15 @@ mod tests {
         .to_string(),
     ];
     entries.push(cross_list.clone());
+    let cross_offline = vec![
+      "Playlists view: keep offline (downloads copies)".to_string(),
+      "O".to_string(),
+      crate::core::i18n::EN
+        .help
+        .context_playlists_view
+        .to_string(),
+    ];
+    entries.push(cross_offline.clone());
     let cross_detail = vec![
       "Playlist detail: move, remove, add playing track, re-scan, queue".to_string(),
       "J / K / d / + / x / a".to_string(),
@@ -1235,6 +1251,8 @@ mod tests {
         "Enter / a / v / P / o",
         en.context_player,
       ),
+      (en.player_like, "L", en.context_player),
+      (en.player_like, "L", en.context_playlist),
     ] {
       player_rows.push(vec![
         description.to_string(),
@@ -1317,6 +1335,7 @@ mod tests {
       expected.extend(queue_screen_and_home_rows());
       expected.push(cross_delete.clone());
       expected.push(cross_list.clone());
+      expected.push(cross_offline.clone());
       expected.push(cross_detail.clone());
       expected.extend(player_rows.iter().cloned());
       assert_eq!(

@@ -23,6 +23,8 @@ pub mod media_metadata;
 #[cfg(all(feature = "mpris", target_os = "linux"))]
 pub mod mpris;
 pub mod network;
+#[cfg(feature = "youtube")]
+pub mod offline;
 #[cfg(feature = "streaming")]
 pub mod player;
 pub mod playlist_sync;

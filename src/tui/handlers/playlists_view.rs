@@ -54,6 +54,15 @@ pub fn handler(key: Key, app: &mut App) {
       }
     }
     Key::Char('x') if cursor < len => app.rescan_home_playlist(cursor),
+    Key::Char('O') if cursor < len => {
+      if let Some(name) = app
+        .cross_playlists()
+        .get(cursor)
+        .map(|list| list.name.clone())
+      {
+        app.toggle_offline_playlist(&name);
+      }
+    }
     _ => {}
   }
 }
@@ -62,7 +71,7 @@ pub fn handler(key: Key, app: &mut App) {
 pub fn captures_key_before_globals(key: Key) -> bool {
   matches!(
     key,
-    Key::Char('s' | 'i' | 'l' | 'D' | 'N' | 'r' | 'x') | Key::Enter
+    Key::Char('s' | 'i' | 'l' | 'D' | 'N' | 'r' | 'x' | 'O') | Key::Enter
   )
 }
 
@@ -96,6 +105,7 @@ mod flow_tests {
       duration_ms: Some(200_000),
       added: "2026-12-14T10:00:00Z".into(),
       candidates: Candidates::default(),
+      local_path: None,
     }
   }
 
@@ -305,6 +315,46 @@ mod flow_tests {
     crate::tui::handlers::playlist_detail::handler(Key::Char('K'), &mut app);
     assert_eq!(app.view.detail_cursor, 0);
     assert_eq!(titles(&path), ["One", "Two"]);
+  }
+
+  #[test]
+  fn capital_o_asks_before_turning_an_offline_playlist_off_and_n_keeps_it_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, path) = playlists_app(&dir);
+    let mut file = store::load(&path).unwrap();
+    file.playlist_or_create("Inbox").offline = true;
+    store::save(&path, &file).unwrap();
+    app.refresh_home_playlists();
+
+    handler(Key::Char('O'), &mut app);
+    assert_eq!(
+      app.get_current_route().active_block,
+      ActiveBlock::Dialog(DialogContext::OfflineOffConfirm)
+    );
+    crate::tui::handlers::dialog::handler(Key::Char('n'), &mut app);
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Playlists);
+    assert!(
+      store::load(&path)
+        .unwrap()
+        .playlist("Inbox")
+        .unwrap()
+        .offline
+    );
+  }
+
+  #[test]
+  fn capital_o_on_a_playlist_that_is_not_offline_takes_it_offline_without_asking() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, path) = playlists_app(&dir);
+    handler(Key::Char('O'), &mut app);
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Playlists);
+    assert!(
+      store::load(&path)
+        .unwrap()
+        .playlist("Inbox")
+        .unwrap()
+        .offline
+    );
   }
 
   #[test]

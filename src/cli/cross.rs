@@ -433,6 +433,7 @@ mod tests {
           duration_ms: None,
           added: "2026-12-13T12:00:00Z".into(),
           candidates: Default::default(),
+          local_path: None,
         });
       }
       Ok(())
@@ -477,6 +478,7 @@ mod tests {
         }),
         soundcloud: None,
       },
+      local_path: None,
     };
     assert_eq!(
       describe(&entry),
@@ -531,6 +533,7 @@ mod delete_tests {
           duration_ms: None,
           added: "2026-12-13T12:00:00Z".into(),
           candidates: Default::default(),
+          local_path: None,
         });
       }
       Ok(())

@@ -65,6 +65,7 @@ pub fn merge_entry(list: &mut CrossPlaylist, entry: &CrossEntry, added: &str) {
         duration_ms: entry.duration_ms,
         added: added.to_string(),
         candidates: Default::default(),
+        local_path: None,
       });
       list.entries.len() - 1
     }
@@ -110,6 +111,7 @@ pub fn entry_for_copy(
     duration_ms,
     added: String::new(),
     candidates,
+    local_path: None,
   })
 }
 
@@ -241,6 +243,7 @@ impl App {
     );
     self.refresh_home_playlists();
     self.start_copy_lookups(&name, &entry);
+    self.offline_entry_added(&name);
   }
 
   /// Writes `entry` into playlist `name` in the cross playlists file, creating the playlist when
@@ -333,6 +336,8 @@ mod tests {
       name: name.into(),
       entries,
       copies: Default::default(),
+      offline: false,
+      offline_bytes: 0,
     }
   }
 
@@ -362,6 +367,7 @@ mod tests {
     let mut list = CrossPlaylist {
       name: "Inbox".into(),
       entries: vec![],
+      offline: false,
     };
     let mut first = entry_for_copy("A", "One", Some(200_000), "youtube:yyyyyyyyyyy").unwrap();
     merge_entry(&mut list, &first, "2026-12-14T10:00:00Z");

@@ -150,6 +150,7 @@ mod tests {
       duration_ms: Some(200_000),
       added: "2026-12-14T10:00:00Z".into(),
       candidates,
+      local_path: None,
     }
   }
 

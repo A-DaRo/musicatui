@@ -15,6 +15,7 @@ pub fn handler(key: Key, app: &mut App) {
     DialogContext::PlaylistSyncPicker => handle_playlist_sync_picker(key, app),
     DialogContext::DeleteCrossPlaylistConfirm => handle_delete_cross_playlist(key, app),
     DialogContext::RemoveCrossEntryConfirm => handle_remove_cross_entry(key, app),
+    DialogContext::OfflineOffConfirm => handle_offline_off(key, app),
     DialogContext::PlaylistWindow
     | DialogContext::PlaylistSearch
     | DialogContext::RemoveTrackFromPlaylistConfirm
@@ -31,6 +32,15 @@ fn handle_delete_cross_playlist(key: Key, app: &mut App) {
       Some(name) => app.delete_cross_playlist(&name),
       None => close_dialog(app),
     },
+    _ => close_dialog(app),
+  }
+}
+
+/// `y` turns the playlist named in the dialog back to online and deletes its copies; any other
+/// key keeps the playlist offline.
+fn handle_offline_off(key: Key, app: &mut App) {
+  match (key, app.view.dialog.clone()) {
+    (Key::Char('y'), Some(name)) => app.turn_off_offline_playlist(&name),
     _ => close_dialog(app),
   }
 }
@@ -64,6 +74,7 @@ fn handle_confirmation_dialog(key: Key, app: &mut App, dialog_context: DialogCon
           }
           DialogContext::AddTrackToPlaylistPicker => {}
           DialogContext::DeleteCrossPlaylistConfirm => {}
+          DialogContext::OfflineOffConfirm => {}
           DialogContext::RemoveCrossEntryConfirm => {}
           DialogContext::PlaylistSyncPicker => {}
         }

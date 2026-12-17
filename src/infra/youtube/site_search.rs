@@ -24,7 +24,7 @@ use super::{YouTubeSource, SEARCH_LIMIT};
 use crate::core::plugin_api::TrackInfo;
 use crate::infra::credentials::{refused, Service};
 
-const BANDCAMP_BASE_URL: &str = "https://bandcamp.com";
+pub(super) const BANDCAMP_BASE_URL: &str = "https://bandcamp.com";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const SOUNDCLOUD_SEARCH_TIMEOUT: Duration = Duration::from_secs(45);

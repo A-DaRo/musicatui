@@ -103,6 +103,8 @@ mod tests {
       name: "Inbox".into(),
       entries: 2,
       copies: Default::default(),
+      offline: false,
+      offline_bytes: 0,
     }]);
     app.open_save_overlay(
       entry_for_copy("Kygo", "Firestone", Some(200_000), "youtube:dQw4w9WgXcQ").unwrap(),

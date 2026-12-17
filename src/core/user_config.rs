@@ -886,6 +886,7 @@ pub struct BehaviorConfigString {
   pub subsonic_username: Option<String>,
   pub subsonic_password: Option<String>,
   pub ytdlp_path: Option<String>,
+  pub offline_dir: Option<String>,
   pub playback_engine: Option<PlaybackEngine>,
   pub soloist_path: Option<String>,
   pub soloist_audio_quality: Option<SoloistQuality>,
@@ -1112,6 +1113,8 @@ pub struct BehaviorConfig {
   /// Path to the `yt-dlp` binary used by the YouTube source. `None` resolves
   /// plain `yt-dlp` through `$PATH`.
   pub ytdlp_path: Option<String>,
+  /// Folder that keeps the offline copies of playlists. A leading `~` is the home directory.
+  pub offline_dir: String,
   /// What plays behind the Native Streaming device; a change in Settings switches at once.
   pub playback_engine: PlaybackEngine,
   /// Path to the Soloist binary the user downloaded from Spotify.
@@ -1616,6 +1619,7 @@ impl UserConfig {
         subsonic_username: None,
         subsonic_password: None,
         ytdlp_path: None,
+        offline_dir: crate::core::cross_playlists::offline::DEFAULT_OFFLINE_DIR.to_string(),
         playback_engine: PlaybackEngine::Librespot,
         soloist_path: None,
         soloist_audio_quality: SoloistQuality::Lossless,
@@ -2305,6 +2309,9 @@ impl UserConfig {
     if let Some(ytdlp_path) = trim_to_none(behavior_config.ytdlp_path) {
       self.behavior.ytdlp_path = Some(ytdlp_path);
     }
+    if let Some(offline_dir) = trim_to_none(behavior_config.offline_dir) {
+      self.behavior.offline_dir = offline_dir;
+    }
     if let Some(playback_engine) = behavior_config.playback_engine {
       self.behavior.playback_engine = playback_engine;
     }
@@ -2846,6 +2853,7 @@ impl UserConfig {
       subsonic_username: self.behavior.subsonic_username.clone(),
       subsonic_password: self.behavior.subsonic_password.clone(),
       ytdlp_path: self.behavior.ytdlp_path.clone(),
+      offline_dir: Some(self.behavior.offline_dir.clone()),
       playback_engine: Some(self.behavior.playback_engine),
       soloist_path: self.behavior.soloist_path.clone(),
       soloist_audio_quality: Some(self.behavior.soloist_audio_quality),

@@ -114,7 +114,7 @@ pub(crate) fn sapisid_hash(cookie_header: &str, origin: &str, timestamp: u64) ->
   Some(format!("SAPISIDHASH {timestamp}_{digest}"))
 }
 
-fn client_context() -> Value {
+pub(super) fn client_context() -> Value {
   json!({ "client": {
     "clientName": "WEB_REMIX",
     "clientVersion": CLIENT_VERSION,

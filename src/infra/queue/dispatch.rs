@@ -407,6 +407,16 @@ async fn try_play_queued(app: &Arc<Mutex<App>>, track: &TrackInfo) -> bool {
     return false;
   };
   let source = queue_item_source(&uri);
+  // A downloaded copy plays from disk in every mode; without one the track streams as before.
+  #[cfg(feature = "youtube")]
+  if let Some(path) = crate::infra::offline::local_copy_for_uri(app, &uri).await {
+    let copy_source = match source {
+      QueueItemSource::Bandcamp => Source::Bandcamp,
+      QueueItemSource::SoundCloud => Source::SoundCloud,
+      _ => Source::YouTube,
+    };
+    return play_queued_offline(app, track, path, copy_source).await;
+  }
   let strings = crate::infra::app_strings(app).await;
   let source_name = match source {
     QueueItemSource::LocalFile => strings.status.infra.queue_local_source,
@@ -474,6 +484,44 @@ async fn try_play_queued(app: &Arc<Mutex<App>>, track: &TrackInfo) -> bool {
 // ---------------------------------------------------------------------------
 // Per-source queue playback
 // ---------------------------------------------------------------------------
+
+/// Plays a downloaded copy from `path` on the queue's player, as a local file plays.
+#[cfg(feature = "youtube")]
+async fn play_queued_offline(
+  app: &Arc<Mutex<App>>,
+  track: &TrackInfo,
+  path: std::path::PathBuf,
+  source: Source,
+) -> bool {
+  release_librespot(app, source).await;
+  let Some(player) = acquire_queue_player(app).await else {
+    return false;
+  };
+  let _ = publish_pending_decoded(app, &player, track).await;
+  let staged = {
+    let player = Arc::clone(&player);
+    tokio::task::spawn_blocking(move || player.stage_file(&path)).await
+  };
+  match staged {
+    Ok(Ok(())) => {
+      apply_volume(app, &player).await;
+      publish_decoded(app, player, track.clone(), None).await;
+      true
+    }
+    Ok(Err(error)) => {
+      set_status(
+        app,
+        format!("Cannot play the offline copy of {}: {error:#}", track.name),
+      )
+      .await;
+      false
+    }
+    Err(error) => {
+      set_status(app, format!("Cannot play the offline copy: {error}")).await;
+      false
+    }
+  }
+}
 
 #[cfg(feature = "local-files")]
 async fn play_queued_local(app: &Arc<Mutex<App>>, track: &TrackInfo, uri: &str) -> bool {
@@ -980,7 +1028,7 @@ async fn finish_decoded_fetch(
 /// Publish the decoded queue slot and announce the track. Only the local-file
 /// path finalizes synchronously through here (it plays straight from disk);
 /// downloaded sources finalize via [`finish_decoded_fetch`].
-#[cfg(feature = "local-files")]
+#[cfg(any(feature = "local-files", feature = "youtube"))]
 async fn publish_decoded(
   app: &Arc<Mutex<App>>,
   player: Arc<LocalPlayer>,
@@ -1120,7 +1168,7 @@ async fn release_librespot(app: &Arc<Mutex<App>>, source: Source) {
   guard.pause_native_playback();
 }
 
-#[cfg(feature = "local-files")]
+#[cfg(any(feature = "local-files", feature = "youtube"))]
 async fn apply_volume(app: &Arc<Mutex<App>>, player: &Arc<LocalPlayer>) {
   let volume = app.lock().await.runtime_state.volume_percent;
   player.set_volume(volume);

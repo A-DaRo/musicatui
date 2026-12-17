@@ -288,6 +288,15 @@ impl App {
 
   /// Opens the confirmation for deleting cross playlist `name`. Only `y` deletes it.
   pub(crate) fn begin_delete_cross_playlist(&mut self, name: &str) {
+    if name == crate::core::cross_playlists::LIKED_PLAYLIST {
+      let message = self.strings().screens.liked_cannot_delete;
+      self.set_status_message(message, 4);
+      return;
+    }
+    if self.offline_job_running(name) {
+      self.set_status_message(format!("\"{name}\" is still downloading"), 4);
+      return;
+    }
     self.view.dialog = Some(name.to_string());
     self.view.confirm = false;
     self.push_navigation_stack(
@@ -355,7 +364,10 @@ impl App {
 
   pub(crate) fn refresh_home_playlists(&mut self) {
     match super::playlist_pages::cross_playlists_file() {
-      Ok(file) => self.set_cross_playlists(file.summaries()),
+      Ok(file) => {
+        let summaries = self.offline_summaries(&file);
+        self.set_cross_playlists(summaries);
+      }
       Err(error) => self.set_status_message(format!("Cannot load playlists: {error:#}"), 4),
     }
   }
@@ -557,6 +569,7 @@ impl App {
     let rest = CrossPlaylist {
       name: name.clone(),
       entries: detail.entries.get(start..).unwrap_or_default().to_vec(),
+      offline: false,
     };
     let items = playlist_queue_items(&rest);
     if items.is_empty() {
@@ -647,6 +660,7 @@ impl App {
         );
         self.refresh_home_playlists();
         self.start_copy_lookups(&name, &entry);
+        self.offline_entry_added(&name);
         self.reload_playlist_detail_keeping_cursor(&name);
       }
       Err(error) => self.set_error_status_message(format!("Cannot add: {error:#}"), 6),
@@ -698,6 +712,15 @@ impl App {
     else {
       return false;
     };
+    if name == crate::core::cross_playlists::LIKED_PLAYLIST {
+      let message = self.strings().screens.liked_cannot_rename;
+      self.set_status_message(message, 4);
+      return false;
+    }
+    if self.offline_job_running(&name) {
+      self.set_status_message(format!("\"{name}\" is still downloading"), 4);
+      return false;
+    }
     self.view.playlist_rename_target = Some(name);
     true
   }
@@ -743,6 +766,8 @@ impl App {
     else {
       return;
     };
+    // An offline playlist downloads what it still lacks, so `x` also retries failed copies.
+    self.offline_entry_added(&name);
     let file = match super::playlist_pages::cross_playlists_file() {
       Ok(file) => file,
       Err(error) => {
@@ -805,6 +830,7 @@ mod tests {
       duration_ms: Some(200_000),
       added: "2026-12-14T10:00:00Z".into(),
       candidates,
+      local_path: None,
     }
   }
 
@@ -917,6 +943,7 @@ mod tests {
         entry("A", "one", true, true),
         entry("B", "two", false, false),
       ],
+      offline: false,
     };
     let items = playlist_queue_items(&list);
     assert_eq!(items.len(), 1);
