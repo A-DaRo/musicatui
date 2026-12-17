@@ -8,6 +8,9 @@
 
 use super::*;
 
+/// How many of the Bandcamp box's first rows have their track page read for a length.
+pub(crate) const BANDCAMP_DURATION_LOOKUP_LIMIT: usize = 30;
+
 /// One of the three sources the combined search covers, in box order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchSite {
@@ -83,6 +86,15 @@ pub struct MultiSourceSearch {
   results: [SiteResults; 3],
   /// The albums and playlists each source found, listed after its tracks.
   collections: [Vec<SearchCollection>; 3],
+  /// Bandcamp track pages whose length is still being read, by page URL. A row whose page
+  /// is in this set shows a pending length; one that is not and has no length shows none.
+  duration_pending: std::collections::HashSet<String>,
+}
+
+/// The track page URL a Bandcamp row's URI names, or `None` for any other site's row.
+fn bandcamp_page_of(uri: Option<&str>) -> Option<String> {
+  let (site, page) = crate::infra::youtube::site::Site::target_from_uri(uri?).ok()?;
+  (site == crate::infra::youtube::site::Site::Bandcamp).then_some(page)
 }
 
 impl MultiSourceSearch {
@@ -97,6 +109,28 @@ impl MultiSourceSearch {
         SiteResults::Loading,
       ],
       collections: Default::default(),
+      duration_pending: Default::default(),
+    }
+  }
+
+  /// Whether the length of the row with this URI is still being read.
+  pub fn duration_pending(&self, uri: Option<&str>) -> bool {
+    bandcamp_page_of(uri).is_some_and(|page| self.duration_pending.contains(&page))
+  }
+
+  /// Record the outcome of one Bandcamp page's length read: the row for that page takes the
+  /// length when there is one, and the page stops being pending either way.
+  pub fn set_bandcamp_duration(&mut self, page_url: &str, duration_ms: Option<u64>) {
+    self.duration_pending.remove(page_url);
+    let Some(duration_ms) = duration_ms else {
+      return;
+    };
+    if let SiteResults::Ready(tracks) = &mut self.results[SearchSite::Bandcamp.index()] {
+      for track in tracks.iter_mut() {
+        if bandcamp_page_of(track.uri.as_deref()).as_deref() == Some(page_url) {
+          track.duration_ms = duration_ms;
+        }
+      }
     }
   }
 
@@ -244,6 +278,62 @@ impl App {
         self.view.multi_search_focus = first.index();
       }
     }
+    self.display_revisions.bump(DisplayDomain::Search);
+    true
+  }
+
+  /// Start reading the lengths of the Bandcamp tracks on screen: the first
+  /// [`BANDCAMP_DURATION_LOOKUP_LIMIT`] rows of the Bandcamp box that have no length, one
+  /// request for the batch. Call it right after the box's answer was stored.
+  pub(crate) fn request_bandcamp_durations(&mut self) {
+    let Some(search) = self.multi_search.as_mut() else {
+      return;
+    };
+    let mut pages: Vec<String> = Vec::new();
+    if let SiteResults::Ready(tracks) = search.results(SearchSite::Bandcamp) {
+      for track in tracks.iter().take(BANDCAMP_DURATION_LOOKUP_LIMIT) {
+        if track.duration_ms != 0 {
+          continue;
+        }
+        if let Some(page) = bandcamp_page_of(track.uri.as_deref()) {
+          if !pages.contains(&page) {
+            pages.push(page);
+          }
+        }
+      }
+    }
+    if pages.is_empty() {
+      return;
+    }
+    let generation = search.generation();
+    search.duration_pending.extend(pages.iter().cloned());
+    self.display_revisions.bump(DisplayDomain::Search);
+    self.dispatch_without_spinner(IoEvent::GetBandcampDurations(generation, pages));
+  }
+
+  /// Whether `generation` still names the search on screen.
+  pub(crate) fn multi_search_is_current(&self, generation: u64) -> bool {
+    self
+      .multi_search
+      .as_ref()
+      .is_some_and(|search| search.generation() == generation)
+  }
+
+  /// Store one Bandcamp page's length when `generation` still names the search on screen.
+  /// `None` means the read failed: the row stays without a length. Returns whether it was stored.
+  pub(crate) fn set_multi_source_duration(
+    &mut self,
+    generation: u64,
+    page_url: &str,
+    duration_ms: Option<u64>,
+  ) -> bool {
+    let Some(search) = self.multi_search.as_mut() else {
+      return false;
+    };
+    if search.generation() != generation {
+      return false;
+    }
+    search.set_bandcamp_duration(page_url, duration_ms);
     self.display_revisions.bump(DisplayDomain::Search);
     true
   }
@@ -878,6 +968,96 @@ mod tests {
       app.search_collection_load().map(|load| &load.tracks),
       Some(CollectionTracks::Loading)
     ));
+  }
+
+  fn bandcamp_track(slug: &str) -> TrackInfo {
+    let page = format!("https://band.bandcamp.com/track/{slug}");
+    TrackInfo {
+      uri: Some(
+        crate::infra::youtube::site::Site::Bandcamp
+          .page_uri(&page)
+          .unwrap(),
+      ),
+      duration_ms: 0,
+      ..track(slug)
+    }
+  }
+
+  fn bandcamp_page(slug: &str) -> String {
+    format!("https://band.bandcamp.com/track/{slug}")
+  }
+
+  #[test]
+  fn a_bandcamp_length_fills_only_its_own_row_and_clears_its_pending_mark() {
+    let mut app = App::default();
+    app.start_multi_source_search("band".to_string());
+    app.set_multi_source_answer(
+      1,
+      SearchSite::Bandcamp,
+      Ok((vec![bandcamp_track("one"), bandcamp_track("two")], vec![])),
+    );
+    app.request_bandcamp_durations();
+    let (one, two) = (bandcamp_page("one"), bandcamp_page("two"));
+    let pending = |app: &App, page: &str| {
+      app.multi_search().unwrap().duration_pending(Some(
+        &crate::infra::youtube::site::Site::Bandcamp
+          .page_uri(page)
+          .unwrap(),
+      ))
+    };
+    assert!(pending(&app, &one) && pending(&app, &two));
+
+    assert!(app.set_multi_source_duration(1, &one, Some(61_000)));
+    let rows = app.multi_search_items(SearchSite::Bandcamp);
+    assert_eq!((rows[0].duration_ms, rows[1].duration_ms), (61_000, 0));
+    assert!(!pending(&app, &one) && pending(&app, &two));
+
+    // A failed read leaves its row without a length and no longer pending.
+    assert!(app.set_multi_source_duration(1, &two, None));
+    let rows = app.multi_search_items(SearchSite::Bandcamp);
+    assert_eq!(rows[1].duration_ms, 0);
+    assert!(!pending(&app, &two));
+  }
+
+  #[test]
+  fn a_bandcamp_length_for_an_older_search_is_dropped() {
+    let mut app = App::default();
+    app.start_multi_source_search("band".to_string());
+    app.set_multi_source_answer(
+      1,
+      SearchSite::Bandcamp,
+      Ok((vec![bandcamp_track("one")], vec![])),
+    );
+    app.request_bandcamp_durations();
+    // A newer search replaces the first one on screen before its lengths arrive.
+    app.start_multi_source_search("other".to_string());
+    app.set_multi_source_answer(
+      2,
+      SearchSite::Bandcamp,
+      Ok((vec![bandcamp_track("one")], vec![])),
+    );
+
+    assert!(!app.set_multi_source_duration(1, &bandcamp_page("one"), Some(61_000)));
+    assert_eq!(
+      app.multi_search_items(SearchSite::Bandcamp)[0].duration_ms,
+      0
+    );
+    // The newer search accepts a write for its own generation.
+    assert!(app.set_multi_source_duration(2, &bandcamp_page("one"), Some(61_000)));
+    assert_eq!(
+      app.multi_search_items(SearchSite::Bandcamp)[0].duration_ms,
+      61_000
+    );
+  }
+
+  #[test]
+  fn a_bandcamp_row_with_a_known_length_keeps_it_on_the_queue_entry() {
+    let mut track = bandcamp_track("one");
+    track.duration_ms = 200_000;
+    let item = App::queue_item_for_track(&track).unwrap();
+    assert_eq!(item.duration_ms, Some(200_000));
+    let unknown = App::queue_item_for_track(&bandcamp_track("two")).unwrap();
+    assert_eq!(unknown.duration_ms, None);
   }
 
   #[test]
