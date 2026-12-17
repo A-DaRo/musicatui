@@ -97,6 +97,11 @@ fn should_route_friends_before_globals(key: Key, app: &App) -> bool {
 }
 
 pub fn handle_app(key: Key, app: &mut App) {
+  // The Player's find chooser is a modal: it takes its own keys before any global binding.
+  if app.get_current_route().active_block == ActiveBlock::Player && app.player_find().is_some() {
+    player_view::handler(key, app);
+    return;
+  }
   // Plugin popup is a modal: intercept all keys before anything else.
   if app.plugin_popup.is_some() {
     match key {

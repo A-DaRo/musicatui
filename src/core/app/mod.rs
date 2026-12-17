@@ -470,6 +470,8 @@ pub struct App {
   web_open_waits: Vec<crate::core::app::WebOpenWait>,
   /// The re-match of the playing track, while its copy lookups run.
   player_rematch: Option<crate::core::app::PlayerRematch>,
+  /// The track the Player's find chooser is open for, while it is up.
+  player_find: Option<crate::core::app::PlayerFind>,
   /// Offline downloads of playlists, running or finished, with their progress.
   offline_jobs: Vec<crate::core::app::OfflineJob>,
   /// The import prompt's picker: the playlists of the signed-in accounts.

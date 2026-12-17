@@ -56,6 +56,16 @@ pub struct WebOpenWait {
   pub opened: String,
 }
 
+/// The track the Player's find chooser is open for: what the web apps search for, and the copy the
+/// track played when the chooser opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayerFind {
+  pub artist: String,
+  pub title: String,
+  pub duration_ms: Option<u64>,
+  pub uri: Option<String>,
+}
+
 /// A re-match of the playing track: the Playlists whose copy lookup has not ended yet, and what
 /// the finished lookups found so far.
 #[derive(Debug)]
@@ -345,6 +355,69 @@ impl App {
     self.cross_file_stamp = stamp;
     self.cross_file = crate::core::cross_playlists::store::load(&path).unwrap_or_default();
     self.recount_home_plays();
+  }
+}
+
+impl App {
+  /// The track the find chooser is open for, while the chooser is up.
+  pub(crate) fn player_find(&self) -> Option<&PlayerFind> {
+    self.player_find.as_ref()
+  }
+
+  /// `f` on the Player view: opens the chooser that picks the web app to search for the track.
+  pub(crate) fn open_player_find(&mut self, track: PlayerFind) {
+    let prompt = self.strings().screens.player_find_prompt.to_string();
+    self.player_find = Some(track);
+    self.set_status_message(prompt, 600);
+  }
+
+  /// Esc in the chooser: nothing is searched, and the prompt goes.
+  pub(crate) fn cancel_player_find(&mut self) {
+    if self.player_find.take().is_some() {
+      self.clear_status_message();
+    }
+  }
+
+  /// A site key in the chooser: records the waiting track for `spotatui cross match`, then opens
+  /// the site's search for it through the configured opener.
+  pub(crate) fn choose_player_find_site(
+    &mut self,
+    site: crate::core::cross_playlists::CandidateSite,
+  ) {
+    let Some(track) = self.player_find.take() else {
+      return;
+    };
+    let Some(path) = crate::core::pending_match::path() else {
+      let template = self.strings().screens.player_find_save_failed;
+      let message = crate::core::i18n::format_template(template, &[("reason", "no state folder")]);
+      self.set_error_status_message(message, 5);
+      return;
+    };
+    let pending = crate::core::pending_match::PendingMatch {
+      artist: track.artist.clone(),
+      title: track.title.clone(),
+      duration_ms: track.duration_ms,
+      uri: track.uri,
+      site: crate::core::pending_match::site_id(site).to_string(),
+      created_at: chrono::Utc::now(),
+    };
+    if let Err(error) = crate::core::pending_match::save(&path, &pending) {
+      let template = self.strings().screens.player_find_save_failed;
+      let reason = format!("{error:#}");
+      let message = crate::core::i18n::format_template(template, &[("reason", &reason)]);
+      self.set_error_status_message(message, 5);
+      return;
+    }
+    let url = crate::core::pending_match::search_url(site, &track.artist, &track.title);
+    let command = self.user_config.behavior.web_open_command.clone();
+    let outcome =
+      crate::core::web_open::open_page(&command, crate::core::pending_match::site_id(site), &url);
+    let template = self.strings().screens.player_find_pick;
+    let opened = crate::core::i18n::format_template(
+      template,
+      &[("site", crate::core::pending_match::site_name(site))],
+    );
+    self.web_open_waits.push(WebOpenWait { outcome, opened });
   }
 }
 

@@ -48,6 +48,7 @@ pub mod pagination;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod pane;
 pub mod paths;
+pub mod pending_match;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod persisted_playback;
 pub mod playlist_sync;

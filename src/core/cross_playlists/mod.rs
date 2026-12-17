@@ -447,7 +447,7 @@ fn entry_has_copy(entry: &CrossEntry, uris: &[&str]) -> bool {
 /// as a copy, or it is the same recording by normalised artist and title (see
 /// [`crate::core::mix::identity_key`]). A title that normalises to nothing matches by copy only,
 /// so two untitled entries are never taken for one track.
-fn entry_is_track(entry: &CrossEntry, uris: &[&str], artist: &str, title: &str) -> bool {
+pub(crate) fn entry_is_track(entry: &CrossEntry, uris: &[&str], artist: &str, title: &str) -> bool {
   let by_identity = !normalise(title).is_empty();
   entry_has_copy(entry, uris)
     || (by_identity

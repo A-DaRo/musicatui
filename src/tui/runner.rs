@@ -99,6 +99,9 @@ fn friends_captures_key_before_back(app: &App) -> bool {
 /// its route popped instead of receiving the key, however well its own handler
 /// copes with it.
 fn key_reaches_handlers_before_back(app: &App, key: Key) -> bool {
+  if player_find_captures_key_before_back(app) {
+    return true;
+  }
   if create_playlist_captures_key_before_back(app) || import_prompt_captures_key_before_back(app) {
     return true;
   }
@@ -116,6 +119,11 @@ fn key_reaches_handlers_before_back(app: &App, key: Key) -> bool {
     return true;
   }
   help_menu_captures_key_before_back(app, key)
+}
+
+/// The Player's find chooser takes every key, Esc included, until it closes.
+fn player_find_captures_key_before_back(app: &App) -> bool {
+  app.get_current_route().active_block == ActiveBlock::Player && app.player_find().is_some()
 }
 
 /// Returns the cursor position when the focused search box is drawable.

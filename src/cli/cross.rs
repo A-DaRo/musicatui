@@ -10,11 +10,13 @@ use std::io::{IsTerminal, Write};
 use std::path::Path;
 
 use anyhow::{anyhow, bail, Result};
+use chrono::{DateTime, Utc};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
 use crate::core::cross_playlists::{
   add_entry, delete_playlist, store, CandidateSite, CrossEntry, CrossFile, DEFAULT_PLAYLIST,
 };
+use crate::core::pending_match as pending;
 use crate::infra::youtube::site::Site;
 use crate::infra::youtube::YouTubeSource;
 
@@ -76,6 +78,25 @@ pub fn cross_subcommand() -> Command {
             .action(ArgAction::SetTrue)
             .help("Delete without asking"),
         ),
+    )
+    .subcommand(
+      Command::new("match")
+        .about("Pick the copy of the track waiting from the Player's find key")
+        .long_about(
+          "Sets the link as the verified copy of the track that the Player's find key sent to a \
+           web app, in every cross playlist that holds it. The link must be a track page: a \
+           YouTube Music or YouTube watch link, a SoundCloud track link, or a Bandcamp track \
+           link. The optional --artist, --title and --duration-ms must match the waiting track.",
+        )
+        .arg(Arg::new("url").required(true).value_name("URL"))
+        .arg(Arg::new("artist").long("artist").value_name("ARTIST"))
+        .arg(Arg::new("title").long("title").value_name("TITLE"))
+        .arg(
+          Arg::new("duration-ms")
+            .long("duration-ms")
+            .value_name("MS")
+            .value_parser(clap::value_parser!(u64)),
+        ),
     );
   #[cfg(feature = "mcp-server")]
   let command = command.subcommand(
@@ -122,6 +143,11 @@ pub fn handle_cross_matches(matches: &ArgMatches) -> Result<String> {
       std::io::stdin().is_terminal(),
       ask_on_terminal,
     ),
+    Some(("match", matched)) => {
+      let pending_path =
+        pending::path().ok_or_else(|| anyhow!("no state directory for the waiting match"))?;
+      match_track(matched, &path, &pending_path, Utc::now())
+    }
     _ => bail!("expected add, list, remove or delete"),
   }
 }
@@ -235,6 +261,118 @@ fn add_track(matches: &ArgMatches, path: &Path) -> Result<String> {
     duration_ms,
     verified,
   )
+}
+
+/// The track page a `match` link names, as the copy's URI and its site. Only track pages pass:
+/// https links to a YouTube watch page, a SoundCloud `user/track` page, or a Bandcamp
+/// `artist.bandcamp.com/track/slug` page. Sets, albums, playlists and any other host are refused.
+fn track_link(input: &str) -> Result<(CandidateSite, String)> {
+  let not_a_track = || anyhow!("not a YouTube Music, YouTube, SoundCloud or Bandcamp track link");
+  let url = url::Url::parse(input.trim()).map_err(|_| not_a_track())?;
+  if url.scheme() != "https" {
+    bail!("only https track links are accepted");
+  }
+  let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+  let segments: Vec<&str> = url
+    .path_segments()
+    .map(|parts| parts.filter(|part| !part.is_empty()).collect())
+    .unwrap_or_default();
+  if host == "music.youtube.com" || host == "www.youtube.com" {
+    if segments != ["watch"] {
+      return Err(not_a_track());
+    }
+    let id = url
+      .query_pairs()
+      .find(|(key, _)| key == "v")
+      .map(|(_, value)| value.into_owned())
+      .unwrap_or_default();
+    let valid = id.len() == 11
+      && id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !valid {
+      return Err(not_a_track());
+    }
+    return Ok((CandidateSite::YouTube, Site::YouTube.page_uri(&id)?));
+  }
+  if host == "soundcloud.com" {
+    if segments.len() != 2 || segments.contains(&"sets") {
+      return Err(not_a_track());
+    }
+    let target = format!("https://soundcloud.com/{}/{}", segments[0], segments[1]);
+    return Ok((
+      CandidateSite::SoundCloud,
+      Site::SoundCloud.page_uri(&target)?,
+    ));
+  }
+  if let Some(artist) = host.strip_suffix(".bandcamp.com") {
+    if artist.is_empty() || artist == "www" || segments.len() != 2 || segments[0] != "track" {
+      return Err(not_a_track());
+    }
+    let target = format!("https://{host}/track/{}", segments[1]);
+    return Ok((CandidateSite::Bandcamp, Site::Bandcamp.page_uri(&target)?));
+  }
+  Err(not_a_track())
+}
+
+/// `cross match`: sets the link as the verified copy of the waiting track, in every cross
+/// playlist that holds it, then clears the waiting match. The running TUI sees the new copy
+/// through the same file-change check that `cross add` relies on.
+fn match_track(
+  matches: &ArgMatches,
+  cross_path: &Path,
+  pending_path: &Path,
+  now: DateTime<Utc>,
+) -> Result<String> {
+  let (site, uri) = track_link(matches.get_one::<String>("url").expect("required by clap"))?;
+  let Some(waiting) = pending::load(pending_path)? else {
+    bail!("no track is waiting for a match: press f in the Player first");
+  };
+  if !pending::is_fresh(&waiting, now) {
+    pending::clear(pending_path)?;
+    bail!("the waiting track expired: press f in the Player again");
+  }
+  let expected = pending::site_from_id(&waiting.site)
+    .ok_or_else(|| anyhow!("the waiting match names an unknown site"))?;
+  if expected != site {
+    bail!(
+      "the waiting track expects a {} link",
+      pending::site_name(expected)
+    );
+  }
+  let mismatch = matches
+    .get_one::<String>("artist")
+    .is_some_and(|artist| *artist != waiting.artist)
+    || matches
+      .get_one::<String>("title")
+      .is_some_and(|title| *title != waiting.title)
+    || matches
+      .get_one::<u64>("duration-ms")
+      .is_some_and(|ms| Some(*ms) != waiting.duration_ms);
+  if mismatch {
+    bail!(
+      "the waiting track is {} — {}, not the one given",
+      waiting.artist,
+      waiting.title
+    );
+  }
+  let count = store::update(cross_path, |file: &mut CrossFile| {
+    Ok(pending::apply(file, &waiting, site, &uri))
+  })?;
+  if count == 0 {
+    bail!(
+      "no cross playlist holds {} — {}",
+      waiting.artist,
+      waiting.title
+    );
+  }
+  pending::clear(pending_path)?;
+  Ok(format!(
+    "matched: {} — {} → {} copy",
+    waiting.artist,
+    waiting.title,
+    pending::site_name(site)
+  ))
 }
 
 fn list_playlists(name: Option<&str>, path: &Path) -> Result<String> {
@@ -595,5 +733,249 @@ mod delete_tests {
     file_with_inbox(&path);
     assert!(delete_playlist_command("Late", true, &path, false, |_| Ok(true)).is_err());
     assert!(has_inbox(&path));
+  }
+}
+
+#[cfg(test)]
+mod match_command_tests {
+  use super::*;
+  use crate::core::cross_playlists::{CrossPlaylist, DEFAULT_PLAYLIST as LIST};
+  use crate::core::pending_match::PendingMatch;
+  use chrono::{Duration, TimeZone};
+
+  fn command(args: &[&str]) -> ArgMatches {
+    cross_subcommand()
+      .try_get_matches_from(std::iter::once("cross").chain(args.iter().copied()))
+      .unwrap()
+      .subcommand_matches("match")
+      .unwrap()
+      .clone()
+  }
+
+  #[test]
+  fn accepted_track_links_become_the_copy_uri_of_their_site() {
+    let cases = [
+      (
+        "https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=tracking",
+        CandidateSite::YouTube,
+        "youtube:dQw4w9WgXcQ".to_string(),
+      ),
+      (
+        "https://www.youtube.com/watch?feature=share&v=dQw4w9WgXcQ",
+        CandidateSite::YouTube,
+        "youtube:dQw4w9WgXcQ".to_string(),
+      ),
+      (
+        "https://soundcloud.com/lone/airglow?si=abc#frag",
+        CandidateSite::SoundCloud,
+        Site::SoundCloud
+          .page_uri("https://soundcloud.com/lone/airglow")
+          .unwrap(),
+      ),
+      (
+        "https://lone.bandcamp.com/track/airglow?from=search",
+        CandidateSite::Bandcamp,
+        Site::Bandcamp
+          .page_uri("https://lone.bandcamp.com/track/airglow")
+          .unwrap(),
+      ),
+    ];
+    for (input, site, uri) in cases {
+      let (got_site, got_uri) = track_link(input).unwrap_or_else(|e| panic!("{input}: {e}"));
+      assert_eq!(got_site, site, "{input}");
+      assert_eq!(got_uri, uri, "{input}");
+    }
+  }
+
+  #[test]
+  fn links_that_are_not_track_pages_are_refused() {
+    let refused = [
+      "javascript:alert(1)",
+      "http://lone.bandcamp.com/track/airglow",
+      "https://example.com/watch?v=dQw4w9WgXcQ",
+      "https://music.youtube.com/watch?v=short",
+      "https://music.youtube.com/watch?v=dQw4w9WgXc!",
+      "https://music.youtube.com/playlist?list=PL123",
+      "https://www.youtube.com/watch",
+      "https://soundcloud.com/lone/sets/dusk",
+      "https://soundcloud.com/lone/sets",
+      "https://soundcloud.com/lone",
+      "https://soundcloud.com/lone/airglow/extra",
+      "https://lone.bandcamp.com/album/dusk",
+      "https://bandcamp.com/track/airglow",
+      "not a url",
+    ];
+    for input in refused {
+      assert!(track_link(input).is_err(), "accepted {input}");
+    }
+  }
+
+  #[test]
+  fn match_refuses_without_a_waiting_track_and_for_the_wrong_site() {
+    let dir = tempfile::tempdir().unwrap();
+    let cross = dir.path().join("cross.yml");
+    let waiting = dir.path().join("pending_match.json");
+    let now = Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap();
+    let url = "https://lone.bandcamp.com/track/airglow";
+    let none = match_track(&command(&["match", url]), &cross, &waiting, now).unwrap_err();
+    assert_eq!(
+      none.to_string(),
+      "no track is waiting for a match: press f in the Player first"
+    );
+    pending::save(
+      &waiting,
+      &PendingMatch {
+        artist: "Lone".into(),
+        title: "Airglow".into(),
+        duration_ms: None,
+        uri: None,
+        site: "youtube".into(),
+        created_at: now,
+      },
+    )
+    .unwrap();
+    let wrong = match_track(&command(&["match", url]), &cross, &waiting, now).unwrap_err();
+    assert_eq!(
+      wrong.to_string(),
+      "the waiting track expects a YouTube Music link"
+    );
+    assert!(waiting.exists(), "a site mismatch keeps the waiting match");
+  }
+
+  #[test]
+  fn match_refuses_an_expired_waiting_track_and_clears_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let cross = dir.path().join("cross.yml");
+    let waiting = dir.path().join("pending_match.json");
+    let made = Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap();
+    pending::save(
+      &waiting,
+      &PendingMatch {
+        artist: "Lone".into(),
+        title: "Airglow".into(),
+        duration_ms: None,
+        uri: None,
+        site: "youtube".into(),
+        created_at: made,
+      },
+    )
+    .unwrap();
+    let url = "https://music.youtube.com/watch?v=dQw4w9WgXcQ";
+    let late = made + Duration::minutes(31);
+    let err = match_track(&command(&["match", url]), &cross, &waiting, late).unwrap_err();
+    assert_eq!(
+      err.to_string(),
+      "the waiting track expired: press f in the Player again"
+    );
+    assert!(!waiting.exists());
+  }
+
+  #[test]
+  fn match_sets_the_copy_on_the_waiting_track_in_every_playlist_and_clears_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let cross = dir.path().join("cross.yml");
+    let waiting = dir.path().join("pending_match.json");
+    let made = Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap();
+    let entry = |artist: &str, title: &str| CrossEntry {
+      artist: artist.into(),
+      title: title.into(),
+      duration_ms: Some(151_000),
+      added: String::new(),
+      candidates: Default::default(),
+      local_path: None,
+    };
+    store::save(
+      &cross,
+      &CrossFile {
+        playlists: vec![
+          CrossPlaylist {
+            name: LIST.into(),
+            offline: false,
+            entries: vec![entry("Lone", "Airglow"), entry("Lone", "Other")],
+          },
+          CrossPlaylist {
+            name: "Late".into(),
+            offline: false,
+            entries: vec![entry("Lone", "Airglow")],
+          },
+        ],
+        ..Default::default()
+      },
+    )
+    .unwrap();
+    pending::save(
+      &waiting,
+      &PendingMatch {
+        artist: "Lone".into(),
+        title: "Airglow".into(),
+        duration_ms: Some(151_000),
+        uri: None,
+        site: "youtube".into(),
+        created_at: made,
+      },
+    )
+    .unwrap();
+    let url = "https://music.youtube.com/watch?v=dQw4w9WgXcQ";
+    let text = match_track(
+      &command(&[
+        "match",
+        url,
+        "--artist",
+        "Lone",
+        "--title",
+        "Airglow",
+        "--duration-ms",
+        "151000",
+      ]),
+      &cross,
+      &waiting,
+      made,
+    )
+    .unwrap();
+    assert_eq!(text, "matched: Lone — Airglow → YouTube Music copy");
+    assert!(!waiting.exists());
+    let file = store::load(&cross).unwrap();
+    for list in &file.playlists {
+      let found = list.entries.iter().find(|e| e.title == "Airglow").unwrap();
+      let copy = found.candidates.get(CandidateSite::YouTube).unwrap();
+      assert_eq!(copy.uri, "youtube:dQw4w9WgXcQ");
+      assert!(copy.verified);
+    }
+    assert!(file.playlists[0].entries[1]
+      .candidates
+      .get(CandidateSite::YouTube)
+      .is_none());
+  }
+
+  #[test]
+  fn match_refuses_flags_that_name_another_track() {
+    let dir = tempfile::tempdir().unwrap();
+    let cross = dir.path().join("cross.yml");
+    let waiting = dir.path().join("pending_match.json");
+    let made = Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap();
+    pending::save(
+      &waiting,
+      &PendingMatch {
+        artist: "Lone".into(),
+        title: "Airglow".into(),
+        duration_ms: None,
+        uri: None,
+        site: "youtube".into(),
+        created_at: made,
+      },
+    )
+    .unwrap();
+    let url = "https://music.youtube.com/watch?v=dQw4w9WgXcQ";
+    let err = match_track(
+      &command(&["match", url, "--title", "Blue"]),
+      &cross,
+      &waiting,
+      made,
+    )
+    .unwrap_err();
+    assert_eq!(
+      err.to_string(),
+      "the waiting track is Lone — Airglow, not the one given"
+    );
   }
 }
