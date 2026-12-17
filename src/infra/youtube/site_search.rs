@@ -85,6 +85,17 @@ impl YouTubeSource {
       .await
   }
 
+  /// Bandcamp album search, signed in the same way as [`Self::search_bandcamp`].
+  pub async fn search_bandcamp_albums(&self, query: &str) -> Result<Vec<SiteHit>> {
+    self
+      .with_sign_in(Service::Bandcamp, |snapshot| async move {
+        BandcampSearch::live(snapshot.bandcamp_cookies.as_deref())
+          .search_albums(query)
+          .await
+      })
+      .await
+  }
+
   /// Search SoundCloud through `scsearch`, returning up to [`SEARCH_LIMIT`] tracks.
   pub async fn search_soundcloud(&self, query: &str) -> Result<Vec<SiteHit>> {
     let prefix = Site::SoundCloud
@@ -275,10 +286,37 @@ impl BandcampSearch {
     Ok(builder.build()?)
   }
 
+  /// Album hits for `query` from the autocomplete endpoint alone. Unlike track search there is
+  /// no page scrape behind it: a failure is the albums' failure.
+  pub async fn search_albums(&self, query: &str) -> Result<Vec<SiteHit>> {
+    let value = self.autocomplete_value(query, "a").await?;
+    Ok(parse_album_autocomplete(&value))
+  }
+
+  /// The text of one album or track page, read logged out. Only a page on Bandcamp's own
+  /// domain is fetched.
+  pub async fn fetch_page(&self, page_url: &str) -> Result<String> {
+    let url = Site::Bandcamp.watch_url(page_url)?;
+    let response = self.client()?.get(url).send().await?;
+    if !response.status().is_success() {
+      return Err(refused(
+        response.status(),
+        format!("Bandcamp page returned {}", response.status()),
+      ));
+    }
+    Ok(response.text().await?)
+  }
+
   async fn autocomplete(&self, query: &str) -> Result<Vec<SiteHit>> {
+    let value = self.autocomplete_value(query, "t").await?;
+    Ok(parse_autocomplete(&value))
+  }
+
+  /// The autocomplete answer for `query`, restricted to one result type: `t` tracks, `a` albums.
+  async fn autocomplete_value(&self, query: &str, search_filter: &str) -> Result<Value> {
     let body = json!({
       "search_text": query,
-      "search_filter": "t",
+      "search_filter": search_filter,
       "full_page": false,
       "fan_id": null,
     });
@@ -297,8 +335,7 @@ impl BandcampSearch {
         format!("Bandcamp autocomplete returned {}", response.status()),
       ));
     }
-    let value: Value = response.json().await?;
-    Ok(parse_autocomplete(&value))
+    Ok(response.json().await?)
   }
 
   async fn scrape(&self, query: &str) -> Result<Vec<SiteHit>> {
@@ -369,12 +406,22 @@ fn netscape_cookie_value(line: &str, name: &str) -> Option<String> {
 
 /// Track rows of an autocomplete response (`auto.results`, type `t`).
 pub fn parse_autocomplete(value: &Value) -> Vec<SiteHit> {
+  parse_autocomplete_rows(value, "t")
+}
+
+/// Album rows of an autocomplete response (type `a`). Each album's page URL is its
+/// `item_url_path`; the track count is not in the answer, so it is not read here.
+pub fn parse_album_autocomplete(value: &Value) -> Vec<SiteHit> {
+  parse_autocomplete_rows(value, "a")
+}
+
+fn parse_autocomplete_rows(value: &Value, row_type: &str) -> Vec<SiteHit> {
   value
     .pointer("/auto/results")
     .and_then(Value::as_array)
     .into_iter()
     .flatten()
-    .filter(|row| row.get("type").and_then(Value::as_str) == Some("t"))
+    .filter(|row| row.get("type").and_then(Value::as_str) == Some(row_type))
     .filter_map(|row| {
       let page_url = Site::Bandcamp
         .watch_url(row.get("item_url_path")?.as_str()?)
@@ -519,6 +566,21 @@ mod tests {
       .uri
       .unwrap()
       .starts_with("bandcamp:"));
+  }
+
+  #[test]
+  fn autocomplete_album_rows_map_to_bandcamp_album_hits_and_skip_tracks() {
+    let value = json!({"auto": {"results": [
+      {"type": "t", "name": "Song One", "item_url_path": "https://band.bandcamp.com/track/song-one"},
+      {"type": "a", "name": "An Album", "band_name": "Band X",
+       "item_url_path": "https://band.bandcamp.com/album/an-album"},
+      {"type": "a", "name": "Escape", "item_url_path": "https://evil.example/album/x"}
+    ]}});
+    let hits = parse_album_autocomplete(&value);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].title, "An Album");
+    assert_eq!(hits[0].artist, "Band X");
+    assert_eq!(hits[0].page_url, "https://band.bandcamp.com/album/an-album");
   }
 
   #[test]

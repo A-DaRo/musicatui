@@ -27,6 +27,7 @@ pub mod popups;
 pub mod retro;
 pub mod save_overlay;
 pub mod search;
+pub mod search_collection;
 pub mod settings;
 pub mod sidebar;
 pub mod stats;
@@ -94,6 +95,9 @@ fn draw_route_content(f: &mut Frame<'_>, app: &App, content_area: Rect) {
   match current_route.id {
     RouteId::Search => {
       draw_search_results(f, app, content_area);
+    }
+    RouteId::SearchCollection => {
+      search_collection::draw_search_collection(f, app, content_area);
     }
     RouteId::TrackTable => {
       draw_song_table(f, app, content_area);

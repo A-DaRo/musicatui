@@ -368,6 +368,10 @@ pub struct App {
   multi_search_pending_mark: Option<(SearchSite, String)>,
   /// Pairs made with `m`, as the two tracks' URIs.
   multi_search_pairs: Vec<(String, String)>,
+  /// The track-list requests of albums and playlists: the detail's, and queue requests in flight.
+  collection_loads: Vec<CollectionLoad>,
+  /// The number of the newest collection track-list request.
+  collection_load_generation: u64,
   pub selected_album_simplified: Option<SelectedAlbum>,
   pub selected_album_full: Option<SelectedFullAlbum>,
   pub song_progress_ms: u128,

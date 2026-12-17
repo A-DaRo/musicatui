@@ -1,5 +1,5 @@
 use crate::core::app::{
-  ActiveBlock, App, MultiSourceSearch, SearchResultBlock, SearchSite, SiteResults,
+  ActiveBlock, App, MultiSourceSearch, SearchCollection, SearchResultBlock, SearchSite, SiteResults,
 };
 use crate::core::format::millis_to_minutes;
 use crate::core::plugin_api::TrackInfo;
@@ -115,7 +115,7 @@ fn count_spans(app: &App) -> Vec<Span<'static>> {
     };
     let count = match search.results(site) {
       SiteResults::Loading => spinner_glyph(app).to_string(),
-      SiteResults::Ready(tracks) => tracks.len().to_string(),
+      SiteResults::Ready(tracks) => (tracks.len() + search.collections(site).len()).to_string(),
       SiteResults::Unavailable(_) => "-".to_string(),
     };
     spans.push(Span::styled(
@@ -243,7 +243,7 @@ pub fn multi_search_layout(width: u16) -> MultiSearchLayout {
 }
 
 /// The border and title colour of one source's box.
-fn multi_search_accent(site: SearchSite) -> Color {
+pub(super) fn multi_search_accent(site: SearchSite) -> Color {
   match site {
     SearchSite::YouTubeMusic => crate::core::theme::source_accent::YOUTUBE_MUSIC.into(),
     SearchSite::SoundCloud => crate::core::theme::source_accent::SOUNDCLOUD.into(),
@@ -251,8 +251,22 @@ fn multi_search_accent(site: SearchSite) -> Color {
   }
 }
 
+/// One album or playlist row of a box: `▤ title — artist (n tracks)`, the count only when the
+/// search answer gave one.
+pub(super) fn multi_search_collection_row(collection: &SearchCollection) -> String {
+  let count = collection
+    .track_count
+    .map(|count| format!(" ({count} tracks)"))
+    .unwrap_or_default();
+  if collection.artist.is_empty() {
+    format!("▤ {}{count}", collection.title)
+  } else {
+    format!("▤ {} — {}{count}", collection.title, collection.artist)
+  }
+}
+
 /// One track row of a box: title, artists and duration.
-fn multi_search_row(track: &TrackInfo, marked: bool, mark: &str) -> String {
+pub(super) fn multi_search_row(track: &TrackInfo, marked: bool, mark: &str) -> String {
   let duration = millis_to_minutes(u128::from(track.duration_ms));
   let artists = track.artists.join(", ");
   let marker = if marked { "* " } else { "  " };
@@ -363,7 +377,7 @@ fn draw_multi_search_box(
         area,
       );
     }
-    SiteResults::Ready(tracks) if tracks.is_empty() => {
+    SiteResults::Ready(tracks) if tracks.is_empty() && search.collections(site).is_empty() => {
       f.render_widget(
         Paragraph::new(strings.multi_search_no_results)
           .style(muted)
@@ -372,6 +386,7 @@ fn draw_multi_search_box(
       );
     }
     SiteResults::Ready(tracks) => {
+      // Tracks first, then the albums and playlists; the cursor indexes this same order.
       let rows: Vec<ListItem> = tracks
         .iter()
         .map(|track| {
@@ -379,6 +394,12 @@ fn draw_multi_search_box(
           let marked = app.multi_search_is_marked(uri.unwrap_or_default());
           ListItem::new(multi_search_row(track, marked, &marks.row_prefix(uri)))
         })
+        .chain(
+          search
+            .collections(site)
+            .iter()
+            .map(|collection| ListItem::new(multi_search_collection_row(collection))),
+        )
         .collect();
       let highlight = if focused {
         Style::default().add_modifier(Modifier::REVERSED)
@@ -692,6 +713,36 @@ mod tests {
     assert!(content.contains("yt-dlp failed"), "{content}");
     assert!(content.contains("Bandcamp"), "{content}");
     assert!(content.contains("No results"), "{content}");
+  }
+
+  #[test]
+  fn a_collection_row_reads_title_artist_and_track_count_after_the_tracks() {
+    let mut app = App::default();
+    app.start_multi_source_search("kygo".to_string());
+    app.set_multi_source_answer(
+      1,
+      SearchSite::Bandcamp,
+      Ok((
+        vec![multi_track("Firestone")],
+        vec![SearchCollection {
+          site: SearchSite::Bandcamp,
+          title: "Album".to_string(),
+          artist: "Band".to_string(),
+          track_count: Some(2),
+          url: "https://band.bandcamp.com/album/album".to_string(),
+        }],
+      )),
+    );
+
+    let content = rendered(&app, Rect::new(0, 0, 130, 20));
+
+    let track_at = content
+      .find("Firestone - Artist")
+      .expect("the track row is drawn");
+    let collection_at = content
+      .find("▤ Album — Band (2 tracks)")
+      .expect("the collection row is drawn");
+    assert!(collection_at > track_at, "{content}");
   }
 
   #[test]

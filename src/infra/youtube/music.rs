@@ -21,6 +21,10 @@ const BASE_URL: &str = "https://music.youtube.com";
 const CLIENT_VERSION: &str = "1.20261206.14.00";
 /// The "Songs" filter of the search page.
 const SONGS_PARAMS: &str = "EgWKAQIIAWoMEA4QChADEAQQCRAF";
+/// The "Albums" filter of the search page.
+const ALBUMS_PARAMS: &str = "EgWKAQIYAWoMEA4QChADEAQQCRAF";
+/// The "Community playlists" filter of the search page.
+const PLAYLISTS_PARAMS: &str = "EgeKAQQoADgBagwQDhAKEAMQBBAJEAU";
 const USER_AGENT: &str =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
 /// A dead host falls back to yt-dlp after this, not after the whole timeout.
@@ -101,6 +105,27 @@ impl MusicSearch {
 
   /// The song rows of the first result page, one request at a time.
   pub(crate) async fn search_songs(&self, query: &str) -> Result<Vec<MusicTrack>> {
+    let body = self.search_body(query, SONGS_PARAMS).await?;
+    parse_songs(&body).ok_or_else(|| anyhow!("YouTube Music search answered in an unknown shape"))
+  }
+
+  /// The album rows of the first result page. Albums with no playlist to list them from
+  /// are left out, since their tracks could not be fetched.
+  pub(crate) async fn search_albums(&self, query: &str) -> Result<Vec<MusicCollection>> {
+    let body = self.search_body(query, ALBUMS_PARAMS).await?;
+    parse_collections(&body, CollectionShape::Album)
+      .ok_or_else(|| anyhow!("YouTube Music search answered in an unknown shape"))
+  }
+
+  /// The playlist rows of the first result page.
+  pub(crate) async fn search_playlists(&self, query: &str) -> Result<Vec<MusicCollection>> {
+    let body = self.search_body(query, PLAYLISTS_PARAMS).await?;
+    parse_collections(&body, CollectionShape::Playlist)
+      .ok_or_else(|| anyhow!("YouTube Music search answered in an unknown shape"))
+  }
+
+  /// One filtered search request, spaced and cooled down with every other request.
+  async fn search_body(&self, query: &str, params: &str) -> Result<Value> {
     let mut gate = self.gate.lock().await;
     if Instant::now() < gate.blocked_until {
       return Err(RateLimited.into());
@@ -108,7 +133,7 @@ impl MusicSearch {
     tokio::time::sleep_until(gate.next).await;
     // Set before the request, so an aborted search still spaces the next one.
     gate.next = Instant::now() + MIN_INTERVAL;
-    let result = self.request(query, &mut gate.visitor_id).await;
+    let result = self.request(query, params, &mut gate.visitor_id).await;
     let now = Instant::now();
     gate.next = now + MIN_INTERVAL;
     match &result {
@@ -122,7 +147,12 @@ impl MusicSearch {
     result
   }
 
-  async fn request(&self, query: &str, visitor_id: &mut Option<String>) -> Result<Vec<MusicTrack>> {
+  async fn request(
+    &self,
+    query: &str,
+    params: &str,
+    visitor_id: &mut Option<String>,
+  ) -> Result<Value> {
     let body = json!({
       "context": { "client": {
         "clientName": "WEB_REMIX",
@@ -130,7 +160,7 @@ impl MusicSearch {
         "hl": "en",
       } },
       "query": query,
-      "params": SONGS_PARAMS,
+      "params": params,
     });
     let mut request = self
       .http
@@ -177,8 +207,126 @@ impl MusicSearch {
     {
       *visitor_id = Some(id.to_string());
     }
-    parse_songs(&body).ok_or_else(|| anyhow!("YouTube Music search answered in an unknown shape"))
+    Ok(body)
   }
+}
+
+/// An album or playlist row of a search response: the playlist that lists its tracks, its
+/// title and its artist or author, and the track count when the row shows one.
+#[derive(Debug, PartialEq)]
+pub(crate) struct MusicCollection {
+  pub playlist_id: String,
+  pub title: String,
+  pub artist: String,
+  pub track_count: Option<usize>,
+}
+
+/// Which kind of collection a filtered search asks for, which decides how its rows read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CollectionShape {
+  Album,
+  Playlist,
+}
+
+/// The album or playlist rows of a search response, or `None` when the response has no
+/// section list.
+fn parse_collections(body: &Value, shape: CollectionShape) -> Option<Vec<MusicCollection>> {
+  let sections = body
+    .pointer("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")?
+    .as_array()?;
+  let Some(shelf) = sections
+    .iter()
+    .find_map(|section| section.pointer("/musicShelfRenderer/contents"))
+  else {
+    return Some(vec![]);
+  };
+  let shelf = shelf.as_array()?;
+  Some(
+    shelf
+      .iter()
+      .filter_map(|item| item.get("musicResponsiveListItemRenderer"))
+      .filter_map(|row| parse_collection_row(row, shape))
+      .collect(),
+  )
+}
+
+fn parse_collection_row(row: &Value, shape: CollectionShape) -> Option<MusicCollection> {
+  if row["musicItemRendererDisplayPolicy"] == "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT" {
+    return None;
+  }
+  let title: String = column_runs(row, 0)?
+    .iter()
+    .filter_map(|run| run["text"].as_str())
+    .collect();
+  let title = title.trim().to_string();
+  if title.is_empty() {
+    return None;
+  }
+  let details = column_runs(row, 1).cloned().unwrap_or_default();
+  // The subtitle reads `Album • Artist • 2024` or `Playlist • Author • 42 songs`; the first
+  // group names the kind, so the artist is the group after it.
+  let groups: Vec<String> = details
+    .split(|run| run["text"] == " • ")
+    .map(|group| {
+      group
+        .iter()
+        .filter_map(|run| run["text"].as_str())
+        .collect::<String>()
+        .trim()
+        .to_string()
+    })
+    .filter(|group| !group.is_empty())
+    .collect();
+  let track_count = groups.iter().find_map(|group| parse_track_count(group));
+  let artist = groups
+    .get(1)
+    .filter(|group| parse_track_count(group).is_none())
+    .cloned()
+    .unwrap_or_default();
+  let playlist_id = match shape {
+    CollectionShape::Album => row
+      .pointer("/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchPlaylistEndpoint/playlistId")
+      .and_then(Value::as_str)?
+      .to_string(),
+    CollectionShape::Playlist => column_runs(row, 0)?
+      .iter()
+      .find_map(|run| {
+        run.pointer("/navigationEndpoint/browseEndpoint/browseId")
+          .and_then(Value::as_str)
+      })?
+      .strip_prefix("VL")?
+      .to_string(),
+  };
+  if !is_plain_id(&playlist_id) {
+    return None;
+  }
+  Some(MusicCollection {
+    playlist_id,
+    title,
+    artist,
+    track_count,
+  })
+}
+
+/// `42 songs` or `1 track` as a count; `None` for any other group.
+fn parse_track_count(group: &str) -> Option<usize> {
+  let number = group
+    .strip_suffix(" songs")
+    .or_else(|| group.strip_suffix(" song"))
+    .or_else(|| group.strip_suffix(" tracks"))
+    .or_else(|| group.strip_suffix(" track"))?;
+  if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit() || b == b',') {
+    return None;
+  }
+  number.replace(',', "").parse().ok()
+}
+
+/// A playlist id as it appears in a URL: letters, digits, `-` and `_` only.
+fn is_plain_id(id: &str) -> bool {
+  !id.is_empty()
+    && id
+      .bytes()
+      .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// The song rows of a search response, or `None` when the response has no section list.
@@ -512,5 +660,70 @@ pub(super) mod tests {
       .unwrap_err();
     assert!(error.is::<RateLimited>());
     server.await.unwrap();
+  }
+}
+
+#[cfg(test)]
+mod collection_tests {
+  use super::*;
+
+  pub(super) const COLLECTIONS_FIXTURE: &str = include_str!("music_search_collections.json");
+
+  fn fixture() -> Value {
+    serde_json::from_str(COLLECTIONS_FIXTURE).unwrap()
+  }
+
+  #[test]
+  fn album_rows_give_their_playlist_title_and_artist_and_skip_rows_without_one() {
+    let albums = parse_collections(&fixture(), CollectionShape::Album).unwrap();
+    assert_eq!(
+      albums,
+      vec![MusicCollection {
+        playlist_id: "OLAK5uy_fixturealbum1".to_string(),
+        title: "Test Album".to_string(),
+        artist: "Test Artist".to_string(),
+        track_count: None,
+      }]
+    );
+  }
+
+  #[test]
+  fn playlist_rows_give_their_id_without_the_browse_prefix_and_their_song_count() {
+    let playlists = parse_collections(&fixture(), CollectionShape::Playlist).unwrap();
+    assert_eq!(
+      playlists,
+      vec![MusicCollection {
+        playlist_id: "PLfixture123".to_string(),
+        title: "Chill Mix".to_string(),
+        artist: "Some Author".to_string(),
+        track_count: Some(42),
+      }]
+    );
+  }
+
+  #[test]
+  fn a_response_without_a_shelf_has_no_collections_and_one_without_sections_is_unknown() {
+    let empty = serde_json::json!({
+      "contents": { "tabbedSearchResultsRenderer": { "tabs": [ { "tabRenderer": { "content": {
+        "sectionListRenderer": { "contents": [ { "itemSectionRenderer": {} } ] }
+      } } } ] } }
+    });
+    assert_eq!(
+      parse_collections(&empty, CollectionShape::Album),
+      Some(vec![])
+    );
+    assert_eq!(
+      parse_collections(&serde_json::json!({}), CollectionShape::Album),
+      None
+    );
+  }
+
+  #[test]
+  fn track_counts_read_songs_and_tracks_and_refuse_other_text() {
+    assert_eq!(parse_track_count("42 songs"), Some(42));
+    assert_eq!(parse_track_count("1 track"), Some(1));
+    assert_eq!(parse_track_count("1,204 songs"), Some(1204));
+    assert_eq!(parse_track_count("Some Author"), None);
+    assert_eq!(parse_track_count(" songs"), None);
   }
 }
