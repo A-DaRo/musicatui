@@ -249,6 +249,7 @@ impl App {
     }
     self.cross_file_stamp = stamp;
     self.cross_file = crate::core::cross_playlists::store::load(&path).unwrap_or_default();
+    self.recount_home_plays();
   }
 }
 

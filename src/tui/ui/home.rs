@@ -1,39 +1,63 @@
-//! The startup screen: two panes, Playlists and Autoplay Mixes, over the full canvas, with a
-//! playing line and one hint line under them.
+//! The startup screen: four cards over the full canvas. Now playing and Autoplay Mixes sit on
+//! top, Top playlists and Recently played under them; narrow terminals stack the cards. One hint
+//! line under them names the keys of the focused card.
 
-use crate::core::app::{home_mix_rows, ActiveBlock, App, HomeMixRow, HomeNowPlaying, InputContext};
-use crate::core::cross_playlists::CandidateSite;
+use crate::core::app::{
+  home_mix_rows, ActiveBlock, App, HomeMixRow, InputContext, TOP_PLAYLISTS_CARD,
+};
+use crate::core::cross_playlists::{candidate_site_for_uri, CandidateSite};
 use crate::core::format::millis_to_minutes;
 use crate::core::theme::source_accent;
 use crate::tui::theme::ThemeExt;
+use crate::tui::ui::player_view::{player_facts, PlayerFacts};
 use ratatui::{
   layout::{Constraint, Layout, Rect},
-  style::{Modifier, Style},
+  style::{Color, Modifier, Style},
   text::{Line, Span, Text},
   widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph},
   Frame,
 };
 use unicode_width::UnicodeWidthStr;
 
-/// At this width or more the two panes sit side by side; below it they stack.
+/// At this width or more the cards form a 2×2 grid; below it they stack.
 pub const HOME_SIDE_BY_SIDE_MIN_WIDTH: u16 = 115;
 
-/// Keys shown on the hint line.
-const HINT: &str =
-  "h/l pane  j/k move  Enter play  s shuffle  e engine  N new playlist  v preview  / search";
-
-/// The Playlists pane's index in `app.view.home_cursor` and `app.view.home_pane`.
-pub const PLAYLISTS_PANE: usize = 0;
-/// The Autoplay Mixes pane's index.
+/// The Now playing card's index in `app.view.home_cursor` and `app.view.home_card`.
+pub const NOW_PLAYING_CARD: usize = 0;
+/// The Autoplay Mixes card's index.
 pub const MIXES_PANE: usize = 1;
+/// The Top playlists card's index (shared with the Playlists view's cursor).
+pub const PLAYLISTS_PANE: usize = TOP_PLAYLISTS_CARD;
+/// The Recently played card's index.
+pub const RECENT_CARD: usize = 3;
+
+/// How many cards there are, in focus order.
+pub const HOME_CARDS: usize = 4;
+
+/// The Now playing card's height when the cards stack: its three lines and the border.
+const NOW_PLAYING_STACKED_HEIGHT: u16 = 5;
+
+/// The keys shown on the hint line, per focused card.
+const HINTS: [&str; HOME_CARDS] = [
+  "Tab/h/l card  Enter open the Player view  P save  N new playlist",
+  "Tab/h/l card  j/k move  Enter play  v preview  e engine  Ctrl+r refresh  N new playlist",
+  "Tab/h/l card  j/k move  Enter play  s shuffle  i detail  v preview  D delete  N new playlist",
+  "Tab/h/l card  j/k move  Enter play  a queue  P save  i preview  N new playlist",
+];
 
 pub fn draw_home(f: &mut Frame<'_>, app: &App, area: Rect) {
+  let facts = player_facts(app);
+  render_home(f, app, &facts, area);
+}
+
+/// Draws the startup screen with the Player view's facts for the Now playing card. A plain
+/// function of its inputs, so tests can render any state.
+pub(crate) fn render_home(f: &mut Frame<'_>, app: &App, facts: &PlayerFacts, area: Rect) {
   // The sign-in header is drawn only in builds with the sites it reports.
   let header_height = if cfg!(feature = "youtube") { 1 } else { 0 };
-  let [header, body, playing, hint] = area.layout(&Layout::vertical([
+  let [header, body, hint] = area.layout(&Layout::vertical([
     Constraint::Length(header_height),
     Constraint::Min(0),
-    Constraint::Length(1),
     Constraint::Length(1),
   ]));
   #[cfg(feature = "youtube")]
@@ -41,20 +65,12 @@ pub fn draw_home(f: &mut Frame<'_>, app: &App, area: Rect) {
     Paragraph::new(sign_in_header(app)).style(app.user_config.theme.base_style()),
     header,
   );
-  let [left, right]: [Rect; 2] = if area.width >= HOME_SIDE_BY_SIDE_MIN_WIDTH {
-    body.layout(&Layout::horizontal([Constraint::Ratio(1, 2); 2]))
-  } else {
-    body.layout(&Layout::vertical([Constraint::Ratio(1, 2); 2]))
-  };
-  draw_playlists_pane(f, app, left);
-  draw_mixes_pane(f, app, right);
+  let [now, mixes, playlists, recent] = card_areas(body, area.width);
+  draw_now_playing_card(f, app, facts, now);
+  draw_mixes_pane(f, app, mixes);
+  draw_playlists_pane(f, app, playlists);
+  draw_recent_card(f, app, recent);
 
-  if let Some(now) = app.home_now_playing() {
-    f.render_widget(
-      Paragraph::new(playing_line(&now)).style(app.user_config.theme.base_style()),
-      playing,
-    );
-  }
   let muted = Style::default().fg(app.user_config.theme.hint.into());
   let prompting = app.get_current_route().active_block == ActiveBlock::Input
     && app.view.input_context == InputContext::NewPlaylistName;
@@ -74,8 +90,108 @@ pub fn draw_home(f: &mut Frame<'_>, app: &App, area: Rect) {
     };
     f.render_widget(Paragraph::new(message.to_string()).style(style), hint);
   } else {
-    f.render_widget(Paragraph::new(HINT).style(muted), hint);
+    let card = app.view.home_card.min(HOME_CARDS - 1);
+    f.render_widget(Paragraph::new(HINTS[card]).style(muted), hint);
   }
+}
+
+/// The four cards' areas, in card order. Wide terminals show the 2×2 grid: Now playing and
+/// Autoplay Mixes over Top playlists and Recently played. Narrower ones stack the cards, the
+/// Now playing card at its compact height.
+fn card_areas(body: Rect, width: u16) -> [Rect; HOME_CARDS] {
+  if width >= HOME_SIDE_BY_SIDE_MIN_WIDTH {
+    let [top, bottom]: [Rect; 2] = body.layout(&Layout::vertical([Constraint::Ratio(1, 2); 2]));
+    let [now, mixes]: [Rect; 2] = top.layout(&Layout::horizontal([Constraint::Ratio(1, 2); 2]));
+    let [playlists, recent]: [Rect; 2] =
+      bottom.layout(&Layout::horizontal([Constraint::Ratio(1, 2); 2]));
+    [now, mixes, playlists, recent]
+  } else {
+    let [now, rest]: [Rect; 2] = body.layout(&Layout::vertical([
+      Constraint::Length(NOW_PLAYING_STACKED_HEIGHT),
+      Constraint::Min(0),
+    ]));
+    let [mixes, playlists, recent]: [Rect; 3] =
+      rest.layout(&Layout::vertical([Constraint::Ratio(1, 3); 3]));
+    [now, mixes, playlists, recent]
+  }
+}
+
+/// The source tag and its colour: `[YT]`, `[SC]` or `[BC]` in the platform's colour, nothing
+/// for a track from no known platform.
+fn source_tag(site: Option<CandidateSite>) -> (&'static str, Color) {
+  match site {
+    Some(CandidateSite::YouTube) => ("[YT] ", source_accent::YOUTUBE_MUSIC.into()),
+    Some(CandidateSite::SoundCloud) => ("[SC] ", source_accent::SOUNDCLOUD.into()),
+    Some(CandidateSite::Bandcamp) => ("[BC] ", source_accent::BANDCAMP.into()),
+    None => ("", Color::Reset),
+  }
+}
+
+/// The Now playing card: the track with its source badge, its progress and mode, and where it
+/// comes from. "Nothing playing" when no track plays. Enter opens the Player view.
+fn draw_now_playing_card(f: &mut Frame<'_>, app: &App, facts: &PlayerFacts, area: Rect) {
+  let focused = pane_focused(app, NOW_PLAYING_CARD);
+  let block = pane_block(app, " Now playing ", focused);
+  let muted = Style::default().fg(app.user_config.theme.inactive.into());
+  let Some(track) = facts.track.as_ref() else {
+    f.render_widget(
+      Paragraph::new("Nothing playing").style(muted).block(block),
+      area,
+    );
+    return;
+  };
+  let (tag, accent) = source_tag(track.site);
+  let position = millis_to_minutes(track.position_ms.unwrap_or(0));
+  let total = millis_to_minutes(u128::from(track.duration_ms));
+  let mut lines = vec![
+    Line::from(Span::styled(
+      format!("{tag}{} — {}", track.artists, track.title),
+      Style::default().fg(accent).add_modifier(Modifier::BOLD),
+    )),
+    Line::from(format!("{position}/{total}  [Mode: {}]", facts.mode)),
+  ];
+  if let Some(from) = facts.from.as_ref() {
+    lines.push(Line::from(Span::styled(from.clone(), muted)));
+  }
+  f.render_widget(
+    Paragraph::new(lines)
+      .style(app.user_config.theme.base_style())
+      .block(block),
+    area,
+  );
+}
+
+/// The Recently played card: the latest listens, newest first, with their source badges.
+fn draw_recent_card(f: &mut Frame<'_>, app: &App, area: Rect) {
+  let focused = pane_focused(app, RECENT_CARD);
+  let block = pane_block(app, " Recently played ", focused);
+  let muted = Style::default().fg(app.user_config.theme.inactive.into());
+  let recent = app.home_recent_listens();
+  if recent.is_empty() {
+    f.render_widget(
+      Paragraph::new("No history yet").style(muted).block(block),
+      area,
+    );
+    return;
+  }
+  let items: Vec<ListItem> = recent
+    .iter()
+    .map(|listen| {
+      let site = listen.item_uri.as_deref().and_then(candidate_site_for_uri);
+      let (tag, accent) = source_tag(site);
+      ListItem::new(Span::styled(
+        format!("{tag}{} — {}", listen.artists.join(", "), listen.title),
+        Style::default().fg(accent),
+      ))
+    })
+    .collect();
+  let selected = app.view.home_cursor[RECENT_CARD].min(recent.len() - 1);
+  let list = List::new(items)
+    .block(block)
+    .highlight_style(highlight_style(app, focused))
+    .highlight_symbol(if focused { "> " } else { "  " });
+  let mut state = ListState::default().with_selected(Some(selected));
+  f.render_stateful_widget(list, area, &mut state);
 }
 
 /// The label the new playlist prompt writes before the name.
@@ -148,27 +264,6 @@ fn sign_in_header(app: &App) -> Line<'static> {
   Line::from(spans)
 }
 
-/// The Playing line: `Playing: [BC] Artist — Title (01:42/02:31)  [Mode: Zero]`, the source
-/// tag coloured by its platform.
-fn playing_line(now: &HomeNowPlaying) -> Line<'static> {
-  let (tag, accent) = match now.site {
-    Some(CandidateSite::YouTube) => ("[YT] ", source_accent::YOUTUBE_MUSIC.into()),
-    Some(CandidateSite::SoundCloud) => ("[SC] ", source_accent::SOUNDCLOUD.into()),
-    Some(CandidateSite::Bandcamp) => ("[BC] ", source_accent::BANDCAMP.into()),
-    None => ("", ratatui::style::Color::Reset),
-  };
-  let position = millis_to_minutes(now.progress_ms);
-  let total = millis_to_minutes(u128::from(now.duration_ms));
-  Line::from(vec![
-    Span::raw("Playing: "),
-    Span::styled(
-      format!("{tag}{} — {} ({position}/{total})", now.artist, now.title),
-      Style::default().fg(accent),
-    ),
-    Span::raw(format!("  [Mode: {}]", now.mode.label())),
-  ])
-}
-
 /// The block of a pane: rounded when unfocused, thick when focused.
 fn pane_block<'a>(app: &App, title: &'a str, focused: bool) -> Block<'a> {
   let style = if focused {
@@ -199,12 +294,14 @@ fn highlight_style(app: &App, focused: bool) -> Style {
 }
 
 fn pane_focused(app: &App, pane: usize) -> bool {
-  app.view.home_pane == pane && app.get_current_route().active_block == ActiveBlock::Home
+  app.view.home_card == pane && app.get_current_route().active_block == ActiveBlock::Home
 }
 
+/// The Top playlists card: every local playlist, most listened first, with its track count and
+/// its listen count. The cursor is a playlist's file index; the highlight sits on its row.
 fn draw_playlists_pane(f: &mut Frame<'_>, app: &App, area: Rect) {
   let focused = pane_focused(app, PLAYLISTS_PANE);
-  let block = pane_block(app, " Playlists ", focused);
+  let block = pane_block(app, " Top playlists ", focused);
   let muted = Style::default().fg(app.user_config.theme.inactive.into());
   let playlists = app.cross_playlists();
   if playlists.is_empty() {
@@ -216,18 +313,27 @@ fn draw_playlists_pane(f: &mut Frame<'_>, app: &App, area: Rect) {
     );
     return;
   }
-  let items: Vec<ListItem> = playlists
+  let order = app.home_top_playlist_order();
+  let items: Vec<ListItem> = order
     .iter()
-    .map(|list| {
+    .map(|&index| {
+      let list = &playlists[index];
       let tracks = if list.entries == 1 {
         "1 track".to_string()
       } else {
         format!("{} tracks", list.entries)
       };
-      ListItem::new(format!("{}  {}", list.name, tracks))
+      let plays = app.home_playlist_plays(&list.name);
+      let listens = if plays == 1 {
+        "1 play".to_string()
+      } else {
+        format!("{plays} plays")
+      };
+      ListItem::new(format!("{}  {tracks}  {listens}", list.name))
     })
     .collect();
-  let selected = app.view.home_cursor[PLAYLISTS_PANE].min(playlists.len() - 1);
+  let cursor = app.view.home_cursor[PLAYLISTS_PANE];
+  let selected = order.iter().position(|&index| index == cursor).unwrap_or(0);
   let list = List::new(items)
     .block(block)
     .highlight_style(highlight_style(app, focused))
@@ -314,6 +420,7 @@ pub(crate) mod snapshot_tests {
   use super::*;
   use crate::core::app::{HomeMixes, PlatformMix};
   use crate::core::cross_playlists::CrossPlaylistSummary;
+  use crate::tui::ui::player_view::{PlayerFacts, ShownTrack};
   use ratatui::{backend::TestBackend, Terminal};
 
   /// The rows of a screen drawn by `draw` at `width` x `height`.
@@ -398,14 +505,131 @@ pub(crate) mod snapshot_tests {
     app
   }
 
+  /// The Player view's facts for a SoundCloud track playing from the Late Focus playlist.
+  fn playing_facts() -> PlayerFacts {
+    PlayerFacts {
+      preview: false,
+      track: Some(ShownTrack {
+        title: "Airglow Fires".into(),
+        artists: "Lone".into(),
+        album: "Dusk".into(),
+        duration_ms: 151_000,
+        uri: Some("soundcloud:airglow".into()),
+        site: Some(CandidateSite::SoundCloud),
+        playing: true,
+        is_playing: true,
+        position_ms: Some(102_000),
+      }),
+      copies: Vec::new(),
+      in_playlists: Vec::new(),
+      up_next: Vec::new(),
+      from: Some("from Playlist: Late Focus".into()),
+      mode: "Zero",
+      engine: "1:1 YT ↔ SC",
+      repeat: "off",
+      volume: 70,
+      last_error: None,
+      sample_elapsed_secs: None,
+    }
+  }
+
+  fn nothing_playing_facts() -> PlayerFacts {
+    PlayerFacts {
+      track: None,
+      from: None,
+      ..playing_facts()
+    }
+  }
+
+  fn render_with(app: &App, facts: &PlayerFacts, width: u16, height: u16) -> Vec<String> {
+    screen_rows_with(app, width, height, |f, app, area| {
+      render_home(f, app, facts, area)
+    })
+  }
+
   #[test]
-  fn at_140_columns_the_panes_sit_side_by_side_with_every_mix_row() {
+  fn the_now_playing_card_shows_the_track_its_badge_and_its_origin_at_140_columns() {
+    let rows = render_with(&app_with_content(), &playing_facts(), 140, 40);
+    assert!(
+      rows.iter().any(|row| row.contains("Now playing")),
+      "{rows:#?}"
+    );
+    assert!(
+      rows
+        .iter()
+        .any(|row| row.contains("[SC] Lone — Airglow Fires")),
+      "{rows:#?}"
+    );
+    assert!(rows.iter().any(|row| row.contains("[Mode: Zero]")));
+    assert!(rows
+      .iter()
+      .any(|row| row.contains("from Playlist: Late Focus")));
+    assert_no_forbidden_words(&rows);
+  }
+
+  #[test]
+  fn the_now_playing_card_stacks_compact_at_90_columns() {
+    let rows = render_with(&app_with_content(), &playing_facts(), 90, 30);
+    let title = rows
+      .iter()
+      .position(|row| row.contains("Now playing"))
+      .expect("the Now playing card is drawn");
+    let mixes = rows
+      .iter()
+      .position(|row| row.contains("Autoplay Mixes"))
+      .unwrap();
+    assert!(title < mixes, "Now playing sits above the mixes");
+    assert!(rows
+      .iter()
+      .any(|row| row.contains("[SC] Lone — Airglow Fires")));
+    assert_no_forbidden_words(&rows);
+  }
+
+  #[test]
+  fn nothing_playing_says_so_at_both_sizes() {
+    for (width, height) in [(140, 40), (90, 30)] {
+      let rows = render_with(&app_with_content(), &nothing_playing_facts(), width, height);
+      assert!(
+        rows.iter().any(|row| row.contains("Nothing playing")),
+        "{width}x{height}: {rows:#?}"
+      );
+    }
+  }
+
+  #[test]
+  fn the_recently_played_card_says_no_history_yet_when_nothing_was_played() {
+    let rows = render_with(&app_with_content(), &nothing_playing_facts(), 140, 40);
+    assert!(rows.iter().any(|row| row.contains("No history yet")));
+  }
+
+  #[test]
+  fn the_recently_played_card_lists_the_newest_listen_first() {
+    let mut app = app_with_content();
+    app.set_home_listens(vec![
+      crate::core::app::listen_for_tests("Older", "Artist", Some("youtube:old")),
+      crate::core::app::listen_for_tests("Newer", "Artist", Some("soundcloud:new")),
+    ]);
+    let rows = render_with(&app, &nothing_playing_facts(), 140, 40);
+    let newer = rows
+      .iter()
+      .position(|row| row.contains("[SC] Artist — Newer"));
+    let older = rows
+      .iter()
+      .position(|row| row.contains("[YT] Artist — Older"));
+    assert!(newer.is_some() && older.is_some(), "{rows:#?}");
+    assert!(newer < older, "the newest listen is listed first");
+  }
+
+  #[test]
+  fn at_140_columns_the_cards_form_a_grid_with_every_mix_row() {
     let rows = screen_rows(&app_with_content(), 140, 40);
     let title_row = rows
       .iter()
-      .find(|row| row.contains("Playlists"))
-      .expect("the Playlists pane is drawn");
-    assert!(title_row.contains("Autoplay Mixes"));
+      .find(|row| row.contains("Autoplay Mixes"))
+      .expect("the Autoplay Mixes card is drawn");
+    assert!(title_row.contains("Now playing"));
+    assert!(rows.iter().any(|row| row.contains("Top playlists")));
+    assert!(rows.iter().any(|row| row.contains("Recently played")));
     assert!(rows
       .iter()
       .any(|row| row.contains("▶ Total Mix · Kygo (1:1 YT ↔ SC)")));
@@ -420,17 +644,25 @@ pub(crate) mod snapshot_tests {
   }
 
   #[test]
-  fn at_90_columns_the_panes_stack_one_above_the_other() {
+  fn at_90_columns_the_cards_stack_in_order() {
     let rows = screen_rows(&app_with_content(), 90, 40);
-    let playlists = rows
-      .iter()
-      .position(|row| row.contains("Playlists"))
-      .unwrap();
     let mixes = rows
       .iter()
       .position(|row| row.contains("Autoplay Mixes"))
       .unwrap();
-    assert!(playlists < mixes, "Playlists sits above the mixes");
+    let playlists = rows
+      .iter()
+      .position(|row| row.contains("Top playlists"))
+      .unwrap();
+    let recent = rows
+      .iter()
+      .position(|row| row.contains("Recently played"))
+      .unwrap();
+    assert!(mixes < playlists, "the mixes card sits above Top playlists");
+    assert!(
+      playlists < recent,
+      "Top playlists sits above Recently played"
+    );
     assert!(!rows[playlists].contains("Autoplay Mixes"));
     assert_no_forbidden_words(&rows);
   }

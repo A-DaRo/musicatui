@@ -60,6 +60,8 @@ impl Default for App {
       player_sample_count: 0,
       cross_file: Default::default(),
       cross_file_stamp: None,
+      home_listens: Vec::new(),
+      home_playlist_plays: Default::default(),
       copy_lookups: Vec::new(),
       youtube_open_playlist: None,
       active_source: Source::default(),

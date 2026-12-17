@@ -49,10 +49,12 @@ pub struct ViewState {
   pub input_scroll_offset: Cell<u16>,
 
   // Sidebar, library and table cursors
-  /// The startup screen pane with focus: 0 Playlists, 1 Autoplay Mixes.
-  pub home_pane: usize,
-  /// Each startup pane's cursor: the playlist or mix row under the highlight.
-  pub home_cursor: [usize; 2],
+  /// The startup screen card with focus: 0 Now playing, 1 Autoplay Mixes, 2 Top playlists,
+  /// 3 Recently played.
+  pub home_card: usize,
+  /// Each startup card's cursor. The Top playlists cursor is the playlist's index in the file
+  /// (the Playlists view shares it); the other cards count their own rows.
+  pub home_cursor: [usize; 4],
   /// The Playlist Detail screen's row under the highlight.
   pub detail_cursor: usize,
   /// The playlist a rename prompt is renaming (the name prompt's target).

@@ -8,10 +8,9 @@
 
 use super::*;
 use crate::core::cross_playlists::{
-  candidate_site_for_uri, delete_playlist, resolver, store, CandidateSite, CrossEntry, CrossFile,
-  CrossPlaylist,
+  delete_playlist, resolver, store, CandidateSite, CrossEntry, CrossFile, CrossPlaylist,
 };
-use crate::core::engine::{AlgoMode, Engine, Origin, QueueItem};
+use crate::core::engine::{Engine, Origin, QueueItem};
 use crate::core::mix::{interleave, MixCandidate, MixSource, MixWeights};
 
 /// The theme names of the three Total Mix rows when the listen history names none.
@@ -205,19 +204,205 @@ pub fn entry_queue_item(list_name: &str, entry: &CrossEntry) -> Option<QueueItem
   })
 }
 
-/// The track playing now, as the playing line shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HomeNowPlaying {
-  /// The platform of the copy that plays; `None` for a copy from no known platform.
-  pub site: Option<CandidateSite>,
-  pub artist: String,
-  pub title: String,
-  pub progress_ms: u128,
-  pub duration_ms: u64,
-  pub mode: AlgoMode,
+/// The card index of the Top playlists card. Its cursor is the playlist's index in the file.
+pub const TOP_PLAYLISTS_CARD: usize = 2;
+
+/// How many listens the Recently played card lists.
+pub const RECENT_LISTEN_ROWS: usize = 10;
+
+/// Counts, per cross playlist of `file`, the listens that play one of its tracks: a listen
+/// counts for a playlist that holds its copy URI or the same artist and title.
+pub fn playlist_play_counts<'a>(
+  file: &crate::core::cross_playlists::CrossFile,
+  listens: impl IntoIterator<Item = &'a crate::infra::history::ListenRecord>,
+) -> std::collections::BTreeMap<String, usize> {
+  use crate::core::cross_playlists::{normalise, CandidateSite};
+  use crate::core::mix::identity_key;
+  fn push_unique(holders: &mut Vec<usize>, index: usize) {
+    if holders.last() != Some(&index) {
+      holders.push(index);
+    }
+  }
+  let mut by_uri: std::collections::HashMap<&str, Vec<usize>> = Default::default();
+  let mut by_identity: std::collections::HashMap<String, Vec<usize>> = Default::default();
+  for (index, list) in file.playlists.iter().enumerate() {
+    for entry in &list.entries {
+      for site in [
+        CandidateSite::Bandcamp,
+        CandidateSite::YouTube,
+        CandidateSite::SoundCloud,
+      ] {
+        if let Some(candidate) = entry.candidates.get(site) {
+          push_unique(by_uri.entry(candidate.uri.as_str()).or_default(), index);
+        }
+      }
+      if !normalise(&entry.title).is_empty() {
+        let key = identity_key(&entry.artist, &entry.title);
+        push_unique(by_identity.entry(key).or_default(), index);
+      }
+    }
+  }
+  let mut counts = std::collections::BTreeMap::new();
+  for listen in listens {
+    let mut holders: Vec<usize> = Vec::new();
+    if let Some(found) = listen.item_uri.as_deref().and_then(|uri| by_uri.get(uri)) {
+      holders.extend(found.iter().copied());
+    }
+    if !normalise(&listen.title).is_empty() {
+      let key = identity_key(&listen.artists.join(", "), &listen.title);
+      if let Some(found) = by_identity.get(&key) {
+        holders.extend(found.iter().copied());
+      }
+    }
+    holders.sort_unstable();
+    holders.dedup();
+    for index in holders {
+      *counts
+        .entry(file.playlists[index].name.clone())
+        .or_insert(0usize) += 1;
+    }
+  }
+  counts
+}
+
+/// A listen as the track the Player view, the save overlay and the play queue take.
+pub fn track_for_listen(listen: &crate::infra::history::ListenRecord) -> TrackInfo {
+  TrackInfo {
+    uri: listen.item_uri.clone(),
+    name: listen.title.clone(),
+    artists: listen.artists.clone(),
+    album: listen.album.clone(),
+    duration_ms: u64::from(listen.duration_ms),
+    generated_name: None,
+    is_playable: listen.item_uri.is_some(),
+    id: None,
+    album_id: None,
+    artist_refs: vec![],
+    is_local: false,
+    track_number: 0,
+    explicit: false,
+    image_url: listen.image_url.clone(),
+    release_date: None,
+  }
+}
+
+/// A listen of `title` by `artist` on the copy `uri`, for the tests of the Home cards.
+#[cfg(test)]
+pub(crate) fn listen_for_tests(
+  title: &str,
+  artist: &str,
+  uri: Option<&str>,
+) -> crate::infra::history::ListenRecord {
+  use crate::infra::history::{HistoryItemKind, HistoryPlaybackSource, ListenRecord};
+  let now = chrono::Utc::now();
+  ListenRecord {
+    started_at: now,
+    ended_at: now,
+    listened_ms: 200_000,
+    duration_ms: 200_000,
+    qualified: true,
+    title: title.into(),
+    artists: vec![artist.into()],
+    album: String::new(),
+    item_kind: HistoryItemKind::Track,
+    item_id: None,
+    item_uri: uri.map(String::from),
+    context_uri: None,
+    source: HistoryPlaybackSource::NativeContext,
+    image_url: None,
+  }
 }
 
 impl App {
+  /// The listening history the Home cards read, oldest first. The history collector hands
+  /// over the file's records once at startup.
+  pub(crate) fn set_home_listens(&mut self, listens: Vec<crate::infra::history::ListenRecord>) {
+    self.home_listens = listens;
+    self.recount_home_plays();
+  }
+
+  /// A listen that just ended joins the history the Home cards read.
+  pub(crate) fn record_home_listen(&mut self, listen: &crate::infra::history::ListenRecord) {
+    self.home_listens.push(listen.clone());
+    for (name, count) in playlist_play_counts(&self.cross_file, std::iter::once(listen)) {
+      *self.home_playlist_plays.entry(name).or_insert(0) += count;
+    }
+  }
+
+  /// Recounts the listens of every playlist. Called when the playlist file was read again.
+  pub(crate) fn recount_home_plays(&mut self) {
+    self.home_playlist_plays = playlist_play_counts(&self.cross_file, &self.home_listens);
+  }
+
+  /// How many listens play a track of playlist `name`.
+  pub(crate) fn home_playlist_plays(&self, name: &str) -> usize {
+    self.home_playlist_plays.get(name).copied().unwrap_or(0)
+  }
+
+  /// The indices into `cross_playlists()` in Top playlists order: most listens first, file
+  /// order among equal counts.
+  pub(crate) fn home_top_playlist_order(&self) -> Vec<usize> {
+    let lists = self.cross_playlists();
+    let mut order: Vec<usize> = (0..lists.len()).collect();
+    order.sort_by_key(|&index| std::cmp::Reverse(self.home_playlist_plays(&lists[index].name)));
+    order
+  }
+
+  /// The Recently played rows: the latest listens, newest first.
+  pub(crate) fn home_recent_listens(&self) -> Vec<&crate::infra::history::ListenRecord> {
+    self
+      .home_listens
+      .iter()
+      .rev()
+      .take(RECENT_LISTEN_ROWS)
+      .collect()
+  }
+
+  /// The track of Recently played row `index`.
+  pub(crate) fn home_recent_track(&self, index: usize) -> Option<TrackInfo> {
+    let recent = self.home_recent_listens();
+    recent.get(index).map(|listen| track_for_listen(listen))
+  }
+
+  /// Enter on a Recently played row: the track plays now.
+  pub(crate) fn play_home_recent(&mut self, index: usize) {
+    if let Some(track) = self.home_recent_track(index) {
+      self.play_multi_search_track(&track);
+    }
+  }
+
+  /// `i` on a Recently played row: the track opens in the Player view as a preview.
+  pub(crate) fn preview_home_recent(&mut self, index: usize) {
+    if let Some(track) = self.home_recent_track(index) {
+      self.open_player_preview(track);
+    }
+  }
+
+  /// `P` on a Recently played row: the Save overlay opens on the track.
+  pub(crate) fn save_home_recent(&mut self, index: usize) {
+    if let Some(track) = self.home_recent_track(index) {
+      self.open_save_overlay_for_track(&track);
+    }
+  }
+
+  /// `a` on a Recently played row: the track joins the end of the user queue.
+  pub(crate) fn enqueue_home_recent(&mut self, index: usize) {
+    let Some(track) = self.home_recent_track(index) else {
+      return;
+    };
+    match Self::queue_item_for_track(&track) {
+      Some(item) => {
+        let title = item.title.clone();
+        self.play_queue.enqueue(item);
+        self.set_status_message(format!("Queued {title}"), 3);
+      }
+      None => {
+        let message = self.strings().status.app.track_cannot_add.to_string();
+        self.set_status_message(message, 4);
+      }
+    }
+  }
+
   /// The mix loader's latest answer.
   pub(crate) fn home_mixes(&self) -> &HomeMixes {
     &self.home_mixes
@@ -307,7 +492,8 @@ impl App {
         self.playlist_detail = None;
         self.refresh_home_playlists();
         let last = self.cross_playlists().len().saturating_sub(1);
-        self.view.home_cursor[0] = self.view.home_cursor[0].min(last);
+        self.view.home_cursor[TOP_PLAYLISTS_CARD] =
+          self.view.home_cursor[TOP_PLAYLISTS_CARD].min(last);
         self.return_to_home();
         self.set_status_message(format!("Deleted {name}"), 4);
       }
@@ -358,20 +544,6 @@ impl App {
       Ok(file) => self.set_cross_playlists(file.summaries()),
       Err(error) => self.set_status_message(format!("Cannot load playlists: {error:#}"), 4),
     }
-  }
-
-  /// The track playing now, when the native queue plays one.
-  pub(crate) fn home_now_playing(&self) -> Option<HomeNowPlaying> {
-    let track = self.queue_now_track()?;
-    let uri = track.uri.as_deref()?;
-    Some(HomeNowPlaying {
-      site: candidate_site_for_uri(uri),
-      artist: track.artists.join(", "),
-      title: track.name.clone(),
-      progress_ms: self.playback_position_ms().unwrap_or(0),
-      duration_ms: track.duration_ms,
-      mode: self.play_queue.mode(),
-    })
   }
 
   /// Enter (or `s`, shuffled) on playlist `index`: its entries become the user queue in zero
@@ -538,7 +710,7 @@ impl App {
   pub(crate) fn open_home_playlist_detail(&mut self) -> bool {
     let Some(name) = self
       .cross_playlists()
-      .get(self.view.home_cursor[0])
+      .get(self.view.home_cursor[TOP_PLAYLISTS_CARD])
       .map(|list| list.name.clone())
     else {
       self.set_status_message("No playlist to open yet", 3);
@@ -728,7 +900,7 @@ impl App {
       .iter()
       .position(|list| list.name == new)
     {
-      self.view.home_cursor[0] = index;
+      self.view.home_cursor[TOP_PLAYLISTS_CARD] = index;
     }
     self.set_status_message(format!("Renamed to \"{new}\""), 3);
     true
@@ -943,5 +1115,157 @@ mod tests {
     });
     app.start_home_mix(&row, false);
     assert_eq!(app.status_message(), Some("Playing YouTube Mix 1"));
+  }
+
+  /// A playlist holding one entry per `uri`, named `name`, with the entries' titles `Track n`.
+  fn playlist_holding(name: &str, uris: &[&str]) -> CrossPlaylist {
+    CrossPlaylist {
+      name: name.into(),
+      entries: uris
+        .iter()
+        .enumerate()
+        .map(|(index, uri)| {
+          let mut candidates = crate::core::cross_playlists::Candidates::default();
+          candidates.set(
+            CandidateSite::YouTube,
+            Candidate {
+              uri: (*uri).into(),
+              verified: false,
+              streamable: None,
+            },
+          );
+          CrossEntry {
+            artist: "Artist".into(),
+            title: format!("Track {index} {name}"),
+            duration_ms: Some(200_000),
+            added: "2026-12-14T10:00:00Z".into(),
+            candidates,
+          }
+        })
+        .collect(),
+    }
+  }
+
+  /// An App whose playlists are `lists`, in file order, with the listens set.
+  fn app_with_playlists(
+    lists: Vec<CrossPlaylist>,
+    listens: Vec<crate::infra::history::ListenRecord>,
+  ) -> App {
+    let mut app = App::default();
+    let mut file = CrossFile::default();
+    for list in lists {
+      file.playlists.push(list);
+    }
+    app.set_cross_playlists(
+      file
+        .playlists
+        .iter()
+        .map(|list| crate::core::cross_playlists::CrossPlaylistSummary {
+          name: list.name.clone(),
+          entries: list.entries.len(),
+          copies: Default::default(),
+        })
+        .collect(),
+    );
+    app.cross_file = file;
+    app.set_home_listens(listens);
+    app
+  }
+
+  #[test]
+  fn the_most_listened_playlist_comes_first_in_top_playlists() {
+    let app = app_with_playlists(
+      vec![
+        playlist_holding("Alpha", &["youtube:a"]),
+        playlist_holding("Beta", &["youtube:b"]),
+        playlist_holding("Gamma", &["youtube:c"]),
+      ],
+      vec![
+        listen_for_tests("a", "Artist", Some("youtube:a")),
+        listen_for_tests("b", "Artist", Some("youtube:b")),
+        listen_for_tests("b", "Artist", Some("youtube:b")),
+        listen_for_tests("b", "Artist", Some("youtube:b")),
+        listen_for_tests("c", "Artist", Some("youtube:c")),
+      ],
+    );
+    assert_eq!(app.home_top_playlist_order(), vec![1, 0, 2]);
+    assert_eq!(app.home_playlist_plays("Beta"), 3);
+  }
+
+  #[test]
+  fn playlists_with_equal_or_no_history_keep_their_file_order() {
+    let app = app_with_playlists(
+      vec![
+        playlist_holding("Alpha", &["youtube:a"]),
+        playlist_holding("Beta", &["youtube:b"]),
+        playlist_holding("Gamma", &["youtube:c"]),
+      ],
+      vec![
+        listen_for_tests("c", "Artist", Some("youtube:c")),
+        listen_for_tests("a", "Artist", Some("youtube:a")),
+      ],
+    );
+    assert_eq!(app.home_top_playlist_order(), vec![0, 2, 1]);
+    let untouched = app_with_playlists(
+      vec![
+        playlist_holding("Alpha", &["youtube:a"]),
+        playlist_holding("Beta", &["youtube:b"]),
+      ],
+      vec![],
+    );
+    assert_eq!(untouched.home_top_playlist_order(), vec![0, 1]);
+  }
+
+  #[test]
+  fn a_listen_counts_for_a_playlist_holding_the_same_track_on_another_copy() {
+    let mut list = playlist_holding("Late", &["soundcloud:airglow"]);
+    list.entries[0].artist = "Lone".into();
+    list.entries[0].title = "Airglow Fires".into();
+    let app = app_with_playlists(
+      vec![list],
+      vec![listen_for_tests(
+        "Airglow Fires",
+        "Lone",
+        Some("youtube:other-copy"),
+      )],
+    );
+    assert_eq!(app.home_playlist_plays("Late"), 1);
+  }
+
+  #[test]
+  fn a_new_listen_moves_its_playlist_up_at_once() {
+    let mut app = app_with_playlists(
+      vec![
+        playlist_holding("Alpha", &["youtube:a"]),
+        playlist_holding("Beta", &["youtube:b"]),
+      ],
+      vec![],
+    );
+    assert_eq!(app.home_top_playlist_order(), vec![0, 1]);
+    app.record_home_listen(&listen_for_tests("b", "Artist", Some("youtube:b")));
+    assert_eq!(app.home_top_playlist_order(), vec![1, 0]);
+  }
+
+  #[test]
+  fn recently_played_lists_the_ten_latest_listens_newest_first() {
+    let listens: Vec<_> = (0..12)
+      .map(|n| listen_for_tests(&format!("t{n}"), "Artist", Some("youtube:x")))
+      .collect();
+    let app = app_with_playlists(vec![], listens);
+    let titles: Vec<&str> = app
+      .home_recent_listens()
+      .iter()
+      .map(|listen| listen.title.as_str())
+      .collect();
+    assert_eq!(
+      titles,
+      ["t11", "t10", "t9", "t8", "t7", "t6", "t5", "t4", "t3", "t2"]
+    );
+  }
+
+  #[test]
+  fn recently_played_is_empty_before_any_listen() {
+    let app = app_with_playlists(vec![], vec![]);
+    assert!(app.home_recent_listens().is_empty());
   }
 }

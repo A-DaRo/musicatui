@@ -452,6 +452,10 @@ pub struct App {
   cross_file: crate::core::cross_playlists::CrossFile,
   /// The modification time of the file `cross_file` was read from.
   cross_file_stamp: Option<std::time::SystemTime>,
+  /// The listening history, oldest first, as the history collector loaded it and then extended.
+  home_listens: Vec<crate::infra::history::ListenRecord>,
+  /// How many listens of the history each cross playlist holds, by name.
+  home_playlist_plays: std::collections::BTreeMap<String, usize>,
   /// Copy lookups still running for entries saved through the overlay.
   copy_lookups: Vec<crate::core::app::CopyLookup>,
   /// The `youtube:playlist:` URI currently open in the shared track table, so

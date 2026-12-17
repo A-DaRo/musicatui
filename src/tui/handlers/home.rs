@@ -1,40 +1,80 @@
 use super::common_key_events;
-use crate::core::app::{home_mix_rows, ActiveBlock, App, InputContext, RouteId};
+use crate::core::app::{
+  home_mix_rows, ActiveBlock, App, InputContext, RouteId, View, TOP_PLAYLISTS_CARD,
+};
 use crate::tui::event::Key;
-use crate::tui::ui::home::{MIXES_PANE, PLAYLISTS_PANE};
+use crate::tui::ui::home::{HOME_CARDS, MIXES_PANE, NOW_PLAYING_CARD, PLAYLISTS_PANE, RECENT_CARD};
 
 /// The keys the startup screen takes before the global bindings: they are local to the screen
-/// and would otherwise be claimed by a global binding (`v` opens audio analysis, for example).
+/// and would otherwise be claimed by a global binding (`v` opens audio analysis, `a` jumps to
+/// the album, for example).
 pub fn captures_key_before_globals(key: Key) -> bool {
   matches!(
     key,
-    Key::Char('h' | 'l' | 's' | 'e' | 'N' | 'v' | 'i' | 'P')
+    Key::Char('h' | 'l' | 's' | 'e' | 'N' | 'v' | 'i' | 'P' | 'a')
       | Key::Tab
       | Key::Enter
       | Key::Ctrl('r')
   )
 }
 
-/// How many rows a pane has.
-fn pane_len(app: &App, pane: usize) -> usize {
-  match pane {
+/// How many rows a card has. The Now playing card has none to move through.
+fn card_len(app: &App, card: usize) -> usize {
+  match card {
+    MIXES_PANE => home_mix_rows(app.home_mixes()).len(),
     PLAYLISTS_PANE => app.cross_playlists().len(),
-    _ => home_mix_rows(app.home_mixes()).len(),
+    RECENT_CARD => app.home_recent_listens().len(),
+    _ => 0,
   }
 }
 
-/// Enter or `s` on the focused row.
+/// `j` or `k` on the Top playlists card: the highlight moves through the playlists in their
+/// Top playlists order. The cursor stores the playlist's file index.
+fn move_playlist_cursor(app: &mut App, down: bool) {
+  let order = app.home_top_playlist_order();
+  let Some(&first) = order.first() else {
+    return;
+  };
+  let cursor = app.view.home_cursor[PLAYLISTS_PANE];
+  let Some(position) = order.iter().position(|&index| index == cursor) else {
+    app.view.home_cursor[PLAYLISTS_PANE] = first;
+    return;
+  };
+  let next = if down {
+    (position + 1).min(order.len() - 1)
+  } else {
+    position.saturating_sub(1)
+  };
+  app.view.home_cursor[PLAYLISTS_PANE] = order[next];
+}
+
+/// `j` or `k` on the focused card.
+fn move_cursor(app: &mut App, down: bool) {
+  let card = app.view.home_card;
+  if card == PLAYLISTS_PANE {
+    move_playlist_cursor(app, down);
+    return;
+  }
+  let len = card_len(app, card);
+  if len == 0 {
+    return;
+  }
+  let cursor = app.view.home_cursor[card];
+  app.view.home_cursor[card] = if down {
+    (cursor + 1).min(len - 1)
+  } else {
+    cursor.saturating_sub(1)
+  };
+}
+
+/// Enter or `s` on the focused card. Now playing opens the Player view; a mix or a playlist
+/// plays (`s` shuffles a playlist); a recent track plays now.
 fn activate(app: &mut App, shuffle: bool) {
-  let pane = app.view.home_pane;
-  let cursor = app.view.home_cursor[pane];
-  match pane {
-    PLAYLISTS_PANE => {
-      if cursor < app.cross_playlists().len() {
-        app.play_home_playlist(cursor, shuffle);
-      }
-    }
-    _ => {
+  match app.view.home_card {
+    NOW_PLAYING_CARD => app.switch_view(View::Player),
+    MIXES_PANE => {
       let rows = home_mix_rows(app.home_mixes());
+      let cursor = app.view.home_cursor[MIXES_PANE];
       if let Some(row) = rows.get(cursor).cloned() {
         // A mix is already in recommendation order: `s` starts it as Enter does.
         if shuffle {
@@ -44,6 +84,17 @@ fn activate(app: &mut App, shuffle: bool) {
         app.start_home_mix(&row, false);
       }
     }
+    PLAYLISTS_PANE => {
+      let index = app.view.home_cursor[PLAYLISTS_PANE];
+      if index < app.cross_playlists().len() {
+        app.play_home_playlist(index, shuffle);
+      }
+    }
+    RECENT_CARD if !shuffle => {
+      let index = app.view.home_cursor[RECENT_CARD];
+      app.play_home_recent(index);
+    }
+    _ => {}
   }
 }
 
@@ -59,34 +110,30 @@ pub(super) fn open_new_playlist_prompt(app: &mut App) {
 
 /// `v`: opens the preview of the highlighted playlist or mix on the play queue screen.
 fn preview(app: &mut App) {
-  let pane = app.view.home_pane;
-  let cursor = app.view.home_cursor[pane];
-  if pane == PLAYLISTS_PANE {
-    app.open_home_playlist_preview(cursor);
-  } else {
-    let rows = home_mix_rows(app.home_mixes());
-    if let Some(row) = rows.get(cursor).cloned() {
-      app.open_home_mix_preview(&row);
+  match app.view.home_card {
+    PLAYLISTS_PANE => {
+      let index = app.view.home_cursor[PLAYLISTS_PANE];
+      app.open_home_playlist_preview(index);
     }
+    MIXES_PANE => {
+      let rows = home_mix_rows(app.home_mixes());
+      let cursor = app.view.home_cursor[MIXES_PANE];
+      if let Some(row) = rows.get(cursor).cloned() {
+        app.open_home_mix_preview(&row);
+      }
+    }
+    _ => {}
   }
 }
 
 pub fn handler(key: Key, app: &mut App) {
-  let pane = app.view.home_pane;
+  let card = app.view.home_card;
   match key {
-    Key::Char('h') => app.view.home_pane = PLAYLISTS_PANE,
-    Key::Char('l') => app.view.home_pane = MIXES_PANE,
-    Key::Tab => app.view.home_pane = (pane + 1) % 2,
-    k if common_key_events::down_event(k, &app.user_config.keys) => {
-      let len = pane_len(app, pane);
-      if len > 0 {
-        let cursor = app.view.home_cursor[pane];
-        app.view.home_cursor[pane] = (cursor + 1).min(len - 1);
-      }
-    }
-    k if common_key_events::up_event(k, &app.user_config.keys) => {
-      app.view.home_cursor[pane] = app.view.home_cursor[pane].saturating_sub(1);
-    }
+    Key::Tab => app.view.home_card = (card + 1) % HOME_CARDS,
+    Key::Char('h') => app.view.home_card = card.saturating_sub(1),
+    Key::Char('l') => app.view.home_card = (card + 1).min(HOME_CARDS - 1),
+    k if common_key_events::down_event(k, &app.user_config.keys) => move_cursor(app, true),
+    k if common_key_events::up_event(k, &app.user_config.keys) => move_cursor(app, false),
     Key::Enter => activate(app, false),
     Key::Char('s') => activate(app, true),
     Key::Char('e') => {
@@ -98,12 +145,29 @@ pub fn handler(key: Key, app: &mut App) {
       app.refresh_home_mixes();
       app.set_status_message("Refreshing autoplay mixes...", 3);
     }
-    Key::Char('P') => app.open_save_overlay_for_now_playing(),
-    Key::Char('i') if app.open_home_playlist_detail() => {
-      app.push_navigation_stack(RouteId::PlaylistDetail, ActiveBlock::PlaylistDetail);
+    Key::Char('P') if card == RECENT_CARD => {
+      let index = app.view.home_cursor[RECENT_CARD];
+      app.save_home_recent(index);
     }
-    Key::Char('D') if pane == PLAYLISTS_PANE => {
-      let cursor = app.view.home_cursor[pane];
+    Key::Char('P') => app.open_save_overlay_for_now_playing(),
+    Key::Char('a') if card == RECENT_CARD => {
+      let index = app.view.home_cursor[RECENT_CARD];
+      app.enqueue_home_recent(index);
+    }
+    Key::Char('i') => match card {
+      PLAYLISTS_PANE => {
+        if app.open_home_playlist_detail() {
+          app.push_navigation_stack(RouteId::PlaylistDetail, ActiveBlock::PlaylistDetail);
+        }
+      }
+      RECENT_CARD => {
+        let index = app.view.home_cursor[RECENT_CARD];
+        app.preview_home_recent(index);
+      }
+      _ => {}
+    },
+    Key::Char('D') if card == PLAYLISTS_PANE => {
+      let cursor = app.view.home_cursor[TOP_PLAYLISTS_CARD];
       if let Some(name) = app
         .cross_playlists()
         .get(cursor)
@@ -121,25 +185,43 @@ mod tests {
   use super::*;
 
   #[test]
-  fn tab_and_h_l_move_between_the_panes() {
+  fn tab_cycles_the_cards_and_wraps_back_to_now_playing() {
     let mut app = App::default();
-    handler(Key::Char('l'), &mut app);
-    assert_eq!(app.view.home_pane, MIXES_PANE);
+    for expected in [1, 2, 3, 0] {
+      handler(Key::Tab, &mut app);
+      assert_eq!(app.view.home_card, expected);
+    }
+  }
+
+  #[test]
+  fn h_and_l_step_between_neighbouring_cards_and_stop_at_the_ends() {
+    let mut app = App::default();
     handler(Key::Char('h'), &mut app);
-    assert_eq!(app.view.home_pane, PLAYLISTS_PANE);
-    handler(Key::Tab, &mut app);
-    assert_eq!(app.view.home_pane, MIXES_PANE);
+    assert_eq!(app.view.home_card, NOW_PLAYING_CARD);
+    for _ in 0..5 {
+      handler(Key::Char('l'), &mut app);
+    }
+    assert_eq!(app.view.home_card, RECENT_CARD);
+    handler(Key::Char('h'), &mut app);
+    assert_eq!(app.view.home_card, PLAYLISTS_PANE);
   }
 
   #[test]
   fn the_cursor_stops_at_the_last_mix_row() {
     let mut app = App::default();
-    app.view.home_pane = MIXES_PANE;
+    app.view.home_card = MIXES_PANE;
     for _ in 0..20 {
       handler(Key::Char('j'), &mut app);
     }
     let rows = home_mix_rows(app.home_mixes()).len();
     assert_eq!(app.view.home_cursor[MIXES_PANE], rows - 1);
+  }
+
+  #[test]
+  fn enter_on_now_playing_opens_the_player_view() {
+    let mut app = App::default();
+    handler(Key::Enter, &mut app);
+    assert_eq!(app.current_view(), View::Player);
   }
 
   #[test]
@@ -153,8 +235,18 @@ mod tests {
   #[test]
   fn v_without_a_playlist_says_there_is_nothing_to_preview() {
     let mut app = App::default();
+    app.view.home_card = PLAYLISTS_PANE;
     handler(Key::Char('v'), &mut app);
     assert_eq!(app.status_message(), Some("No playlist to preview yet"));
+  }
+
+  #[test]
+  fn enter_on_an_empty_recent_card_plays_nothing() {
+    let mut app = App::default();
+    app.view.home_card = RECENT_CARD;
+    handler(Key::Enter, &mut app);
+    assert!(app.play_queue().now_playing().is_none());
+    assert_eq!(app.current_view(), View::Home);
   }
 }
 
@@ -207,9 +299,46 @@ pub(crate) mod key_flow_tests {
     file_with(&dir, vec![("Inbox", vec![entry("A", "One")])]);
     let mut app = App::default();
     app.refresh_home_playlists();
+    app.view.home_card = PLAYLISTS_PANE;
     handler(Key::Enter, &mut app);
     assert_eq!(app.play_queue().mode(), AlgoMode::Zero);
     assert_eq!(app.play_queue().user_len(), 1);
+  }
+
+  #[test]
+  fn s_on_a_top_playlist_shuffles_it_in_zero_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    file_with(
+      &dir,
+      vec![(
+        "Inbox",
+        vec![entry("A", "One"), entry("B", "Two"), entry("C", "Three")],
+      )],
+    );
+    let mut app = App::default();
+    app.refresh_home_playlists();
+    app.view.home_card = PLAYLISTS_PANE;
+    handler(Key::Char('s'), &mut app);
+    assert_eq!(app.play_queue().mode(), AlgoMode::Zero);
+    assert_eq!(app.play_queue().user_len(), 3);
+  }
+
+  #[test]
+  fn i_on_a_top_playlist_opens_its_detail() {
+    let dir = tempfile::tempdir().unwrap();
+    file_with(&dir, vec![("Inbox", vec![entry("A", "One")])]);
+    let mut app = App::default();
+    app.refresh_home_playlists();
+    app.view.home_card = PLAYLISTS_PANE;
+    handler(Key::Char('i'), &mut app);
+    assert_eq!(
+      app.get_current_route().active_block,
+      ActiveBlock::PlaylistDetail
+    );
+    assert_eq!(
+      app.playlist_detail().map(|d| d.name.as_str()),
+      Some("Inbox")
+    );
   }
 
   #[test]
@@ -229,7 +358,7 @@ pub(crate) mod key_flow_tests {
         }],
       },
     );
-    app.view.home_pane = MIXES_PANE;
+    app.view.home_card = MIXES_PANE;
     // Three Total Mix rows come first, so the platform mix is row 3.
     app.view.home_cursor[MIXES_PANE] = 3;
     handler(Key::Enter, &mut app);
@@ -273,7 +402,8 @@ mod delete_flow_tests {
     }
   }
 
-  /// A Home screen with "Inbox" (two tracks) and "Late" in the Playlists pane, cursor on Inbox.
+  /// A Home screen with "Inbox" (two tracks) and "Late" in the Top playlists card, cursor on
+  /// Inbox.
   fn home_with_two_playlists(dir: &tempfile::TempDir) -> (App, std::path::PathBuf) {
     let path = file_with(
       dir,
@@ -285,13 +415,13 @@ mod delete_flow_tests {
     let mut app = App::default();
     app.refresh_home_playlists();
     app.set_current_route_state(Some(ActiveBlock::Home), Some(ActiveBlock::Home));
-    app.view.home_pane = PLAYLISTS_PANE;
+    app.view.home_card = PLAYLISTS_PANE;
     app.view.home_cursor[PLAYLISTS_PANE] = 0;
     (app, path)
   }
 
   #[test]
-  fn d_on_the_playlists_pane_opens_the_confirmation_for_the_highlighted_playlist() {
+  fn d_on_the_playlists_card_opens_the_confirmation_for_the_highlighted_playlist() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, _path) = home_with_two_playlists(&dir);
     handler(Key::Char('D'), &mut app);
@@ -370,5 +500,63 @@ mod delete_flow_tests {
       "{text}"
     );
     assert!(text.contains("[y] Delete  [n] Cancel"), "{text}");
+  }
+}
+
+#[cfg(test)]
+mod recent_card_tests {
+  use super::*;
+  use crate::core::app::listen_for_tests;
+  use crate::core::user_config::UserConfig;
+  use std::sync::mpsc::channel;
+
+  /// An App on the Home screen with the Recently played card focused and one listen of
+  /// "Song" by "Artist" on a YouTube copy.
+  fn app_with_one_listen() -> App {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    app.set_home_listens(vec![listen_for_tests(
+      "Song",
+      "Artist",
+      Some("youtube:abc"),
+    )]);
+    app.view.home_card = RECENT_CARD;
+    app
+  }
+
+  #[test]
+  fn enter_on_a_recent_track_plays_it_now() {
+    let mut app = app_with_one_listen();
+    handler(Key::Enter, &mut app);
+    assert_eq!(
+      app.play_queue().now_playing().map(|item| item.uri.as_str()),
+      Some("youtube:abc")
+    );
+  }
+
+  #[test]
+  fn a_queues_the_recent_track_at_the_end_of_the_user_queue() {
+    let mut app = app_with_one_listen();
+    handler(Key::Char('a'), &mut app);
+    assert_eq!(app.play_queue().user_len(), 1);
+    assert_eq!(app.status_message(), Some("Queued Song"));
+  }
+
+  #[test]
+  fn i_on_a_recent_track_opens_it_in_the_player_view_as_a_preview() {
+    let mut app = app_with_one_listen();
+    handler(Key::Char('i'), &mut app);
+    assert_eq!(app.current_view(), View::Player);
+    assert_eq!(
+      app.player_preview().map(|track| track.name.as_str()),
+      Some("Song")
+    );
+  }
+
+  #[test]
+  fn p_on_a_recent_track_opens_the_save_overlay_on_it() {
+    let mut app = app_with_one_listen();
+    handler(Key::Char('P'), &mut app);
+    assert!(app.save_overlay().is_some());
   }
 }
