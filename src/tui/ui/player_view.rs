@@ -267,7 +267,7 @@ pub(crate) fn render(f: &mut Frame<'_>, app: &App, facts: &PlayerFacts, area: Re
   };
 
   let accent = track.site.map(site_color);
-  let text_area = if area.width >= WIDE_FROM {
+  let text_area = if f.area().width >= WIDE_FROM {
     let cover_width = (body.height * 2).min(body.width / 3).max(6);
     let cover = Rect {
       width: cover_width,
