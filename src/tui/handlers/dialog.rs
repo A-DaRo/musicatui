@@ -14,6 +14,7 @@ pub fn handler(key: Key, app: &mut App) {
     DialogContext::AddTrackToPlaylistPicker => handle_add_to_playlist_picker(key, app),
     DialogContext::PlaylistSyncPicker => handle_playlist_sync_picker(key, app),
     DialogContext::DeleteCrossPlaylistConfirm => handle_delete_cross_playlist(key, app),
+    DialogContext::RemoveCrossEntryConfirm => handle_remove_cross_entry(key, app),
     DialogContext::PlaylistWindow
     | DialogContext::PlaylistSearch
     | DialogContext::RemoveTrackFromPlaylistConfirm
@@ -31,6 +32,16 @@ fn handle_delete_cross_playlist(key: Key, app: &mut App) {
       None => close_dialog(app),
     },
     _ => close_dialog(app),
+  }
+}
+
+/// `y` removes the entry the dialog was opened for from the open Playlist Detail; any other key
+/// keeps it. The detail screen stays open underneath.
+fn handle_remove_cross_entry(key: Key, app: &mut App) {
+  let index = app.view.playlist_entry_removal.take();
+  close_dialog(app);
+  if let (Key::Char('y'), Some(index)) = (key, index) {
+    app.remove_playlist_detail_entry(index);
   }
 }
 
@@ -53,6 +64,7 @@ fn handle_confirmation_dialog(key: Key, app: &mut App, dialog_context: DialogCon
           }
           DialogContext::AddTrackToPlaylistPicker => {}
           DialogContext::DeleteCrossPlaylistConfirm => {}
+          DialogContext::RemoveCrossEntryConfirm => {}
           DialogContext::PlaylistSyncPicker => {}
         }
       } else if dialog_context == DialogContext::PersistKeybindingFallback {

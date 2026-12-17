@@ -134,11 +134,31 @@ impl Candidates {
   }
 }
 
-/// A playlist's name and entry count, for the sidebar.
+/// How many entries of a playlist have a copy on each platform.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CopyCounts {
+  pub bandcamp: usize,
+  pub soundcloud: usize,
+  pub youtube: usize,
+}
+
+impl CopyCounts {
+  /// The number of entries with a copy on `site`.
+  pub fn get(&self, site: CandidateSite) -> usize {
+    match site {
+      CandidateSite::Bandcamp => self.bandcamp,
+      CandidateSite::YouTube => self.youtube,
+      CandidateSite::SoundCloud => self.soundcloud,
+    }
+  }
+}
+
+/// A playlist's name, entry count and copy coverage, for the Playlists view.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrossPlaylistSummary {
   pub name: String,
   pub entries: usize,
+  pub copies: CopyCounts,
 }
 
 impl CrossFile {
@@ -147,9 +167,18 @@ impl CrossFile {
     self
       .playlists
       .iter()
-      .map(|list| CrossPlaylistSummary {
-        name: list.name.clone(),
-        entries: list.entries.len(),
+      .map(|list| {
+        let mut copies = CopyCounts::default();
+        for entry in &list.entries {
+          copies.bandcamp += usize::from(entry.candidates.bandcamp.is_some());
+          copies.soundcloud += usize::from(entry.candidates.soundcloud.is_some());
+          copies.youtube += usize::from(entry.candidates.youtube.is_some());
+        }
+        CrossPlaylistSummary {
+          name: list.name.clone(),
+          entries: list.entries.len(),
+          copies,
+        }
       })
       .collect()
   }
@@ -468,6 +497,49 @@ pub fn remove_entry_at(path: &Path, name: &str, index: usize) -> Result<String> 
   })
 }
 
+/// Renames playlist `old` to `new` in the file at `path`, keeping its entries. An empty name, or
+/// a name another playlist already has, is refused and the file is left as it is.
+pub fn rename_playlist(path: &Path, old: &str, new: &str) -> Result<()> {
+  let new = new.trim();
+  store::update(path, |file: &mut CrossFile| {
+    if new.is_empty() {
+      bail!("the playlist needs a name");
+    }
+    if new != old && file.playlist(new).is_some() {
+      bail!("a playlist named \"{new}\" already exists");
+    }
+    let list = file
+      .playlists
+      .iter_mut()
+      .find(|list| list.name == old)
+      .ok_or_else(|| anyhow!("no cross playlist named \"{old}\""))?;
+    list.name = new.to_string();
+    Ok(())
+  })
+}
+
+/// Moves entry `index` (0-based) of playlist `name` one place down (`down`) or up in the file at
+/// `path`. An entry already at that end stays where it is. Returns its new index.
+pub fn move_entry(path: &Path, name: &str, index: usize, down: bool) -> Result<usize> {
+  store::update(path, |file: &mut CrossFile| {
+    let list = file
+      .playlists
+      .iter_mut()
+      .find(|list| list.name == name)
+      .ok_or_else(|| anyhow!("no cross playlist named \"{name}\""))?;
+    if index >= list.entries.len() {
+      bail!("\"{name}\" has no entry {}", index + 1);
+    }
+    let target = if down {
+      (index + 1).min(list.entries.len() - 1)
+    } else {
+      index.saturating_sub(1)
+    };
+    list.entries.swap(index, target);
+    Ok(target)
+  })
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -617,10 +689,12 @@ mod tests {
         CrossPlaylistSummary {
           name: "Inbox".into(),
           entries: 1,
+          copies: CopyCounts::default(),
         },
         CrossPlaylistSummary {
           name: "Liked mix".into(),
           entries: 0,
+          copies: CopyCounts::default(),
         },
       ]
     );
@@ -756,5 +830,71 @@ mod table_tests {
       .map(|e| e.title.as_str())
       .collect();
     assert_eq!(titles, ["Two"]);
+  }
+
+  fn titles_in(path: &Path, name: &str) -> Vec<String> {
+    store::load(path)
+      .unwrap()
+      .playlist(name)
+      .unwrap()
+      .entries
+      .iter()
+      .map(|e| e.title.clone())
+      .collect()
+  }
+
+  fn three_entry_file(dir: &tempfile::TempDir) -> std::path::PathBuf {
+    let path = dir.path().join("cross_playlists.yml");
+    let mut file = CrossFile::default();
+    let list = file.playlist_or_create("Inbox");
+    for title in ["One", "Two", "Three"] {
+      list.entries.push(entry("A", title, Candidates::default()));
+    }
+    file.playlist_or_create("Late");
+    store::save(&path, &file).unwrap();
+    path
+  }
+
+  #[test]
+  fn renaming_keeps_the_entries_and_refuses_an_empty_or_taken_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = three_entry_file(&dir);
+
+    assert!(rename_playlist(&path, "Inbox", "   ").is_err());
+    assert!(rename_playlist(&path, "Inbox", "Late").is_err());
+    assert!(rename_playlist(&path, "Missing", "Fresh").is_err());
+    assert_eq!(store::load(&path).unwrap().playlists[0].name, "Inbox");
+
+    rename_playlist(&path, "Inbox", "  Mixtape ").unwrap();
+    let file = store::load(&path).unwrap();
+    assert!(file.playlist("Inbox").is_none());
+    assert_eq!(titles_in(&path, "Mixtape"), ["One", "Two", "Three"]);
+  }
+
+  #[test]
+  fn renaming_to_the_same_name_is_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = three_entry_file(&dir);
+    rename_playlist(&path, "Inbox", "Inbox").unwrap();
+    assert_eq!(titles_in(&path, "Inbox").len(), 3);
+  }
+
+  #[test]
+  fn moving_an_entry_swaps_it_with_its_neighbour_and_stops_at_the_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = three_entry_file(&dir);
+
+    assert_eq!(move_entry(&path, "Inbox", 0, true).unwrap(), 1);
+    assert_eq!(titles_in(&path, "Inbox"), ["Two", "One", "Three"]);
+
+    assert_eq!(move_entry(&path, "Inbox", 1, false).unwrap(), 0);
+    assert_eq!(titles_in(&path, "Inbox"), ["One", "Two", "Three"]);
+
+    assert_eq!(move_entry(&path, "Inbox", 0, false).unwrap(), 0);
+    assert_eq!(move_entry(&path, "Inbox", 2, true).unwrap(), 2);
+    assert_eq!(titles_in(&path, "Inbox"), ["One", "Two", "Three"]);
+
+    assert!(move_entry(&path, "Inbox", 9, true).is_err());
+    assert!(move_entry(&path, "Missing", 0, true).is_err());
   }
 }

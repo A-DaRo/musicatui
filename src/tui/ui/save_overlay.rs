@@ -102,6 +102,7 @@ mod tests {
     app.set_cross_playlists(vec![CrossPlaylistSummary {
       name: "Inbox".into(),
       entries: 2,
+      copies: Default::default(),
     }]);
     app.open_save_overlay(
       entry_for_copy("Kygo", "Firestone", Some(200_000), "youtube:dQw4w9WgXcQ").unwrap(),

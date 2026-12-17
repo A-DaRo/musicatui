@@ -188,18 +188,21 @@ pub fn playlist_queue_items(list: &CrossPlaylist) -> Vec<QueueItem> {
   list
     .entries
     .iter()
-    .filter_map(|entry| {
-      let planned = resolver::play_order(entry).into_iter().next()?;
-      Some(QueueItem {
-        site: planned.site,
-        uri: planned.uri.to_string(),
-        artist: entry.artist.clone(),
-        title: entry.title.clone(),
-        duration_ms: entry.duration_ms,
-        origin: Origin::Playlist(list.name.clone()),
-      })
-    })
+    .filter_map(|entry| entry_queue_item(&list.name, entry))
     .collect()
+}
+
+/// One entry as a queue item: its first playable copy. `None` when the entry has no copy.
+pub fn entry_queue_item(list_name: &str, entry: &CrossEntry) -> Option<QueueItem> {
+  let planned = resolver::play_order(entry).into_iter().next()?;
+  Some(QueueItem {
+    site: planned.site,
+    uri: planned.uri.to_string(),
+    artist: entry.artist.clone(),
+    title: entry.title.clone(),
+    duration_ms: entry.duration_ms,
+    origin: Origin::Playlist(list_name.to_string()),
+  })
 }
 
 /// The track playing now, as the playing line shows it.
@@ -564,19 +567,208 @@ impl App {
     self.dispatch(IoEvent::PlayCrossPlaylist(name, start, shuffle));
   }
 
-  /// `d` on the Playlist Detail screen: removes entry `index` from the file and reloads.
+  /// Reloads the open Playlist Detail from the file and keeps its cursor where it was (clamped).
+  pub(crate) fn reload_playlist_detail_keeping_cursor(&mut self, name: &str) {
+    let cursor = self.view.detail_cursor;
+    if self.load_playlist_detail(name) {
+      let last = self
+        .playlist_detail
+        .as_ref()
+        .map_or(0, |d| d.entries.len().saturating_sub(1));
+      self.view.detail_cursor = cursor.min(last);
+    }
+  }
+
+  /// Confirmed `y` on the Playlist Detail screen: removes entry `index` from the file and
+  /// reloads, with the cursor kept on the rows that remain.
   pub(crate) fn remove_playlist_detail_entry(&mut self, index: usize) {
     let Some(name) = self.playlist_detail.as_ref().map(|d| d.name.clone()) else {
       return;
     };
     self.remove_cross_entry(&name, index);
-    if self.load_playlist_detail(&name) {
-      let last = self
-        .playlist_detail
-        .as_ref()
-        .map_or(0, |d| d.entries.len().saturating_sub(1));
-      self.view.detail_cursor = self.view.detail_cursor.min(last);
+    self.reload_playlist_detail_keeping_cursor(&name);
+  }
+
+  /// `d` on the Playlist Detail screen: asks before removing entry `index`.
+  pub(crate) fn begin_remove_playlist_detail_entry(&mut self, index: usize) {
+    let Some(title) = self
+      .playlist_detail()
+      .and_then(|detail| detail.entries.get(index))
+      .map(|entry| entry.title.clone())
+    else {
+      return;
+    };
+    self.view.dialog = Some(title);
+    self.view.confirm = false;
+    self.view.playlist_entry_removal = Some(index);
+    self.push_navigation_stack(
+      RouteId::Dialog,
+      ActiveBlock::Dialog(DialogContext::RemoveCrossEntryConfirm),
+    );
+  }
+
+  /// `J` or `K` on the Playlist Detail screen: moves the highlighted entry one place down or up
+  /// in the file, and the cursor follows it.
+  pub(crate) fn move_playlist_detail_entry(&mut self, down: bool) {
+    let Some(detail) = self.playlist_detail.as_ref() else {
+      return;
+    };
+    let name = detail.name.clone();
+    let index = self.view.detail_cursor;
+    if index >= detail.entries.len() {
+      return;
     }
+    let moved = super::playlist_pages::cross_playlists_path()
+      .and_then(|path| crate::core::cross_playlists::move_entry(&path, &name, index, down));
+    match moved {
+      Ok(new_index) => {
+        self.reload_playlist_detail_keeping_cursor(&name);
+        self.view.detail_cursor = new_index;
+      }
+      Err(error) => self.set_error_status_message(format!("Cannot move the entry: {error:#}"), 6),
+    }
+  }
+
+  /// `+` on the Playlist Detail screen: adds the track playing now to the open playlist, then
+  /// looks up the copies it lacks.
+  pub(crate) fn add_playing_track_to_playlist_detail(&mut self) {
+    let Some(name) = self.playlist_detail().map(|detail| detail.name.clone()) else {
+      return;
+    };
+    let Some(entry) = self.now_playing_copy_entry() else {
+      self.set_status_message("Nothing to add: no track is playing", 3);
+      return;
+    };
+    match self.save_entry_to_playlist(&name, &entry) {
+      Ok(()) => {
+        self.set_status_message(
+          format!("Added {} - {} to \"{name}\"", entry.artist, entry.title),
+          4,
+        );
+        self.refresh_home_playlists();
+        self.start_copy_lookups(&name, &entry);
+        self.reload_playlist_detail_keeping_cursor(&name);
+      }
+      Err(error) => self.set_error_status_message(format!("Cannot add: {error:#}"), 6),
+    }
+  }
+
+  /// `a` on the Playlist Detail screen: the entry at `index` joins the end of the user queue.
+  pub(crate) fn enqueue_playlist_detail_entry(&mut self, index: usize) {
+    let Some(detail) = self.playlist_detail.as_ref() else {
+      return;
+    };
+    let Some(entry) = detail.entries.get(index) else {
+      return;
+    };
+    let Some(item) = entry_queue_item(&detail.name, entry) else {
+      let title = entry.title.clone();
+      self.set_status_message(format!("{title} has no copy to play yet"), 4);
+      return;
+    };
+    let title = item.title.clone();
+    self.play_queue.enqueue(item);
+    self.set_status_message(format!("Queued {title}"), 3);
+  }
+
+  /// `x` on the Playlist Detail screen: looks up the copies the entry at `index` lacks.
+  pub(crate) fn rescan_playlist_detail_entry(&mut self, index: usize) {
+    let Some(detail) = self.playlist_detail.as_ref() else {
+      return;
+    };
+    let Some(entry) = detail.entries.get(index).cloned() else {
+      return;
+    };
+    let name = detail.name.clone();
+    if !lacks_a_copy(&entry) {
+      self.set_status_message(format!("{} already has all its copies", entry.title), 3);
+      return;
+    }
+    self.start_copy_lookups(&name, &entry);
+    self.set_status_message(format!("Re-scanning {}", entry.title), 3);
+  }
+
+  /// `r` on the Playlists view: opens the rename prompt with the playlist's name, for the
+  /// playlist at `index`.
+  pub(crate) fn begin_rename_home_playlist(&mut self, index: usize) -> bool {
+    let Some(name) = self
+      .cross_playlists()
+      .get(index)
+      .map(|list| list.name.clone())
+    else {
+      return false;
+    };
+    self.view.playlist_rename_target = Some(name);
+    true
+  }
+
+  /// Renames playlist `old` to `new` in the file, keeping its entries; the open detail, the
+  /// copy lookups and the highlight follow the new name. A refused name leaves the file alone.
+  pub(crate) fn rename_home_playlist(&mut self, old: &str, new: &str) -> bool {
+    let renamed = super::playlist_pages::cross_playlists_path()
+      .and_then(|path| crate::core::cross_playlists::rename_playlist(&path, old, new));
+    if let Err(error) = renamed {
+      self.set_error_status_message(format!("Cannot rename: {error:#}"), 6);
+      return false;
+    }
+    let new = new.trim().to_string();
+    for lookup in self.copy_lookups.iter_mut() {
+      if lookup.playlist == old {
+        lookup.playlist = new.clone();
+      }
+    }
+    if let Some(detail) = self.playlist_detail.as_mut() {
+      if detail.name == old {
+        detail.name = new.clone();
+      }
+    }
+    self.refresh_home_playlists();
+    if let Some(index) = self
+      .cross_playlists()
+      .iter()
+      .position(|list| list.name == new)
+    {
+      self.view.home_cursor[0] = index;
+    }
+    self.set_status_message(format!("Renamed to \"{new}\""), 3);
+    true
+  }
+
+  /// `x` on the Playlists view: looks up the copies every entry of playlist `index` lacks.
+  pub(crate) fn rescan_home_playlist(&mut self, index: usize) {
+    let Some(name) = self
+      .cross_playlists()
+      .get(index)
+      .map(|list| list.name.clone())
+    else {
+      return;
+    };
+    let file = match super::playlist_pages::cross_playlists_file() {
+      Ok(file) => file,
+      Err(error) => {
+        self.set_error_status_message(format!("Cannot load playlists: {error:#}"), 6);
+        return;
+      }
+    };
+    let Some(list) = file.playlist(&name) else {
+      self.set_status_message(format!("No playlist named \"{name}\""), 4);
+      return;
+    };
+    let missing: Vec<CrossEntry> = list
+      .entries
+      .iter()
+      .filter(|entry| lacks_a_copy(entry))
+      .cloned()
+      .collect();
+    if missing.is_empty() {
+      self.set_status_message(format!("Every track in \"{name}\" has all its copies"), 4);
+      return;
+    }
+    let count = missing.len();
+    for entry in &missing {
+      self.start_copy_lookups(&name, entry);
+    }
+    self.set_status_message(format!("Re-scanning {count} tracks in \"{name}\""), 4);
   }
 }
 

@@ -77,7 +77,7 @@ pub fn handler(key: Key, app: &mut App) {
       }
       // Leaving the query banner keeps the Search view: focus moves to the results.
       InputContext::GlobalSearch => leave_search_banner(app),
-      InputContext::NewPlaylistName => close_new_playlist_prompt(app),
+      InputContext::NewPlaylistName | InputContext::RenamePlaylist => close_playlist_prompt(app),
     },
     Key::Enter => {
       let input_str: String = app.view.input.iter().collect();
@@ -112,24 +112,44 @@ fn leave_search_banner(app: &mut App) {
   );
 }
 
-/// Back to the startup screen, with the prompt's text dropped.
-fn close_new_playlist_prompt(app: &mut App) {
+/// Closes a playlist name prompt, dropping its text. Focus returns to the screen the prompt was
+/// opened on: the Playlists view, or the startup screen otherwise.
+fn close_playlist_prompt(app: &mut App) {
+  let back = if app.get_current_route().id == RouteId::Playlists {
+    ActiveBlock::Playlists
+  } else {
+    ActiveBlock::Home
+  };
   app.view.input_context = InputContext::GlobalSearch;
-  app.set_current_route_state(Some(ActiveBlock::Home), Some(ActiveBlock::Home));
+  app.view.playlist_rename_target = None;
+  app.set_current_route_state(Some(back), Some(back));
 }
 
 /// Enter in the name prompt: creates the playlist and selects it in the Playlists pane.
 fn process_new_playlist(app: &mut App, input: String) {
-  close_new_playlist_prompt(app);
+  close_playlist_prompt(app);
   if let Some(index) = app.create_home_playlist(&input) {
     app.view.home_pane = crate::tui::ui::home::PLAYLISTS_PANE;
     app.view.home_cursor[crate::tui::ui::home::PLAYLISTS_PANE] = index;
   }
 }
 
+/// Enter in the rename prompt: renames the playlist the prompt was opened on.
+fn process_rename_playlist(app: &mut App, input: String) {
+  let target = app.view.playlist_rename_target.clone();
+  close_playlist_prompt(app);
+  if let Some(old) = target {
+    app.rename_home_playlist(&old, &input);
+  }
+}
+
 fn process_input(app: &mut App, input: String) {
   if app.view.input_context == InputContext::NewPlaylistName {
     process_new_playlist(app, input);
+    return;
+  }
+  if app.view.input_context == InputContext::RenamePlaylist {
+    process_rename_playlist(app, input);
     return;
   }
   if app.view.input_context == InputContext::PlaylistTrackSearch {

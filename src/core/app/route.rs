@@ -42,6 +42,9 @@ pub enum DialogContext {
   /// Confirm deleting a cross playlist from the startup screen or its detail screen: `y` deletes,
   /// any other key keeps it.
   DeleteCrossPlaylistConfirm,
+  /// Confirm removing one entry from the open Playlist Detail: `y` removes it, any other key
+  /// keeps it.
+  RemoveCrossEntryConfirm,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -134,8 +137,10 @@ pub enum InputContext {
   GlobalSearch,
   SavedTrackSearch,
   PlaylistTrackSearch,
-  /// The name of a playlist being created on the startup screen.
+  /// The name of a playlist being created on the startup screen or the Playlists view.
   NewPlaylistName,
+  /// The new name of a playlist being renamed on the Playlists view.
+  RenamePlaylist,
 }
 
 #[derive(Clone, PartialEq, Debug)]

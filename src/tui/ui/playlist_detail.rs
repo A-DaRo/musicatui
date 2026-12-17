@@ -7,10 +7,10 @@ use crate::core::format::millis_to_minutes;
 use crate::core::theme::source_accent;
 use crate::tui::theme::ThemeExt;
 use ratatui::{
-  layout::Rect,
+  layout::{Constraint, Layout, Rect},
   style::{Color, Modifier, Style},
   text::{Line, Span},
-  widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph},
+  widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap},
   Frame,
 };
 
@@ -55,10 +55,28 @@ fn entry_line(app: &App, index: usize, entry: &CrossEntry, pending: bool) -> Lin
   Line::from(spans)
 }
 
+/// The hint line under the entries.
+pub const DETAIL_HINTS: &str = "[Enter] Play [s] Shuffle [J/K] Move [d] Remove [+] Add playing [x] Re-scan [a] Queue [P] Save [Esc] Back";
+
 pub fn draw_playlist_detail(f: &mut Frame<'_>, app: &App, area: Rect) {
   let Some(detail) = app.playlist_detail() else {
     return;
   };
+  // The hint wraps onto a second line on a narrow screen rather than losing its last keys.
+  let hint_rows = if area.width as usize >= DETAIL_HINTS.chars().count() {
+    1
+  } else {
+    2
+  };
+  let [area, hint_area] =
+    Layout::vertical([Constraint::Min(3), Constraint::Length(hint_rows)]).areas(area);
+  let muted_hint = Style::default().fg(app.user_config.theme.inactive.into());
+  f.render_widget(
+    Paragraph::new(DETAIL_HINTS)
+      .style(muted_hint)
+      .wrap(Wrap { trim: false }),
+    hint_area,
+  );
   let style = Style::default().fg(app.user_config.theme.active.into());
   let block = Block::default()
     .title(Span::styled(

@@ -688,6 +688,16 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       Literal("D"),
       help.context_cross_playlists,
     ),
+    row(
+      help.cross_list_keys,
+      Literal("N / r / x"),
+      help.context_playlists_view,
+    ),
+    row(
+      help.cross_detail_keys,
+      Literal("J / K / d / + / x / a"),
+      help.context_playlist,
+    ),
   ]
 }
 
@@ -1181,6 +1191,21 @@ mod tests {
         .to_string(),
     ];
     entries.push(cross_delete.clone());
+    let cross_list = vec![
+      "Playlists view: new, rename, re-scan copies".to_string(),
+      "N / r / x".to_string(),
+      crate::core::i18n::EN
+        .help
+        .context_playlists_view
+        .to_string(),
+    ];
+    entries.push(cross_list.clone());
+    let cross_detail = vec![
+      "Playlist detail: move, remove, add playing track, re-scan, queue".to_string(),
+      "J / K / d / + / x / a".to_string(),
+      crate::core::i18n::EN.help.context_playlist.to_string(),
+    ];
+    entries.push(cross_detail.clone());
     let enabled = |row: &Vec<String>| {
       row[0] != "Move selection to middle of list"
         && (cfg!(feature = "cover-art") || row[0] != "Go to cover art view")
@@ -1254,6 +1279,8 @@ mod tests {
       expected.push(reconnect.clone());
       expected.extend(queue_screen_and_home_rows());
       expected.push(cross_delete.clone());
+      expected.push(cross_list.clone());
+      expected.push(cross_detail.clone());
       assert_eq!(
         help_rows(&app),
         expected,

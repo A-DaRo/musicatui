@@ -80,6 +80,13 @@ pub fn merge_entry(list: &mut CrossPlaylist, entry: &CrossEntry, added: &str) {
   }
 }
 
+/// Whether an entry lacks a copy on at least one platform, so a copy lookup can find one.
+pub fn lacks_a_copy(entry: &CrossEntry) -> bool {
+  SITES
+    .iter()
+    .any(|site| entry.candidates.get(*site).is_none())
+}
+
 /// The copy of a track that is playing or was picked: a verified candidate on its platform.
 pub fn entry_for_copy(
   artist: &str,
@@ -146,17 +153,7 @@ impl App {
 
   /// `P` on the startup screen: the track playing now, when the native queue plays one.
   pub(crate) fn open_save_overlay_for_now_playing(&mut self) {
-    let entry = self.queue_now_track().and_then(|track| {
-      let uri = track.uri.as_deref()?;
-      let artist = track.artists.join(", ");
-      entry_for_copy(
-        &artist,
-        &track.name,
-        (track.duration_ms > 0).then_some(track.duration_ms),
-        uri,
-      )
-    });
-    match entry {
+    match self.now_playing_copy_entry() {
       Some(entry) => self.open_save_overlay(entry),
       None => self.set_status_message("Nothing to save: no track is playing", 3),
     }
@@ -233,19 +230,7 @@ impl App {
     };
     let entry = overlay.entry.clone();
     let name = choice.name().to_string();
-    let path = match store::default_path() {
-      Ok(path) => path,
-      Err(error) => {
-        self.set_error_status_message(format!("{error:#}"), 6);
-        return;
-      }
-    };
-    let added = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    let outcome = store::update(&path, |file: &mut CrossFile| {
-      merge_entry(file.playlist_or_create(&name), &entry, &added);
-      Ok(())
-    });
-    if let Err(error) = outcome {
+    if let Err(error) = self.save_entry_to_playlist(&name, &entry) {
       self.set_error_status_message(format!("Cannot save: {error:#}"), 6);
       return;
     }
@@ -255,23 +240,65 @@ impl App {
       4,
     );
     self.refresh_home_playlists();
-    let missing = SITES
-      .iter()
-      .any(|site| entry.candidates.get(*site).is_none());
-    if missing {
-      let lookup = CopyLookup {
-        playlist: name,
-        artist: entry.artist.clone(),
-        title: entry.title.clone(),
-      };
-      self.copy_lookups.push(lookup.clone());
-      self.dispatch(IoEvent::FillCrossCopies {
-        playlist: lookup.playlist,
-        artist: lookup.artist,
-        title: lookup.title,
-        duration_ms: entry.duration_ms,
-      });
+    self.start_copy_lookups(&name, &entry);
+  }
+
+  /// Writes `entry` into playlist `name` in the cross playlists file, creating the playlist when
+  /// it is missing. The Save overlay and the Playlist Detail keys share this write.
+  pub(crate) fn save_entry_to_playlist(
+    &self,
+    name: &str,
+    entry: &CrossEntry,
+  ) -> anyhow::Result<()> {
+    let path = store::default_path()?;
+    let added = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    store::update(&path, |file: &mut CrossFile| {
+      merge_entry(file.playlist_or_create(name), entry, &added);
+      Ok(())
+    })
+  }
+
+  /// Starts the background lookup of the copies `entry` lacks in playlist `playlist`, unless one
+  /// is already running for it. Returns whether a lookup was started.
+  pub(crate) fn start_copy_lookups(&mut self, playlist: &str, entry: &CrossEntry) -> bool {
+    if !lacks_a_copy(entry) || self.copy_lookup_pending(playlist, &entry.artist, &entry.title) {
+      return false;
     }
+    let lookup = CopyLookup {
+      playlist: playlist.to_string(),
+      artist: entry.artist.clone(),
+      title: entry.title.clone(),
+    };
+    self.copy_lookups.push(lookup.clone());
+    self.dispatch(IoEvent::FillCrossCopies {
+      playlist: lookup.playlist,
+      artist: lookup.artist,
+      title: lookup.title,
+      duration_ms: entry.duration_ms,
+    });
+    true
+  }
+
+  /// Whether any copy lookup is running in playlist `playlist`.
+  pub(crate) fn copy_lookups_running_in(&self, playlist: &str) -> bool {
+    self
+      .copy_lookups
+      .iter()
+      .any(|lookup| lookup.playlist == playlist)
+  }
+
+  /// The track playing now as an entry with its copy, when the native queue plays one that has
+  /// a cross-playlist copy.
+  pub(crate) fn now_playing_copy_entry(&self) -> Option<CrossEntry> {
+    self.queue_now_track().and_then(|track| {
+      let uri = track.uri.as_deref()?;
+      entry_for_copy(
+        &track.artists.join(", "),
+        &track.name,
+        (track.duration_ms > 0).then_some(track.duration_ms),
+        uri,
+      )
+    })
   }
 
   /// Whether the copies of this entry are being looked up.
@@ -292,7 +319,7 @@ impl App {
       .playlist_detail()
       .is_some_and(|detail| detail.name == playlist);
     if open_here {
-      self.load_playlist_detail(playlist);
+      self.reload_playlist_detail_keeping_cursor(playlist);
     }
   }
 }
@@ -305,6 +332,7 @@ mod tests {
     CrossPlaylistSummary {
       name: name.into(),
       entries,
+      copies: Default::default(),
     }
   }
 
