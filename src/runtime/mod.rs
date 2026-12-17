@@ -176,6 +176,9 @@ async fn run_cli_inner() -> Result<()> {
   #[cfg(feature = "tui")]
   if instance::takes_lock(matches.subcommand_name()) {
     instance_lock = instance::acquire()?;
+    if instance_lock.is_some() {
+      crate::infra::audio::reap_stale_players();
+    }
   }
 
   if let Err(e) = apply_legacy_state_file_migrations() {

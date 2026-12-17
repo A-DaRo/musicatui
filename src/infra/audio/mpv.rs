@@ -52,6 +52,127 @@ fn find_mpv() -> Option<PathBuf> {
     .find(|candidate| candidate.is_file())
 }
 
+/// A job for the spawner thread.
+type SpawnJob = Box<dyn FnOnce() + Send>;
+
+/// The one thread that forks mpv processes. `PR_SET_PDEATHSIG` fires when the *thread* that
+/// forked the child exits, not when the process does, so forking from a tokio worker or a
+/// blocking-pool thread would kill mpv the moment that thread is recycled. This thread never
+/// exits (it only ends with the process), so a child it forks lives exactly as long as spotatui.
+fn spawner() -> &'static Mutex<std::sync::mpsc::Sender<SpawnJob>> {
+  static SPAWNER: OnceLock<Mutex<std::sync::mpsc::Sender<SpawnJob>>> = OnceLock::new();
+  SPAWNER.get_or_init(|| {
+    let (tx, rx) = std::sync::mpsc::channel::<SpawnJob>();
+    std::thread::Builder::new()
+      .name("mpv-spawner".into())
+      .spawn(move || {
+        for job in rx {
+          job();
+        }
+      })
+      .expect("starting the mpv spawner thread");
+    Mutex::new(tx)
+  })
+}
+
+/// Runs `job` on the spawner thread and waits for its result.
+fn run_on_spawner<R: Send + 'static>(job: impl FnOnce() -> R + Send + 'static) -> Result<R> {
+  let (done, result) = std::sync::mpsc::sync_channel(1);
+  spawner()
+    .lock()
+    .unwrap()
+    .send(Box::new(move || {
+      let _ = done.send(job());
+    }))
+    .map_err(|_| anyhow::anyhow!("the mpv spawner stopped"))?;
+  result.recv().context("the mpv spawner stopped")
+}
+
+/// One process-table entry: its pid and its argument vector.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProcessEntry {
+  pub pid: u32,
+  pub argv: Vec<String>,
+}
+
+/// The `--input-ipc-server` prefix every socket of this app starts with. The socket name carries
+/// the spotatui pid that created it: `mpv-<pid>-<n>.sock`.
+fn socket_marker_prefix(socket_dir: &Path) -> String {
+  format!("--input-ipc-server={}/mpv-", socket_dir.display())
+}
+
+/// The spotatui pid a process's socket marker names, when it carries one of this app's markers.
+fn owner_of(argv: &[String], socket_dir: &Path) -> Option<u32> {
+  let prefix = socket_marker_prefix(socket_dir);
+  argv.iter().find_map(|arg| {
+    let rest = arg.strip_prefix(&prefix)?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse::<u32>().ok()
+  })
+}
+
+/// The pids of mpv processes a crashed spotatui left behind: processes carrying this app's
+/// socket marker whose owning spotatui is gone. Processes without the marker are never
+/// returned, and neither are processes of a live owner (including this one).
+pub(crate) fn stale_mpv_pids(
+  processes: &[ProcessEntry],
+  socket_dir: &Path,
+  self_pid: u32,
+  owner_alive: impl Fn(u32) -> bool,
+) -> Vec<u32> {
+  processes
+    .iter()
+    .filter(|process| {
+      owner_of(&process.argv, socket_dir)
+        .is_some_and(|owner| owner != self_pid && !owner_alive(owner))
+    })
+    .map(|process| process.pid)
+    .collect()
+}
+
+/// Reads the process table from `/proc` (Linux; empty elsewhere).
+#[cfg(target_os = "linux")]
+fn read_process_table() -> Vec<ProcessEntry> {
+  let Ok(entries) = std::fs::read_dir("/proc") else {
+    return Vec::new();
+  };
+  entries
+    .flatten()
+    .filter_map(|entry| {
+      let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
+      let raw = std::fs::read(entry.path().join("cmdline")).ok()?;
+      let argv = raw
+        .split(|byte| *byte == 0)
+        .filter(|arg| !arg.is_empty())
+        .map(|arg| String::from_utf8_lossy(arg).into_owned())
+        .collect();
+      Some(ProcessEntry { pid, argv })
+    })
+    .collect()
+}
+
+/// Ends the mpv processes that a crashed earlier spotatui left running, so they do not keep
+/// playing with no app to control them. Call once at startup, under the single-instance lock.
+pub fn reap_stale_players() {
+  #[cfg(target_os = "linux")]
+  {
+    let Ok(dir) = socket_dir() else {
+      return;
+    };
+    let processes = read_process_table();
+    let stale = stale_mpv_pids(&processes, &dir, std::process::id(), |pid| {
+      Path::new("/proc").join(pid.to_string()).exists()
+    });
+    for pid in stale {
+      log::warn!("[audio] ending mpv {pid} left by an earlier spotatui");
+      // SAFETY: kill only sends a signal to a pid whose socket marker names a dead owner.
+      unsafe {
+        libc::kill(pid as libc::pid_t, libc::SIGTERM);
+      }
+    }
+  }
+}
+
 /// What the reader thread knows about mpv's playback.
 #[derive(Debug)]
 struct State {
@@ -143,7 +264,7 @@ impl Mpv {
         });
       }
     }
-    let mut child = command.spawn().context("starting mpv")?;
+    let mut child = run_on_spawner(move || command.spawn())?.context("starting mpv")?;
 
     let started = Instant::now();
     let stream = loop {
@@ -474,6 +595,65 @@ mod tests {
     assert!(position_of(&state) >= Duration::from_millis(12_500));
     state.paused = true;
     assert_eq!(position_of(&state), Duration::from_millis(12_500));
+  }
+}
+
+#[cfg(test)]
+mod process_tests {
+  use super::*;
+
+  fn mpv(pid: u32, socket: &str) -> ProcessEntry {
+    ProcessEntry {
+      pid,
+      argv: vec![
+        "mpv".into(),
+        "--no-config".into(),
+        format!("--input-ipc-server={socket}"),
+      ],
+    }
+  }
+
+  #[test]
+  fn only_mpv_carrying_a_dead_owners_socket_marker_is_stale() {
+    let dir = Path::new("/run/user/1000/spotatui");
+    let processes = vec![
+      mpv(100, "/run/user/1000/spotatui/mpv-41-0.sock"), // dead owner
+      mpv(101, "/run/user/1000/spotatui/mpv-42-0.sock"), // live owner
+      mpv(102, "/run/user/1000/spotatui/mpv-43-1.sock"), // this process
+      ProcessEntry {
+        pid: 103,
+        argv: vec![
+          "mpv".into(),
+          "--input-ipc-server=/tmp/other/mpv-41-0.sock".into(),
+        ],
+      },
+      ProcessEntry {
+        pid: 104,
+        argv: vec!["mpv".into(), "--no-video".into()],
+      },
+      ProcessEntry {
+        pid: 105,
+        argv: vec![
+          "bash".into(),
+          "/run/user/1000/spotatui/mpv-41-0.sock".into(),
+        ],
+      },
+    ];
+    let stale = stale_mpv_pids(&processes, dir, 43, |pid| pid == 42);
+    assert_eq!(stale, vec![100]);
+  }
+
+  #[test]
+  fn a_marker_without_a_pid_is_not_ours() {
+    let dir = Path::new("/run/x");
+    let processes = vec![mpv(7, "/run/x/mpv-notapid.sock")];
+    assert!(stale_mpv_pids(&processes, dir, 1, |_| false).is_empty());
+  }
+
+  #[test]
+  fn the_spawner_thread_forks_and_returns_the_result() {
+    let spawned = run_on_spawner(|| std::thread::current().name().map(str::to_string)).unwrap();
+    assert_eq!(spawned.as_deref(), Some("mpv-spawner"));
   }
 }
 

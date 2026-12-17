@@ -17,9 +17,10 @@ mod player;
 pub fn mpv_enabled() -> bool {
   mpv::enabled()
 }
+#[cfg(feature = "audio-decode")]
+pub use mpv::reap_stale_players;
 #[cfg(all(test, feature = "local-files", feature = "internet-radio"))]
 pub(crate) use player::tests::write_wav;
-#[cfg(feature = "audio-decode")]
 pub use player::LocalPlayer;
 #[cfg(any(feature = "internet-radio", feature = "qobuz"))]
 pub use player::PreparedStream;
