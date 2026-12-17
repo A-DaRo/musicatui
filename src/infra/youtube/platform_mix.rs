@@ -165,7 +165,11 @@ pub(crate) fn parse_home_mixes(body: &Value) -> Result<Vec<ListedMix>> {
       .and_then(Value::as_array)
       .into_iter()
       .flatten()
-      .filter_map(|item| item.get("musicTwoRowItemRenderer"))
+      .filter_map(|item| {
+        item
+          .get("musicTwoRowItemRenderer")
+          .or_else(|| item.get("musicResponsiveListItemRenderer"))
+      })
       .filter_map(parse_home_card)
       .collect()
   };
@@ -186,6 +190,18 @@ pub(crate) fn parse_home_mixes(body: &Value) -> Result<Vec<ListedMix>> {
       )
       .collect();
   }
+  // No personal mix: the radio mixes of a shelf about mixes ("Song mixes", `RDAMVM…`), and
+  // failing that any mix card on the page.
+  if mixes.is_empty() {
+    mixes = shelves
+      .iter()
+      .filter(|shelf| title_of(shelf).to_lowercase().contains("mix"))
+      .flat_map(|shelf| cards_of(shelf))
+      .collect();
+  }
+  if mixes.is_empty() {
+    mixes = shelves.iter().flat_map(|shelf| cards_of(shelf)).collect();
+  }
   mixes.truncate(PLATFORM_MIXES_PER_SITE);
   if mixes.is_empty() {
     let titles: Vec<String> = shelves.iter().map(|shelf| title_of(shelf)).collect();
@@ -198,22 +214,47 @@ pub(crate) fn parse_home_mixes(body: &Value) -> Result<Vec<ListedMix>> {
 }
 
 fn parse_home_card(card: &Value) -> Option<ListedMix> {
-  let endpoint = card
-    .pointer("/navigationEndpoint/watchPlaylistEndpoint")
-    .or_else(|| card.pointer("/navigationEndpoint/watchEndpoint"))?;
-  let playlist = endpoint.get("playlistId")?.as_str()?;
-  let valid = playlist.starts_with("RD")
-    && playlist
-      .chars()
-      .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-  if !valid {
-    return None;
-  }
+  let playlist = find_mix_playlist_id(card)?;
+  // Two-row cards carry `title`/`subtitle`; list rows carry their text in flex columns.
+  let column = |index: usize| {
+    card
+      .pointer(&format!(
+        "/flexColumns/{index}/musicResponsiveListItemFlexColumnRenderer/text"
+      ))
+      .map(|text| joined_text(Some(text)))
+      .filter(|text| !text.is_empty())
+  };
+  let name = first_text(card.get("title")).or_else(|| column(0))?;
+  let subtitle = match card.get("subtitle") {
+    Some(subtitle) => joined_text(Some(subtitle)),
+    None => column(1).unwrap_or_default(),
+  };
   Some(ListedMix {
-    name: first_text(card.get("title"))?,
-    subtitle: joined_text(card.get("subtitle")),
-    tracks: TrackSource::YouTubePlaylist(playlist.to_string()),
+    name,
+    subtitle,
+    tracks: TrackSource::YouTubePlaylist(playlist),
   })
+}
+
+/// The first mix playlist id (`RD…`) anywhere in a home-page card: its own navigation
+/// endpoint, its play button overlay or its menu, whichever the card layout uses.
+fn find_mix_playlist_id(node: &Value) -> Option<String> {
+  match node {
+    Value::Object(map) => {
+      if let Some(Value::String(id)) = map.get("playlistId") {
+        let valid = id.starts_with("RD")
+          && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if valid {
+          return Some(id.clone());
+        }
+      }
+      map.values().find_map(find_mix_playlist_id)
+    }
+    Value::Array(items) => items.iter().find_map(find_mix_playlist_id),
+    _ => None,
+  }
 }
 
 /// Calls InnerTube `browse` for the YouTube Music home page with the cookie header.
@@ -506,6 +547,65 @@ mod tests {
       TrackSource::YouTubePlaylist("RDTMAK5uy_abc".into())
     );
     assert_eq!(mixes[1].subtitle, "Band C");
+  }
+
+  #[test]
+  fn without_personal_mixes_the_song_mixes_shelf_is_used() {
+    let body = json!({ "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [
+      { "tabRenderer": { "content": { "sectionListRenderer": { "contents": [
+        { "musicCarouselShelfRenderer": {
+          "header": { "musicCarouselShelfBasicHeaderRenderer": { "title": text("New releases") } },
+          "contents": [ { "musicTwoRowItemRenderer": {
+            "title": text("Fresh album"),
+            "navigationEndpoint": { "watchPlaylistEndpoint": { "playlistId": "RDCLAK5uy_new" } }
+          } } ]
+        } },
+        { "musicCarouselShelfRenderer": {
+          "header": { "musicCarouselShelfBasicHeaderRenderer": { "title": text("Song mixes") } },
+          "contents": [ { "musicTwoRowItemRenderer": {
+            "title": text("Roygbiv Mix"),
+            "navigationEndpoint": { "watchEndpoint": { "videoId": "abc", "playlistId": "RDAMVMabc" } }
+          } } ]
+        } }
+      ] } } } }
+    ] } } });
+    let mixes = parse_home_mixes(&body).unwrap();
+    assert_eq!(mixes.len(), 1);
+    assert_eq!(mixes[0].name, "Roygbiv Mix");
+    assert_eq!(
+      mixes[0].tracks,
+      TrackSource::YouTubePlaylist("RDAMVMabc".into())
+    );
+  }
+
+  #[test]
+  fn list_row_cards_give_their_mix_from_the_play_button() {
+    let body = json!({ "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [
+      { "tabRenderer": { "content": { "sectionListRenderer": { "contents": [
+        { "musicCarouselShelfRenderer": {
+          "header": { "musicCarouselShelfBasicHeaderRenderer": { "title": text("Song mixes") } },
+          "contents": [ { "musicResponsiveListItemRenderer": {
+            "flexColumns": [
+              { "musicResponsiveListItemFlexColumnRenderer": { "text": text("Airglow Fires Mix") } },
+              { "musicResponsiveListItemFlexColumnRenderer": { "text": text("Lone, Bicep") } }
+            ],
+            "overlay": { "musicItemThumbnailOverlayRenderer": { "content": {
+              "musicPlayButtonRenderer": { "playNavigationEndpoint": {
+                "watchEndpoint": { "videoId": "v1", "playlistId": "RDAMVMv1" }
+              } }
+            } } }
+          } } ]
+        } }
+      ] } } } }
+    ] } } });
+    let mixes = parse_home_mixes(&body).unwrap();
+    assert_eq!(mixes.len(), 1);
+    assert_eq!(mixes[0].name, "Airglow Fires Mix");
+    assert_eq!(mixes[0].subtitle, "Lone, Bicep");
+    assert_eq!(
+      mixes[0].tracks,
+      TrackSource::YouTubePlaylist("RDAMVMv1".into())
+    );
   }
 
   #[test]
