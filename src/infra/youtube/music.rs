@@ -525,6 +525,10 @@ fn push_shelf_items<'a>(section: &'a Value, items: &mut Vec<SearchItem<'a>>) {
   if let Some(card) = section.get("musicCardShelfRenderer") {
     items.push(SearchItem::Card(card));
   }
+  // The unfiltered page also puts single rows straight into its item sections.
+  if let Some(row) = section.get("musicResponsiveListItemRenderer") {
+    items.push(SearchItem::Row(row));
+  }
   if let Some(rows) = section
     .pointer("/musicShelfRenderer/contents")
     .and_then(Value::as_array)
@@ -818,6 +822,31 @@ pub(super) mod tests {
 
   fn all_fixture() -> Value {
     serde_json::from_str(ALL_FIXTURE).unwrap()
+  }
+
+  /// Sections of a live unfiltered search for "Miami Mall Incident" (trimmed of thumbnails,
+  /// menus and tracking fields): the card is a section of its own, and every row sits straight
+  /// in an item section of its own.
+  const SECTIONS_FIXTURE: &str = include_str!("music_search_sections.json");
+
+  #[test]
+  fn rows_placed_straight_in_item_sections_are_read_with_the_episode_left_out() {
+    let body: Value = serde_json::from_str(SECTIONS_FIXTURE).unwrap();
+    let titles: Vec<String> = parse_songs(&body)
+      .unwrap()
+      .into_iter()
+      .map(|song| format!("{} | {}", song.title, song.artists.join(", ")))
+      .collect();
+    assert_eq!(
+      titles[..4],
+      [
+        "MIAMI (feat. Artie 5ive) | Rue Diego".to_string(),
+        ".Vril - Miami Mall Incident [T3R030] | Analogue Network".to_string(),
+        ".VRIL — Miami Mall Incident [T3R030] | HATE".to_string(),
+        "BACK TO MIAMI 1986 // 80s Vaporwave VHS Nostalgia Mix | driftive dreams".to_string(),
+      ],
+      "{titles:?}"
+    );
   }
 
   #[test]
