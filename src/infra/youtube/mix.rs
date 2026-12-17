@@ -495,32 +495,27 @@ async fn fill_native_queue_with(app: &Arc<Mutex<App>>, weights: MixWeights) -> u
     .ok()
     .and_then(Result::ok)
     .unwrap_or_default();
-  let seeds = seeds(&records);
+  // The same bridged seeds the refill path uses, so a listen on one platform steers the others.
+  let bridged = bridge_seeds(app, &recent_seed_items(&records)).await;
+  let seeds = fill_seeds(&bridged, seeds(&records), weights);
   let source = build_source(app).await;
   let mut youtube = Vec::new();
   let mut soundcloud = Vec::new();
   let mut bandcamp = Vec::new();
   for seed in seeds {
     match seed {
-      Seed::YouTube(id) if weights.youtube > 0 => {
-        match fetch_youtube_next(&source, INNERTUBE_BASE, &id).await {
-          Ok(found) => youtube.extend(found),
-          Err(error) => log::info!("autoplay mix: YouTube Music next failed: {error}"),
-        }
-      }
-      Seed::SoundCloud(page) if weights.soundcloud > 0 => {
-        match fetch_soundcloud_related(&source, &page).await {
-          Ok(found) => soundcloud.extend(found),
-          Err(error) => log::info!("autoplay mix: SoundCloud related failed: {error:#}"),
-        }
-      }
-      Seed::Bandcamp(page) if weights.bandcamp > 0 => {
-        match fetch_bandcamp_related(&source, &page).await {
-          Ok(found) => bandcamp.extend(found),
-          Err(error) => log::info!("autoplay mix: Bandcamp related failed: {error:#}"),
-        }
-      }
-      _ => {}
+      Seed::YouTube(id) => match fetch_youtube_next(&source, INNERTUBE_BASE, &id).await {
+        Ok(found) => youtube.extend(found),
+        Err(error) => log::info!("autoplay mix: YouTube Music next failed: {error}"),
+      },
+      Seed::SoundCloud(page) => match fetch_soundcloud_related(&source, &page).await {
+        Ok(found) => soundcloud.extend(found),
+        Err(error) => log::info!("autoplay mix: SoundCloud related failed: {error:#}"),
+      },
+      Seed::Bandcamp(page) => match fetch_bandcamp_related(&source, &page).await {
+        Ok(found) => bandcamp.extend(found),
+        Err(error) => log::info!("autoplay mix: Bandcamp related failed: {error:#}"),
+      },
     }
   }
   let mut seen = recent_identities(&records);
@@ -900,6 +895,28 @@ async fn bridge_seeds(app: &Arc<Mutex<App>>, seeds: &[QueueItem]) -> Vec<QueueIt
   bridged
 }
 
+/// The seeds one native fill fetches from, with a weight of zero left out. YouTube Music and
+/// SoundCloud seeds come from the bridged list, so a listen on one platform steers the other too.
+/// Bandcamp seeds come from the listen history: a Bandcamp listen is bridged to its copy and has
+/// no recommender of its own.
+fn fill_seeds(bridged: &[QueueItem], history: Vec<Seed>, weights: MixWeights) -> Vec<Seed> {
+  let mut seeds = Vec::new();
+  if weights.youtube > 0 {
+    seeds.extend(home_seeds(bridged, CandidateSite::YouTube));
+  }
+  if weights.soundcloud > 0 {
+    seeds.extend(home_seeds(bridged, CandidateSite::SoundCloud));
+  }
+  if weights.bandcamp > 0 {
+    seeds.extend(
+      history
+        .into_iter()
+        .filter(|seed| matches!(seed, Seed::Bandcamp(_))),
+    );
+  }
+  seeds
+}
+
 /// The newest qualified listens of every platform as queue items, the seeds of a cold start.
 fn recent_seed_items(records: &[ListenRecord]) -> Vec<QueueItem> {
   records
@@ -1221,6 +1238,30 @@ mod tests {
       ]
     );
     assert_eq!(rows[0].artist, "Band");
+  }
+
+  #[test]
+  fn a_native_fill_steers_every_platform_with_the_bridged_seeds() {
+    // A Bandcamp listen is bridged to its YouTube copy: the copy seeds the YouTube Music
+    // recommender, and the Bandcamp listen itself still seeds the Bandcamp recommender.
+    let bridged = vec![seed_item(
+      CandidateSite::YouTube,
+      "youtube:abc12345678",
+      "Copy",
+    )];
+    let history = vec![Seed::Bandcamp("https://x.bandcamp.com/track/a".to_string())];
+    let seeds = fill_seeds(&bridged, history.clone(), MixWeights::default());
+    assert!(seeds
+      .iter()
+      .any(|seed| matches!(seed, Seed::YouTube(id) if id == "abc12345678")));
+    assert!(seeds.iter().any(|seed| matches!(seed, Seed::Bandcamp(_))));
+    // A zero weight leaves that platform out, bridged seeds included.
+    let no_youtube = MixWeights {
+      youtube: 0,
+      ..MixWeights::default()
+    };
+    let seeds = fill_seeds(&bridged, history, no_youtube);
+    assert!(!seeds.iter().any(|seed| matches!(seed, Seed::YouTube(_))));
   }
 
   #[tokio::test]
