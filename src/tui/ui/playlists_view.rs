@@ -1,7 +1,7 @@
 //! The Playlists view (key 5): every Playlist with its track count and copy coverage, the name
 //! prompt when a playlist is being created or renamed, and the keys under it.
 
-use crate::core::app::{ActiveBlock, App, InputContext};
+use crate::core::app::{ActiveBlock, App, InputContext, SearchCollection};
 use crate::core::cross_playlists::{CandidateSite, CrossPlaylistSummary};
 use crate::core::theme::source_accent;
 use crate::tui::theme::ThemeExt;
@@ -16,7 +16,13 @@ use ratatui::{
 
 /// The hint line under the list.
 pub const PLAYLISTS_VIEW_HINTS: &str =
-  "[Enter] Play [s] Shuffle [i] Open [N] New [r] Rename [D] Delete [x] Re-scan [1] Home";
+  "[Enter] Play [s] Shuffle [i] Open [N] New [I] Import [r] Rename [D] Delete [x] Re-scan [1] Home";
+
+/// The hint line while the import prompt is open.
+pub const IMPORT_HINTS: &str = "[Enter] Import [Tab] Address / your playlists [Esc] Cancel";
+
+/// The address line's placeholder while nothing is typed.
+const IMPORT_PLACEHOLDER: &str = "paste a YouTube Music, SoundCloud or Bandcamp playlist address";
 
 /// The platforms in coverage order, with the short label each one shows.
 const COVERAGE: [(CandidateSite, &str); 3] = [
@@ -40,6 +46,103 @@ fn prompting(app: &App) -> bool {
       app.view.input_context,
       InputContext::NewPlaylistName | InputContext::RenamePlaylist
     )
+}
+
+/// Whether the import prompt is open on this view.
+fn importing(app: &App) -> bool {
+  app.get_current_route().active_block == ActiveBlock::Input
+    && app.view.input_context == InputContext::ImportPlaylist
+}
+
+/// One picked playlist's row: its name, its artist when it has one, and its track count.
+fn import_row_line(list: &SearchCollection) -> String {
+  let mut line = list.title.clone();
+  if !list.artist.is_empty() {
+    line.push_str("   ");
+    line.push_str(&list.artist);
+  }
+  if let Some(count) = list.track_count {
+    line.push_str(&format!("   {count} tracks"));
+  }
+  line
+}
+
+/// The import prompt: the address line above, the picker of the signed-in accounts' playlists
+/// below it, and the hint for the prompt.
+fn draw_import(f: &mut Frame<'_>, app: &App, list_area: Rect, hint_area: Rect) {
+  let active = Style::default().fg(app.user_config.theme.active.into());
+  let muted = Style::default().fg(app.user_config.theme.inactive.into());
+  let on_list = app.view.import_on_list;
+  let [prompt_area, picker_area] =
+    Layout::vertical([Constraint::Length(3), Constraint::Min(3)]).areas(list_area);
+
+  let typed: String = app.view.input.iter().collect();
+  let address = if typed.is_empty() {
+    Line::styled(IMPORT_PLACEHOLDER, muted)
+  } else {
+    Line::from(format!("{typed}_"))
+  };
+  let address_border = if on_list { muted } else { active };
+  f.render_widget(
+    Paragraph::new(address).block(
+      Block::default()
+        .title(Span::styled(
+          " Import a playlist ",
+          address_border.add_modifier(Modifier::BOLD),
+        ))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(address_border)
+        .style(app.user_config.theme.base_style()),
+    ),
+    prompt_area,
+  );
+
+  let picker = app.import_picker();
+  let mut items: Vec<ListItem> = picker
+    .rows
+    .iter()
+    .map(|list| ListItem::new(import_row_line(list)))
+    .collect();
+  if picker.loading {
+    items.push(ListItem::new(Line::styled(
+      "Loading your playlists…",
+      muted,
+    )));
+  }
+  for note in &picker.notes {
+    items.push(ListItem::new(Line::styled(note.clone(), muted)));
+  }
+  let picker_border = if on_list { active } else { muted };
+  let list = List::new(items)
+    .block(
+      Block::default()
+        .title(Span::styled(
+          " Your playlists ",
+          picker_border.add_modifier(Modifier::BOLD),
+        ))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(picker_border)
+        .style(app.user_config.theme.base_style()),
+    )
+    .highlight_style(
+      Style::default()
+        .fg(app.user_config.theme.selected.into())
+        .add_modifier(Modifier::REVERSED),
+    )
+    .highlight_symbol("> ");
+  let selected =
+    (on_list && !picker.rows.is_empty()).then(|| app.view.import_cursor.min(picker.rows.len() - 1));
+  let mut state = ListState::default().with_selected(selected);
+  f.render_stateful_widget(list, picker_area, &mut state);
+
+  f.render_widget(
+    Paragraph::new(IMPORT_HINTS)
+      .style(muted)
+      .wrap(Wrap { trim: false }),
+    hint_area,
+  );
 }
 
 /// The prompt's line: what is being typed, with the cursor after it.
@@ -97,6 +200,10 @@ pub fn draw_playlists_view(f: &mut Frame<'_>, app: &App, area: Rect) {
     .border_style(active)
     .style(app.user_config.theme.base_style());
   let playlists = app.cross_playlists();
+  if importing(app) {
+    draw_import(f, app, list_area, hint_area);
+    return;
+  }
   if playlists.is_empty() {
     f.render_widget(
       Paragraph::new("No playlists yet. Save a track with P to start one.")
@@ -250,6 +357,83 @@ mod tests {
       "{rows:?}"
     );
     assert!(!rows.iter().any(|row| row.contains("[N] New")));
+  }
+
+  /// The Playlists view with the import prompt open and a picker of two playlists and a note.
+  fn app_with_import_picker(dir: &tempfile::TempDir) -> App {
+    let mut app = app_with_two_playlists(dir);
+    app.view.input_context = InputContext::ImportPlaylist;
+    app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
+    app.begin_import_prompt();
+    let generation = app.import_picker().generation;
+    app.set_import_picker(
+      generation,
+      vec![
+        SearchCollection {
+          site: crate::core::app::SearchSite::SoundCloud,
+          title: "Lofi Set".into(),
+          artist: "someone".into(),
+          track_count: Some(12),
+          url: "https://soundcloud.com/someone/sets/lofi-set".into(),
+        },
+        SearchCollection {
+          site: crate::core::app::SearchSite::YouTubeMusic,
+          title: "Road Trip".into(),
+          artist: String::new(),
+          track_count: None,
+          url: "https://music.youtube.com/playlist?list=PL1".into(),
+        },
+      ],
+      vec!["sign in: webtoken login youtube".into()],
+    );
+    app
+  }
+
+  #[test]
+  fn the_import_prompt_shows_the_address_line_the_picker_and_its_keys_at_wide_width() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = app_with_import_picker(&dir);
+    let rows = screen_rows_with(&app, 140, 40, draw_playlists_view);
+    assert!(
+      rows.iter().any(|row| row.contains("Import a playlist")),
+      "{rows:?}"
+    );
+    assert!(
+      rows
+        .iter()
+        .any(|row| row.contains("Lofi Set   someone   12 tracks")),
+      "{rows:?}"
+    );
+    assert!(rows.iter().any(|row| row.contains("Road Trip")), "{rows:?}");
+    assert!(
+      rows
+        .iter()
+        .any(|row| row.contains("sign in: webtoken login youtube")),
+      "{rows:?}"
+    );
+    assert!(
+      rows.iter().any(|row| row.contains(IMPORT_HINTS)),
+      "{rows:?}"
+    );
+    assert!(!rows.iter().any(|row| row.contains("[N] New")), "{rows:?}");
+  }
+
+  #[test]
+  fn the_import_prompt_fits_a_narrow_view_and_shows_the_typed_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_with_import_picker(&dir);
+    app.view.input = "https://band.bandcamp.com/album/x".chars().collect();
+    let rows = screen_rows_with(&app, 90, 30, draw_playlists_view);
+    assert!(
+      rows
+        .iter()
+        .any(|row| row.contains("https://band.bandcamp.com/album/x_")),
+      "{rows:?}"
+    );
+    assert!(rows.iter().any(|row| row.contains("Road Trip")), "{rows:?}");
+    let hint = rows.join(" ");
+    assert!(hint.contains("[Enter] Import"), "{hint}");
+    assert!(hint.contains("[Esc] Cancel"), "{hint}");
   }
 
   #[test]

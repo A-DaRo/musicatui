@@ -270,6 +270,60 @@ pub(crate) async fn fetch_youtube_home(cookie: &str) -> Result<Vec<ListedMix>> {
   parse_home_mixes(&value)
 }
 
+/// The playlists of the signed-in YouTube Music library, as `(list id, title)` pairs in page order.
+pub(crate) async fn fetch_youtube_library_playlists(cookie: &str) -> Result<Vec<(String, String)>> {
+  let body = json!({ "context": client_context(), "browseId": "FEmusic_liked_playlists" });
+  let value = innertube_post(
+    "/youtubei/v1/browse?prettyPrint=false",
+    &body,
+    Some(cookie),
+    HOME_TIMEOUT,
+  )
+  .await?;
+  Ok(parse_library_playlists(&value))
+}
+
+/// The playlist cards of a library page. A card's browse id is `VL` and the list id; any card
+/// without one is left out, and each list id is listed once.
+pub(crate) fn parse_library_playlists(body: &Value) -> Vec<(String, String)> {
+  let mut found = Vec::new();
+  collect_library_cards(body, &mut found);
+  found
+}
+
+fn collect_library_cards(node: &Value, found: &mut Vec<(String, String)>) {
+  match node {
+    Value::Object(map) => {
+      if let Some(card) = map.get("musicTwoRowItemRenderer") {
+        if let Some((id, title)) = library_card(card) {
+          if !found.iter().any(|(known, _)| *known == id) {
+            found.push((id, title));
+          }
+        }
+        return;
+      }
+      for value in map.values() {
+        collect_library_cards(value, found);
+      }
+    }
+    Value::Array(items) => {
+      for item in items {
+        collect_library_cards(item, found);
+      }
+    }
+    _ => {}
+  }
+}
+
+fn library_card(card: &Value) -> Option<(String, String)> {
+  let browse_id = card
+    .pointer("/navigationEndpoint/browseEndpoint/browseId")?
+    .as_str()?;
+  let id = browse_id.strip_prefix("VL").filter(|id| !id.is_empty())?;
+  let title = first_text(card.get("title"))?;
+  Some((id.to_string(), title))
+}
+
 /// The tracks of a YouTube Music mix playlist, from the watch-next queue of that playlist.
 pub(crate) async fn fetch_youtube_mix_tracks(
   cookie: &str,
@@ -497,6 +551,25 @@ mod tests {
       .collect();
     assert_eq!(value, format!("SAPISIDHASH 1000_{hex}"));
     assert_eq!(sapisid_hash("LOGIN_INFO=x", "o", 1), None);
+  }
+
+  #[test]
+  fn library_cards_give_their_list_id_and_title_once_each() {
+    let body = json!({"contents": [{"musicTwoRowItemRenderer": {
+        "title": {"runs": [{"text": "Road Trip"}]},
+        "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPL123"}}}},
+      {"musicTwoRowItemRenderer": {
+        "title": {"runs": [{"text": "Road Trip"}]},
+        "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPL123"}}}},
+      {"musicTwoRowItemRenderer": {
+        "title": {"runs": [{"text": "An album"}]},
+        "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_xyz"}}}}
+    ]});
+    assert_eq!(
+      parse_library_playlists(&body),
+      vec![("PL123".to_string(), "Road Trip".to_string())]
+    );
+    assert!(parse_library_playlists(&json!({})).is_empty());
   }
 
   fn text(value: &str) -> Value {

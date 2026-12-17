@@ -57,6 +57,10 @@ pub struct ViewState {
   pub detail_cursor: usize,
   /// The playlist a rename prompt is renaming (the name prompt's target).
   pub playlist_rename_target: Option<String>,
+  /// Whether the import prompt's focus is on the picked list (true) or the address line.
+  pub import_on_list: bool,
+  /// The highlighted row of the import picker.
+  pub import_cursor: usize,
   /// The entry a removal confirmation would remove from the open Playlist Detail.
   pub playlist_entry_removal: Option<usize>,
   /// The play queue screen's row under the highlight: user rows first, then the algo buffer.

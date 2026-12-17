@@ -1,4 +1,4 @@
-use crate::core::app::{self, ActiveBlock, App, RouteId};
+use crate::core::app::{self, ActiveBlock, App, InputContext, RouteId};
 use crate::core::driver::{Driver, TickEnv};
 use crate::core::pane::Pane;
 use crate::core::user_config::UserConfig;
@@ -80,6 +80,12 @@ fn create_playlist_captures_key_before_back(app: &App) -> bool {
   app.get_current_route().active_block == ActiveBlock::CreatePlaylistForm
 }
 
+/// The import prompt takes text: while it is up, a typed `q` is the letter, not "back".
+fn import_prompt_captures_key_before_back(app: &App) -> bool {
+  app.get_current_route().active_block == ActiveBlock::Input
+    && app.view.input_context == InputContext::ImportPlaylist
+}
+
 /// The Friends search box and the add-friend dialog take text: while either is
 /// up, a typed `q` is the letter, not "back". The idle list keeps `q` as back.
 fn friends_captures_key_before_back(app: &App) -> bool {
@@ -93,7 +99,7 @@ fn friends_captures_key_before_back(app: &App) -> bool {
 /// its route popped instead of receiving the key, however well its own handler
 /// copes with it.
 fn key_reaches_handlers_before_back(app: &App, key: Key) -> bool {
-  if create_playlist_captures_key_before_back(app) {
+  if create_playlist_captures_key_before_back(app) || import_prompt_captures_key_before_back(app) {
     return true;
   }
   if friends_captures_key_before_back(app) {

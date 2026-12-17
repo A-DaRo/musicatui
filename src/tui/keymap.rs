@@ -700,6 +700,11 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       help.context_playlists_view,
     ),
     row(
+      help.import_playlist,
+      Literal("I"),
+      help.context_playlists_view,
+    ),
+    row(
       help.cross_detail_keys,
       Literal("J / K / d / + / x / a"),
       help.context_playlist,
@@ -1219,6 +1224,15 @@ mod tests {
         .to_string(),
     ];
     entries.push(cross_list.clone());
+    let cross_import = vec![
+      "Import a playlist from a URL or your playlists".to_string(),
+      "I".to_string(),
+      crate::core::i18n::EN
+        .help
+        .context_playlists_view
+        .to_string(),
+    ];
+    entries.push(cross_import.clone());
     let cross_detail = vec![
       "Playlist detail: move, remove, add playing track, re-scan, queue".to_string(),
       "J / K / d / + / x / a".to_string(),
@@ -1317,6 +1331,7 @@ mod tests {
       expected.extend(queue_screen_and_home_rows());
       expected.push(cross_delete.clone());
       expected.push(cross_list.clone());
+      expected.push(cross_import.clone());
       expected.push(cross_detail.clone());
       expected.extend(player_rows.iter().cloned());
       assert_eq!(

@@ -12,27 +12,33 @@ use anyhow::{anyhow, Result};
 use serde_json::Value;
 
 use super::crossfeed::SOUNDCLOUD_API_BASE;
-use super::platform_mix::soundcloud_get;
+use super::platform_mix::{self, soundcloud_get};
 use super::site::Site;
 use super::site_search::{BandcampSearch, SiteHit};
 use super::types::YtVideo;
 use super::YouTubeSource;
-use crate::core::app::{SearchCollection, SearchSite};
+use crate::core::app::{CollectionListing, SearchCollection, SearchSite};
 use crate::core::plugin_api::TrackInfo;
 use crate::infra::credentials::Service;
 
 /// The page a YouTube Music playlist is listed from. The list id follows it.
 const YOUTUBE_MUSIC_PLAYLIST_URL: &str = "https://music.youtube.com/playlist?list=";
+/// The prefix of a YouTube Music album page (its browse id). The page names the album's list.
+const YOUTUBE_MUSIC_ALBUM_PREFIX: &str = "https://music.youtube.com/browse/MPREb_";
 /// A long playlist takes yt-dlp a while; the caller's own timeout bounds the whole listing.
 const LIST_TIMEOUT: Duration = Duration::from_secs(45);
 
 impl YouTubeSource {
-  /// The tracks of one album or playlist, in the order its page lists them.
-  pub async fn collection_tracks(&self, collection: &SearchCollection) -> Result<Vec<TrackInfo>> {
+  /// The title and the tracks of one album, playlist or set, as its page lists them. The title
+  /// is empty when the page gives none.
+  pub async fn collection_listing(
+    &self,
+    collection: &SearchCollection,
+  ) -> Result<CollectionListing> {
     match collection.site {
       SearchSite::YouTubeMusic => {
-        let list_id = collection
-          .url
+        let url = self.youtube_music_list_url(&collection.url).await?;
+        let list_id = url
           .strip_prefix(YOUTUBE_MUSIC_PLAYLIST_URL)
           .filter(|id| is_plain_list_id(id))
           .ok_or_else(|| anyhow!("Not a YouTube Music playlist: {}", collection.url))?;
@@ -44,16 +50,83 @@ impl YouTubeSource {
             LIST_TIMEOUT,
           )
           .await?;
-        parse_playlist_listing(&stdout)
+        Ok(CollectionListing {
+          title: parse_playlist_title(&stdout).unwrap_or_default(),
+          tracks: parse_playlist_listing(&stdout)?,
+        })
       }
       SearchSite::Bandcamp => {
         let page = BandcampSearch::new("https://bandcamp.com")
           .fetch_page(&collection.url)
           .await?;
-        parse_bandcamp_album(&page, &collection.url)
+        Ok(CollectionListing {
+          title: bandcamp_album_title(&page).unwrap_or_default(),
+          tracks: parse_bandcamp_album(&page, &collection.url)?,
+        })
       }
-      SearchSite::SoundCloud => self.soundcloud_set_tracks(&collection.url).await,
+      SearchSite::SoundCloud if is_soundcloud_likes_url(&collection.url) => {
+        self.soundcloud_likes_listing(&collection.url).await
+      }
+      SearchSite::SoundCloud => self.soundcloud_set_listing(&collection.url).await,
     }
+  }
+
+  /// The playlist a YouTube Music album page lists its tracks from. Any other address is listed
+  /// as it is. The album page is read without a sign-in.
+  async fn youtube_music_list_url(&self, url: &str) -> Result<String> {
+    if !url.starts_with(YOUTUBE_MUSIC_ALBUM_PREFIX) {
+      return Ok(url.to_string());
+    }
+    let client = reqwest::Client::builder()
+      .user_agent("spotatui")
+      .timeout(LIST_TIMEOUT)
+      .build()?;
+    let page = client
+      .get(url)
+      .send()
+      .await?
+      .error_for_status()?
+      .text()
+      .await?;
+    album_playlist_url(&page).ok_or_else(|| anyhow!("YouTube Music album page names no playlist"))
+  }
+
+  /// The playlists of the signed-in YouTube Music library. Each is a playlist page address.
+  pub async fn youtube_library_playlists(&self) -> Result<Vec<SearchCollection>> {
+    let cards = self
+      .with_sign_in(Service::YouTube, |snapshot| async move {
+        let path = snapshot
+          .youtube_cookies
+          .ok_or_else(|| anyhow!("no YouTube sign-in"))?;
+        let cookie = platform_mix::read_youtube_cookie(&path).await?;
+        platform_mix::fetch_youtube_library_playlists(&cookie).await
+      })
+      .await?;
+    Ok(
+      cards
+        .into_iter()
+        .filter(|(id, _)| is_plain_list_id(id))
+        .map(|(id, title)| SearchCollection {
+          site: SearchSite::YouTubeMusic,
+          title,
+          artist: String::new(),
+          track_count: None,
+          url: format!("{YOUTUBE_MUSIC_PLAYLIST_URL}{id}"),
+        })
+        .collect(),
+    )
+  }
+
+  /// The signed-in SoundCloud account's own playlists.
+  pub async fn soundcloud_own_playlists(&self) -> Result<Vec<SearchCollection>> {
+    self
+      .with_sign_in(Service::SoundCloud, |snapshot| async move {
+        let token = snapshot
+          .soundcloud_token
+          .ok_or_else(|| anyhow!("no SoundCloud sign-in"))?;
+        own_playlists_request(token.expose()).await
+      })
+      .await
   }
 
   /// The SoundCloud sets (playlists and albums) the search finds. Without a SoundCloud sign-in,
@@ -83,8 +156,8 @@ impl YouTubeSource {
     }
   }
 
-  /// The tracks of one SoundCloud set, resolved from its page address.
-  async fn soundcloud_set_tracks(&self, page: &str) -> Result<Vec<TrackInfo>> {
+  /// The title and tracks of one SoundCloud set, resolved from its page address.
+  async fn soundcloud_set_listing(&self, page: &str) -> Result<CollectionListing> {
     let page = Site::SoundCloud.watch_url(page)?;
     self
       .with_sign_in(Service::SoundCloud, move |snapshot| {
@@ -98,6 +171,119 @@ impl YouTubeSource {
       })
       .await
   }
+
+  /// The tracks a SoundCloud user has liked, from the profile address of `likes_url`.
+  async fn soundcloud_likes_listing(&self, likes_url: &str) -> Result<CollectionListing> {
+    let profile = likes_profile_url(likes_url)?;
+    self
+      .with_sign_in(Service::SoundCloud, move |snapshot| {
+        let profile = profile.clone();
+        async move {
+          let token = snapshot
+            .soundcloud_token
+            .ok_or_else(|| anyhow!("no SoundCloud sign-in"))?;
+          likes_request(token.expose(), &profile).await
+        }
+      })
+      .await
+  }
+}
+
+/// Whether a SoundCloud address is a user's likes page (`soundcloud.com/<user>/likes`).
+pub fn is_soundcloud_likes_url(url: &str) -> bool {
+  likes_profile_url(url).is_ok()
+}
+
+/// The profile address of a user's likes page: `https://soundcloud.com/<user>`.
+fn likes_profile_url(url: &str) -> Result<String> {
+  let parsed = url::Url::parse(url).map_err(|_| anyhow!("Not a SoundCloud likes page"))?;
+  let segments: Vec<&str> = parsed
+    .path_segments()
+    .map(|segments| segments.filter(|s| !s.is_empty()).collect())
+    .unwrap_or_default();
+  match segments.as_slice() {
+    [user, "likes"] => Ok(format!("https://soundcloud.com/{user}")),
+    _ => Err(anyhow!("Not a SoundCloud likes page")),
+  }
+}
+
+/// The user's likes: the profile is resolved for its id, then its liked tracks are read.
+async fn likes_request(token: &str, profile: &str) -> Result<CollectionListing> {
+  let user = resolve_request(token, profile).await?;
+  let id = user
+    .get("id")
+    .and_then(Value::as_u64)
+    .ok_or_else(|| anyhow!("SoundCloud profile answered in an unknown shape"))?;
+  let name = user
+    .get("username")
+    .and_then(Value::as_str)
+    .unwrap_or_default()
+    .trim()
+    .to_string();
+  let mut url = reqwest::Url::parse(&format!("{SOUNDCLOUD_API_BASE}/users/{id}/track_likes"))?;
+  url.query_pairs_mut().append_pair("limit", "200");
+  let body = soundcloud_get(url, token).await?;
+  Ok(CollectionListing {
+    title: if name.is_empty() {
+      String::new()
+    } else {
+      format!("{name} likes")
+    },
+    tracks: parse_soundcloud_likes(&body),
+  })
+}
+
+/// One `resolve` request, answering the JSON of the address's resource.
+async fn resolve_request(token: &str, page: &str) -> Result<Value> {
+  let mut url = reqwest::Url::parse(&format!("{SOUNDCLOUD_API_BASE}/resolve"))?;
+  url.query_pairs_mut().append_pair("url", page);
+  soundcloud_get(url, token).await
+}
+
+/// The signed-in account's own playlists, read as sets.
+async fn own_playlists_request(token: &str) -> Result<Vec<SearchCollection>> {
+  let url = reqwest::Url::parse(&format!("{SOUNDCLOUD_API_BASE}/me/playlists"))?;
+  let body = soundcloud_get(url, token).await?;
+  Ok(parse_soundcloud_sets(&body))
+}
+
+/// The tracks of a SoundCloud likes answer: each like wraps its track.
+pub fn parse_soundcloud_likes(body: &Value) -> Vec<TrackInfo> {
+  body
+    .get("collection")
+    .and_then(Value::as_array)
+    .into_iter()
+    .flatten()
+    .filter_map(|like| like.get("track").and_then(soundcloud_track))
+    .collect()
+}
+
+/// The title of a `--flat-playlist -J` listing, when it has one.
+pub fn parse_playlist_title(stdout: &str) -> Option<String> {
+  let document: Value = serde_json::from_str(stdout).ok()?;
+  let title = document.get("title")?.as_str()?.trim();
+  (!title.is_empty()).then(|| title.to_string())
+}
+
+/// The playlist an album page names: the first `OLAK5uy` list id on it (an album's own
+/// playlist), or failing that, the first playlist link. `None` when the page links none.
+pub fn album_playlist_url(page: &str) -> Option<String> {
+  let links: Vec<String> = page
+    .split(YOUTUBE_MUSIC_PLAYLIST_URL)
+    .skip(1)
+    .filter_map(|rest| {
+      let id: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+      is_plain_list_id(&id).then_some(id)
+    })
+    .collect();
+  let id = links
+    .iter()
+    .find(|id| id.starts_with("OLAK5uy_"))
+    .or(links.first())?;
+  Some(format!("{YOUTUBE_MUSIC_PLAYLIST_URL}{id}"))
 }
 
 /// One `search/playlists` request with the OAuth token, read as sets.
@@ -111,20 +297,26 @@ async fn sets_search(token: &str, query: &str) -> Result<Vec<SearchCollection>> 
   Ok(parse_soundcloud_sets(&body))
 }
 
-/// One `resolve` request for a set's page, read as its tracks.
-async fn set_tracks_request(token: &str, page: &str) -> Result<Vec<TrackInfo>> {
-  let mut url = reqwest::Url::parse(&format!("{SOUNDCLOUD_API_BASE}/resolve"))?;
-  url.query_pairs_mut().append_pair("url", page);
-  let body = soundcloud_get(url, token).await?;
-  Ok(parse_soundcloud_set_tracks(&body))
+/// One `resolve` request for a set's page, read as its title and tracks.
+async fn set_tracks_request(token: &str, page: &str) -> Result<CollectionListing> {
+  let body = resolve_request(token, page).await?;
+  Ok(CollectionListing {
+    title: body
+      .get("title")
+      .and_then(Value::as_str)
+      .unwrap_or_default()
+      .trim()
+      .to_string(),
+    tracks: parse_soundcloud_set_tracks(&body),
+  })
 }
 
-/// The sets of a SoundCloud `search/playlists` answer. A set without a page address or a
-/// title is left out.
+/// The sets of a SoundCloud `search/playlists` answer, or the playlists of `me/playlists`
+/// (a bare array or a `collection` wrapper). A set without a page address or a title is left out.
 pub fn parse_soundcloud_sets(body: &Value) -> Vec<SearchCollection> {
   body
-    .get("collection")
-    .and_then(Value::as_array)
+    .as_array()
+    .or_else(|| body.get("collection").and_then(Value::as_array))
     .into_iter()
     .flatten()
     .filter_map(|item| {
@@ -162,36 +354,40 @@ pub fn parse_soundcloud_set_tracks(body: &Value) -> Vec<TrackInfo> {
     .and_then(Value::as_array)
     .into_iter()
     .flatten()
-    .filter_map(|track| {
-      let page_url = Site::SoundCloud
-        .watch_url(track.get("permalink_url")?.as_str()?)
-        .ok()?;
-      let title = track.get("title")?.as_str()?.trim().to_string();
-      if title.is_empty() {
-        return None;
-      }
-      SiteHit {
-        site: Site::SoundCloud,
-        page_url,
-        title,
-        artist: track
-          .pointer("/user/username")
-          .and_then(Value::as_str)
-          .unwrap_or_default()
-          .trim()
-          .to_string(),
-        album: "SoundCloud".to_string(),
-        duration_ms: track.get("duration").and_then(Value::as_u64).unwrap_or(0),
-        id: track.get("id").and_then(|id| match id {
-          Value::String(s) => Some(s.clone()),
-          Value::Number(n) => Some(n.to_string()),
-          _ => None,
-        }),
-      }
-      .track_info()
-      .ok()
-    })
+    .filter_map(soundcloud_track)
     .collect()
+}
+
+/// One SoundCloud track object as a track row. A track without a page address or a title is
+/// left out.
+fn soundcloud_track(track: &Value) -> Option<TrackInfo> {
+  let page_url = Site::SoundCloud
+    .watch_url(track.get("permalink_url")?.as_str()?)
+    .ok()?;
+  let title = track.get("title")?.as_str()?.trim().to_string();
+  if title.is_empty() {
+    return None;
+  }
+  SiteHit {
+    site: Site::SoundCloud,
+    page_url,
+    title,
+    artist: track
+      .pointer("/user/username")
+      .and_then(Value::as_str)
+      .unwrap_or_default()
+      .trim()
+      .to_string(),
+    album: "SoundCloud".to_string(),
+    duration_ms: track.get("duration").and_then(Value::as_u64).unwrap_or(0),
+    id: track.get("id").and_then(|id| match id {
+      Value::String(s) => Some(s.clone()),
+      Value::Number(n) => Some(n.to_string()),
+      _ => None,
+    }),
+  }
+  .track_info()
+  .ok()
 }
 
 impl YouTubeSource {
@@ -277,14 +473,7 @@ pub fn parse_playlist_listing(stdout: &str) -> Result<Vec<TrackInfo>> {
 /// The tracks of a Bandcamp album page. The album's artist is its `artist` field, or the
 /// subdomain of the page when the field is missing.
 pub fn parse_bandcamp_album(html: &str, page_url: &str) -> Result<Vec<TrackInfo>> {
-  let attribute = html
-    .split("data-tralbum=\"")
-    .nth(1)
-    .and_then(|rest| rest.split('"').next())
-    .ok_or_else(|| anyhow!("Bandcamp album page has no track list"))?;
-  let json = unescape_attribute(attribute);
-  let document: Value =
-    serde_json::from_str(&json).map_err(|_| anyhow!("Bandcamp track list is not readable"))?;
+  let document = tralbum_document(html)?;
   let base = url::Url::parse(page_url).map_err(|_| anyhow!("Invalid Bandcamp album URL"))?;
   let subdomain_artist = base
     .host_str()
@@ -313,6 +502,24 @@ pub fn parse_bandcamp_album(html: &str, page_url: &str) -> Result<Vec<TrackInfo>
       .filter_map(|track| bandcamp_track(track, &base, &artist, &album))
       .collect(),
   )
+}
+
+/// The album's title on a Bandcamp album page, when it has one.
+pub fn bandcamp_album_title(html: &str) -> Option<String> {
+  let document = tralbum_document(html).ok()?;
+  let title = document.pointer("/current/title")?.as_str()?.trim();
+  (!title.is_empty()).then(|| title.to_string())
+}
+
+/// The track-list document a Bandcamp album page carries in its `data-tralbum` attribute.
+fn tralbum_document(html: &str) -> Result<Value> {
+  let attribute = html
+    .split("data-tralbum=\"")
+    .nth(1)
+    .and_then(|rest| rest.split('"').next())
+    .ok_or_else(|| anyhow!("Bandcamp album page has no track list"))?;
+  let json = unescape_attribute(attribute);
+  serde_json::from_str(&json).map_err(|_| anyhow!("Bandcamp track list is not readable"))
 }
 
 /// One entry of a Bandcamp album's track list as a track row. An entry without a title or
@@ -454,6 +661,72 @@ mod tests {
     assert_eq!(tracks[0].artists, ["someone"]);
     assert_eq!(tracks[0].duration_ms, 61_000);
     assert!(tracks[0].uri.as_deref().unwrap().starts_with("soundcloud:"));
+  }
+
+  #[test]
+  fn a_listing_gives_the_playlist_title_and_a_bandcamp_page_gives_its_album_title() {
+    let stdout = r#"{"title": " Road Trip ", "entries": []}"#;
+    assert_eq!(parse_playlist_title(stdout).as_deref(), Some("Road Trip"));
+    assert_eq!(parse_playlist_title(r#"{"entries": []}"#), None);
+    let html = r#"<script data-tralbum="{&quot;current&quot;:{&quot;title&quot;:&quot;An Album&quot;},&quot;trackinfo&quot;:[]}"></script>"#;
+    assert_eq!(bandcamp_album_title(html).as_deref(), Some("An Album"));
+    assert_eq!(bandcamp_album_title("<html></html>"), None);
+  }
+
+  #[test]
+  fn an_album_page_names_its_own_playlist_before_any_other_link() {
+    let page = r#"<link rel="canonical" href="https://music.youtube.com/playlist?list=PLother1"><meta content="https://music.youtube.com/playlist?list=OLAK5uy_own-Id"><a href="https://music.youtube.com/playlist?list=OLAK5uy_own-Id">"#;
+    assert_eq!(
+      album_playlist_url(page).as_deref(),
+      Some("https://music.youtube.com/playlist?list=OLAK5uy_own-Id")
+    );
+    assert_eq!(
+      album_playlist_url("https://music.youtube.com/playlist?list=PLone&x=1").as_deref(),
+      Some("https://music.youtube.com/playlist?list=PLone")
+    );
+    assert_eq!(album_playlist_url("<html>no links</html>"), None);
+  }
+
+  #[test]
+  fn a_likes_page_is_recognised_and_its_profile_is_its_user() {
+    assert!(is_soundcloud_likes_url(
+      "https://soundcloud.com/someone/likes"
+    ));
+    assert!(!is_soundcloud_likes_url(
+      "https://soundcloud.com/someone/sets/x"
+    ));
+    assert_eq!(
+      likes_profile_url("https://soundcloud.com/someone/likes").unwrap(),
+      "https://soundcloud.com/someone"
+    );
+  }
+
+  #[test]
+  fn soundcloud_likes_give_the_tracks_each_like_wraps() {
+    let body = serde_json::json!({"collection": [
+      {"kind": "like", "track": {"title": "Liked", "permalink_url": "https://soundcloud.com/a/liked",
+        "duration": 90000, "user": {"username": "a"}}},
+      {"kind": "like", "track": {"permalink_url": "https://soundcloud.com/a/untitled"}}
+    ]});
+    let tracks = parse_soundcloud_likes(&body);
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].name, "Liked");
+    assert_eq!(tracks[0].duration_ms, 90_000);
+  }
+
+  #[test]
+  fn own_soundcloud_playlists_read_as_sets_whether_bare_or_wrapped() {
+    let wrapped = serde_json::json!({"collection": [
+      {"title": "Mine", "permalink_url": "https://soundcloud.com/me/sets/mine", "user": {"username": "me"}}
+    ]});
+    let bare = serde_json::json!([
+      {"title": "Mine", "permalink_url": "https://soundcloud.com/me/sets/mine", "user": {"username": "me"}}
+    ]);
+    assert_eq!(parse_soundcloud_sets(&wrapped).len(), 1);
+    assert_eq!(
+      parse_soundcloud_sets(&bare),
+      parse_soundcloud_sets(&wrapped)
+    );
   }
 
   #[test]

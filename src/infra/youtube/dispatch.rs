@@ -89,6 +89,22 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       });
       true
     }
+    IoEvent::GetImportPicker(generation) => {
+      let task_app = Arc::clone(app);
+      let generation = *generation;
+      tokio::spawn(async move {
+        run_import_picker(&task_app, generation).await;
+      });
+      true
+    }
+    IoEvent::ImportPlaylist(collection) => {
+      let task_app = Arc::clone(app);
+      let collection = collection.clone();
+      tokio::spawn(async move {
+        run_import(&task_app, collection).await;
+      });
+      true
+    }
     IoEvent::GetYouTubePlaylists => {
       load_playlists(app).await;
       // The sidebar's cross playlists come from a file the CLI and the browser
@@ -365,9 +381,21 @@ async fn run_collection_tracks(
   collection: crate::core::app::SearchCollection,
   generation: u64,
 ) {
-  let listing = async { build_source(app).await.collection_tracks(&collection).await };
-  let outcome = match tokio::time::timeout(COLLECTION_TIMEOUT, listing).await {
-    Ok(Ok(tracks)) => Ok(tracks),
+  let outcome = list_collection(app, &collection)
+    .await
+    .map(|listing| listing.tracks);
+  app.lock().await.set_collection_tracks(generation, outcome);
+}
+
+/// The title and tracks of one collection, bounded by the listing timeout. A failure is the
+/// reason the user sees.
+async fn list_collection(
+  app: &Arc<Mutex<App>>,
+  collection: &crate::core::app::SearchCollection,
+) -> Result<crate::core::app::CollectionListing, String> {
+  let listing = async { build_source(app).await.collection_listing(collection).await };
+  match tokio::time::timeout(COLLECTION_TIMEOUT, listing).await {
+    Ok(Ok(listing)) => Ok(listing),
     Ok(Err(error)) => {
       let guard = app.lock().await;
       Err(super::error_detail(&guard.strings().status.infra, &error))
@@ -376,8 +404,39 @@ async fn run_collection_tracks(
       "listing did not answer within {} seconds",
       COLLECTION_TIMEOUT.as_secs()
     )),
-  };
-  app.lock().await.set_collection_tracks(generation, outcome);
+  }
+}
+
+/// Lists the signed-in accounts' playlists for the import picker. An account that is not signed
+/// in, or whose playlists cannot be read, is a note under the picker rather than a failure.
+async fn run_import_picker(app: &Arc<Mutex<App>>, generation: u64) {
+  let source = build_source(app).await;
+  let mut rows = Vec::new();
+  let mut notes = Vec::new();
+  if source.youtube_signed_in() {
+    match source.youtube_library_playlists().await {
+      Ok(found) => rows.extend(found),
+      Err(error) => notes.push(format!("YouTube Music playlists unavailable: {error:#}")),
+    }
+  } else {
+    notes.push("sign in: webtoken login youtube".to_string());
+  }
+  if source.soundcloud_signed_in() {
+    match source.soundcloud_own_playlists().await {
+      Ok(found) => rows.extend(found),
+      Err(error) => notes.push(format!("SoundCloud playlists unavailable: {error:#}")),
+    }
+  } else {
+    notes.push("sign in: webtoken login soundcloud".to_string());
+  }
+  app.lock().await.set_import_picker(generation, rows, notes);
+}
+
+/// Lists a playlist the user typed or picked, then hands the result to the Playlists view, which
+/// creates the playlist.
+async fn run_import(app: &Arc<Mutex<App>>, collection: crate::core::app::SearchCollection) {
+  let outcome = list_collection(app, &collection).await;
+  app.lock().await.finish_import(collection, outcome);
 }
 
 /// Search SoundCloud or Bandcamp and publish the tracks if this search is still

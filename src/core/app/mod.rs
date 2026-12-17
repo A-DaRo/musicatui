@@ -129,6 +129,7 @@ pub(crate) use playback_routing::PlaybackOwner;
 pub(crate) use playback_routing::NOTHING_PLAYING_STATUS;
 mod player_view;
 mod playlist_folders;
+mod playlist_import;
 mod playlist_pages;
 mod playlist_sync;
 mod playlists;
@@ -180,6 +181,7 @@ pub(crate) use native_shuffle::*;
 pub use playback_routing::*;
 pub use player_view::*;
 pub use playlist_folders::*;
+pub use playlist_import::*;
 pub use playlists::*;
 pub use plugins::*;
 pub use queue::*;
@@ -454,6 +456,8 @@ pub struct App {
   cross_file_stamp: Option<std::time::SystemTime>,
   /// Copy lookups still running for entries saved through the overlay.
   copy_lookups: Vec<crate::core::app::CopyLookup>,
+  /// The import prompt's picker: the playlists of the signed-in accounts.
+  import_picker: crate::core::app::ImportPicker,
   /// The `youtube:playlist:` URI currently open in the shared track table, so
   /// the remove-track flow knows which playlist to edit.
   pub youtube_open_playlist: Option<String>,

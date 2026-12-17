@@ -18,6 +18,16 @@ fn open_rename_prompt(app: &mut App) {
   app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
 }
 
+/// `I`: the import prompt, with the picker of the signed-in accounts' playlists below it.
+fn open_import_prompt(app: &mut App) {
+  app.view.input.clear();
+  app.view.input_idx = 0;
+  app.view.input_cursor_position = 0;
+  app.view.input_context = InputContext::ImportPlaylist;
+  app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
+  app.begin_import_prompt();
+}
+
 pub fn handler(key: Key, app: &mut App) {
   let len = app.cross_playlists().len();
   let cursor = app.view.home_cursor[PLAYLISTS_PANE].min(len.saturating_sub(1));
@@ -54,6 +64,7 @@ pub fn handler(key: Key, app: &mut App) {
       }
     }
     Key::Char('x') if cursor < len => app.rescan_home_playlist(cursor),
+    Key::Char('I') => open_import_prompt(app),
     _ => {}
   }
 }
@@ -62,7 +73,7 @@ pub fn handler(key: Key, app: &mut App) {
 pub fn captures_key_before_globals(key: Key) -> bool {
   matches!(
     key,
-    Key::Char('s' | 'i' | 'l' | 'D' | 'N' | 'r' | 'x') | Key::Enter
+    Key::Char('s' | 'i' | 'l' | 'D' | 'N' | 'I' | 'r' | 'x') | Key::Enter
   )
 }
 
@@ -217,6 +228,90 @@ mod flow_tests {
       .status_message()
       .is_some_and(|message| message.contains("has all its copies")));
     assert!(store::load(&path).unwrap().playlist("Full").is_some());
+  }
+
+  fn picker_row(title: &str) -> crate::core::app::SearchCollection {
+    crate::core::app::SearchCollection {
+      site: crate::core::app::SearchSite::SoundCloud,
+      title: title.into(),
+      artist: "someone".into(),
+      track_count: Some(3),
+      url: format!(
+        "https://soundcloud.com/someone/sets/{}",
+        title.to_lowercase()
+      ),
+    }
+  }
+
+  #[test]
+  fn capital_i_opens_the_import_prompt_and_esc_returns_to_the_playlists_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _path) = playlists_app(&dir);
+    handler(Key::Char('I'), &mut app);
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
+    assert_eq!(app.view.input_context, InputContext::ImportPlaylist);
+    type_text(&mut app, "https://example.com");
+    input_handler(Key::Esc, &mut app);
+    assert_eq!(app.get_current_route().id, RouteId::Playlists);
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Playlists);
+    assert!(!app.view.import_on_list);
+  }
+
+  #[test]
+  fn an_address_that_is_not_a_playlist_is_named_in_the_status_and_the_prompt_stays_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _path) = playlists_app(&dir);
+    handler(Key::Char('I'), &mut app);
+    type_text(&mut app, "https://example.com/list");
+    input_handler(Key::Enter, &mut app);
+    assert!(app.status_message().is_some_and(
+      |message| message == "not a playlist URL I can import: https://example.com/list"
+    ));
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Playlists);
+  }
+
+  #[test]
+  fn tab_moves_focus_to_the_picked_list_and_enter_there_imports_the_highlighted_playlist() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _path) = playlists_app(&dir);
+    handler(Key::Char('I'), &mut app);
+    app.set_import_picker(
+      app.import_picker().generation,
+      vec![picker_row("Lofi"), picker_row("Drive")],
+      Vec::new(),
+    );
+    input_handler(Key::Tab, &mut app);
+    assert!(app.view.import_on_list);
+    input_handler(Key::Down, &mut app);
+    assert_eq!(app.view.import_cursor, 1);
+    input_handler(Key::Up, &mut app);
+    assert_eq!(app.view.import_cursor, 0);
+    input_handler(Key::Enter, &mut app);
+    assert!(app
+      .status_message()
+      .is_some_and(|message| message == "Importing Lofi…"));
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Playlists);
+  }
+
+  #[test]
+  fn up_at_the_top_of_the_list_and_typing_on_it_both_return_focus_to_the_address_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _path) = playlists_app(&dir);
+    handler(Key::Char('I'), &mut app);
+    app.set_import_picker(
+      app.import_picker().generation,
+      vec![picker_row("Lofi")],
+      Vec::new(),
+    );
+    input_handler(Key::Tab, &mut app);
+    input_handler(Key::Up, &mut app);
+    assert!(!app.view.import_on_list);
+
+    input_handler(Key::Tab, &mut app);
+    input_handler(Key::Char('h'), &mut app);
+    assert!(!app.view.import_on_list);
+    let typed: String = app.view.input.iter().collect();
+    assert_eq!(typed, "h");
   }
 
   #[test]
