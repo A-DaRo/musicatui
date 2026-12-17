@@ -22,6 +22,8 @@ pub struct ImportPicker {
   pub loading: bool,
   pub rows: Vec<SearchCollection>,
   pub notes: Vec<String>,
+  /// Why the last Enter did not import: shown under the address line, cleared by typing.
+  pub error: Option<String>,
 }
 
 /// Classifies the address typed into the import prompt. The result is the collection to list,
@@ -162,6 +164,7 @@ impl App {
     self.import_picker.loading = true;
     self.import_picker.rows.clear();
     self.import_picker.notes.clear();
+    self.import_picker.error = None;
     #[cfg(feature = "youtube")]
     self.dispatch_without_spinner(IoEvent::GetImportPicker(self.import_picker.generation));
     #[cfg(not(feature = "youtube"))]
@@ -211,9 +214,10 @@ impl App {
     };
   }
 
-  /// Enter in the import prompt. The picked playlist when the list has focus, else the address
-  /// typed. The prompt has already closed; this starts the import or reports why it cannot.
-  pub(crate) fn submit_import(&mut self, typed: &str, from_list: bool) {
+  /// Enter in the import prompt: the picked playlist when the list has focus, else the address
+  /// typed. Returns whether the prompt closes. A refused address or an empty pick keeps it open,
+  /// with the reason under the address line, so the reason stays visible.
+  pub(crate) fn submit_import(&mut self, typed: &str, from_list: bool) -> bool {
     let collection = if from_list {
       match self
         .import_picker
@@ -223,24 +227,36 @@ impl App {
       {
         Some(collection) => collection,
         None => {
-          self.set_status_message("Pick a playlist first", 3);
-          return;
+          self.set_import_error("Pick a playlist first".to_string());
+          return false;
         }
       }
     } else {
       if typed.trim().is_empty() {
-        self.set_status_message("Paste a playlist address, or Tab to your playlists", 4);
-        return;
+        self.set_import_error("Paste a playlist address, or Tab to your playlists".to_string());
+        return false;
       }
       match classify_import_url(typed) {
         Ok(collection) => collection,
         Err(reason) => {
-          self.set_status_message(reason, 6);
-          return;
+          self.set_import_error(reason);
+          return false;
         }
       }
     };
+    self.import_picker.error = None;
     self.start_import(collection);
+    true
+  }
+
+  /// Shows why the import prompt did not import, under its address line.
+  pub(crate) fn set_import_error(&mut self, reason: String) {
+    self.import_picker.error = Some(reason);
+  }
+
+  /// Drops the import prompt's error line (typing clears it).
+  pub(crate) fn clear_import_error(&mut self) {
+    self.import_picker.error = None;
   }
 
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]

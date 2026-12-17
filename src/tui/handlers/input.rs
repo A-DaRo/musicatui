@@ -16,6 +16,12 @@ pub fn handler(key: Key, app: &mut App) {
   {
     app.view.import_on_list = false;
   }
+  // Typing edits the address, so the reason for the last refused address goes away.
+  if app.view.input_context == InputContext::ImportPlaylist
+    && matches!(key, Key::Char(_) | Key::Backspace)
+  {
+    app.clear_import_error();
+  }
   match key {
     Key::Ctrl('k') => {
       app
@@ -160,8 +166,9 @@ fn close_playlist_prompt(app: &mut App) {
 /// focus, else the address typed.
 fn process_import_playlist(app: &mut App, input: String) {
   let from_list = app.view.import_on_list;
-  close_playlist_prompt(app);
-  app.submit_import(&input, from_list);
+  if app.submit_import(&input, from_list) {
+    close_playlist_prompt(app);
+  }
 }
 
 /// Enter in the name prompt: creates the playlist and selects it in the Playlists pane.

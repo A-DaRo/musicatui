@@ -291,19 +291,24 @@ pub(crate) fn parse_library_playlists(body: &Value) -> Vec<(String, String)> {
   found
 }
 
+/// The card renderers a library page lists its playlists in: the grid's two-row cards and the
+/// list's responsive rows.
+const LIBRARY_CARD_RENDERERS: [&str; 2] =
+  ["musicTwoRowItemRenderer", "musicResponsiveListItemRenderer"];
+
 fn collect_library_cards(node: &Value, found: &mut Vec<(String, String)>) {
   match node {
     Value::Object(map) => {
-      if let Some(card) = map.get("musicTwoRowItemRenderer") {
-        if let Some((id, title)) = library_card(card) {
-          if !found.iter().any(|(known, _)| *known == id) {
-            found.push((id, title));
+      for (key, value) in map {
+        if LIBRARY_CARD_RENDERERS.contains(&key.as_str()) {
+          if let Some((id, title)) = library_card(value) {
+            if !found.iter().any(|(known, _)| *known == id) {
+              found.push((id, title));
+            }
           }
+        } else {
+          collect_library_cards(value, found);
         }
-        return;
-      }
-      for value in map.values() {
-        collect_library_cards(value, found);
       }
     }
     Value::Array(items) => {
@@ -315,13 +320,29 @@ fn collect_library_cards(node: &Value, found: &mut Vec<(String, String)>) {
   }
 }
 
+/// A card's playlist: the first `VL` browse id anywhere inside it, and its title.
 fn library_card(card: &Value) -> Option<(String, String)> {
-  let browse_id = card
-    .pointer("/navigationEndpoint/browseEndpoint/browseId")?
-    .as_str()?;
-  let id = browse_id.strip_prefix("VL").filter(|id| !id.is_empty())?;
-  let title = first_text(card.get("title"))?;
-  Some((id.to_string(), title))
+  let id = find_library_browse_id(card)?;
+  let title = first_text(card.get("title")).or_else(|| {
+    first_text(card.pointer("/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text"))
+  })?;
+  Some((id, title))
+}
+
+/// The list id of the first `VL…` browse id under `node`, without its `VL` prefix.
+fn find_library_browse_id(node: &Value) -> Option<String> {
+  match node {
+    Value::Object(map) => {
+      if let Some(Value::String(browse_id)) = map.get("browseId") {
+        if let Some(id) = browse_id.strip_prefix("VL").filter(|id| !id.is_empty()) {
+          return Some(id.to_string());
+        }
+      }
+      map.values().find_map(find_library_browse_id)
+    }
+    Value::Array(items) => items.iter().find_map(find_library_browse_id),
+    _ => None,
+  }
 }
 
 /// The tracks of a YouTube Music mix playlist, from the watch-next queue of that playlist.
@@ -570,6 +591,30 @@ mod tests {
       vec![("PL123".to_string(), "Road Trip".to_string())]
     );
     assert!(parse_library_playlists(&json!({})).is_empty());
+  }
+
+  #[test]
+  fn library_cards_are_found_inside_a_grid_or_a_list_at_any_depth() {
+    let body = json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {
+    "content": {"sectionListRenderer": {"contents": [{"gridRenderer": {"items": [
+      {"musicTwoRowItemRenderer": {
+        "title": {"runs": [{"text": "Grid list"}]},
+        "thumbnailRenderer": {},
+        "menu": {"items": [{"menuNavigationItemRenderer": {
+          "navigationEndpoint": {"browseEndpoint": {"browseId": "VLPLgrid"}}}}]}}}
+    ]}}, {"musicShelfRenderer": {"contents": [
+      {"musicResponsiveListItemRenderer": {
+        "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {
+          "text": {"runs": [{"text": "Listed"}]}}}],
+        "navigationEndpoint": {"browseEndpoint": {"browseId": "VLLM"}}}}
+    ]}}]}}}}]}}});
+    assert_eq!(
+      parse_library_playlists(&body),
+      vec![
+        ("PLgrid".to_string(), "Grid list".to_string()),
+        ("LM".to_string(), "Listed".to_string()),
+      ]
+    );
   }
 
   fn text(value: &str) -> Value {

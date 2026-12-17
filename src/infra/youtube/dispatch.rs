@@ -432,16 +432,35 @@ async fn run_import_picker(app: &Arc<Mutex<App>>, generation: u64) {
   let mut notes = Vec::new();
   if source.youtube_signed_in() {
     match source.youtube_library_playlists().await {
-      Ok(found) => rows.extend(found),
-      Err(error) => notes.push(format!("YouTube Music playlists unavailable: {error:#}")),
+      Ok(found) if found.is_empty() => {
+        log::info!("import picker: the YouTube Music library answered no playlists");
+        notes.push("YouTube Music: no playlists".to_string());
+      }
+      Ok(found) => {
+        log::info!(
+          "import picker: {} YouTube Music library playlists",
+          found.len()
+        );
+        rows.extend(found);
+      }
+      Err(error) => {
+        let reason = format!("{error:#}");
+        log::info!("import picker: YouTube Music library failed: {reason}");
+        notes.push(format!("YouTube Music: failed: {reason}"));
+      }
     }
   } else {
     notes.push("sign in: webtoken login youtube".to_string());
   }
   if source.soundcloud_signed_in() {
     match source.soundcloud_own_playlists().await {
+      Ok(found) if found.is_empty() => notes.push("SoundCloud: no playlists".to_string()),
       Ok(found) => rows.extend(found),
-      Err(error) => notes.push(format!("SoundCloud playlists unavailable: {error:#}")),
+      Err(error) => {
+        let reason = format!("{error:#}");
+        log::info!("import picker: SoundCloud playlists failed: {reason}");
+        notes.push(format!("SoundCloud: failed: {reason}"));
+      }
     }
   } else {
     notes.push("sign in: webtoken login soundcloud".to_string());

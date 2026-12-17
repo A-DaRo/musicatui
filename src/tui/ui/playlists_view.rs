@@ -87,8 +87,22 @@ fn draw_import(f: &mut Frame<'_>, app: &App, list_area: Rect, hint_area: Rect) {
   let active = Style::default().fg(app.user_config.theme.active.into());
   let muted = Style::default().fg(app.user_config.theme.inactive.into());
   let on_list = app.view.import_on_list;
-  let [prompt_area, picker_area] =
-    Layout::vertical([Constraint::Length(3), Constraint::Min(3)]).areas(list_area);
+  let [prompt_area, error_area, picker_area] = Layout::vertical([
+    Constraint::Length(3),
+    Constraint::Length(1),
+    Constraint::Min(3),
+  ])
+  .areas(list_area);
+  // The reason the last Enter refused, under the address line, in red until typing clears it.
+  if let Some(reason) = &app.import_picker().error {
+    f.render_widget(
+      Paragraph::new(Line::styled(
+        reason.clone(),
+        Style::default().fg(Color::Red),
+      )),
+      error_area,
+    );
+  }
 
   let typed: String = app.view.input.iter().collect();
   let address = if typed.is_empty() {
@@ -515,6 +529,23 @@ mod tests {
       "{rows:?}"
     );
     assert!(!rows.iter().any(|row| row.contains("[N] New")), "{rows:?}");
+  }
+
+  #[test]
+  fn a_refused_address_shows_its_reason_under_the_address_line_at_both_sizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_with_import_picker(&dir);
+    app.set_import_error("not a playlist URL I can import: https://example.com/x".into());
+    for (width, height) in [(140, 40), (90, 30)] {
+      let rows = screen_rows_with(&app, width, height, draw_playlists_view);
+      assert!(
+        rows
+          .iter()
+          .any(|row| row.contains("not a playlist URL I can import: https://example.com/x")),
+        "{width}x{height}: {rows:?}"
+      );
+      assert!(rows.iter().any(|row| row.contains("Import a playlist")));
+    }
   }
 
   #[test]

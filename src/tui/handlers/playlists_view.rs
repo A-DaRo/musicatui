@@ -268,16 +268,21 @@ mod flow_tests {
   }
 
   #[test]
-  fn an_address_that_is_not_a_playlist_is_named_in_the_status_and_the_prompt_stays_closed() {
+  fn an_address_that_is_not_a_playlist_keeps_the_prompt_open_with_the_reason() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, _path) = playlists_app(&dir);
     handler(Key::Char('I'), &mut app);
     type_text(&mut app, "https://example.com/list");
     input_handler(Key::Enter, &mut app);
-    assert!(app.status_message().is_some_and(
-      |message| message == "not a playlist URL I can import: https://example.com/list"
-    ));
-    assert_eq!(app.get_current_route().active_block, ActiveBlock::Playlists);
+    assert_eq!(
+      app.import_picker().error.as_deref(),
+      Some("not a playlist URL I can import: https://example.com/list")
+    );
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
+    assert_eq!(app.view.input_context, InputContext::ImportPlaylist);
+
+    input_handler(Key::Char('x'), &mut app);
+    assert!(app.import_picker().error.is_none());
   }
 
   #[test]
