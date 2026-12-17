@@ -14,8 +14,11 @@ use chrono::{DateTime, Utc};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
 use crate::core::cross_playlists::{
-  add_entry, delete_playlist, store, CandidateSite, CrossEntry, CrossFile, DEFAULT_PLAYLIST,
+  add_entry, delete_playlist, library, store, CandidateSite, CrossEntry, CrossFile,
+  DEFAULT_PLAYLIST,
 };
+#[cfg(feature = "mcp-server")]
+use crate::core::now_status::NowStatus;
 use crate::core::pending_match as pending;
 use crate::infra::youtube::site::Site;
 use crate::infra::youtube::YouTubeSource;
@@ -51,6 +54,16 @@ pub fn cross_subcommand() -> Command {
             .value_name("MS")
             .value_parser(clap::value_parser!(u64)),
         ),
+    )
+    .subcommand(
+      Command::new("tracks")
+        .about("List every distinct track of the cross playlists, one TSV line each")
+        .long_about(
+          "One line per distinct track: key, artist, title, duration (m:ss or empty), the sites \
+           with a copy (BC, YT, SC), and the playlists holding it. The key is what `cross match \
+           --entry` takes.",
+        )
+        .arg(format_arg()),
     )
     .subcommand(
       Command::new("list")
@@ -89,6 +102,14 @@ pub fn cross_subcommand() -> Command {
            link. The optional --artist, --title and --duration-ms must match the waiting track.",
         )
         .arg(Arg::new("url").required(true).value_name("URL"))
+        .arg(
+          Arg::new("entry")
+            .long("entry")
+            .value_name("KEY")
+            .conflicts_with("artist")
+            .conflicts_with("title")
+            .help("Match the copy to the library track with this key, not the waiting one"),
+        )
         .arg(Arg::new("artist").long("artist").value_name("ARTIST"))
         .arg(Arg::new("title").long("title").value_name("TITLE"))
         .arg(
@@ -97,6 +118,24 @@ pub fn cross_subcommand() -> Command {
             .value_name("MS")
             .value_parser(clap::value_parser!(u64)),
         ),
+    );
+  #[cfg(feature = "mcp-server")]
+  let command = command
+    .mut_subcommand("match", |matched| {
+      matched.arg(
+        Arg::new("now")
+          .long("now")
+          .action(ArgAction::SetTrue)
+          .conflicts_with("entry")
+          .conflicts_with("artist")
+          .conflicts_with("title")
+          .help("Match the copy to the track playing now"),
+      )
+    })
+    .subcommand(
+      Command::new("now")
+        .about("Print the track playing now as a picker line")
+        .arg(format_arg()),
     );
   #[cfg(feature = "mcp-server")]
   let command = command.subcommand(
@@ -143,12 +182,17 @@ pub fn handle_cross_matches(matches: &ArgMatches) -> Result<String> {
       std::io::stdin().is_terminal(),
       ask_on_terminal,
     ),
+    Some(("tracks", _)) => cross_tracks(&path),
+    Some(("match", matched)) if matched.get_one::<String>("entry").is_some() => {
+      let key = matched.get_one::<String>("entry").expect("checked above");
+      match_entry(matched, key, &path)
+    }
     Some(("match", matched)) => {
       let pending_path =
         pending::path().ok_or_else(|| anyhow!("no state directory for the waiting match"))?;
       match_track(matched, &path, &pending_path, Utc::now())
     }
-    _ => bail!("expected add, list, remove or delete"),
+    _ => bail!("expected add, list, remove, delete, tracks, match or now"),
   }
 }
 
@@ -991,5 +1035,359 @@ mod match_command_tests {
     .unwrap();
     assert_eq!(text, "matched: Lone — Airglow → YouTube Music copy");
     assert!(pending::load(&waiting).unwrap().is_none());
+  }
+}
+
+/// The `--format` argument of the picker commands: TSV is the only format, and the default.
+fn format_arg() -> Arg {
+  Arg::new("format")
+    .long("format")
+    .value_name("FORMAT")
+    .value_parser(["tsv"])
+    .default_value("tsv")
+    .help("Output format")
+}
+
+/// Runs one `cross` subcommand. `now` and `match --now` first read the track the running player
+/// plays, over the control channel; the rest is [`handle_cross_matches`].
+pub async fn run_cross(matches: &ArgMatches) -> Result<String> {
+  #[cfg(feature = "mcp-server")]
+  match matches.subcommand() {
+    Some(("now", _)) => {
+      let path = store::default_path()?;
+      let playing = fetch_now().await?;
+      return cross_now(&playing, &path);
+    }
+    Some(("match", matched)) if matched.get_flag("now") => {
+      let path = store::default_path()?;
+      let playing = fetch_now().await?;
+      let url = matched.get_one::<String>("url").expect("required by clap");
+      return match_now(url, &playing, &path);
+    }
+    _ => {}
+  }
+  handle_cross_matches(matches)
+}
+
+/// The track the running player plays or has paused, from its status over the control channel.
+#[cfg(feature = "mcp-server")]
+async fn fetch_now() -> Result<NowStatus> {
+  let text = crate::infra::mcp::relay::call_tool("get_playback_status", serde_json::json!({}))
+    .await
+    .map_err(|_| anyhow!("nothing is playing: no running spotatui answers"))?;
+  serde_json::from_str(&text)
+    .map_err(|_| anyhow!("nothing is playing: no running spotatui answers"))
+}
+
+/// Every distinct track of the cross playlists, one picker line each.
+fn cross_tracks(path: &Path) -> Result<String> {
+  let file = store::load(path)?;
+  let lines: Vec<String> = library::library_tracks(&file)
+    .iter()
+    .map(library::tsv_row)
+    .collect();
+  Ok(lines.join("\n"))
+}
+
+/// The identity of the playing track, from its artist, title and playing copy.
+#[cfg(feature = "mcp-server")]
+fn playing_identity(playing: &NowStatus) -> String {
+  let copies: Vec<&str> = playing.item_uri.as_deref().into_iter().collect();
+  library::identity(&playing.artist, &playing.title, &copies)
+}
+
+/// The playing track's picker line: its key and playlists when it is in a cross playlist, else
+/// the track with an empty key.
+#[cfg(feature = "mcp-server")]
+fn cross_now(playing: &NowStatus, path: &Path) -> Result<String> {
+  if !playing.loaded {
+    bail!("nothing is playing");
+  }
+  let file = store::load(path)?;
+  let identity = playing_identity(playing);
+  let row = library::library_groups(&file)
+    .into_iter()
+    .find(|(id, _)| *id == identity)
+    .map(|(_, track)| track)
+    .unwrap_or_else(|| library::LibraryTrack {
+      key: String::new(),
+      artist: playing.artist.clone(),
+      title: playing.title.clone(),
+      duration_ms: (playing.duration_ms > 0).then_some(playing.duration_ms),
+      sites: Vec::new(),
+      playlists: Vec::new(),
+    });
+  Ok(library::tsv_row(&row))
+}
+
+/// Sets the link as the copy of the library track with `key`, on every entry of that track.
+fn match_entry(matches: &ArgMatches, key: &str, path: &Path) -> Result<String> {
+  let (site, uri) = track_link(matches.get_one::<String>("url").expect("required by clap"))?;
+  let track = store::update(path, |file: &mut CrossFile| {
+    let Some((identity, track)) = library::find_by_key(file, key) else {
+      bail!("no library track with key {key}");
+    };
+    library::set_copy(file, &identity, site, &uri);
+    Ok(track)
+  })?;
+  Ok(format!(
+    "matched: {} — {} → {} copy",
+    track.artist,
+    track.title,
+    pending::site_name(site)
+  ))
+}
+
+/// Sets the link as the copy of the playing track. A track in no cross playlist is first added to
+/// the Inbox with the copy it plays.
+#[cfg(feature = "mcp-server")]
+fn match_now(url: &str, playing: &NowStatus, path: &Path) -> Result<String> {
+  if !playing.loaded {
+    bail!("nothing is playing");
+  }
+  let (site, uri) = track_link(url)?;
+  let identity = playing_identity(playing);
+  let added = store::update(path, |file: &mut CrossFile| {
+    let known = library::holds(file, &identity);
+    if !known {
+      let copy = playing
+        .item_uri
+        .as_deref()
+        .ok_or_else(|| anyhow!("the playing track has no platform copy to keep in the Inbox"))?;
+      let duration = (playing.duration_ms > 0).then_some(playing.duration_ms);
+      library::push_entry(
+        file,
+        DEFAULT_PLAYLIST,
+        &playing.artist,
+        &playing.title,
+        duration,
+        copy,
+      )
+      .ok_or_else(|| anyhow!("the playing track has no platform copy to keep in the Inbox"))?;
+    }
+    library::set_copy(file, &identity, site, &uri);
+    Ok(!known)
+  })?;
+  let note = if added { " (added to Inbox first)" } else { "" };
+  Ok(format!(
+    "matched: {} — {} → {} copy{note}",
+    playing.artist,
+    playing.title,
+    pending::site_name(site)
+  ))
+}
+
+#[cfg(test)]
+mod picker_tests {
+  use super::*;
+  use crate::core::cross_playlists::{Candidate, CrossEntry, CrossPlaylist};
+
+  fn entry(artist: &str, title: &str, copy: Option<(CandidateSite, &str)>) -> CrossEntry {
+    let mut candidates = crate::core::cross_playlists::Candidates::default();
+    if let Some((site, uri)) = copy {
+      candidates.set(
+        site,
+        Candidate {
+          uri: uri.to_string(),
+          verified: true,
+          streamable: None,
+        },
+      );
+    }
+    CrossEntry {
+      artist: artist.to_string(),
+      title: title.to_string(),
+      duration_ms: Some(65_004),
+      added: "2026-01-01T00:00:00Z".to_string(),
+      candidates,
+      local_path: None,
+    }
+  }
+
+  /// A cross file with one track in Inbox (a YouTube copy) and a second one in Liked, saved to a
+  /// temporary path that stays alive with the returned directory.
+  fn saved_file() -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cross_playlists.yml");
+    let file = CrossFile {
+      version: 1,
+      playlists: vec![
+        CrossPlaylist {
+          name: "Inbox".into(),
+          offline: false,
+          entries: vec![entry(
+            "Lone",
+            "Air\tglow\nLive",
+            Some((CandidateSite::YouTube, "youtube:abcdefghijk")),
+          )],
+        },
+        CrossPlaylist {
+          name: "Liked".into(),
+          offline: false,
+          entries: vec![entry("Boards", "Olson", None)],
+        },
+      ],
+    };
+    store::save(&path, &file).unwrap();
+    (dir, path)
+  }
+
+  fn matches(args: &[&str]) -> ArgMatches {
+    cross_subcommand().try_get_matches_from(args).unwrap()
+  }
+
+  fn match_args(matched: &ArgMatches) -> &ArgMatches {
+    matched
+      .subcommand_matches("match")
+      .expect("a match subcommand")
+  }
+
+  #[test]
+  fn tracks_lists_each_track_in_six_escaped_fields() {
+    let (_dir, path) = saved_file();
+    let text = cross_tracks(&path).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    for line in &lines {
+      assert_eq!(line.split('\t').count(), 6, "{line}");
+    }
+    assert!(lines[0].contains("Air\\tglow\\nLive"), "{text}");
+    assert!(lines[0].ends_with("\t1:05\tYT\tInbox"), "{text}");
+    assert!(lines[1].ends_with("\t1:05\t\tLiked"), "{text}");
+  }
+
+  #[test]
+  fn a_key_from_the_listing_matches_its_track() {
+    let (_dir, path) = saved_file();
+    let key = cross_tracks(&path)
+      .unwrap()
+      .lines()
+      .nth(1)
+      .unwrap()
+      .split('\t')
+      .next()
+      .unwrap()
+      .to_string();
+    let matched = matches(&[
+      "cross",
+      "match",
+      "https://music.youtube.com/watch?v=zzzzzzzzzzz",
+      "--entry",
+      &key,
+    ]);
+    let text = match_entry(match_args(&matched), &key, &path).unwrap();
+    assert!(text.starts_with("matched: Boards — Olson"), "{text}");
+    let file = store::load(&path).unwrap();
+    let copies = file.playlists[1].entries[0].candidates.youtube.clone();
+    assert_eq!(copies.unwrap().uri, "youtube:zzzzzzzzzzz");
+  }
+
+  #[test]
+  fn an_unknown_entry_key_is_an_error_and_changes_nothing() {
+    let (_dir, path) = saved_file();
+    let before = std::fs::read_to_string(&path).unwrap();
+    let matched = matches(&[
+      "cross",
+      "match",
+      "https://music.youtube.com/watch?v=zzzzzzzzzzz",
+      "--entry",
+      "0000000000000000",
+    ]);
+    let error = match_entry(match_args(&matched), "0000000000000000", &path).unwrap_err();
+    assert_eq!(
+      error.to_string(),
+      "no library track with key 0000000000000000"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+  }
+
+  #[test]
+  fn now_with_nothing_playing_is_an_error() {
+    let (_dir, path) = saved_file();
+    let error = cross_now(&NowStatus::default(), &path).unwrap_err();
+    assert_eq!(error.to_string(), "nothing is playing");
+    let error = match_now(
+      "https://music.youtube.com/watch?v=zzzzzzzzzzz",
+      &NowStatus::default(),
+      &path,
+    )
+    .unwrap_err();
+    assert_eq!(error.to_string(), "nothing is playing");
+  }
+
+  #[test]
+  fn now_of_a_track_in_no_playlist_has_an_empty_key() {
+    let (_dir, path) = saved_file();
+    let playing = NowStatus {
+      loaded: true,
+      artist: "Nobody".into(),
+      title: "Unlisted".into(),
+      duration_ms: 120_000,
+      item_uri: Some("youtube:qqqqqqqqqqq".into()),
+      ..NowStatus::default()
+    };
+    let line = cross_now(&playing, &path).unwrap();
+    assert!(line.starts_with("\tNobody\tUnlisted\t2:00\t\t"), "{line}");
+  }
+
+  #[test]
+  fn now_matches_a_track_in_a_playlist_by_its_identity() {
+    let (_dir, path) = saved_file();
+    let playing = NowStatus {
+      loaded: true,
+      artist: "boards".into(),
+      title: "Olson".into(),
+      duration_ms: 0,
+      item_uri: None,
+      ..NowStatus::default()
+    };
+    let line = cross_now(&playing, &path).unwrap();
+    assert!(!line.starts_with('\t'), "{line}");
+    assert!(line.ends_with("\tLiked"), "{line}");
+  }
+
+  #[test]
+  fn match_now_adds_an_unlisted_track_to_the_inbox_with_its_copy_first() {
+    let (_dir, path) = saved_file();
+    let playing = NowStatus {
+      loaded: true,
+      artist: "Nobody".into(),
+      title: "Unlisted".into(),
+      duration_ms: 120_000,
+      item_uri: Some("youtube:qqqqqqqqqqq".into()),
+      ..NowStatus::default()
+    };
+    let text = match_now(
+      "https://music.youtube.com/watch?v=zzzzzzzzzzz",
+      &playing,
+      &path,
+    )
+    .unwrap();
+    assert!(text.ends_with("(added to Inbox first)"), "{text}");
+    let file = store::load(&path).unwrap();
+    let inbox = file.playlists.iter().find(|l| l.name == "Inbox").unwrap();
+    let added = inbox
+      .entries
+      .iter()
+      .find(|e| e.title == "Unlisted")
+      .unwrap();
+    assert_eq!(
+      added.candidates.youtube.as_ref().unwrap().uri,
+      "youtube:zzzzzzzzzzz"
+    );
+  }
+
+  #[test]
+  fn the_entry_and_now_options_exclude_each_other() {
+    assert!(cross_subcommand()
+      .try_get_matches_from([
+        "cross",
+        "match",
+        "https://music.youtube.com/watch?v=abcdefghijk",
+        "--entry",
+        "k",
+        "--now",
+      ])
+      .is_err());
   }
 }

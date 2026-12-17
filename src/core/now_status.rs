@@ -76,6 +76,9 @@ pub struct NowStatus {
   pub title: String,
   pub position_ms: u64,
   pub duration_ms: u64,
+  /// The URI of the copy that plays, when the track has one.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub item_uri: Option<String>,
   pub paused: bool,
   /// The cross playlist the track was started from, while it is still playing.
   pub playlist: Option<String>,
@@ -89,6 +92,7 @@ pub struct NowStatus {
 pub fn current(app: &App) -> NowStatus {
   let queue = app.play_queue();
   let mut status = NowStatus {
+    item_uri: None,
     mode: queue.mode().label().to_string(),
     engine: queue.engine().label().to_string(),
     ..NowStatus::default()
@@ -106,6 +110,7 @@ pub fn current(app: &App) -> NowStatus {
   status.title = snapshot.metadata.title.clone();
   status.position_ms = snapshot.progress_ms as u64;
   status.duration_ms = u64::from(snapshot.metadata.duration_ms);
+  status.item_uri = snapshot.item_uri.clone();
   status.paused = !snapshot.is_playing;
   status.playlist = app.cross_playlist_playing(snapshot.item_uri.as_deref());
   status
@@ -206,6 +211,7 @@ mod tests {
 
   fn bandcamp_paused() -> NowStatus {
     NowStatus {
+      item_uri: None,
       loaded: true,
       loading: false,
       source: Some(StatusSource::Bandcamp),
@@ -243,6 +249,7 @@ mod tests {
   #[test]
   fn playing_youtube_uses_its_accent_and_play_glyph() {
     let status = NowStatus {
+      item_uri: None,
       loaded: true,
       loading: false,
       source: Some(StatusSource::YouTube),
@@ -268,11 +275,13 @@ mod tests {
   #[test]
   fn a_track_being_fetched_reports_the_loading_state() {
     let status = NowStatus {
+      item_uri: None,
       loading: true,
       ..NowStatus::default()
     };
     assert!(status_line(&status).starts_with(r##"{"text":"","alt":"loading""##));
     let paused = NowStatus {
+      item_uri: None,
       loading: false,
       ..bandcamp_paused()
     };
@@ -290,10 +299,12 @@ mod tests {
   #[test]
   fn a_track_from_another_source_is_not_idle() {
     let status = NowStatus {
+      item_uri: None,
       source: None,
       ..bandcamp_paused()
     };
     let status = NowStatus {
+      item_uri: None,
       paused: false,
       ..status
     };

@@ -6,6 +6,7 @@
 //! playable URIs. [`resolver::play_order`] decides which candidate to try
 //! first. [`store`] reads and writes the file atomically under a lock file.
 
+pub mod library;
 pub mod offline;
 pub mod resolver;
 pub mod store;

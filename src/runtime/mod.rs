@@ -211,7 +211,7 @@ async fn run_cli_inner() -> Result<()> {
   }
   #[cfg(feature = "youtube")]
   if let Some(cross_matches) = matches.subcommand_matches("cross") {
-    println!("{}", crate::cli::handle_cross_matches(cross_matches)?);
+    println!("{}", crate::cli::run_cross(cross_matches).await?);
     return Ok(());
   }
 
