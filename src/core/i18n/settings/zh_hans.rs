@@ -27,6 +27,8 @@ pub const ZH_HANS: SettingsStrings = SettingsStrings {
   behavior_animation_tick_rate_milliseconds_description: "动画较多的页面刷新间隔",
   behavior_status_message_ttl_percent_name: "状态消息显示时长比例",
   behavior_status_message_ttl_percent_description: "将状态消息显示时长调整为原时长的 10%–1000%",
+  behavior_web_open_command_name: "网页打开命令",
+  behavior_web_open_command_description: "以 `<程序> <站点> <网址>` 方式打开歌曲网页的程序（站点为 youtube、soundcloud 或 bandcamp）。留空则使用系统浏览器。",
   behavior_qobuz_quality_name: "Qobuz 音质",
   behavior_qobuz_quality_description: "Qobuz 曲目的流媒体音质（高解析度文件较大）",
   behavior_playback_poll_seconds_name: "播放状态刷新间隔（秒）",

@@ -466,6 +466,10 @@ pub struct App {
   home_playlist_plays: std::collections::BTreeMap<String, usize>,
   /// Copy lookups still running for entries saved through the overlay.
   copy_lookups: Vec<crate::core::app::CopyLookup>,
+  /// Page openings started from the Player view whose outcome has not been shown yet.
+  web_open_waits: Vec<crate::core::app::WebOpenWait>,
+  /// The re-match of the playing track, while its copy lookups run.
+  player_rematch: Option<crate::core::app::PlayerRematch>,
   /// Offline downloads of playlists, running or finished, with their progress.
   offline_jobs: Vec<crate::core::app::OfflineJob>,
   /// The import prompt's picker: the playlists of the signed-in accounts.

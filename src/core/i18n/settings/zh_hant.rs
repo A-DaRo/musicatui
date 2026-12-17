@@ -27,6 +27,8 @@ pub const ZH_HANT: SettingsStrings = SettingsStrings {
   behavior_animation_tick_rate_milliseconds_description: "動畫較多的頁面更新間隔",
   behavior_status_message_ttl_percent_name: "狀態訊息顯示長度比例",
   behavior_status_message_ttl_percent_description: "將狀態訊息顯示長度調整為原長度的 10%–1000%",
+  behavior_web_open_command_name: "網頁開啟命令",
+  behavior_web_open_command_description: "以 `<程式> <站點> <網址>` 方式開啟歌曲網頁的程式（站點為 youtube、soundcloud 或 bandcamp）。留空則使用系統瀏覽器。",
   behavior_qobuz_quality_name: "Qobuz 音質",
   behavior_qobuz_quality_description: "Qobuz 曲目的串流音質（高解析度檔案較大）",
   behavior_playback_poll_seconds_name: "播放狀態更新間隔（秒）",

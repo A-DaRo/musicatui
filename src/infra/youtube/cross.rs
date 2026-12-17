@@ -183,6 +183,15 @@ pub(crate) async fn complete_entry(
   app: &Arc<Mutex<App>>,
   entry: &mut CrossEntry,
 ) -> Vec<(CandidateSite, Candidate)> {
+  complete_entry_reporting(app, entry).await.0
+}
+
+/// [`complete_entry`], also reporting why the lookup found nothing: when every search it ran
+/// failed, the first failure's text. A search that answered with no match is not a failure.
+pub(crate) async fn complete_entry_reporting(
+  app: &Arc<Mutex<App>>,
+  entry: &mut CrossEntry,
+) -> (Vec<(CandidateSite, Candidate)>, Option<String>) {
   let mut found = Vec::new();
   let bandcamp_preferred = entry
     .candidates
@@ -190,44 +199,62 @@ pub(crate) async fn complete_entry(
     .as_ref()
     .is_some_and(|c| c.verified && c.streamable != Some(false));
   if bandcamp_preferred {
-    return found;
+    return (found, None);
   }
   let query = lookup_query(&entry.artist, &entry.title);
+  let mut attempts = 0usize;
+  let mut failures: Vec<String> = Vec::new();
   if entry.candidates.bandcamp.is_none() {
-    if let Ok(hits) = build_source(app).await.search_bandcamp(&query).await {
-      if let Some(uri) = bandcamp_match(entry, &hits) {
-        found.push((
-          CandidateSite::Bandcamp,
-          Candidate {
-            uri,
-            verified: true,
-            streamable: None,
-          },
-        ));
+    attempts += 1;
+    match build_source(app).await.search_bandcamp(&query).await {
+      Ok(hits) => {
+        if let Some(uri) = bandcamp_match(entry, &hits) {
+          found.push((
+            CandidateSite::Bandcamp,
+            Candidate {
+              uri,
+              verified: true,
+              streamable: None,
+            },
+          ));
+        }
       }
+      Err(error) => failures.push(format!("{error:#}")),
     }
   }
   if entry.candidates.youtube.is_none() {
-    let hits = MusicSearch::shared().search_songs(&query).await;
-    if let Ok(hits) = hits {
-      if let Some(uri) = youtube_match(entry, &hits) {
-        found.push((CandidateSite::YouTube, unverified(uri)));
+    attempts += 1;
+    match MusicSearch::shared().search_songs(&query).await {
+      Ok(hits) => {
+        if let Some(uri) = youtube_match(entry, &hits) {
+          found.push((CandidateSite::YouTube, unverified(uri)));
+        }
       }
+      Err(error) => failures.push(format!("{error:#}")),
     }
   }
   let youtube_known = entry.candidates.youtube.is_some() || !found.is_empty();
   if !youtube_known && entry.candidates.soundcloud.is_none() {
+    attempts += 1;
     let source = build_source(app).await;
-    if let Ok(hits) = source.search_soundcloud(&query).await {
-      if let Some(uri) = soundcloud_match(entry, &hits) {
-        found.push((CandidateSite::SoundCloud, unverified(uri)));
+    match source.search_soundcloud(&query).await {
+      Ok(hits) => {
+        if let Some(uri) = soundcloud_match(entry, &hits) {
+          found.push((CandidateSite::SoundCloud, unverified(uri)));
+        }
       }
+      Err(error) => failures.push(format!("{error:#}")),
     }
   }
   for (site, candidate) in &found {
     entry.candidates.set(*site, candidate.clone());
   }
-  found
+  let failure = if attempts > 0 && failures.len() == attempts {
+    failures.into_iter().next()
+  } else {
+    None
+  };
+  (found, failure)
 }
 
 /// Copies found for one entry, keyed by the site they belong to.
@@ -377,14 +404,19 @@ pub(crate) async fn fill_cross_copies(
     candidates: Default::default(),
     local_path: None,
   });
-  let found = complete_entry(app, &mut entry).await;
+  let (found, failure) = complete_entry_reporting(app, &mut entry).await;
   let count = found.len();
   write_back(
     playlist.to_string(),
     vec![(artist.to_string(), title.to_string(), found)],
   )
   .await;
-  app.lock().await.finish_copy_lookup(playlist, artist, title);
+  let mut guard = app.lock().await;
+  guard.finish_copy_lookup(playlist, artist, title);
+  if guard.note_player_rematch_lookup(playlist, artist, title, count, failure) {
+    return;
+  }
+  drop(guard);
   set_status(app, format!("Looked up copies of {title}: {count} found")).await;
 }
 

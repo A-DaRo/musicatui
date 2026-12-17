@@ -64,6 +64,8 @@ impl Default for App {
       home_listens: Vec::new(),
       home_playlist_plays: Default::default(),
       copy_lookups: Vec::new(),
+      web_open_waits: Vec::new(),
+      player_rematch: None,
       offline_jobs: Vec::new(),
       import_picker: Default::default(),
       youtube_open_playlist: None,

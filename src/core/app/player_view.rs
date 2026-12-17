@@ -33,16 +33,38 @@ fn sample_copy_ok(_uri: &str) -> bool {
   false
 }
 
-/// The web page of a copy, when its site has one.
+/// The opener's site id of a copy and its web page, when its site has one.
 #[cfg(feature = "youtube")]
-fn page_url(uri: &str) -> Option<String> {
+fn page_target(uri: &str) -> Option<(&'static str, String)> {
   let (site, target) = crate::infra::youtube::site::Site::target_from_uri(uri).ok()?;
-  site.watch_url(&target).ok()
+  let id = match crate::core::cross_playlists::candidate_site_for_uri(uri)? {
+    crate::core::cross_playlists::CandidateSite::YouTube => "youtube",
+    crate::core::cross_playlists::CandidateSite::SoundCloud => "soundcloud",
+    crate::core::cross_playlists::CandidateSite::Bandcamp => "bandcamp",
+  };
+  Some((id, site.watch_url(&target).ok()?))
 }
 
 #[cfg(not(feature = "youtube"))]
-fn page_url(_uri: &str) -> Option<String> {
+fn page_target(_uri: &str) -> Option<(&'static str, String)> {
   None
+}
+
+/// A page opening in progress: the opener's outcome, and the text shown when it opened.
+pub struct WebOpenWait {
+  pub outcome: std::sync::mpsc::Receiver<Result<(), String>>,
+  pub opened: String,
+}
+
+/// A re-match of the playing track: the Playlists whose copy lookup has not ended yet, and what
+/// the finished lookups found so far.
+#[derive(Debug)]
+pub struct PlayerRematch {
+  pub artist: String,
+  pub title: String,
+  pub waiting: Vec<String>,
+  pub found: usize,
+  pub failure: Option<String>,
 }
 
 /// A play queue item as the track the Player view shows. Its URI is the copy that plays.
@@ -181,25 +203,48 @@ impl App {
     }
   }
 
-  /// Opens the web page of a copy in the browser. The spawn is detached: nothing waits for the
-  /// browser.
+  /// Opens the web page of a copy through the configured opener. The outcome arrives later on
+  /// the opener's channel and is shown by [`App::drain_web_open_results`].
   pub(crate) fn open_track_page(&mut self, uri: Option<&str>) {
-    let Some(url) = uri.and_then(page_url) else {
+    let Some((site, url)) = uri.and_then(page_target) else {
       let message = self.strings().screens.player_no_web_page;
       self.set_status_message(message, 3);
       return;
     };
-    match open::that_detached(&url) {
-      Ok(()) => {
-        let message = self.strings().screens.player_page_opened;
-        self.set_status_message(message, 3);
+    let command = self.user_config.behavior.web_open_command.clone();
+    let outcome = crate::core::web_open::open_page(&command, site, &url);
+    let opened = self.strings().screens.player_page_opened.to_string();
+    self.web_open_waits.push(WebOpenWait { outcome, opened });
+  }
+
+  /// Shows the outcome of every page opening that has finished: the success text, or the error.
+  pub(crate) fn drain_web_open_results(&mut self) {
+    let mut finished = Vec::new();
+    self
+      .web_open_waits
+      .retain(|wait| match wait.outcome.try_recv() {
+        Ok(result) => {
+          finished.push((result, wait.opened.clone()));
+          false
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => true,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+      });
+    for (result, opened) in finished {
+      match result {
+        Ok(()) => self.set_status_message(opened, 3),
+        Err(reason) => {
+          let template = self.strings().screens.player_open_failed;
+          let message = crate::core::i18n::format_template(template, &[("reason", &reason)]);
+          self.set_error_status_message(message, 5);
+        }
       }
-      Err(error) => self.set_error_status_message(format!("{error}"), 4),
     }
   }
 
   /// `r` on the Player view: looks the copies of the playing track up again in every Playlist
-  /// that holds it, through the same background lookup the Save overlay starts.
+  /// that holds it, through the same background lookup the Save overlay starts. The outcome
+  /// is reported by [`App::note_player_rematch_lookup`] once every Playlist has finished.
   pub(crate) fn rematch_player_track(
     &mut self,
     uri: Option<String>,
@@ -215,10 +260,14 @@ impl App {
       self.set_status_message(message, 4);
       return;
     }
-    let text = crate::core::i18n::format_template(
-      self.strings().screens.player_rematch_started,
-      &[("count", &names.len().to_string())],
-    );
+    let text = self.strings().screens.player_rematch_started.to_string();
+    self.player_rematch = Some(PlayerRematch {
+      artist: artist.clone(),
+      title: title.clone(),
+      waiting: names.clone(),
+      found: 0,
+      failure: None,
+    });
     for name in names {
       self.copy_lookups.push(CopyLookup {
         playlist: name.clone(),
@@ -233,6 +282,52 @@ impl App {
       });
     }
     self.set_status_message(text, 4);
+  }
+
+  /// One Playlist's copy lookup of a re-match has ended with `found` copies, or with `failure`
+  /// when every search failed. Returns whether the lookup belonged to a re-match; when the last
+  /// Playlist reports, the status says how many copies matched, or why the re-match failed.
+  pub(crate) fn note_player_rematch_lookup(
+    &mut self,
+    playlist: &str,
+    artist: &str,
+    title: &str,
+    found: usize,
+    failure: Option<String>,
+  ) -> bool {
+    let Some(rematch) = self.player_rematch.as_mut() else {
+      return false;
+    };
+    if rematch.artist != artist || rematch.title != title {
+      return false;
+    }
+    let Some(index) = rematch.waiting.iter().position(|name| name == playlist) else {
+      return false;
+    };
+    rematch.waiting.remove(index);
+    rematch.found += found;
+    if failure.is_some() {
+      rematch.failure = failure;
+    }
+    if !rematch.waiting.is_empty() {
+      return true;
+    }
+    let Some(done) = self.player_rematch.take() else {
+      return true;
+    };
+    if done.found == 0 {
+      if let Some(reason) = done.failure {
+        let template = self.strings().screens.player_rematch_failed;
+        let message = crate::core::i18n::format_template(template, &[("reason", &reason)]);
+        self.set_error_status_message(message, 6);
+        return true;
+      }
+    }
+    let template = self.strings().screens.player_copies_matched;
+    let message =
+      crate::core::i18n::format_template(template, &[("count", &done.found.to_string())]);
+    self.set_status_message(message, 6);
+    true
   }
 
   /// Re-reads the cross-playlist file when it changed on disk since the last read. The tick
@@ -337,5 +432,84 @@ mod tests {
       app.status_message(),
       Some(app.strings().screens.player_no_web_page)
     );
+  }
+
+  fn rematch(waiting: &[&str]) -> PlayerRematch {
+    PlayerRematch {
+      artist: "Lone".into(),
+      title: "Airglow".into(),
+      waiting: waiting.iter().map(|name| name.to_string()).collect(),
+      found: 0,
+      failure: None,
+    }
+  }
+
+  #[test]
+  fn a_rematch_reports_how_many_copies_matched_when_its_last_playlist_ends() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    app.player_rematch = Some(rematch(&["Late", "Liked"]));
+    assert!(app.note_player_rematch_lookup("Late", "Lone", "Airglow", 2, None));
+    assert_eq!(app.status_message(), None);
+    assert!(app.note_player_rematch_lookup("Liked", "Lone", "Airglow", 0, None));
+    assert_eq!(app.status_message(), Some("Copies matched: 2"));
+    assert!(!app.status_message_is_error());
+    assert!(app.player_rematch.is_none());
+  }
+
+  #[test]
+  fn a_rematch_whose_searches_all_failed_says_why_as_an_error() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    app.player_rematch = Some(rematch(&["Late"]));
+    assert!(app.note_player_rematch_lookup("Late", "Lone", "Airglow", 0, Some("offline".into())));
+    assert_eq!(app.status_message(), Some("Re-match failed: offline"));
+    assert!(app.status_message_is_error());
+  }
+
+  #[test]
+  fn a_lookup_for_another_entry_is_not_a_rematch_step() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    app.player_rematch = Some(rematch(&["Late"]));
+    assert!(!app.note_player_rematch_lookup("Late", "Other", "Song", 1, None));
+    assert!(!app.note_player_rematch_lookup("Elsewhere", "Lone", "Airglow", 1, None));
+    assert!(app.player_rematch.is_some());
+  }
+
+  #[test]
+  fn a_finished_page_opening_shows_its_error_and_its_success() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    let (failed_tx, failed_rx) = std::sync::mpsc::channel();
+    failed_tx
+      .send(Err("xdg-open: not found".to_string()))
+      .unwrap();
+    app.web_open_waits.push(WebOpenWait {
+      outcome: failed_rx,
+      opened: "Opened".into(),
+    });
+    app.drain_web_open_results();
+    assert_eq!(
+      app.status_message(),
+      Some("Cannot open the page: xdg-open: not found")
+    );
+    assert!(app.status_message_is_error());
+    assert!(app.web_open_waits.is_empty());
+
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    let (ok_tx, ok_rx) = std::sync::mpsc::channel();
+    ok_tx.send(Ok(())).unwrap();
+    app.web_open_waits.push(WebOpenWait {
+      outcome: ok_rx,
+      opened: "Opened the track's page in the browser".into(),
+    });
+    app.drain_web_open_results();
+    assert_eq!(
+      app.status_message(),
+      Some("Opened the track's page in the browser")
+    );
+    assert!(!app.status_message_is_error());
   }
 }

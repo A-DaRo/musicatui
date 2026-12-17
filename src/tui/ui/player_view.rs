@@ -240,10 +240,16 @@ pub(crate) fn render(f: &mut Frame<'_>, app: &App, facts: &PlayerFacts, area: Re
   } else {
     strings.player_keys_playing
   };
-  f.render_widget(
-    Paragraph::new(keys).style(Style::default().fg(theme.inactive.into())),
-    footer,
-  );
+  // The last status message takes the footer's place while it lasts, so every outcome of a key
+  // here shows on this screen, whatever the playbar has room for.
+  let footer_line = match app.status_message() {
+    Some(message) if app.status_message_is_error() => {
+      Paragraph::new(message).style(Style::default().fg(theme.error_text.into()))
+    }
+    Some(message) => Paragraph::new(message).style(Style::default().fg(theme.active.into())),
+    None => Paragraph::new(keys).style(Style::default().fg(theme.inactive.into())),
+  };
+  f.render_widget(footer_line, footer);
 
   let Some(track) = facts.track.as_ref() else {
     f.render_widget(
@@ -739,5 +745,26 @@ mod tests {
     assert!(text.contains("♥ local only: not signed in"), "{text}");
     let none = screen(&playing(), 140, 40);
     assert!(!none.contains("♥"), "{none}");
+  }
+
+  #[test]
+  fn a_live_status_message_takes_the_footer_line_and_the_keys_return_after_it() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), None);
+    app.set_status_message("Copies matched: 2", 6);
+    let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+    let facts = nothing_playing();
+    terminal
+      .draw(|f| render(f, &app, &facts, f.area()))
+      .unwrap();
+    let text: String = terminal
+      .backend()
+      .buffer()
+      .content()
+      .iter()
+      .map(|cell| cell.symbol())
+      .collect();
+    assert!(text.contains("Copies matched: 2"), "{text}");
+    assert!(!text.contains("[r] Re-match"), "{text}");
   }
 }

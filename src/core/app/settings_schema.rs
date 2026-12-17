@@ -327,6 +327,12 @@ impl App {
           .to_string(),
         value: SettingValue::Number(self.user_config.behavior.status_message_ttl_percent as i64),
       },
+      SettingItem {
+        id: "behavior.web_open_command".to_string(),
+        name: strings.behavior_web_open_command_name.to_string(),
+        description: strings.behavior_web_open_command_description.to_string(),
+        value: SettingValue::String(self.user_config.behavior.web_open_command.clone()),
+      },
       #[cfg(feature = "qobuz")]
       SettingItem {
         id: "behavior.qobuz_quality".to_string(),

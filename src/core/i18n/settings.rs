@@ -45,6 +45,8 @@ pub struct SettingsStrings {
   pub behavior_animation_tick_rate_milliseconds_description: &'static str,
   pub behavior_status_message_ttl_percent_name: &'static str,
   pub behavior_status_message_ttl_percent_description: &'static str,
+  pub behavior_web_open_command_name: &'static str,
+  pub behavior_web_open_command_description: &'static str,
   pub behavior_qobuz_quality_name: &'static str,
   pub behavior_qobuz_quality_description: &'static str,
   pub behavior_playback_poll_seconds_name: &'static str,
@@ -470,6 +472,10 @@ impl SettingsStrings {
       "behavior.status_message_ttl_percent" => (
         self.behavior_status_message_ttl_percent_name,
         self.behavior_status_message_ttl_percent_description,
+      ),
+      "behavior.web_open_command" => (
+        self.behavior_web_open_command_name,
+        self.behavior_web_open_command_description,
       ),
       "behavior.qobuz_quality" => (
         self.behavior_qobuz_quality_name,

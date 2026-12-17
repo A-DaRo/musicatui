@@ -909,6 +909,8 @@ pub struct BehaviorConfigString {
   pub playbar_control_labels: Option<HashMap<String, String>>,
   // --- Phase 3: behavior constants / startup / sort ---
   pub status_message_ttl_percent: Option<u16>,
+  /// The program that opens a track page as `<program> <site> <url>`; empty opens the system browser.
+  pub web_open_command: Option<String>,
   pub playback_poll_seconds: Option<u64>,
   pub table_scroll_padding: Option<u16>,
   pub like_animation_frames: Option<u8>,
@@ -1144,6 +1146,8 @@ pub struct BehaviorConfig {
   pub playbar_control_labels: HashMap<String, String>,
   // --- Phase 3: behavior constants / startup / sort ---
   pub status_message_ttl_percent: u16,
+  /// The program that opens a track page as `<program> <site> <url>`; empty opens the system browser.
+  pub web_open_command: String,
   pub playback_poll_seconds: u64,
   pub table_scroll_padding: u16,
   pub like_animation_frames: u8,
@@ -1641,6 +1645,7 @@ impl UserConfig {
         playbar_control_labels: HashMap::new(),
         // --- Phase 3: behavior constants / startup / sort ---
         status_message_ttl_percent: 100,
+        web_open_command: String::new(),
         playback_poll_seconds: 5,
         table_scroll_padding: 5,
         like_animation_frames: 10,
@@ -2440,6 +2445,9 @@ impl UserConfig {
     if let Some(pct) = behavior_config.status_message_ttl_percent {
       self.behavior.status_message_ttl_percent = pct.clamp(10, 1000);
     }
+    if let Some(command) = behavior_config.web_open_command {
+      self.behavior.web_open_command = command.trim().to_string();
+    }
     if let Some(secs) = behavior_config.playback_poll_seconds {
       if secs < 1 {
         return Err(anyhow!(
@@ -2947,6 +2955,7 @@ impl UserConfig {
         Some(self.behavior.playbar_control_labels.clone())
       },
       status_message_ttl_percent: Some(self.behavior.status_message_ttl_percent),
+      web_open_command: Some(self.behavior.web_open_command.clone()),
       playback_poll_seconds: Some(self.behavior.playback_poll_seconds),
       table_scroll_padding: Some(self.behavior.table_scroll_padding),
       like_animation_frames: Some(self.behavior.like_animation_frames),

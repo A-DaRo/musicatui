@@ -36,6 +36,8 @@ pub const EN: SettingsStrings = SettingsStrings {
   behavior_animation_tick_rate_milliseconds_description: "Refresh rate for animation-heavy views",
   behavior_status_message_ttl_percent_name: "Status TTL Percent",
   behavior_status_message_ttl_percent_description: "Scale status message duration from 10% to 1000%",
+  behavior_web_open_command_name: "Web Open Command",
+  behavior_web_open_command_description: "Program that opens a track page as `<program> <site> <url>` (site is youtube, soundcloud or bandcamp). Empty opens the system browser.",
   behavior_qobuz_quality_name: "Qobuz Quality",
   behavior_qobuz_quality_description: "Stream quality for Qobuz tracks (hi-res files are large)",
   behavior_playback_poll_seconds_name: "Playback Poll Seconds",

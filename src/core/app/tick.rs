@@ -100,6 +100,7 @@ impl App {
   pub fn update_on_tick(&mut self, elapsed: Duration) {
     self.last_tick_at = Instant::now();
     self.refresh_cross_file_cache();
+    self.drain_web_open_results();
     self.tick_home_mixes_refresh(elapsed);
     #[cfg(feature = "youtube")]
     self.sync_sign_ins();
