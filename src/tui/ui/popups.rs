@@ -116,6 +116,10 @@ fn build_help_rows(app: &App, total_width: usize) -> (String, Vec<String>) {
 }
 
 pub fn draw_help_menu(f: &mut Frame<'_>, app: &App) {
+  if app.view.help_everything {
+    super::help::draw_keys_page(f, app);
+    return;
+  }
   let strings = &app.strings().help;
   let [area] = f
     .area()

@@ -48,9 +48,22 @@ fn back_key_clears_playlist_filter(app: &mut App, active_block: ActiveBlock) -> 
 /// Help's inline filter must get first chance while it is being edited (so `q`
 /// can be query text), when opening the filter, and when Esc should clear a
 /// confirmed filter rather than close Help.
+/// Ctrl+h opens the page of every command from any screen, a text field included. It does not
+/// open over the exit prompt or a modal that takes every key, and it closes the page when open.
+fn opens_keys_page_on_ctrl_h(app: &App, active_block: ActiveBlock) -> bool {
+  active_block != ActiveBlock::ExitPrompt
+    && !app.view.help_everything
+    && app.save_overlay().is_none()
+    && app.link_overlay().is_none()
+    && app.plugin_popup.is_none()
+    && !app.soloist_offer_shows()
+    && app.soloist_pairing_device().is_none()
+}
+
 fn help_menu_captures_key_before_back(app: &App, key: Key) -> bool {
   app.get_current_route().active_block == ActiveBlock::HelpMenu
-    && (app.view.help_filter_editing
+    && (app.view.help_everything
+      || app.view.help_filter_editing
       || key == app.user_config.keys.search
       || (key == Key::Esc && !app.view.help_filter.is_empty()))
 }
@@ -281,7 +294,9 @@ fn dispatch_key(key: Key, app: &mut App) -> bool {
   };
   let current_active_block = app.get_current_route().active_block;
 
-  if current_active_block == ActiveBlock::ExitPrompt {
+  if key == Key::Ctrl('h') && opens_keys_page_on_ctrl_h(app, current_active_block) {
+    handlers::open_keys_page(app);
+  } else if current_active_block == ActiveBlock::ExitPrompt {
     match key {
       Key::Enter | Key::Char('y') | Key::Char('Y') => {
         app.close_io_channel();
@@ -1036,5 +1051,62 @@ mod tests {
     dispatch_key(Key::Esc, &mut app);
     assert_eq!(app.current_view(), View::Home);
     assert_eq!(app.navigation_depth(), 1);
+  }
+
+  #[test]
+  fn ctrl_h_opens_the_keys_page_from_the_search_banner_and_closes_back_to_it() {
+    use crate::core::app::RouteId;
+    let mut app = app();
+    app.push_navigation_stack(RouteId::Search, ActiveBlock::SearchResultBlock);
+    app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
+    app.view.input = "kygo".chars().collect();
+    app.view.input_idx = 4;
+    app.view.input_cursor_position = 4;
+
+    dispatch_key(Key::Ctrl('h'), &mut app);
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::HelpMenu);
+    assert!(app.view.help_everything, "the keys page is open");
+
+    dispatch_key(Key::Ctrl('h'), &mut app);
+    assert!(!app.view.help_everything, "a second Ctrl+h closes it");
+    assert_eq!(app.get_current_route().id, RouteId::Search);
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
+  }
+
+  #[test]
+  fn backspace_in_the_search_banner_still_deletes_a_character() {
+    use crate::core::app::RouteId;
+    let mut app = app();
+    app.push_navigation_stack(RouteId::Search, ActiveBlock::SearchResultBlock);
+    app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
+    app.view.input = "kygo".chars().collect();
+    app.view.input_idx = 4;
+    app.view.input_cursor_position = 4;
+
+    dispatch_key(Key::Backspace, &mut app);
+    assert_eq!(app.view.input.iter().collect::<String>(), "kyg");
+    assert!(!app.view.help_everything);
+  }
+
+  #[test]
+  fn q_types_into_the_keys_page_filter_instead_of_closing_it() {
+    use crate::core::app::RouteId;
+    let mut app = app();
+    app.push_navigation_stack(RouteId::Search, ActiveBlock::SearchResultBlock);
+    dispatch_key(Key::Ctrl('h'), &mut app);
+    dispatch_key(Key::Char('p'), &mut app);
+    dispatch_key(Key::Char('q'), &mut app);
+    assert!(
+      app.view.help_everything,
+      "q is text once the filter has a letter"
+    );
+    assert_eq!(app.view.help_filter, "pq");
+    dispatch_key(Key::Backspace, &mut app);
+    dispatch_key(Key::Backspace, &mut app);
+    dispatch_key(Key::Char('q'), &mut app);
+    assert!(
+      !app.view.help_everything,
+      "with an empty filter q closes the page"
+    );
   }
 }

@@ -127,6 +127,10 @@ pub struct ViewState {
   pub help_filter: String,
   /// Whether typed keys are currently editing [`Self::help_filter`].
   pub help_filter_editing: bool,
+  /// Whether the help page is the Ctrl+h page of every command, not the per-view `?` menu.
+  pub help_everything: bool,
+  /// The first line the Ctrl+h page shows.
+  pub help_scroll: usize,
   /// Formatted Help rows for the current width/keys/filter; `None` until the
   /// Help menu is first prepared for rendering.
   pub help_menu_model: Option<HelpMenuModel>,

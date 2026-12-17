@@ -13,8 +13,67 @@ enum Direction {
 }
 
 pub(super) fn open(app: &mut App) {
+  app.view.help_everything = false;
   clear_filter(app);
   app.apply(Action::Navigate(NavTarget::Help));
+}
+
+/// Ctrl+h: the help page of every command and key, grouped by view. Opens over the current
+/// screen; the same page is the help menu's route, so closing it returns to where the user was.
+pub(super) fn open_everything(app: &mut App) {
+  clear_filter(app);
+  app.view.help_scroll = 0;
+  app.view.help_everything = true;
+  app.apply(Action::Navigate(NavTarget::Help));
+}
+
+/// Closes the Ctrl+h page and returns to the screen it opened over.
+fn close_everything(app: &mut App) {
+  app.view.help_everything = false;
+  clear_filter(app);
+  app.pop_navigation_stack();
+}
+
+/// Lines the Ctrl+h page moves by for PgUp and PgDn.
+const EVERYTHING_PAGE_LINES: usize = 10;
+
+fn scroll_everything(app: &mut App, delta: isize) {
+  let last = crate::tui::ui::help::keys_page_lines(app)
+    .len()
+    .saturating_sub(1);
+  let next = app.view.help_scroll as isize + delta;
+  app.view.help_scroll = next.clamp(0, last as isize) as usize;
+}
+
+/// Keys on the Ctrl+h page. Typing filters the rows; `q`, `j`, `k`, `g` and `G` act as keys only
+/// while the filter is empty. Esc and Ctrl+h close the page.
+fn everything_handler(key: Key, app: &mut App) {
+  let unfiltered = app.view.help_filter.is_empty();
+  match key {
+    Key::Ctrl('h') | Key::Esc => close_everything(app),
+    Key::Char('q') if unfiltered => close_everything(app),
+    Key::Backspace => {
+      app.view.help_filter.pop();
+      app.view.help_scroll = 0;
+    }
+    Key::Down | Key::Ctrl('n') => scroll_everything(app, 1),
+    Key::Up | Key::Ctrl('p') => scroll_everything(app, -1),
+    Key::Char('j') if unfiltered => scroll_everything(app, 1),
+    Key::Char('k') if unfiltered => scroll_everything(app, -1),
+    Key::PageDown => scroll_everything(app, EVERYTHING_PAGE_LINES as isize),
+    Key::PageUp => scroll_everything(app, -(EVERYTHING_PAGE_LINES as isize)),
+    Key::Char('g') if unfiltered => app.view.help_scroll = 0,
+    Key::Char('G') if unfiltered => {
+      app.view.help_scroll = crate::tui::ui::help::keys_page_lines(app)
+        .len()
+        .saturating_sub(1);
+    }
+    Key::Char(c) => {
+      app.view.help_filter.push(c);
+      app.view.help_scroll = 0;
+    }
+    _ => {}
+  };
 }
 
 pub(super) fn clear_filter(app: &mut App) {
@@ -24,6 +83,10 @@ pub(super) fn clear_filter(app: &mut App) {
 }
 
 pub fn handler(key: Key, app: &mut App) {
+  if app.view.help_everything {
+    everything_handler(key, app);
+    return;
+  }
   if app.view.help_filter_editing {
     handle_filter_input(key, app);
     return;

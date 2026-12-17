@@ -755,6 +755,7 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       Literal("Enter / a / P / i"),
       help.context_general,
     ),
+    row(help.keys_help_page, Literal("Ctrl+h"), help.context_general),
   ]
 }
 
@@ -1333,6 +1334,12 @@ mod tests {
     })
     .collect();
     entries.extend(home_rows.iter().cloned());
+    // The Ctrl+h row is the table's last row: the page that lists every command.
+    entries.push(vec![
+      crate::core::i18n::EN.help.keys_help_page.to_string(),
+      "Ctrl+h".to_string(),
+      crate::core::i18n::EN.help.context_general.to_string(),
+    ]);
     let enabled = |row: &Vec<String>| {
       row[0] != "Move selection to middle of list"
         && (cfg!(feature = "cover-art") || row[0] != "Go to cover art view")
@@ -1412,6 +1419,11 @@ mod tests {
       expected.push(cross_detail.clone());
       expected.extend(player_rows.iter().cloned());
       expected.extend(home_rows.iter().cloned());
+      expected.push(vec![
+        crate::core::i18n::EN.help.keys_help_page.to_string(),
+        "Ctrl+h".to_string(),
+        crate::core::i18n::EN.help.context_general.to_string(),
+      ]);
       // Per-screen rows show a disabled binding as "disabled"; the raw table above shows its key.
       for row in expected
         .iter_mut()

@@ -97,6 +97,11 @@ fn should_route_friends_before_globals(key: Key, app: &App) -> bool {
     )
 }
 
+/// Ctrl+h: the page of every command and key, over the current screen.
+pub fn open_keys_page(app: &mut App) {
+  help_menu::open_everything(app);
+}
+
 pub fn handle_app(key: Key, app: &mut App) {
   // The Player's find chooser is a modal: it takes its own keys before any global binding.
   if app.get_current_route().active_block == ActiveBlock::Player && app.player_find().is_some() {
@@ -164,7 +169,9 @@ pub fn handle_app(key: Key, app: &mut App) {
   // Help filtering is an inline modal input. Give it priority over global
   // bindings so queries can contain keys such as d, n, p, q, or ?.
   if app.get_current_route().active_block == ActiveBlock::HelpMenu
-    && (app.view.help_filter_editing || key == app.user_config.keys.search)
+    && (app.view.help_filter_editing
+      || app.view.help_everything
+      || key == app.user_config.keys.search)
   {
     help_menu::handler(key, app);
     return;

@@ -1,4 +1,11 @@
 use crate::core::app::App;
+use ratatui::{
+  layout::{Constraint, Layout},
+  style::{Modifier, Style},
+  text::{Line, Span},
+  widgets::Paragraph,
+  Frame,
+};
 
 /// Truncate and pad a help-table cell by terminal columns, not UTF-8 bytes or
 /// scalar values. Wide Chinese characters must not consume the next column.
@@ -195,5 +202,141 @@ mod tests {
     // "i\u{307}" matches inside the lowering of 'İ'; the highlight covers the
     // whole original char rather than slicing mid-char.
     assert_eq!(help_match_ranges("İx", "i\u{307}"), vec![(0, 2)]);
+  }
+}
+
+/// Width of the key column on the Ctrl+h page.
+const KEY_COLUMN: usize = 16;
+
+/// One line of the Ctrl+h page: the name of a view, or a command with its key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeysLine {
+  Group(String),
+  Command { key: String, what: String },
+}
+
+/// The Ctrl+h page's lines for the current filter: every command, grouped by the view it belongs
+/// to, each group named above its commands, in the order the views first appear in the table.
+pub fn keys_page_lines(app: &App) -> Vec<KeysLine> {
+  let mut groups: Vec<(String, Vec<KeysLine>)> = Vec::new();
+  for row in get_filtered_help_docs(app) {
+    let [what, key, context] = row.as_slice() else {
+      continue;
+    };
+    let command = KeysLine::Command {
+      key: key.clone(),
+      what: what.clone(),
+    };
+    match groups.iter_mut().find(|(name, _)| name == context) {
+      Some((_, lines)) => lines.push(command),
+      None => groups.push((context.clone(), vec![command])),
+    }
+  }
+  groups
+    .into_iter()
+    .flat_map(|(name, lines)| std::iter::once(KeysLine::Group(name)).chain(lines))
+    .collect()
+}
+
+/// The Ctrl+h page: every command and key, scrolled from `help_scroll`, with the filter line at
+/// the bottom.
+pub fn draw_keys_page(f: &mut Frame<'_>, app: &App) {
+  let [area] = f
+    .area()
+    .layout(&Layout::vertical([Constraint::Percentage(100)]).margin(2));
+  let [table, filter] = area.layout(&Layout::vertical([
+    Constraint::Min(0),
+    Constraint::Length(1),
+  ]));
+  let theme = app.user_config.theme;
+  let lines = keys_page_lines(app);
+  let visible = table.height as usize;
+  let start = app
+    .view
+    .help_scroll
+    .min(lines.len().saturating_sub(visible));
+  let rendered: Vec<Line> = lines
+    .iter()
+    .skip(start)
+    .take(visible)
+    .map(|line| match line {
+      KeysLine::Group(name) => Line::from(Span::styled(
+        name.clone(),
+        Style::default()
+          .fg(theme.active.into())
+          .add_modifier(Modifier::BOLD),
+      )),
+      KeysLine::Command { key, what } => Line::from(vec![
+        Span::styled(
+          super::util::pad_to_width(key, KEY_COLUMN),
+          Style::default()
+            .fg(theme.hint.into())
+            .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(what.clone(), Style::default().fg(theme.text.into())),
+      ]),
+    })
+    .collect();
+  f.render_widget(Paragraph::new(rendered), table);
+  let muted = Style::default().fg(theme.inactive.into());
+  f.render_widget(
+    Paragraph::new(format!(
+      "Filter: {}_   j/k scroll · PgUp/PgDn page · g/G top/bottom · Esc or Ctrl+h close",
+      app.view.help_filter
+    ))
+    .style(muted),
+    filter,
+  );
+}
+
+#[cfg(test)]
+mod keys_page_tests {
+  use super::*;
+  use ratatui::{backend::TestBackend, Terminal};
+
+  fn rendered(app: &App, width: u16, height: u16) -> Vec<String> {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|f| draw_keys_page(f, app)).unwrap();
+    let buffer = terminal.backend().buffer();
+    (0..height)
+      .map(|y| {
+        (0..width)
+          .filter_map(|x| buffer.cell((x, y)))
+          .map(|cell| cell.symbol())
+          .collect::<String>()
+      })
+      .collect()
+  }
+
+  #[test]
+  fn the_page_lists_every_command_under_its_view_at_140_by_40() {
+    let mut app = App::default();
+    app.view.help_everything = true;
+    let rows = rendered(&app, 140, 40);
+    let text = rows.join("\n");
+    assert!(rows.iter().any(|row| row.trim() == "Pagination"), "{text}");
+    assert!(text.contains("Scroll down to next result page"), "{text}");
+    // Filtered to this page's own row, the row is on screen under the view it belongs to.
+    app.view.help_filter = "every command".to_string();
+    let filtered = rendered(&app, 140, 40).join("\n");
+    assert!(
+      filtered.contains("Show every command and key"),
+      "{filtered}"
+    );
+    assert!(filtered.contains("Ctrl+h"), "{filtered}");
+    assert!(rows.iter().any(|row| row.contains("Filter:")), "{text}");
+  }
+
+  #[test]
+  fn typing_filters_the_page_and_drops_the_views_with_no_match() {
+    let mut app = App::default();
+    app.view.help_everything = true;
+    app.view.help_filter = "ctrl+h".to_string();
+    let lines = keys_page_lines(&app);
+    assert!(lines
+      .iter()
+      .any(|line| matches!(line, KeysLine::Command { key, .. } if key == "Ctrl+h")));
+    assert!(matches!(lines.first(), Some(KeysLine::Group(name)) if name == "General"));
+    assert!(lines.len() < 6, "{lines:?}");
   }
 }
