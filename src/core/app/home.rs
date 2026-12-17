@@ -1148,6 +1148,7 @@ mod tests {
   fn playlist_holding(name: &str, uris: &[&str]) -> CrossPlaylist {
     CrossPlaylist {
       name: name.into(),
+      offline: false,
       entries: uris
         .iter()
         .enumerate()
@@ -1167,6 +1168,7 @@ mod tests {
             duration_ms: Some(200_000),
             added: "2026-12-14T10:00:00Z".into(),
             candidates,
+            local_path: None,
           }
         })
         .collect(),
@@ -1191,6 +1193,8 @@ mod tests {
           name: list.name.clone(),
           entries: list.entries.len(),
           copies: Default::default(),
+          offline: false,
+          offline_bytes: 0,
         })
         .collect(),
     );

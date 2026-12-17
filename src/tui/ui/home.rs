@@ -528,6 +528,7 @@ pub(crate) mod snapshot_tests {
       in_playlists: Vec::new(),
       up_next: Vec::new(),
       from: Some("from Playlist: Late Focus".into()),
+      like: None,
       mode: "Zero",
       engine: "1:1 YT ↔ SC",
       repeat: "off",
