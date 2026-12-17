@@ -762,7 +762,6 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
 /// The help rows the app can serve now, as `[description, key, context]`;
 /// an unmet rebindable row stays, marked with the reason.
 pub fn help_rows(app: &App) -> Vec<Vec<String>> {
-  let keys = &app.user_config.keys;
   help_entries_for(app.strings())
     .into_iter()
     .filter_map(|entry| {
@@ -777,21 +776,305 @@ pub fn help_rows(app: &App) -> Vec<Vec<String>> {
           &availability.localized_hint(app.strings())?,
         )
       };
-      let key = match entry.key {
-        HelpKey::Binding(read) => {
-          let key = read(keys);
-          if key == Key::Unknown {
-            app.strings().help.key_disabled.to_string()
-          } else {
-            key.to_string()
-          }
-        }
-        HelpKey::Literal(text) => text.to_string(),
-        HelpKey::Custom(build) => build(app),
-      };
+      let key = key_label(app, &entry.key);
       Some(vec![description, key, entry.context.to_string()])
     })
     .collect()
+}
+
+/// The key label of a help row as this build binds it.
+fn key_label(app: &App, key: &HelpKey) -> String {
+  match key {
+    HelpKey::Binding(read) => {
+      let key = read(&app.user_config.keys);
+      if key == Key::Unknown {
+        app.strings().help.key_disabled.to_string()
+      } else {
+        key.to_string()
+      }
+    }
+    HelpKey::Literal(text) => text.to_string(),
+    HelpKey::Custom(build) => build(app),
+  }
+}
+
+/// The views the Ctrl+h page groups its rows under, in page order. A help row whose context
+/// is none of these keeps its own context as its group, after them.
+pub const PAGE_GROUPS: [&str; 8] = [
+  "Global",
+  "Home",
+  "Search",
+  "Queue",
+  "Player",
+  "Playlists",
+  "Playlist detail",
+  "Overlays/Link",
+];
+
+/// A key a view binds that the help table does not name. Listed on the Ctrl+h page only when
+/// its requirement is met and the group does not already show the same key.
+struct PageExtra {
+  group: &'static str,
+  key: &'static str,
+  what: &'static str,
+  needs: Requirement,
+}
+
+const fn extra(group: &'static str, key: &'static str, what: &'static str) -> PageExtra {
+  PageExtra {
+    group,
+    key,
+    what,
+    needs: Requirement::None,
+  }
+}
+
+const EXTRAS: &[PageExtra] = &[
+  extra("Home", "Tab", "Show the next home card"),
+  extra("Home", "h", "Show the previous home card"),
+  extra("Home", "l", "Show the next home card"),
+  extra("Home", "Enter", "Open the selected home item"),
+  extra("Home", "s", "Shuffle-play the selected home item"),
+  extra("Home", "e", "Cycle the autoplay engine"),
+  extra("Home", "N", "Create a new playlist"),
+  extra("Home", "v", "Preview the selected home item"),
+  extra("Home", "Ctrl+r", "Refresh the autoplay mixes"),
+  extra(
+    "Home",
+    "P",
+    "Save the now playing track or the selected recent track",
+  ),
+  extra("Home", "a", "Queue the selected recent track"),
+  extra(
+    "Home",
+    "i",
+    "Preview the selected recent track, or open the selected playlist",
+  ),
+  extra("Home", "D", "Delete the selected playlist"),
+  extra(
+    "Search",
+    "m",
+    "Link this result as a copy or pair it across sites",
+  ),
+  extra("Search", "Enter", "Play the selected result"),
+  extra("Search", "a", "Queue the selected result"),
+  extra(
+    "Search",
+    "A",
+    "Queue every track of the selected album or set",
+  ),
+  extra("Search", "w", "Add the selected track to a playlist"),
+  extra("Search", "i", "Add the selected track to the inbox"),
+  extra("Search", "P", "Save the selected track"),
+  extra("Search", "Tab | l", "Switch to the next results column"),
+  extra("Search", "h", "Switch to the previous results column"),
+  PageExtra {
+    group: "Search",
+    key: "r",
+    what: "Recommended tracks from the selected result",
+    needs: SESSION,
+  },
+  PageExtra {
+    group: "Search",
+    key: "s",
+    what: "Save the selected track to your library",
+    needs: SESSION,
+  },
+  PageExtra {
+    group: "Search",
+    key: "D",
+    what: "Remove the selected album, artist or playlist from your library",
+    needs: SESSION,
+  },
+  extra("Queue", "Enter", "Play the selected row"),
+  extra("Queue", "C", "Clear the queue"),
+  extra("Queue", "S", "Save the queue as a playlist"),
+  extra("Queue", "R", "Cycle repeat"),
+  extra("Queue", "a", "Cycle the queue mode"),
+  extra("Queue", "e", "Cycle the queue engine"),
+  extra("Queue", "c", "Reroll the queued mix"),
+  extra("Queue", "d", "Remove the selected row from the queue"),
+  extra("Queue", "J", "Move the selected row down"),
+  extra("Queue", "K", "Move the selected row up"),
+  extra("Queue", "P", "Save the selected row as a playlist"),
+  extra("Queue", "i", "Preview the selected row"),
+  extra(
+    "Queue",
+    "+",
+    "Play the selected queued track next, or raise the volume",
+  ),
+  extra("Player", "Enter", "Play this copy"),
+  extra("Player", "r", "Rematch this copy with the other sites"),
+  extra("Player", "y", "Find this track on YouTube"),
+  extra("Player", "s", "Find this track on SoundCloud"),
+  extra("Player", "b", "Find this track on Bandcamp"),
+  extra("Player", "f", "Find this track on the other sites"),
+  extra("Player", "v", "Sample the track"),
+  extra("Player", "o", "Open the track page"),
+  extra("Player", "L", "Like or unlike the track"),
+  extra("Player", "a", "Queue this copy"),
+  extra("Player", "P", "Save this track"),
+  extra("Playlists", "Enter", "Play the selected playlist"),
+  extra("Playlists", "s", "Shuffle the selected playlist"),
+  extra("Playlists", "O", "Keep the selected playlist offline"),
+  extra("Playlists", "D", "Delete the selected playlist"),
+  extra("Playlists", "N", "Create a new playlist"),
+  extra("Playlists", "r", "Rename the selected playlist"),
+  extra("Playlists", "x", "Rescan the selected playlist's links"),
+  extra("Playlists", "I", "Import a playlist"),
+  extra("Playlist detail", "Enter", "Play from the selected entry"),
+  extra("Playlist detail", "s", "Shuffle-play this playlist"),
+  extra("Playlist detail", "J", "Move the selected entry down"),
+  extra("Playlist detail", "K", "Move the selected entry up"),
+  extra(
+    "Playlist detail",
+    "+",
+    "Add the playing track to this playlist",
+  ),
+  extra("Playlist detail", "x", "Rescan the selected entry"),
+  extra("Playlist detail", "a", "Queue the selected entry"),
+  extra(
+    "Playlist detail",
+    "d",
+    "Remove the selected entry from this playlist",
+  ),
+  extra("Playlist detail", "P", "Save the selected entry"),
+  extra("Playlist detail", "i", "Preview the selected entry"),
+  extra("Playlist detail", "D", "Delete this playlist"),
+  extra("Playlist detail", "L", "Like the selected entry"),
+  extra(
+    "Overlays/Link",
+    "Enter",
+    "Link the copy to the chosen track",
+  ),
+  extra("Overlays/Link", "Esc", "Close the link menu"),
+  extra("Overlays/Link", "Up/Down", "Move the choice"),
+  extra("Overlays/Link", "Ctrl+n/p", "Move the choice"),
+  extra(
+    "Overlays/Link",
+    "j/k",
+    "Move the choice while the filter is empty",
+  ),
+  extra("Overlays/Link", "Backspace", "Shorten the filter"),
+  extra("Overlays/Link", "letters", "Filter the choices"),
+];
+
+fn add_page_row(
+  groups: &mut Vec<(String, Vec<Vec<String>>)>,
+  group: String,
+  what: String,
+  key: String,
+) {
+  let row = vec![what, key, group.clone()];
+  match groups.iter_mut().find(|(name, _)| *name == group) {
+    Some((_, rows)) => rows.push(row),
+    None => groups.push((group, vec![row])),
+  }
+}
+
+/// The rows of the Ctrl+h page as `[description, key, group]`, grouped by view in
+/// [`PAGE_GROUPS`] order. It draws the same help table as [`help_rows`] and the view key
+/// list in [`EXTRAS`], and leaves out every row whose requirement this session does not meet.
+pub fn keys_page_rows(app: &App) -> Vec<Vec<String>> {
+  let help = &app.strings().help;
+  let mut groups: Vec<(String, Vec<Vec<String>>)> = Vec::new();
+  for entry in help_entries_for(app.strings()) {
+    if !app.availability(entry.needs).is_available() {
+      continue;
+    }
+    let group = match entry.context {
+      context
+        if [
+          help.context_general,
+          help.context_global,
+          help.context_pagination,
+          help.context_layout,
+          help.context_help,
+          help.context_playbar,
+        ]
+        .contains(&context) =>
+      {
+        PAGE_GROUPS[0].to_string()
+      }
+      context
+        if [
+          help.context_search_input,
+          help.context_search_results,
+          help.context_general_playlist_search,
+        ]
+        .contains(&context) =>
+      {
+        PAGE_GROUPS[2].to_string()
+      }
+      context if context == help.context_queue => PAGE_GROUPS[3].to_string(),
+      context if context == help.context_player || context == help.context_lyrics => {
+        PAGE_GROUPS[4].to_string()
+      }
+      context
+        if [
+          help.context_playlists_view,
+          help.context_cross_playlists,
+          help.context_sidebar_playlists,
+          help.context_playlist_sync,
+          help.context_sortable_lists,
+        ]
+        .contains(&context) =>
+      {
+        PAGE_GROUPS[5].to_string()
+      }
+      context
+        if [
+          help.context_playlist,
+          help.context_playlist_tracks,
+          help.context_filtered_playlist_tracks,
+          help.context_selected_playlist,
+        ]
+        .contains(&context) =>
+      {
+        PAGE_GROUPS[6].to_string()
+      }
+      context
+        if [
+          help.context_playlist_picker,
+          help.context_add_track,
+          help.context_save_album,
+        ]
+        .contains(&context) =>
+      {
+        PAGE_GROUPS[7].to_string()
+      }
+      other => other.to_string(),
+    };
+    add_page_row(
+      &mut groups,
+      group,
+      entry.description.to_string(),
+      key_label(app, &entry.key),
+    );
+  }
+  for extra in EXTRAS {
+    if !app.availability(extra.needs).is_available() {
+      continue;
+    }
+    let shown = groups
+      .iter()
+      .any(|(group, rows)| group == extra.group && rows.iter().any(|row| row[1] == extra.key));
+    if !shown {
+      add_page_row(
+        &mut groups,
+        extra.group.to_string(),
+        extra.what.to_string(),
+        extra.key.to_string(),
+      );
+    }
+  }
+  groups.sort_by_key(|(name, _)| {
+    PAGE_GROUPS
+      .iter()
+      .position(|group| group == name)
+      .unwrap_or(PAGE_GROUPS.len())
+  });
+  groups.into_iter().flat_map(|(_, rows)| rows).collect()
 }
 
 /// Where the terminal offers a shared [`Action`].

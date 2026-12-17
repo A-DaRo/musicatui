@@ -6,6 +6,7 @@ use ratatui::{
   widgets::Paragraph,
   Frame,
 };
+use unicode_width::UnicodeWidthStr;
 
 /// Truncate and pad a help-table cell by terminal columns, not UTF-8 bytes or
 /// scalar values. Wide Chinese characters must not consume the next column.
@@ -205,9 +206,6 @@ mod tests {
   }
 }
 
-/// Width of the key column on the Ctrl+h page.
-const KEY_COLUMN: usize = 16;
-
 /// One line of the Ctrl+h page: the name of a view, or a command with its key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeysLine {
@@ -215,31 +213,50 @@ pub enum KeysLine {
   Command { key: String, what: String },
 }
 
-/// The Ctrl+h page's lines for the current filter: every command, grouped by the view it belongs
-/// to, each group named above its commands, in the order the views first appear in the table.
+/// The page's lines in order: each view's name, then its commands, after the filter.
 pub fn keys_page_lines(app: &App) -> Vec<KeysLine> {
-  let mut groups: Vec<(String, Vec<KeysLine>)> = Vec::new();
-  for row in get_filtered_help_docs(app) {
-    let [what, key, context] = row.as_slice() else {
+  let mut lines: Vec<KeysLine> = Vec::new();
+  let mut current: Option<String> = None;
+  for row in filter_help_docs(
+    crate::tui::keymap::keys_page_rows(app),
+    &app.view.help_filter,
+  ) {
+    let [what, key, group] = row.as_slice() else {
       continue;
     };
-    let command = KeysLine::Command {
+    if current.as_ref() != Some(group) {
+      lines.push(KeysLine::Group(group.clone()));
+      current = Some(group.clone());
+    }
+    lines.push(KeysLine::Command {
       key: key.clone(),
       what: what.clone(),
-    };
-    match groups.iter_mut().find(|(name, _)| name == context) {
-      Some((_, lines)) => lines.push(command),
-      None => groups.push((context.clone(), vec![command])),
-    }
+    });
   }
-  groups
-    .into_iter()
-    .flat_map(|(name, lines)| std::iter::once(KeysLine::Group(name)).chain(lines))
-    .collect()
+  lines
 }
 
-/// The Ctrl+h page: every command and key, scrolled from `help_scroll`, with the filter line at
-/// the bottom.
+/// The key column's width for the commands on screen: the longest key label, at most 40% of
+/// the table's width. A longer label is cut to that width.
+fn key_column_width<'a>(lines: impl Iterator<Item = &'a KeysLine>, width: usize) -> usize {
+  let longest = lines
+    .filter_map(|line| match line {
+      KeysLine::Command { key, .. } => Some(key.width()),
+      KeysLine::Group(_) => None,
+    })
+    .max()
+    .unwrap_or(0);
+  longest.min(width * 2 / 5)
+}
+
+/// The key cell, padded to its column with the gap after it, and the description cut to the
+/// width left. A key label longer than the column is cut with an ellipsis.
+fn command_cells(key: &str, what: &str, width: usize, key_width: usize) -> (String, String) {
+  let key = super::util::truncate_text(key, key_width);
+  let what = super::util::truncate_text(what, width.saturating_sub(key_width + 1));
+  (super::util::pad_to_width(&key, key_width + 1), what)
+}
+
 pub fn draw_keys_page(f: &mut Frame<'_>, app: &App) {
   let [area] = f
     .area()
@@ -255,10 +272,11 @@ pub fn draw_keys_page(f: &mut Frame<'_>, app: &App) {
     .view
     .help_scroll
     .min(lines.len().saturating_sub(visible));
-  let rendered: Vec<Line> = lines
-    .iter()
-    .skip(start)
-    .take(visible)
+  let shown: Vec<&KeysLine> = lines.iter().skip(start).take(visible).collect();
+  let width = table.width as usize;
+  let key_width = key_column_width(shown.iter().copied(), width);
+  let rendered: Vec<Line> = shown
+    .into_iter()
     .map(|line| match line {
       KeysLine::Group(name) => Line::from(Span::styled(
         name.clone(),
@@ -266,15 +284,18 @@ pub fn draw_keys_page(f: &mut Frame<'_>, app: &App) {
           .fg(theme.active.into())
           .add_modifier(Modifier::BOLD),
       )),
-      KeysLine::Command { key, what } => Line::from(vec![
-        Span::styled(
-          super::util::pad_to_width(key, KEY_COLUMN),
-          Style::default()
-            .fg(theme.hint.into())
-            .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(what.clone(), Style::default().fg(theme.text.into())),
-      ]),
+      KeysLine::Command { key, what } => {
+        let (key, what) = command_cells(key, what, width, key_width);
+        Line::from(vec![
+          Span::styled(
+            key,
+            Style::default()
+              .fg(theme.hint.into())
+              .add_modifier(Modifier::BOLD),
+          ),
+          Span::styled(what, Style::default().fg(theme.text.into())),
+        ])
+      }
     })
     .collect();
   f.render_widget(Paragraph::new(rendered), table);
@@ -314,7 +335,7 @@ mod keys_page_tests {
     app.view.help_everything = true;
     let rows = rendered(&app, 140, 40);
     let text = rows.join("\n");
-    assert!(rows.iter().any(|row| row.trim() == "Pagination"), "{text}");
+    assert!(rows.iter().any(|row| row.trim() == "Global"), "{text}");
     assert!(text.contains("Scroll down to next result page"), "{text}");
     // Filtered to this page's own row, the row is on screen under the view it belongs to.
     app.view.help_filter = "every command".to_string();
@@ -336,7 +357,88 @@ mod keys_page_tests {
     assert!(lines
       .iter()
       .any(|line| matches!(line, KeysLine::Command { key, .. } if key == "Ctrl+h")));
-    assert!(matches!(lines.first(), Some(KeysLine::Group(name)) if name == "General"));
+    assert!(matches!(lines.first(), Some(KeysLine::Group(name)) if name == "Global"));
     assert!(lines.len() < 6, "{lines:?}");
+  }
+
+  fn page_app() -> App {
+    let mut app = App::default();
+    app.view.help_everything = true;
+    app
+  }
+
+  fn filtered_rows(filter: &str) -> Vec<String> {
+    let mut app = page_app();
+    app.view.help_filter = filter.to_string();
+    keys_page_lines(&app)
+      .into_iter()
+      .filter_map(|line| match line {
+        KeysLine::Command { key, what } => Some(format!("{key} {what}")),
+        KeysLine::Group(_) => None,
+      })
+      .collect()
+  }
+
+  #[test]
+  fn the_key_cell_keeps_a_gap_before_the_description() {
+    let (cell, what) = command_cells("<Shift+Tab>", "Previous column", 40, 12);
+    assert_eq!(cell, "<Shift+Tab>  ");
+    assert_eq!(what, "Previous column");
+    let (cell, what) = command_cells("<Ctrl+Shift+Enter>", "Long label", 40, 8);
+    assert_eq!(cell.width(), 9);
+    assert!(cell.ends_with(' ') && cell.contains('…'), "{cell:?}");
+    assert_eq!(what, "Long label");
+    let (_, what) = command_cells(
+      "k",
+      "A description that is much too long for the width",
+      20,
+      4,
+    );
+    assert!(what.ends_with('…') && what.width() <= 15, "{what:?}");
+  }
+
+  #[test]
+  fn the_views_bound_keys_are_on_the_page_and_filter_to_their_rows() {
+    let page = filtered_rows("");
+    assert!(page
+      .iter()
+      .any(|row| row.starts_with("m ") && row.contains("Link")));
+    for word in ["link", "rematch", "offline", "like"] {
+      assert!(
+        !filtered_rows(word).is_empty(),
+        "filtering {word:?} finds no row"
+      );
+    }
+    assert!(filtered_rows("rematch")
+      .iter()
+      .any(|row| row.starts_with("r ")));
+    assert!(filtered_rows("offline")
+      .iter()
+      .any(|row| row.starts_with("O ")));
+  }
+
+  #[test]
+  fn without_a_spotify_session_the_page_names_no_unavailable_row() {
+    let app = page_app();
+    let rows = crate::tui::keymap::keys_page_rows(&app);
+    assert!(rows.iter().all(|row| !row[0].contains("needs Spotify")));
+    assert!(rows.iter().all(|row| !row[0].contains("(needs")));
+  }
+
+  #[test]
+  fn the_key_column_is_as_wide_as_the_longest_visible_label_and_capped_at_40_percent() {
+    let lines = vec![
+      KeysLine::Group("Global".into()),
+      KeysLine::Command {
+        key: "Ctrl+r".into(),
+        what: "x".into(),
+      },
+      KeysLine::Command {
+        key: "Up/Down".into(),
+        what: "y".into(),
+      },
+    ];
+    assert_eq!(key_column_width(lines.iter(), 100), 7);
+    assert_eq!(key_column_width(lines.iter(), 10), 4);
   }
 }
