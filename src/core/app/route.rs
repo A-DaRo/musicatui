@@ -45,6 +45,12 @@ pub enum DialogContext {
   /// Confirm removing one entry from the open Playlist Detail: `y` removes it, any other key
   /// keeps it.
   RemoveCrossEntryConfirm,
+  /// Confirm emptying the user queue on the play queue screen: `y` clears it, any other key
+  /// keeps it.
+  ClearPlayQueueConfirm,
+  /// Ask whether the suggestions go into the playlist being saved from the play queue: `y`
+  /// includes them, `n` leaves them out, Esc cancels the save.
+  SavePlayQueueConfirm,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -143,6 +149,8 @@ pub enum InputContext {
   NewPlaylistName,
   /// The new name of a playlist being renamed on the Playlists view.
   RenamePlaylist,
+  /// The name of the playlist the play queue's picks are saved to.
+  SaveQueueName,
 }
 
 #[derive(Clone, PartialEq, Debug)]

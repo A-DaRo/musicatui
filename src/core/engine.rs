@@ -83,6 +83,35 @@ impl AlgoMode {
   }
 }
 
+/// How the play queue repeats. `List` replays a playlist's tracks once the user queue runs out,
+/// in zero mode only; `Track` replays the track that is playing when it ends on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PlayRepeat {
+  #[default]
+  Off,
+  List,
+  Track,
+}
+
+impl PlayRepeat {
+  /// The next mode in the cycle Off, List, Track.
+  pub fn next(self) -> Self {
+    match self {
+      PlayRepeat::Off => PlayRepeat::List,
+      PlayRepeat::List => PlayRepeat::Track,
+      PlayRepeat::Track => PlayRepeat::Off,
+    }
+  }
+
+  pub fn label(self) -> &'static str {
+    match self {
+      PlayRepeat::Off => "off",
+      PlayRepeat::List => "list",
+      PlayRepeat::Track => "track",
+    }
+  }
+}
+
 /// Which recommenders fill the algo buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Engine {
@@ -108,9 +137,9 @@ impl Engine {
 
   pub fn label(self) -> &'static str {
     match self {
-      Engine::Alternate => "1:1 YT ↔ SC",
-      Engine::YouTubeOnly => "YTM",
-      Engine::SoundCloudOnly => "SC",
+      Engine::Alternate => "1:1 YT↔SC",
+      Engine::YouTubeOnly => "YT only",
+      Engine::SoundCloudOnly => "SC only",
     }
   }
 
@@ -240,6 +269,9 @@ pub struct PlayQueue {
   pending: bool,
   /// Whose turn it is next in the 1:1 alternation (index into `engine.sites()`).
   turn: usize,
+  repeat: PlayRepeat,
+  /// The playlist the user queue was started from, replayed by [`PlayRepeat::List`].
+  origin: Vec<QueueItem>,
 }
 
 impl PlayQueue {
@@ -256,11 +288,33 @@ impl PlayQueue {
       generation: 0,
       pending: false,
       turn: 0,
+      repeat: PlayRepeat::Off,
+      origin: Vec::new(),
     }
   }
 
   pub fn mode(&self) -> AlgoMode {
     self.mode
+  }
+
+  pub fn repeat(&self) -> PlayRepeat {
+    self.repeat
+  }
+
+  /// Cycles Off, List, Track; returns the new mode.
+  pub fn cycle_repeat(&mut self) -> PlayRepeat {
+    self.repeat = self.repeat.next();
+    self.repeat
+  }
+
+  /// Whether the playlist list repeats: zero mode, the list was started and repeat is on.
+  pub fn list_repeats(&self) -> bool {
+    self.mode == AlgoMode::Zero && self.repeat == PlayRepeat::List && !self.origin.is_empty()
+  }
+
+  /// Whether a track that ends on its own plays again.
+  pub fn repeat_track_replays(&self) -> bool {
+    self.repeat == PlayRepeat::Track && self.now.is_some()
   }
 
   pub fn engine(&self) -> Engine {
@@ -327,6 +381,7 @@ impl PlayQueue {
   /// Starts a playlist: its tracks become the user queue and the mode becomes zero.
   pub fn start_playlist(&mut self, tracks: Vec<QueueItem>) {
     self.mode = AlgoMode::Zero;
+    self.origin = tracks.clone();
     self.user = tracks.into();
     self.invalidate_buffer();
   }
@@ -339,7 +394,43 @@ impl PlayQueue {
       self.engine = engine;
     }
     self.user.clear();
+    self.origin.clear();
     self.invalidate_buffer();
+  }
+
+  /// Empties the user queue (the playing track and the suggestions stay). A playlist's list
+  /// repeat stops too, so the cleared tracks do not come back.
+  pub fn clear_user(&mut self) {
+    self.user.clear();
+    self.origin.clear();
+  }
+
+  /// Moves suggestion `index` to the end of the user queue. Returns whether it existed.
+  pub fn promote_algo(&mut self, index: usize) -> bool {
+    match self.algo.remove(index) {
+      Some(item) => {
+        self.enqueue(item);
+        true
+      }
+      None => false,
+    }
+  }
+
+  /// Makes row `index` (user queue first, then suggestions) the next track: the rows before it
+  /// in the user queue go, and for a suggestion the whole user queue and the suggestions before
+  /// it go. Returns whether the row existed.
+  pub fn skip_to(&mut self, index: usize) -> bool {
+    let user_len = self.user.len();
+    if index < user_len {
+      self.user.drain(..index);
+      true
+    } else if index - user_len < self.algo.len() {
+      self.user.clear();
+      self.algo.drain(..index - user_len);
+      true
+    } else {
+      false
+    }
   }
 
   /// Starts a platform's mix with its own tracks as the user queue: the mode becomes total, so
@@ -355,6 +446,9 @@ impl PlayQueue {
     if let Some(done) = self.now.take() {
       self.remember(&done);
     }
+    if self.list_repeats() && self.user.is_empty() {
+      self.user = self.origin.iter().cloned().collect();
+    }
     self.now = self.user.pop_front().or_else(|| {
       if self.mode == AlgoMode::Zero {
         None
@@ -363,6 +457,15 @@ impl PlayQueue {
       }
     });
     self.now.as_ref()
+  }
+
+  /// The move at the end of a track that ended on its own: under [`PlayRepeat::Track`] the same
+  /// track plays again. A manual skip always moves on ([`Self::advance`]).
+  pub fn advance_after_end(&mut self) -> Option<&QueueItem> {
+    if self.repeat_track_replays() {
+      return self.now.as_ref();
+    }
+    self.advance()
   }
 
   fn remember(&mut self, item: &QueueItem) {
@@ -826,5 +929,108 @@ mod tests {
     );
     assert_eq!(added, 1);
     assert_eq!(q.algo_buffer().next().unwrap().artist, "y");
+  }
+
+  fn zero_queue_of(titles: &[&str]) -> PlayQueue {
+    let mut q = PlayQueue::new(AlgoMode::Zero, Engine::Alternate, 4);
+    q.start_playlist(
+      titles
+        .iter()
+        .map(|t| item(CandidateSite::YouTube, "a", t))
+        .collect(),
+    );
+    q
+  }
+
+  #[test]
+  fn repeat_cycles_off_list_track_and_back() {
+    let mut q = PlayQueue::new(AlgoMode::Zero, Engine::Alternate, 4);
+    assert_eq!(q.repeat(), PlayRepeat::Off);
+    assert_eq!(q.cycle_repeat(), PlayRepeat::List);
+    assert_eq!(q.cycle_repeat(), PlayRepeat::Track);
+    assert_eq!(q.cycle_repeat(), PlayRepeat::Off);
+  }
+
+  #[test]
+  fn list_repeat_replays_the_playlist_in_zero_mode_when_it_runs_out() {
+    let mut q = zero_queue_of(&["1", "2"]);
+    q.repeat = PlayRepeat::List;
+    q.advance();
+    q.advance();
+    assert_eq!(q.advance().map(|i| i.title.clone()), Some("1".into()));
+  }
+
+  #[test]
+  fn list_repeat_does_not_wrap_outside_zero_mode() {
+    let mut q = PlayQueue::new(AlgoMode::Partial, Engine::Alternate, 4);
+    q.enqueue(item(CandidateSite::YouTube, "a", "1"));
+    q.repeat = PlayRepeat::List;
+    q.advance();
+    assert!(q.advance().is_none());
+  }
+
+  #[test]
+  fn track_repeat_replays_the_ended_track_but_a_manual_skip_moves_on() {
+    let mut q = zero_queue_of(&["1", "2"]);
+    q.repeat = PlayRepeat::Track;
+    q.advance();
+    assert_eq!(
+      q.advance_after_end().map(|i| i.title.clone()),
+      Some("1".into())
+    );
+    assert_eq!(q.advance().map(|i| i.title.clone()), Some("2".into()));
+  }
+
+  #[test]
+  fn clearing_the_picks_keeps_the_playing_track_and_stops_the_list_repeat() {
+    let mut q = zero_queue_of(&["1", "2"]);
+    q.repeat = PlayRepeat::List;
+    q.advance();
+    q.clear_user();
+    assert_eq!(q.user_len(), 0);
+    assert_eq!(q.now_playing().map(|i| i.title.clone()), Some("1".into()));
+    assert!(q.advance().is_none());
+  }
+
+  #[test]
+  fn promoting_a_suggestion_appends_it_to_the_user_queue() {
+    let mut q = PlayQueue::new(AlgoMode::Partial, Engine::Alternate, 4);
+    q.enqueue(item(CandidateSite::YouTube, "a", "1"));
+    let req = q.refill_request().unwrap();
+    q.accept_refill(req.generation, lists(&[("x", "2")], &[("y", "3")]));
+    let titles_before = q.algo_len();
+    assert!(q.promote_algo(0));
+    assert_eq!(
+      q.user_queue().last().map(|i| i.artist.clone()),
+      Some("x".into())
+    );
+    assert_eq!(q.algo_len(), titles_before - 1);
+    assert!(!q.promote_algo(99));
+  }
+
+  #[test]
+  fn playing_a_user_row_drops_the_picks_before_it() {
+    let mut q = zero_queue_of(&["1", "2", "3"]);
+    assert!(q.skip_to(1));
+    assert_eq!(
+      q.user_queue().map(|i| i.title.clone()).collect::<Vec<_>>(),
+      vec!["2", "3"]
+    );
+    assert!(!q.skip_to(5));
+  }
+
+  #[test]
+  fn playing_a_suggestion_drops_the_user_queue_and_the_suggestions_before_it() {
+    let mut q = PlayQueue::new(AlgoMode::Partial, Engine::Alternate, 4);
+    q.enqueue(item(CandidateSite::YouTube, "a", "1"));
+    let req = q.refill_request().unwrap();
+    q.accept_refill(
+      req.generation,
+      lists(&[("x", "2"), ("z", "4")], &[("y", "3")]),
+    );
+    assert!(q.skip_to(q.user_len() + 1));
+    assert_eq!(q.user_len(), 0);
+    assert_eq!(q.algo_len(), q.algo_buffer().count());
+    assert!(q.advance().is_some());
   }
 }

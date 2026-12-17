@@ -15,6 +15,8 @@ pub fn handler(key: Key, app: &mut App) {
     DialogContext::PlaylistSyncPicker => handle_playlist_sync_picker(key, app),
     DialogContext::DeleteCrossPlaylistConfirm => handle_delete_cross_playlist(key, app),
     DialogContext::RemoveCrossEntryConfirm => handle_remove_cross_entry(key, app),
+    DialogContext::ClearPlayQueueConfirm => handle_clear_play_queue(key, app),
+    DialogContext::SavePlayQueueConfirm => handle_save_play_queue(key, app),
     DialogContext::PlaylistWindow
     | DialogContext::PlaylistSearch
     | DialogContext::RemoveTrackFromPlaylistConfirm
@@ -45,6 +47,33 @@ fn handle_remove_cross_entry(key: Key, app: &mut App) {
   }
 }
 
+/// `y` empties the user queue; any other key keeps it.
+fn handle_clear_play_queue(key: Key, app: &mut App) {
+  close_dialog(app);
+  if key == Key::Char('y') {
+    app.clear_play_queue_picks();
+  }
+}
+
+/// `y` saves the queue's picks and suggestions, `n` only the picks; Esc cancels the save, and
+/// other keys wait for an answer.
+fn handle_save_play_queue(key: Key, app: &mut App) {
+  let include_suggestions = match key {
+    Key::Char('y') => true,
+    Key::Char('n') => false,
+    Key::Esc | Key::Char('q') => {
+      close_dialog(app);
+      return;
+    }
+    _ => return,
+  };
+  let name = app.view.dialog.clone();
+  close_dialog(app);
+  if let Some(name) = name {
+    app.save_play_queue_as(&name, include_suggestions);
+  }
+}
+
 fn handle_confirmation_dialog(key: Key, app: &mut App, dialog_context: DialogContext) {
   match key {
     Key::Enter => {
@@ -65,6 +94,8 @@ fn handle_confirmation_dialog(key: Key, app: &mut App, dialog_context: DialogCon
           DialogContext::AddTrackToPlaylistPicker => {}
           DialogContext::DeleteCrossPlaylistConfirm => {}
           DialogContext::RemoveCrossEntryConfirm => {}
+          DialogContext::ClearPlayQueueConfirm => {}
+          DialogContext::SavePlayQueueConfirm => {}
           DialogContext::PlaylistSyncPicker => {}
         }
       } else if dialog_context == DialogContext::PersistKeybindingFallback {

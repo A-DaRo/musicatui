@@ -1,7 +1,8 @@
-//! The play queue screen (key 3), live mode: the header with mode and engine, the line for the
-//! track playing, the user queue, the algo continuation below a divider, and one hint line.
+//! The play queue screen (key 3), live mode: the header with mode, engine and repeat, the track
+//! playing (NOW), the user's picks (YOUR QUEUE), the suggestions below a dimmed divider, and one
+//! hint line. In preview mode the same screen shows a mix's or playlist's opening.
 
-use crate::core::app::{ActiveBlock, App};
+use crate::core::app::{ActiveBlock, App, InputContext};
 use crate::core::cross_playlists::CandidateSite;
 use crate::core::engine::{Origin, Preview, QueueItem};
 use crate::core::format::millis_to_minutes;
@@ -17,7 +18,10 @@ use ratatui::{
 };
 
 /// Keys shown on the hint line.
-pub const HINT: &str = "[a] Mode  [e] Engine  [c] Reroll  [d] Drop  [J/K] Move  [P] Save  [1] Home";
+pub const HINT: &str = "[Enter] Play  [J/K] Move  [d] Drop  [+] Promote  [C] Clear  [S] Save  [c] Reroll  [a] Mode  [e] Engine  [R] Repeat";
+
+/// The prompt that asks for the name of the playlist the picks are saved to.
+pub const SAVE_PROMPT: &str = "Save queue as: ";
 
 /// The tag and accent of a source, as the queue shows it.
 pub fn site_badge(site: CandidateSite) -> (&'static str, Color) {
@@ -28,9 +32,9 @@ pub fn site_badge(site: CandidateSite) -> (&'static str, Color) {
   }
 }
 
-/// The header: `Queue · Mode: [Partial] · Engine: [1:1 YT ↔ SC]`.
-pub fn header_text(mode: &str, engine: &str) -> String {
-  format!("Queue · Mode: [{mode}] · Engine: [{engine}]")
+/// The header: `Queue · Mode [Partial] · Engine [1:1 YT↔SC] · Repeat [off]`.
+pub fn header_text(mode: &str, engine: &str, repeat: &str) -> String {
+  format!("Queue · Mode [{mode}] · Engine [{engine}] · Repeat [{repeat}]")
 }
 
 /// The line a user row shows: `[SC] 1. Artist — Title  mm:ss`.
@@ -44,7 +48,7 @@ fn user_row_text(position: usize, item: &QueueItem, mark: &str) -> String {
   )
 }
 
-/// The line an algo row shows, with the recommender it came from: `… (← SC Related)`.
+/// The line a suggestion shows, with the recommender it came from: `… (← SC Related)`.
 fn algo_row_text(item: &QueueItem, mark: &str) -> String {
   let (tag, _) = site_badge(item.site);
   let hint = match &item.origin {
@@ -65,9 +69,9 @@ fn duration_text(duration_ms: Option<u64>) -> String {
     .unwrap_or_else(|| "--:--".to_string())
 }
 
-/// The divider between the user queue and the continuation.
+/// The divider between the user queue and the suggestions.
 pub fn divider_text(engine: &str, seed: usize) -> String {
-  format!("──── Algo Continuation [{engine} · seeded from #{seed}] ────")
+  format!("──── Suggestions [{engine} · seeded from #{seed}] ────")
 }
 
 /// The hint line of a preview.
@@ -78,8 +82,7 @@ pub fn draw_play_queue(f: &mut Frame<'_>, app: &App, area: Rect) {
     draw_preview(f, app, area, preview);
     return;
   }
-  let [header, now, body, hint] = area.layout(&Layout::vertical([
-    Constraint::Length(1),
+  let [header, body, hint] = area.layout(&Layout::vertical([
     Constraint::Length(1),
     Constraint::Min(0),
     Constraint::Length(1),
@@ -89,17 +92,56 @@ pub fn draw_play_queue(f: &mut Frame<'_>, app: &App, area: Rect) {
   let base = app.user_config.theme.base_style();
 
   f.render_widget(
-    Paragraph::new(header_text(queue.mode().label(), queue.engine().label()))
-      .style(base.add_modifier(Modifier::BOLD)),
+    Paragraph::new(header_text(
+      queue.mode().label(),
+      queue.engine().label(),
+      queue.repeat().label(),
+    ))
+    .style(base.add_modifier(Modifier::BOLD)),
     header,
   );
 
-  let now_line = match queue.now_playing() {
+  draw_rows(f, app, body);
+
+  let saving = app.get_current_route().active_block == ActiveBlock::Input
+    && app.view.input_context == InputContext::SaveQueueName;
+  if saving {
+    let name: String = app.view.input.iter().collect();
+    f.render_widget(
+      Paragraph::new(format!("{SAVE_PROMPT}{name}")).style(base),
+      hint,
+    );
+  } else {
+    f.render_widget(Paragraph::new(HINT).style(muted), hint);
+  }
+}
+
+/// NOW, YOUR QUEUE and the suggestions as one list. The cursor is mapped onto the list's lines,
+/// which include the headings and the divider.
+fn draw_rows(f: &mut Frame<'_>, app: &App, area: Rect) {
+  let marks = PlaybackMarks::of(app);
+  let queue = app.play_queue();
+  let muted = Style::default().fg(app.user_config.theme.hint.into());
+  let heading = Style::default().add_modifier(Modifier::BOLD);
+  let user_len = queue.user_len();
+  let algo_len = queue.algo_len();
+
+  if user_len == 0 && algo_len == 0 && queue.now_playing().is_none() {
+    f.render_widget(
+      Paragraph::new("Nothing queued. Start a playlist or a mix from Home (key 1).").style(muted),
+      area,
+    );
+    return;
+  }
+
+  let mut items: Vec<ListItem> = Vec::new();
+  items.push(ListItem::new(Span::styled("NOW", heading)));
+  match queue.now_playing() {
     Some(item) => {
       let (tag, accent) = site_badge(item.site);
       let position = millis_to_minutes(app.playback_position_ms().unwrap_or(0));
       let mut spans = vec![
-        Span::raw("NOW PLAYING ▶ "),
+        Span::raw(marks.row_prefix(Some(&item.uri))),
         Span::styled(
           format!("{tag}{} — {}", item.artist, item.title),
           Style::default().fg(accent),
@@ -112,39 +154,15 @@ pub fn draw_play_queue(f: &mut Frame<'_>, app: &App, area: Rect) {
       if let Origin::Playlist(name) = &item.origin {
         spans.push(Span::raw(format!("  [Playlist: {name}]")));
       }
-      Line::from(spans)
+      items.push(ListItem::new(Line::from(spans)));
     }
-    None => Line::from(Span::styled("NOTHING PLAYING", muted)),
-  };
-  f.render_widget(Paragraph::new(now_line).style(base), now);
-
-  draw_rows(f, app, body);
-
-  f.render_widget(Paragraph::new(HINT).style(muted), hint);
-}
-
-/// The user queue and the continuation as one list. The cursor is mapped onto the list's lines,
-/// which include the two headings and the divider.
-fn draw_rows(f: &mut Frame<'_>, app: &App, area: Rect) {
-  let marks = PlaybackMarks::of(app);
-  let queue = app.play_queue();
-  let muted = Style::default().fg(app.user_config.theme.hint.into());
-  let user_len = queue.user_len();
-  let algo_len = queue.algo_len();
-
-  if user_len == 0 && algo_len == 0 {
-    f.render_widget(
-      Paragraph::new("Nothing queued. Start a playlist or a mix from Home (key 1).").style(muted),
-      area,
-    );
-    return;
+    None => items.push(ListItem::new(Span::styled("  Nothing playing", muted))),
   }
 
-  let mut items: Vec<ListItem> = Vec::new();
-  items.push(ListItem::new(Line::from(Span::styled(
-    format!("USER QUEUE ({user_len})"),
-    Style::default().add_modifier(Modifier::BOLD),
-  ))));
+  items.push(ListItem::new(Span::styled(
+    format!("YOUR QUEUE ({user_len})"),
+    heading,
+  )));
   if user_len == 0 {
     items.push(ListItem::new(Span::styled("  nothing picked yet", muted)));
   }
@@ -171,11 +189,12 @@ fn draw_rows(f: &mut Frame<'_>, app: &App, area: Rect) {
     }
   }
 
-  // Map the cursor row onto its list line: user rows follow the heading, algo rows follow the
-  // divider (which is placed after the user block, or after its one placeholder line).
+  // Map the cursor row onto its list line: user rows follow their heading, suggestions follow
+  // the divider.
   let cursor = app.play_queue_cursor();
+  // The user rows start after NOW (two lines) and the YOUR QUEUE heading.
   let selected = if cursor < user_len {
-    1 + cursor
+    3 + cursor
   } else {
     algo_top + (cursor - user_len)
   };
@@ -261,16 +280,16 @@ mod tests {
   #[test]
   fn the_divider_names_the_engine_and_the_seed_position() {
     assert_eq!(
-      divider_text("1:1 YT ↔ SC", 2),
-      "──── Algo Continuation [1:1 YT ↔ SC · seeded from #2] ────"
+      divider_text("1:1 YT↔SC", 2),
+      "──── Suggestions [1:1 YT↔SC · seeded from #2] ────"
     );
   }
 
   #[test]
-  fn the_header_shows_mode_and_engine() {
+  fn the_header_shows_mode_engine_and_repeat() {
     assert_eq!(
-      header_text("Partial", "1:1 YT ↔ SC"),
-      "Queue · Mode: [Partial] · Engine: [1:1 YT ↔ SC]"
+      header_text("Partial", "1:1 YT↔SC", "off"),
+      "Queue · Mode [Partial] · Engine [1:1 YT↔SC] · Repeat [off]"
     );
   }
 
@@ -319,8 +338,8 @@ mod tests {
       .collect()
   }
 
-  #[test]
-  fn the_live_screen_lists_the_user_queue_and_the_continuation_at_140_by_40() {
+  /// A partial-mode queue: one pick queued, two suggestions buffered, one more pick queued.
+  fn queue_with_picks_and_suggestions() -> App {
     let mut app = App::default();
     app.play_queue_mut().set_mode(AlgoMode::Partial);
     app
@@ -345,27 +364,64 @@ mod tests {
     app
       .play_queue_mut()
       .enqueue(item(CandidateSite::SoundCloud, "Kai", "Low"));
+    app
+  }
+
+  #[test]
+  fn the_live_screen_lists_now_the_picks_and_the_suggestions_at_140_by_40() {
+    let app = queue_with_picks_and_suggestions();
     let lines = screen(&app, 140, 40);
     let text = lines.join("\n");
     assert!(
-      lines[0].contains("Queue · Mode: [Partial] · Engine: [1:1 YT ↔ SC]"),
+      lines[0].contains("Queue · Mode [Partial] · Engine [1:1 YT↔SC] · Repeat [off]"),
       "{text}"
     );
-    assert!(lines[1].contains("NOTHING PLAYING"), "{text}");
+    assert!(lines[1].contains("NOW"), "{text}");
+    assert!(text.contains("Nothing playing"), "{text}");
+    assert!(text.contains("YOUR QUEUE (2)"), "{text}");
     assert!(text.contains("[BC] 1. Nina — Blue  1:42"), "{text}");
     assert!(text.contains("[SC] 2. Kai — Low  1:42"), "{text}");
-    assert!(text.contains("USER QUEUE (2)"), "{text}");
     assert!(
-      text.contains("──── Algo Continuation [1:1 YT ↔ SC · seeded from #2] ────"),
+      text.contains("──── Suggestions [1:1 YT↔SC · seeded from #2] ────"),
       "{text}"
     );
     assert!(
       text.contains("[SC] Pim — Tide  2:31  (← SC Related)"),
       "{text}"
     );
+    assert!(text.contains(HINT), "{text}");
+  }
+
+  #[test]
+  fn the_live_screen_fits_at_90_by_30() {
+    let app = queue_with_picks_and_suggestions();
+    let text = screen(&app, 90, 30).join("\n");
+    assert!(text.contains("Queue · Mode [Partial]"), "{text}");
+    assert!(text.contains("YOUR QUEUE (2)"), "{text}");
+    assert!(text.contains("[SC] 2. Kai — Low"), "{text}");
+    assert!(text.contains("Suggestions ["), "{text}");
+  }
+
+  #[test]
+  fn the_header_shows_the_repeat_state_the_user_set() {
+    let mut app = queue_with_picks_and_suggestions();
+    app.play_queue_mut().cycle_repeat();
+    let text = screen(&app, 140, 40).join("\n");
+    assert!(text.contains("Repeat [list]"), "{text}");
+  }
+
+  #[test]
+  fn the_save_prompt_replaces_the_hint_line_while_typing_a_name() {
+    let mut app = queue_with_picks_and_suggestions();
+    app.begin_save_play_queue_name();
+    for c in "Mix".chars() {
+      app.view.input.push(c);
+    }
+    let lines = screen(&app, 140, 40);
     assert!(
-      text.contains("[a] Mode  [e] Engine  [c] Reroll  [d] Drop  [J/K] Move  [P] Save  [1] Home"),
-      "{text}"
+      lines[39].contains("Save queue as: Mix"),
+      "{}",
+      lines.join("\n")
     );
   }
 

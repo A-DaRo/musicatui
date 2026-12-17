@@ -441,7 +441,7 @@ fn resolve_copy(file: &CrossFile, candidate: &MixCandidate) -> String {
 pub(crate) async fn fill_native_queue(app: &Arc<Mutex<App>>) -> usize {
   // The play queue decides what plays next whenever it has something: a Home mix, or picks.
   if app.lock().await.play_queue_has_next() {
-    return queue_next_from_play_queue(app).await;
+    return queue_next_from_play_queue(app, true).await;
   }
   let weights: MixWeights = app.lock().await.user_config.behavior.mix_weights;
   fill_native_queue_with(app, weights).await
@@ -902,12 +902,16 @@ pub(crate) async fn refill_play_queue(app: &Arc<Mutex<App>>, request: &RefillReq
 /// Takes the play queue's next track. The track that was playing goes into its recent plays
 /// first. When a refill is due, it is answered here, before the track is returned, so the
 /// buffer does not run dry. `None` when nothing is left to play.
-pub(crate) async fn play_queue_next(app: &Arc<Mutex<App>>) -> Option<QueueItem> {
+pub(crate) async fn play_queue_next(app: &Arc<Mutex<App>>, after_end: bool) -> Option<QueueItem> {
   let mut rounds = 0;
   loop {
     let (item, request) = {
       let mut guard = app.lock().await;
-      let item = guard.play_queue_mut().advance().cloned();
+      let item = if after_end {
+        guard.play_queue_mut().advance_after_end().cloned()
+      } else {
+        guard.play_queue_mut().advance().cloned()
+      };
       let request = guard.play_queue_mut().refill_request();
       (item, request)
     };
@@ -927,8 +931,8 @@ pub(crate) async fn play_queue_next(app: &Arc<Mutex<App>>) -> Option<QueueItem> 
 
 /// Puts the play queue's next track into the native queue, where the playback takes it.
 /// Returns 1 when a track was queued, 0 when the play queue has nothing left.
-async fn queue_next_from_play_queue(app: &Arc<Mutex<App>>) -> usize {
-  let Some(item) = play_queue_next(app).await else {
+async fn queue_next_from_play_queue(app: &Arc<Mutex<App>>, after_end: bool) -> usize {
+  let Some(item) = play_queue_next(app, after_end).await else {
     return 0;
   };
   let track = queue_track(&item.uri, &item.title, &item.artist, item.duration_ms);
@@ -941,7 +945,7 @@ async fn queue_next_from_play_queue(app: &Arc<Mutex<App>>) -> usize {
 /// from the play queue, which cannot be dealt in a random order.
 pub(crate) async fn start_home_mix(app: &Arc<Mutex<App>>, _shuffle: bool) {
   app.lock().await.clear_native_queue();
-  let added = queue_next_from_play_queue(app).await;
+  let added = queue_next_from_play_queue(app, false).await;
   let mut guard = app.lock().await;
   if added == 0 {
     guard.set_status_message("No tracks for this mix yet", 4);

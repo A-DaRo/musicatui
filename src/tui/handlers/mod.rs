@@ -517,6 +517,15 @@ pub fn handle_app(key: Key, app: &mut App) {
         app.apply(Action::OpenAddPlayingTrackDialog);
       }
     }
+    // The queue's mode and engine cycle from anywhere, except on a screen that uses the same
+    // letter for its own action (the letters are then handled by that screen).
+    Key::Char('M') | Key::Char('e') if !is_input_mode(app) && !letter_is_local(app, key) => {
+      if key == Key::Char('M') {
+        app.play_queue_cycle_mode();
+      } else {
+        app.play_queue_cycle_engine();
+      }
+    }
     _ => {
       if !panes::handle_focused_pane_key(key, app) {
         handle_block_events(key, app);
@@ -586,6 +595,27 @@ fn copy_url(app: &mut App, copy: Action) {
     PlaybackOwner::AppleMusic | PlaybackOwner::Queue | PlaybackOwner::Decoded => {
       app.set_status_message(app.strings().status.app.copy_needs_spotify, 4)
     }
+  }
+}
+
+/// Whether the screen in front takes `key` for its own action, so the global queue control
+/// (`e` for the engine, `M` for the mode) must not run there: `e` plays a context on the artist
+/// and discover screens, `M` opens the playlist sync picker on the playlist screens.
+fn letter_is_local(app: &App, key: Key) -> bool {
+  let block = app.get_current_route().active_block;
+  match key {
+    Key::Char('e') => matches!(
+      block,
+      ActiveBlock::Home | ActiveBlock::Artists | ActiveBlock::ArtistBlock | ActiveBlock::Discover
+    ),
+    Key::Char('M') => matches!(
+      block,
+      ActiveBlock::MyPlaylists
+        | ActiveBlock::Playlists
+        | ActiveBlock::PlaylistDetail
+        | ActiveBlock::TrackTable
+    ),
+    _ => false,
   }
 }
 
