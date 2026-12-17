@@ -151,25 +151,48 @@ pub(crate) fn parse_home_mixes(body: &Value) -> Result<Vec<ListedMix>> {
     .pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
     .and_then(Value::as_array)
     .ok_or_else(|| anyhow!("YouTube Music home answered in an unknown shape"))?;
-  let shelf = sections
+  let shelves: Vec<&Value> = sections
     .iter()
     .filter_map(|section| section.get("musicCarouselShelfRenderer"))
-    .find(|shelf| {
-      first_text(shelf.pointer("/header/musicCarouselShelfBasicHeaderRenderer/title"))
-        .is_some_and(|title| title.trim().eq_ignore_ascii_case(SHELF_TITLE))
-    })
-    .ok_or_else(|| anyhow!("no \"Mixed for you\" shelf on the home page"))?;
-  let mixes: Vec<ListedMix> = shelf
-    .get("contents")
-    .and_then(Value::as_array)
-    .into_iter()
-    .flatten()
-    .filter_map(|item| item.get("musicTwoRowItemRenderer"))
-    .filter_map(parse_home_card)
-    .take(PLATFORM_MIXES_PER_SITE)
     .collect();
+  let title_of = |shelf: &Value| {
+    first_text(shelf.pointer("/header/musicCarouselShelfBasicHeaderRenderer/title"))
+      .unwrap_or_default()
+  };
+  let cards_of = |shelf: &Value| -> Vec<ListedMix> {
+    shelf
+      .get("contents")
+      .and_then(Value::as_array)
+      .into_iter()
+      .flatten()
+      .filter_map(|item| item.get("musicTwoRowItemRenderer"))
+      .filter_map(parse_home_card)
+      .collect()
+  };
+  // The shelf named "Mixed for you" when the page has it; otherwise the personal mixes
+  // (`RDTMAK…`: Supermix, My Mix 1–N, Discover and Replay mixes) wherever the page puts them,
+  // since the shelf's title changes with the account's language and with page experiments.
+  let mut mixes: Vec<ListedMix> = shelves
+    .iter()
+    .find(|shelf| title_of(shelf).trim().eq_ignore_ascii_case(SHELF_TITLE))
+    .map(|shelf| cards_of(shelf))
+    .unwrap_or_default();
   if mixes.is_empty() {
-    bail!("the \"Mixed for you\" shelf lists no mix");
+    mixes = shelves
+      .iter()
+      .flat_map(|shelf| cards_of(shelf))
+      .filter(
+        |mix| matches!(&mix.tracks, TrackSource::YouTubePlaylist(id) if id.starts_with("RDTMAK")),
+      )
+      .collect();
+  }
+  mixes.truncate(PLATFORM_MIXES_PER_SITE);
+  if mixes.is_empty() {
+    let titles: Vec<String> = shelves.iter().map(|shelf| title_of(shelf)).collect();
+    bail!(
+      "no personal mix on the YouTube Music home page (shelves: {})",
+      titles.join(", ")
+    );
   }
   Ok(mixes)
 }
@@ -226,6 +249,12 @@ pub(crate) async fn fetch_youtube_mix_tracks(
   Ok(tracks)
 }
 
+/// Whether a SoundCloud system playlist is a chart (the same for every listener).
+fn is_chart_urn(urn: &str) -> bool {
+  let rest = urn.trim_start_matches("soundcloud:system-playlists:");
+  rest.starts_with("top-") || rest.starts_with("charts") || rest.contains(":charts")
+}
+
 /// Whether a SoundCloud selection title is one of the mix selections.
 fn is_mix_selection(title: &str) -> bool {
   let title = title.to_lowercase();
@@ -260,13 +289,24 @@ pub(crate) fn parse_soundcloud_mixes(body: &Value) -> Result<Vec<ListedMix>> {
     .and_then(Value::as_array)
     .ok_or_else(|| anyhow!("SoundCloud mixed selections answered in an unknown shape"))?;
   let mut mixes = Vec::new();
-  for selection in selections {
-    let Some(title) = selection.get("title").and_then(Value::as_str) else {
-      continue;
-    };
-    if !is_mix_selection(title) {
-      continue;
-    }
+  // The named mix selections first, then every other selection: a system playlist is a
+  // personal mix whatever its selection is called ("Made for <name>", "Mixed for You", …).
+  let mut ordered: Vec<&Value> = selections
+    .iter()
+    .filter(|selection| {
+      selection
+        .get("title")
+        .and_then(Value::as_str)
+        .is_some_and(is_mix_selection)
+    })
+    .collect();
+  ordered.extend(selections.iter().filter(|selection| {
+    !selection
+      .get("title")
+      .and_then(Value::as_str)
+      .is_some_and(is_mix_selection)
+  }));
+  for selection in ordered {
     let items = selection
       .pointer("/items/collection")
       .and_then(Value::as_array)
@@ -276,7 +316,8 @@ pub(crate) fn parse_soundcloud_mixes(body: &Value) -> Result<Vec<ListedMix>> {
       let Some(urn) = item
         .get("urn")
         .and_then(Value::as_str)
-        .filter(|urn| urn.starts_with("soundcloud:system-playlists:"))
+        // Charts are system playlists too, but the same for everyone: not a personal mix.
+        .filter(|urn| urn.starts_with("soundcloud:system-playlists:") && !is_chart_urn(urn))
       else {
         continue;
       };
@@ -313,7 +354,14 @@ pub(crate) fn parse_soundcloud_mixes(body: &Value) -> Result<Vec<ListedMix>> {
     }
   }
   if mixes.is_empty() {
-    bail!("no Mixed for You selection on SoundCloud");
+    let titles: Vec<&str> = selections
+      .iter()
+      .filter_map(|selection| selection.get("title").and_then(Value::as_str))
+      .collect();
+    bail!(
+      "no personal mix on SoundCloud (selections: {})",
+      titles.join(", ")
+    );
   }
   Ok(mixes)
 }
@@ -466,7 +514,7 @@ mod tests {
       { "tabRenderer": { "content": { "sectionListRenderer": { "contents": [] } } } }
     ] } } });
     let error = parse_home_mixes(&body).unwrap_err();
-    assert!(error.to_string().contains("Mixed for you"));
+    assert!(error.to_string().contains("personal mix"));
     assert!(parse_home_mixes(&json!({})).is_err());
   }
 
