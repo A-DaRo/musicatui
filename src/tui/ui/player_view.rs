@@ -3,7 +3,7 @@
 //! mode and the last playback error. Wide terminals put the cover left of the text; narrower ones
 //! stack the text under a strip in the source's colour.
 
-use crate::core::app::{App, SAMPLE_SECONDS};
+use crate::core::app::{App, ClickTarget, SAMPLE_SECONDS};
 use crate::core::cross_playlists::{
   candidate_site_for_uri, entry_with_copy, playlists_holding, CandidateSite,
 };
@@ -12,6 +12,7 @@ use crate::core::format::millis_to_minutes;
 use crate::core::theme::source_accent;
 use crate::infra::media_metadata::current_playback_snapshot;
 use crate::tui::theme::EmphasisExt;
+use crate::tui::ui::click_regions;
 use ratatui::{
   layout::{Constraint, Layout, Rect},
   style::{Color, Modifier, Style},
@@ -283,16 +284,42 @@ pub(crate) fn render(f: &mut Frame<'_>, app: &App, facts: &PlayerFacts, area: Re
     }
   };
 
-  let lines = info_lines(app, facts, track, text_area.width);
+  let mut bar = None;
+  let lines = info_lines(app, facts, track, text_area.width, &mut bar);
+  if let Some(bar) = bar {
+    if bar.row < usize::from(text_area.height) {
+      click_regions::record(
+        app,
+        Rect {
+          x: text_area.x + bar.column,
+          y: text_area.y + bar.row as u16,
+          width: bar.width,
+          height: 1,
+        },
+        ClickTarget::PlayerProgress,
+      );
+    }
+  }
   f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), text_area);
 }
 
-/// The text rows of the Player view, from the shown track down to the last error.
+/// Where the progress bar sits in the Player view's text rows: its row, and the first column and
+/// width of the bar itself, relative to the text area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ProgressBar {
+  row: usize,
+  column: u16,
+  width: u16,
+}
+
+/// The text rows of the Player view, from the shown track down to the last error. `bar` receives
+/// the progress bar's place when the track plays.
 fn info_lines(
   app: &App,
   facts: &PlayerFacts,
   track: &ShownTrack,
   width: u16,
+  bar: &mut Option<ProgressBar>,
 ) -> Vec<Line<'static>> {
   let theme = &app.user_config.theme;
   let strings = &app.strings().screens;
@@ -339,13 +366,19 @@ fn info_lines(
   // Progress while the track plays; its length otherwise.
   let volume = format!("{} {}%", strings.player_volume, facts.volume);
   if track.playing {
-    lines.push(progress_line(
+    let (line, column, bar_width) = progress_line(
       track,
       width,
       &volume,
       Style::default().fg(theme.active.into()),
       label_style,
-    ));
+    );
+    *bar = Some(ProgressBar {
+      row: lines.len(),
+      column,
+      width: bar_width,
+    });
+    lines.push(line);
   } else {
     lines.push(Line::from(vec![
       Span::styled(
@@ -439,14 +472,15 @@ fn info_lines(
   lines
 }
 
-/// `01:42 ━━━━━━━━●────── 02:31   vol 70%`, the bar sized to the width left over.
+/// `01:42 ━━━━━━━━●────── 02:31   vol 70%`, the bar sized to the width left over. Also returns the
+/// bar's first column and its width.
 fn progress_line(
   track: &ShownTrack,
   width: usize,
   volume: &str,
   bar_style: Style,
   label_style: Style,
-) -> Line<'static> {
+) -> (Line<'static>, u16, u16) {
   let position = track.position_ms.unwrap_or(0);
   let position_text = millis_to_minutes(position);
   let length_text = millis_to_minutes(u128::from(track.duration_ms));
@@ -464,12 +498,14 @@ fn progress_line(
     "━".repeat(filled),
     "─".repeat(bar_width.saturating_sub(filled + 1))
   );
-  Line::from(vec![
+  let bar_column = (position_text.chars().count() + 1) as u16;
+  let line = Line::from(vec![
     Span::styled(format!("{position_text} "), label_style),
     Span::styled(bar, bar_style),
     Span::styled(format!(" {length_text}   "), label_style),
     Span::styled(volume.to_string(), label_style),
-  ])
+  ]);
+  (line, bar_column, bar_width as u16)
 }
 
 fn site_color(site: CandidateSite) -> Color {

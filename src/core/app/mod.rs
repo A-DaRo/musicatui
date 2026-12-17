@@ -35,7 +35,7 @@ use rspotify::{
   },
   prelude::*, // Adds Id trait for .id() method
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 // Bare `Arc` here is only ever named by the streaming player, the MPRIS manager,

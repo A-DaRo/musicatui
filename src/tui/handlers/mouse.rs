@@ -119,6 +119,12 @@ pub fn handler(mouse: MouseEvent, app: &mut App) {
     }
   }
 
+  // The five views and the screens they open take their own clicks and wheel, from the areas
+  // the last frame drew.
+  if super::view_mouse::handle(mouse, app) {
+    return;
+  }
+
   if rect_contains(areas.library, mouse.column, mouse.row) {
     handle_library_mouse(mouse, areas.library, app);
     return;

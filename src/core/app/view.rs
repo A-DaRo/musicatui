@@ -243,6 +243,64 @@ pub struct ViewState {
   pub artist_related_artists_scroll_offset: Cell<usize>,
   pub playlist_sync_scroll_offset: Cell<usize>,
   pub settings_scroll_offset: Cell<usize>,
+  /// The areas the last frame drew for the mouse, each with what a click on it acts on. Written
+  /// by the draw functions and read by the mouse handler; cleared at the start of every frame.
+  pub click_regions: RefCell<Vec<(ClickArea, ClickTarget)>>,
+  /// The last left click on a row, for telling a double click apart.
+  pub last_click: Option<ClickMark>,
+}
+
+/// A rectangle the frontend drew, in terminal cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClickArea {
+  pub x: u16,
+  pub y: u16,
+  pub width: u16,
+  pub height: u16,
+}
+
+impl ClickArea {
+  /// Whether the cell at `column`, `row` lies inside the area.
+  pub fn contains(self, column: u16, row: u16) -> bool {
+    column >= self.x
+      && column < self.x.saturating_add(self.width)
+      && row >= self.y
+      && row < self.y.saturating_add(self.height)
+  }
+}
+
+/// What a click, or a wheel notch, on a drawn area acts on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClickTarget {
+  /// The query line of the Search view: a click focuses the query input.
+  SearchBanner,
+  /// A Home card's box: a click focuses the card.
+  HomeCard(usize),
+  /// One row of a Home card's list. `row` is the card's own cursor value (a playlist's file
+  /// index on the Top playlists card, a mix row, a recent listen's index).
+  HomeRow { card: usize, row: usize },
+  /// One source box of the combined search, focused by a click on its frame.
+  SearchBox(usize),
+  /// One row of a source box in the combined search: the box's index and the row's index in
+  /// the box's own order (tracks first, then albums and playlists).
+  SearchRow { site: usize, row: usize },
+  /// One row of the play queue screen, in its cursor order (user queue, then the continuation).
+  QueueRow(usize),
+  /// One playlist of the Playlists view, by its index in the playlist list.
+  PlaylistRow(usize),
+  /// One track of a playlist's detail screen.
+  DetailRow(usize),
+  /// One track of an Album/set detail screen.
+  CollectionRow(usize),
+  /// The Player view's progress bar: a click seeks to the fraction of the track it lands on.
+  PlayerProgress,
+}
+
+/// A left click on a row: when it happened and which row it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClickMark {
+  pub at: std::time::Instant,
+  pub row: u16,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -1,11 +1,12 @@
 //! The Playlist Detail screen: one row per entry, with a chip for each platform that holds a
 //! copy of the entry (coloured) or none (a dim `[──]`).
 
-use crate::core::app::App;
+use crate::core::app::{App, ClickTarget};
 use crate::core::cross_playlists::{CandidateSite, CrossEntry};
 use crate::core::format::millis_to_minutes;
 use crate::core::theme::source_accent;
 use crate::tui::theme::ThemeExt;
+use crate::tui::ui::click_regions;
 use crate::tui::ui::playback_marks::{PlaybackMarks, ROW_MARK_WIDTH};
 use ratatui::{
   layout::{Constraint, Layout, Rect},
@@ -128,12 +129,17 @@ pub fn draw_playlist_detail(f: &mut Frame<'_>, app: &App, area: Rect) {
     .view
     .detail_cursor
     .min(detail.entries.len().saturating_sub(1));
+  let inner = block.inner(area);
+  let targets: Vec<Option<ClickTarget>> = (0..detail.entries.len())
+    .map(|index| Some(ClickTarget::DetailRow(index)))
+    .collect();
   let list = List::new(items)
     .block(block)
     .highlight_style(Style::default().add_modifier(Modifier::REVERSED))
     .highlight_symbol("> ");
   let mut state = ListState::default().with_selected(Some(selected));
   f.render_stateful_widget(list, area, &mut state);
+  click_regions::record_list_rows(app, inner, state.offset(), &targets);
 }
 
 #[cfg(test)]

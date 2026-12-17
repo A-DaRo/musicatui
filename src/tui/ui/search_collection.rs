@@ -1,8 +1,9 @@
 //! The Album/set detail: a collection's header over its track list. The list says
 //! "Loading…" while the tracks are listed and "failed: <reason>" when they are not.
 
-use crate::core::app::{App, CollectionTracks};
+use crate::core::app::{App, ClickTarget, CollectionTracks};
 use crate::tui::theme::ThemeExt;
+use crate::tui::ui::click_regions;
 use crate::tui::ui::playback_marks::PlaybackMarks;
 use crate::tui::ui::search::{multi_search_accent, multi_search_row};
 use ratatui::{
@@ -87,12 +88,17 @@ pub fn draw_search_collection(f: &mut Frame<'_>, app: &App, area: Rect) {
           ListItem::new(multi_search_row(track, marked, &marks.row_prefix(uri)))
         })
         .collect();
+      let inner = body_block.inner(body);
+      let targets: Vec<Option<ClickTarget>> = (0..rows.len())
+        .map(|index| Some(ClickTarget::CollectionRow(index)))
+        .collect();
       let list = List::new(rows)
         .block(body_block)
         .highlight_style(Style::default().add_modifier(Modifier::REVERSED))
         .highlight_symbol("> ");
       let mut state = ListState::default().with_selected(app.view.collection_cursor);
       f.render_stateful_widget(list, body, &mut state);
+      click_regions::record_list_rows(app, inner, state.offset(), &targets);
     }
   }
 }

@@ -3,12 +3,13 @@
 //! line under them names the keys of the focused card.
 
 use crate::core::app::{
-  home_mix_rows, ActiveBlock, App, HomeMixRow, InputContext, TOP_PLAYLISTS_CARD,
+  home_mix_rows, ActiveBlock, App, ClickTarget, HomeMixRow, InputContext, TOP_PLAYLISTS_CARD,
 };
 use crate::core::cross_playlists::{candidate_site_for_uri, CandidateSite};
 use crate::core::format::millis_to_minutes;
 use crate::core::theme::source_accent;
 use crate::tui::theme::ThemeExt;
+use crate::tui::ui::click_regions;
 use crate::tui::ui::player_view::{player_facts, PlayerFacts};
 use ratatui::{
   layout::{Constraint, Layout, Rect},
@@ -66,6 +67,9 @@ pub(crate) fn render_home(f: &mut Frame<'_>, app: &App, facts: &PlayerFacts, are
     header,
   );
   let [now, mixes, playlists, recent] = card_areas(body, area.width);
+  for (card, rect) in [now, mixes, playlists, recent].into_iter().enumerate() {
+    click_regions::record(app, rect, ClickTarget::HomeCard(card));
+  }
   draw_now_playing_card(f, app, facts, now);
   draw_mixes_pane(f, app, mixes);
   draw_playlists_pane(f, app, playlists);
@@ -186,12 +190,22 @@ fn draw_recent_card(f: &mut Frame<'_>, app: &App, area: Rect) {
     })
     .collect();
   let selected = app.view.home_cursor[RECENT_CARD].min(recent.len() - 1);
+  let inner = block.inner(area);
+  let targets: Vec<Option<ClickTarget>> = (0..recent.len())
+    .map(|row| {
+      Some(ClickTarget::HomeRow {
+        card: RECENT_CARD,
+        row,
+      })
+    })
+    .collect();
   let list = List::new(items)
     .block(block)
     .highlight_style(highlight_style(app, focused))
     .highlight_symbol(if focused { "> " } else { "  " });
   let mut state = ListState::default().with_selected(Some(selected));
   f.render_stateful_widget(list, area, &mut state);
+  click_regions::record_list_rows(app, inner, state.offset(), &targets);
 }
 
 /// The label the new playlist prompt writes before the name.
@@ -334,12 +348,23 @@ fn draw_playlists_pane(f: &mut Frame<'_>, app: &App, area: Rect) {
     .collect();
   let cursor = app.view.home_cursor[PLAYLISTS_PANE];
   let selected = order.iter().position(|&index| index == cursor).unwrap_or(0);
+  let inner = block.inner(area);
+  let targets: Vec<Option<ClickTarget>> = order
+    .iter()
+    .map(|&index| {
+      Some(ClickTarget::HomeRow {
+        card: PLAYLISTS_PANE,
+        row: index,
+      })
+    })
+    .collect();
   let list = List::new(items)
     .block(block)
     .highlight_style(highlight_style(app, focused))
     .highlight_symbol(if focused { "> " } else { "  " });
   let mut state = ListState::default().with_selected(Some(selected));
   f.render_stateful_widget(list, area, &mut state);
+  click_regions::record_list_rows(app, inner, state.offset(), &targets);
 }
 
 /// The mix row's line (and, for a Total Mix, its dim subtitle). Total Mix rows stay monochrome;

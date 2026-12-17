@@ -2,6 +2,7 @@
 pub mod ai_dj;
 pub mod artist;
 pub mod audio_analysis;
+pub mod click_regions;
 pub mod columns;
 pub mod create_playlist;
 pub mod discover;
@@ -63,6 +64,7 @@ pub use self::tables::{
   draw_recently_played_table, draw_recommendations_table, draw_show_episodes, draw_song_table,
 };
 pub fn draw_main_layout(f: &mut Frame<'_>, app: &App) {
+  click_regions::clear(app);
   if let Some(areas) = compute_main_layout(app) {
     // In wide layout the input row lives inside the sidebar and is drawn by
     // draw_user_block (it varies per source); the top row is only drawn here.

@@ -1,10 +1,11 @@
 //! The Playlists view (key 5): every Playlist with its track count and copy coverage, the name
 //! prompt when a playlist is being created or renamed, and the keys under it.
 
-use crate::core::app::{ActiveBlock, App, InputContext};
+use crate::core::app::{ActiveBlock, App, ClickTarget, InputContext};
 use crate::core::cross_playlists::{CandidateSite, CrossPlaylistSummary};
 use crate::core::theme::source_accent;
 use crate::tui::theme::ThemeExt;
+use crate::tui::ui::click_regions;
 use crate::tui::ui::home::PLAYLISTS_PANE;
 use ratatui::{
   layout::{Constraint, Layout, Rect},
@@ -110,6 +111,10 @@ pub fn draw_playlists_view(f: &mut Frame<'_>, app: &App, area: Rect) {
       .map(|list| ListItem::new(row_line(app, list)))
       .collect();
     let selected = app.view.home_cursor[PLAYLISTS_PANE].min(playlists.len() - 1);
+    let inner = block.inner(list_area);
+    let targets: Vec<Option<ClickTarget>> = (0..playlists.len())
+      .map(|index| Some(ClickTarget::PlaylistRow(index)))
+      .collect();
     let list = List::new(items)
       .block(block)
       .highlight_style(
@@ -120,6 +125,7 @@ pub fn draw_playlists_view(f: &mut Frame<'_>, app: &App, area: Rect) {
       .highlight_symbol("> ");
     let mut state = ListState::default().with_selected(Some(selected));
     f.render_stateful_widget(list, list_area, &mut state);
+    click_regions::record_list_rows(app, inner, state.offset(), &targets);
   }
   if prompting(app) {
     f.render_widget(Paragraph::new(prompt_line(app)).style(muted), hint_area);

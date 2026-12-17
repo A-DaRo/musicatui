@@ -1,9 +1,11 @@
 use crate::core::app::{
-  ActiveBlock, App, MultiSourceSearch, SearchCollection, SearchResultBlock, SearchSite, SiteResults,
+  ActiveBlock, App, ClickTarget, MultiSourceSearch, SearchCollection, SearchResultBlock,
+  SearchSite, SiteResults,
 };
 use crate::core::format::millis_to_minutes;
 use crate::core::plugin_api::TrackInfo;
 use crate::tui::theme::ThemeExt;
+use crate::tui::ui::click_regions;
 use crate::tui::ui::playback_marks::{PlaybackMarks, SPINNER_FRAMES};
 use ratatui::{
   layout::{Constraint, Layout, Rect},
@@ -301,6 +303,11 @@ fn draw_multi_search_boxes(
   let marks = PlaybackMarks::of(app);
   for site in SearchSite::ALL {
     let focused = app.view.multi_search_focus == site.index();
+    click_regions::record(
+      app,
+      boxes[site.index()],
+      ClickTarget::SearchBox(site.index()),
+    );
     draw_multi_search_box(f, app, search, site, boxes[site.index()], focused, &marks);
   }
 }
@@ -406,6 +413,15 @@ fn draw_multi_search_box(
       } else {
         Style::default().add_modifier(Modifier::BOLD)
       };
+      let inner = block.inner(area);
+      let targets: Vec<Option<ClickTarget>> = (0..rows.len())
+        .map(|row| {
+          Some(ClickTarget::SearchRow {
+            site: site.index(),
+            row,
+          })
+        })
+        .collect();
       let list = List::new(rows)
         .block(block)
         .highlight_style(highlight)
@@ -413,6 +429,7 @@ fn draw_multi_search_box(
       let mut state =
         ListState::default().with_selected(app.view.multi_search_cursor[site.index()]);
       f.render_stateful_widget(list, area, &mut state);
+      click_regions::record_list_rows(app, inner, state.offset(), &targets);
     }
   }
 }
@@ -420,6 +437,7 @@ fn draw_multi_search_box(
 /// The Search view: the query banner over the results of the search.
 pub fn draw_search_results(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
   let (banner, body) = split_banner(layout_chunk);
+  click_regions::record(app, banner, ClickTarget::SearchBanner);
   draw_search_banner(f, app, banner);
   draw_search_body(f, app, body);
 }

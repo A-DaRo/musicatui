@@ -1,12 +1,13 @@
 //! The play queue screen (key 3), live mode: the header with mode and engine, the line for the
 //! track playing, the user queue, the algo continuation below a divider, and one hint line.
 
-use crate::core::app::{ActiveBlock, App};
+use crate::core::app::{ActiveBlock, App, ClickTarget};
 use crate::core::cross_playlists::CandidateSite;
 use crate::core::engine::{Origin, Preview, QueueItem};
 use crate::core::format::millis_to_minutes;
 use crate::core::theme::source_accent;
 use crate::tui::theme::ThemeExt;
+use crate::tui::ui::click_regions;
 use crate::tui::ui::playback_marks::PlaybackMarks;
 use ratatui::{
   layout::{Constraint, Layout, Rect},
@@ -141,12 +142,16 @@ fn draw_rows(f: &mut Frame<'_>, app: &App, area: Rect) {
   }
 
   let mut items: Vec<ListItem> = Vec::new();
+  // Per line: the cursor row it is, or `None` for a heading, a placeholder or the divider.
+  let mut targets: Vec<Option<ClickTarget>> = Vec::new();
   items.push(ListItem::new(Line::from(Span::styled(
     format!("USER QUEUE ({user_len})"),
     Style::default().add_modifier(Modifier::BOLD),
   ))));
+  targets.push(None);
   if user_len == 0 {
     items.push(ListItem::new(Span::styled("  nothing picked yet", muted)));
+    targets.push(None);
   }
   for (index, item) in queue.user_queue().enumerate() {
     items.push(
@@ -157,6 +162,7 @@ fn draw_rows(f: &mut Frame<'_>, app: &App, area: Rect) {
       ))
       .style(Style::default().add_modifier(Modifier::BOLD)),
     );
+    targets.push(Some(ClickTarget::QueueRow(index)));
   }
   let algo_top = items.len() + 1;
   if algo_len > 0 {
@@ -164,10 +170,12 @@ fn draw_rows(f: &mut Frame<'_>, app: &App, area: Rect) {
       divider_text(queue.engine().label(), user_len.max(1)),
       muted,
     )));
-    for item in queue.algo_buffer() {
+    targets.push(None);
+    for (index, item) in queue.algo_buffer().enumerate() {
       let mark = marks.row_prefix(Some(&item.uri));
       items
         .push(ListItem::new(algo_row_text(item, &mark)).style(muted.add_modifier(Modifier::DIM)));
+      targets.push(Some(ClickTarget::QueueRow(user_len + index)));
     }
   }
 
@@ -193,6 +201,7 @@ fn draw_rows(f: &mut Frame<'_>, app: &App, area: Rect) {
     .highlight_symbol(if focused { "> " } else { "  " });
   let mut state = ListState::default().with_selected(Some(selected));
   f.render_stateful_widget(list, area, &mut state);
+  click_regions::record_list_rows(app, area, state.offset(), &targets);
 }
 
 /// The preview: the title says the current audio keeps playing, the origin line says where the
@@ -240,6 +249,9 @@ fn draw_preview(f: &mut Frame<'_>, app: &App, area: Rect, preview: &Preview) {
         ))
       })
       .collect();
+    let targets: Vec<Option<ClickTarget>> = (0..items.len())
+      .map(|index| Some(ClickTarget::QueueRow(index)))
+      .collect();
     let focused = app.get_current_route().active_block == ActiveBlock::PlayQueue;
     let highlight = Style::default()
       .fg(app.user_config.theme.selected.into())
@@ -250,6 +262,7 @@ fn draw_preview(f: &mut Frame<'_>, app: &App, area: Rect, preview: &Preview) {
       .highlight_symbol(if focused { "> " } else { "  " });
     let mut state = ListState::default().with_selected(Some(app.preview_cursor()));
     f.render_stateful_widget(list, body, &mut state);
+    click_regions::record_list_rows(app, body, state.offset(), &targets);
   }
   f.render_widget(Paragraph::new(PREVIEW_HINT).style(muted), hint);
 }
