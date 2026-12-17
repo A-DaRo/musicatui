@@ -572,53 +572,6 @@ impl App {
     }
   }
 
-  /// `m` on a combined-search track: it marks the track; a mark in another column pairs
-  /// the two; marking the marked track again, or a paired track, takes the mark or pair away.
-  pub(crate) fn mark_multi_search_track(&mut self, site: SearchSite, track: &TrackInfo) {
-    let Some(uri) = track.uri.clone() else {
-      return;
-    };
-    if let Some(index) = self
-      .multi_search_pairs
-      .iter()
-      .position(|(left, right)| *left == uri || *right == uri)
-    {
-      self.multi_search_pairs.remove(index);
-      self.set_status_message("Pair removed", 3);
-      return;
-    }
-    match self.multi_search_pending_mark.take() {
-      Some((_, pending)) if pending == uri => {
-        self.set_status_message("Mark removed", 3);
-      }
-      Some((pending_site, pending)) if pending_site != site => {
-        self.multi_search_pairs.push((pending, uri));
-        self.set_status_message("Paired across columns", 3);
-      }
-      _ => {
-        self.multi_search_pending_mark = Some((site, uri));
-        self.set_status_message(format!("Marked {}", track.name), 3);
-      }
-    }
-  }
-
-  /// Whether a track is marked or paired, for the row marker.
-  pub(crate) fn multi_search_is_marked(&self, uri: &str) -> bool {
-    self
-      .multi_search_pending_mark
-      .as_ref()
-      .is_some_and(|(_, pending)| pending == uri)
-      || self
-        .multi_search_pairs
-        .iter()
-        .any(|(left, right)| left == uri || right == uri)
-  }
-
-  #[cfg_attr(not(test), allow(dead_code))]
-  pub(crate) fn multi_search_pair_count(&self) -> usize {
-    self.multi_search_pairs.len()
-  }
-
   /// `a` on a combined-search track: it joins the end of the user queue.
   pub(crate) fn enqueue_multi_search_track(&mut self, track: &TrackInfo) {
     self.remember_track_art(track);

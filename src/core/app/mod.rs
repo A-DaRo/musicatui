@@ -114,6 +114,7 @@ mod keybindings;
 mod layout;
 mod library;
 mod likes;
+mod link_overlay;
 mod localization;
 mod lyrics;
 mod models;
@@ -173,6 +174,7 @@ pub use home::*;
 pub use keybindings::*;
 pub use library::*;
 pub use likes::*;
+pub use link_overlay::*;
 pub use lyrics::*;
 pub use models::*;
 pub use multi_search::*;
@@ -370,10 +372,11 @@ pub struct App {
   play_queue: crate::core::engine::PlayQueue,
   /// The opening of a mix or playlist shown on the play queue screen before Enter commits it.
   preview: Option<crate::core::engine::Preview>,
-  /// The track marked with `m`, with its column, while it waits for a partner.
-  multi_search_pending_mark: Option<(SearchSite, String)>,
-  /// Pairs made with `m`, as the two tracks' URIs.
-  multi_search_pairs: Vec<(String, String)>,
+  /// The result marked with `m` (the "Pair with another result" row), while it waits for a result
+  /// of another site.
+  multi_search_pending_mark: Option<TrackInfo>,
+  /// The open link overlay of `m` on a combined-search result.
+  link_overlay: Option<LinkOverlay>,
   /// The track-list requests of albums and playlists: the detail's, and queue requests in flight.
   collection_loads: Vec<CollectionLoad>,
   /// The number of the newest collection track-list request.

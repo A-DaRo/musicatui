@@ -11,6 +11,7 @@ pub mod head_unit;
 pub mod help;
 pub mod home;
 pub mod library;
+pub mod link_overlay;
 pub mod lyrics;
 #[cfg(feature = "milkdrop")]
 pub mod milkdrop;
@@ -86,6 +87,7 @@ pub fn draw_main_layout(f: &mut Frame<'_>, app: &App) {
 
   // The Save overlay sits over everything else.
   save_overlay::draw_save_overlay(f, app);
+  link_overlay::draw_link_overlay(f, app);
 
   // Possibly draw sort menu
   draw_sort_menu(f, app);

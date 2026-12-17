@@ -14,7 +14,7 @@ use chrono::{DateTime, Utc};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
 use crate::core::cross_playlists::{
-  add_entry, delete_playlist, library, store, CandidateSite, CrossEntry, CrossFile,
+  add_entry, delete_playlist, library, link, store, CandidateSite, CrossEntry, CrossFile,
   DEFAULT_PLAYLIST,
 };
 #[cfg(feature = "mcp-server")]
@@ -369,41 +369,8 @@ fn match_track(
   now: DateTime<Utc>,
 ) -> Result<String> {
   let (site, uri) = track_link(matches.get_one::<String>("url").expect("required by clap"))?;
-  let Some(waiting) = pending::load(pending_path)? else {
-    bail!("no track is waiting for a match: press f in the Player first");
-  };
-  if !pending::is_fresh(&waiting, now) {
-    pending::clear(pending_path)?;
-    bail!("the waiting track expired: press f in the Player again");
-  }
-  let expected = pending::site_from_id(&waiting.site)
-    .ok_or_else(|| anyhow!("the waiting match names an unknown site"))?;
-  if expected != site {
-    bail!(
-      "the waiting track expects a {} link",
-      pending::site_name(expected)
-    );
-  }
-  // --artist, --title and --duration-ms describe the copy as its site names it, which often
-  // differs from the waiting track ("Olson (Remastered)"): the user picked it, so they are
-  // not compared.
-  let count = store::update(cross_path, |file: &mut CrossFile| {
-    Ok(pending::apply(file, &waiting, site, &uri))
-  })?;
-  if count == 0 {
-    bail!(
-      "no cross playlist holds {} — {}",
-      waiting.artist,
-      waiting.title
-    );
-  }
-  pending::clear(pending_path)?;
-  Ok(format!(
-    "matched: {} — {} → {} copy",
-    waiting.artist,
-    waiting.title,
-    pending::site_name(site)
-  ))
+  let linked = link::link_waiting_copy(cross_path, pending_path, now, site, &uri)?;
+  Ok(linked_report(&linked))
 }
 
 fn list_playlists(name: Option<&str>, path: &Path) -> Result<String> {
@@ -1123,19 +1090,23 @@ fn cross_now(playing: &NowStatus, path: &Path) -> Result<String> {
 /// Sets the link as the copy of the library track with `key`, on every entry of that track.
 fn match_entry(matches: &ArgMatches, key: &str, path: &Path) -> Result<String> {
   let (site, uri) = track_link(matches.get_one::<String>("url").expect("required by clap"))?;
-  let track = store::update(path, |file: &mut CrossFile| {
-    let Some((identity, track)) = library::find_by_key(file, key) else {
-      bail!("no library track with key {key}");
-    };
-    library::set_copy(file, &identity, site, &uri);
-    Ok(track)
-  })?;
-  Ok(format!(
-    "matched: {} — {} → {} copy",
-    track.artist,
-    track.title,
-    pending::site_name(site)
-  ))
+  let linked = link::link_library_copy(path, key, site, &uri)?;
+  Ok(linked_report(&linked))
+}
+
+/// The line `cross match` and `match --entry` print for a linked copy.
+fn linked_report(linked: &link::Linked) -> String {
+  let note = if linked.added_to_inbox {
+    " (added to Inbox first)"
+  } else {
+    ""
+  };
+  format!(
+    "matched: {} — {} → {} copy{note}",
+    linked.artist,
+    linked.title,
+    pending::site_name(linked.site)
+  )
 }
 
 /// Sets the link as the copy of the playing track. A track in no cross playlist is first added to
@@ -1146,35 +1117,14 @@ fn match_now(url: &str, playing: &NowStatus, path: &Path) -> Result<String> {
     bail!("nothing is playing");
   }
   let (site, uri) = track_link(url)?;
-  let identity = playing_identity(playing);
-  let added = store::update(path, |file: &mut CrossFile| {
-    let known = library::holds(file, &identity);
-    if !known {
-      let copy = playing
-        .item_uri
-        .as_deref()
-        .ok_or_else(|| anyhow!("the playing track has no platform copy to keep in the Inbox"))?;
-      let duration = (playing.duration_ms > 0).then_some(playing.duration_ms);
-      library::push_entry(
-        file,
-        DEFAULT_PLAYLIST,
-        &playing.artist,
-        &playing.title,
-        duration,
-        copy,
-      )
-      .ok_or_else(|| anyhow!("the playing track has no platform copy to keep in the Inbox"))?;
-    }
-    library::set_copy(file, &identity, site, &uri);
-    Ok(!known)
-  })?;
-  let note = if added { " (added to Inbox first)" } else { "" };
-  Ok(format!(
-    "matched: {} — {} → {} copy{note}",
-    playing.artist,
-    playing.title,
-    pending::site_name(site)
-  ))
+  let track = link::PlayingTrack {
+    artist: playing.artist.clone(),
+    title: playing.title.clone(),
+    duration_ms: (playing.duration_ms > 0).then_some(playing.duration_ms),
+    copy_uri: playing.item_uri.clone(),
+  };
+  let linked = link::link_playing_copy(path, &track, site, &uri)?;
+  Ok(linked_report(&linked))
 }
 
 #[cfg(test)]

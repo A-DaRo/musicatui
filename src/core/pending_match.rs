@@ -134,8 +134,23 @@ pub fn apply(
   count
 }
 
-/// The pending file's path in the state dir.
+#[cfg(test)]
+thread_local! {
+  static TEST_PATH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Points [`path`] at `path` on the calling test thread, so a test owns its pending file.
+#[cfg(test)]
+pub fn set_test_path(path: PathBuf) {
+  TEST_PATH.with(|cell| *cell.borrow_mut() = Some(path));
+}
+
+/// The pending file's path: the test override, else the state dir's file.
 pub fn path() -> Option<PathBuf> {
+  #[cfg(test)]
+  if let Some(path) = TEST_PATH.with(|cell| cell.borrow().clone()) {
+    return Some(path);
+  }
   crate::core::paths::pending_match_path()
 }
 

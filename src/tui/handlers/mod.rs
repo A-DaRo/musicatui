@@ -22,6 +22,7 @@ mod help_menu;
 mod home;
 mod input;
 mod library;
+mod link_overlay;
 mod local_browser;
 mod lyrics_view;
 mod miniplayer;
@@ -145,6 +146,12 @@ pub fn handle_app(key: Key, app: &mut App) {
     if matches!(key, Key::Esc | Key::Enter | Key::Char('q')) || key == app.user_config.keys.back {
       app.apply(Action::DismissSoloistPairing);
     }
+    return;
+  }
+
+  // The link overlay is modal too: it takes every key until it closes.
+  if app.link_overlay().is_some() {
+    link_overlay::handler(key, app);
     return;
   }
 

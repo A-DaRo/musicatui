@@ -152,7 +152,6 @@ pub fn set_copy(file: &mut CrossFile, identity: &str, site: CandidateSite, uri: 
   count
 }
 
-#[cfg(feature = "mcp-server")]
 /// Whether any entry of `file` has identity `identity`.
 pub fn holds(file: &CrossFile, identity: &str) -> bool {
   file.playlists.iter().any(|list| {

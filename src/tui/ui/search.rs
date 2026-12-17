@@ -271,12 +271,12 @@ pub(super) fn multi_search_collection_row(collection: &SearchCollection) -> Stri
 /// shows `…` in the duration column; a row without a length leaves the column out, not `0:00`.
 pub(super) fn multi_search_row(
   track: &TrackInfo,
-  marked: bool,
+  marker: char,
   mark: &str,
   duration_pending: bool,
 ) -> String {
   let artists = track.artists.join(", ");
-  let marker = if marked { "* " } else { "  " };
+  let marker = format!("{marker} ");
   let title = if artists.is_empty() {
     track.name.clone()
   } else {
@@ -320,12 +320,9 @@ mod row_tests {
 
   #[test]
   fn a_track_without_a_length_shows_no_duration_column() {
+    assert_eq!(multi_search_row(&row(0), ' ', "", false), "  Opener - Band");
     assert_eq!(
-      multi_search_row(&row(0), false, "", false),
-      "  Opener - Band"
-    );
-    assert_eq!(
-      multi_search_row(&row(185_000), false, "", false),
+      multi_search_row(&row(185_000), ' ', "", false),
       "  Opener - Band  3:05"
     );
   }
@@ -333,18 +330,15 @@ mod row_tests {
   #[test]
   fn a_pending_length_shows_an_ellipsis_and_a_failed_one_stays_blank() {
     assert_eq!(
-      multi_search_row(&row(0), false, "", true),
+      multi_search_row(&row(0), ' ', "", true),
       "  Opener - Band  …"
     );
     // Once the read has landed the length replaces the ellipsis.
     assert_eq!(
-      multi_search_row(&row(185_000), false, "", true),
+      multi_search_row(&row(185_000), ' ', "", true),
       "  Opener - Band  3:05"
     );
-    assert_eq!(
-      multi_search_row(&row(0), false, "", false),
-      "  Opener - Band"
-    );
+    assert_eq!(multi_search_row(&row(0), ' ', "", false), "  Opener - Band");
   }
 }
 
@@ -467,11 +461,11 @@ fn draw_multi_search_box(
         .iter()
         .map(|track| {
           let uri = track.uri.as_deref();
-          let marked = app.multi_search_is_marked(uri.unwrap_or_default());
+          let marker = app.multi_search_row_marker(uri.unwrap_or_default());
           let pending = search.duration_pending(uri);
           ListItem::new(multi_search_row(
             track,
-            marked,
+            marker,
             &marks.row_prefix(uri),
             pending,
           ))

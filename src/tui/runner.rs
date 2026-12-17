@@ -102,6 +102,9 @@ fn key_reaches_handlers_before_back(app: &App, key: Key) -> bool {
   if player_find_captures_key_before_back(app) {
     return true;
   }
+  if app.link_overlay().is_some() {
+    return true;
+  }
   if create_playlist_captures_key_before_back(app) || import_prompt_captures_key_before_back(app) {
     return true;
   }

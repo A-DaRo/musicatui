@@ -515,7 +515,7 @@ fn handle_multi_search_key(key: Key, app: &mut App) {
     }
     Key::Char('m') => {
       if let Some(track) = selected_multi_track(app, site) {
-        app.mark_multi_search_track(site, &track);
+        app.multi_search_mark(&track);
       }
     }
     Key::Char('P') => match row {
@@ -1105,7 +1105,10 @@ mod tests {
   }
 
   #[test]
-  fn m_pairs_two_marked_results_from_different_columns() {
+  fn m_on_a_result_opens_the_link_overlay() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::core::cross_playlists::store::set_test_path(dir.path().join("cross.yml"));
+    crate::core::pending_match::set_test_path(dir.path().join("pending.json"));
     let (tx, _rx) = channel();
     let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
     app.start_multi_source_search("kygo".to_string());
@@ -1113,10 +1116,7 @@ mod tests {
     app.set_multi_source_results(1, SearchSite::SoundCloud, Ok(vec![result_track("sc")]));
 
     handler(Key::Char('m'), &mut app);
-    assert_eq!(app.multi_search_pair_count(), 0, "the first mark waits");
-    handler(Key::Char('l'), &mut app);
-    handler(Key::Char('m'), &mut app);
-    assert_eq!(app.multi_search_pair_count(), 1);
+    assert!(app.link_overlay().is_some(), "m opens the link overlay");
   }
 
   #[test]

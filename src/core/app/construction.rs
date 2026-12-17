@@ -135,7 +135,7 @@ impl Default for App {
       multi_search: None,
       multi_search_generation: 0,
       multi_search_pending_mark: None,
-      multi_search_pairs: Vec::new(),
+      link_overlay: None,
       collection_loads: Vec::new(),
       collection_load_generation: 0,
       preview: None,
