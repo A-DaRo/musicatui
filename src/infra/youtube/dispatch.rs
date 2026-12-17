@@ -273,14 +273,15 @@ async fn search_one_site(
   match site {
     SearchSite::YouTubeMusic => {
       let source = build_source(app).await;
-      let tracks = source.search_music_tracks(query).await?;
-      let collections = source
-        .search_music_collections(query)
-        .await
-        .unwrap_or_else(|error| {
-          log::info!("YouTube Music collection search failed: {error:#}");
-          Vec::new()
-        });
+      let (tracks, collections) = tokio::join!(
+        source.search_music_tracks(query),
+        source.search_music_collections(query)
+      );
+      let tracks = tracks?;
+      let collections = collections.unwrap_or_else(|error| {
+        log::info!("YouTube Music collection search failed: {error:#}");
+        Vec::new()
+      });
       Ok((tracks, collections))
     }
     SearchSite::SoundCloud => {
@@ -293,18 +294,19 @@ async fn search_one_site(
     }
     SearchSite::Bandcamp => {
       let source = build_source(app).await;
-      let hits = source.search_bandcamp(query).await?;
+      let (hits, collections) = tokio::join!(
+        source.search_bandcamp(query),
+        source.bandcamp_album_collections(query)
+      );
+      let hits = hits?;
       let tracks = hits
         .iter()
         .filter_map(|hit| hit.track_info().ok())
         .collect::<Vec<TrackInfo>>();
-      let collections = source
-        .bandcamp_album_collections(query)
-        .await
-        .unwrap_or_else(|error| {
-          log::info!("Bandcamp album search failed: {error:#}");
-          Vec::new()
-        });
+      let collections = collections.unwrap_or_else(|error| {
+        log::info!("Bandcamp album search failed: {error:#}");
+        Vec::new()
+      });
       Ok((tracks, collections))
     }
   }
