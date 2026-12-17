@@ -404,6 +404,19 @@ pub async fn start_ui(
   let mut route_depth = app.lock().await.navigation_depth();
 
   let mut events = event::Events::new(user_config.behavior.tick_rate_milliseconds);
+  // A termination signal quits through the same exit path as the quit key: the session is saved,
+  // playback is stopped and the instance lock is released. Installed before the first frame.
+  #[cfg(unix)]
+  match event::ShutdownSignals::install() {
+    Ok(mut signals) => {
+      let signal_tx = events.sender();
+      tokio::spawn(async move {
+        let name = signals.recv().await;
+        let _ = signal_tx.send(event::Event::Signal(name));
+      });
+    }
+    Err(error) => log::warn!("[ui] cannot listen for termination signals: {error}"),
+  }
   let inspector = crate::tui::dev_inspect::Inspector::from_env(events.sender());
   let mut pending_snapshot = None;
 
@@ -469,6 +482,14 @@ pub async fn start_ui(
         driver.run_pending_script_commands(&mut app);
       }
       event::Event::Snapshot(snapshot) => pending_snapshot = Some(snapshot),
+      event::Event::TerminalLost => {
+        log::warn!("[ui] the terminal is gone; quitting in order");
+        break;
+      }
+      event::Event::Signal(name) => {
+        log::info!("[ui] {name} received; quitting in order");
+        break;
+      }
       event::Event::Mouse(mouse) => {
         let mut app = app.lock().await;
         if !app.user_config.behavior.disable_mouse_inputs {

@@ -840,6 +840,15 @@ pub(super) async fn shutdown_frontend(
     app.flush_state_save(true);
   }
 
+  // The session is saved; now end the decoded players (mpv) rather than leaving them to the
+  // parent-death signal, so the audio stops with the UI.
+  {
+    let players = app.lock().await.take_decoded_sessions_except(None);
+    for player in players {
+      player.stop();
+    }
+  }
+
   #[cfg(feature = "streaming")]
   let native_teardown = park_native_playback_before_exit(app).await;
   #[cfg(feature = "soloist")]

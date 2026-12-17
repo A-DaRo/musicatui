@@ -41,6 +41,50 @@ pub enum Event {
   Tick(Duration),
   /// The dev inspector asks for the next frame.
   Snapshot(crate::tui::dev_inspect::Snapshot),
+  /// The terminal stopped answering reads: it was closed, or its input is gone. Quit in order.
+  TerminalLost,
+  /// A termination signal (SIGHUP, SIGTERM or SIGINT) arrived. Quit in order.
+  Signal(&'static str),
+}
+
+/// How many terminal reads in a row may fail before the terminal counts as gone. One transient
+/// failure is ignored; a run of them means nobody is reading the other end any more.
+pub const TERMINAL_READ_FAILURE_LIMIT: u32 = 3;
+
+/// Whether `consecutive_failures` failed terminal reads in a row mean the terminal is gone.
+pub fn terminal_gone(consecutive_failures: u32) -> bool {
+  consecutive_failures >= TERMINAL_READ_FAILURE_LIMIT
+}
+
+/// The termination signals that end the UI in order, as installed for one listener.
+#[cfg(unix)]
+pub struct ShutdownSignals {
+  hangup: tokio::signal::unix::Signal,
+  terminate: tokio::signal::unix::Signal,
+  interrupt: tokio::signal::unix::Signal,
+}
+
+#[cfg(unix)]
+impl ShutdownSignals {
+  /// Installs the handlers now, so a signal that arrives from here on is never lost to the
+  /// default action. Needs a tokio runtime.
+  pub fn install() -> std::io::Result<Self> {
+    use tokio::signal::unix::{signal, SignalKind};
+    Ok(Self {
+      hangup: signal(SignalKind::hangup())?,
+      terminate: signal(SignalKind::terminate())?,
+      interrupt: signal(SignalKind::interrupt())?,
+    })
+  }
+
+  /// Waits for the first of the three; returns its name.
+  pub async fn recv(&mut self) -> &'static str {
+    tokio::select! {
+      _ = self.hangup.recv() => "SIGHUP",
+      _ = self.terminate.recv() => "SIGTERM",
+      _ = self.interrupt.recv() => "SIGINT",
+    }
+  }
 }
 
 /// Whether the reader thread hands a mouse event to the UI loop. Every
@@ -90,30 +134,52 @@ impl Events {
     let event_tick_rate_milliseconds = tick_rate_milliseconds.clone();
     thread::spawn(move || {
       let mut last_tick = Instant::now();
+      let mut failures: u32 = 0;
       loop {
         let tick_rate = Duration::from_millis(event_tick_rate_milliseconds.load(Ordering::Relaxed));
 
         // Poll only until the next tick is due, so input events don't push the
         // tick schedule back.
         let poll_timeout = tick_rate.saturating_sub(last_tick.elapsed());
-        if event::poll(poll_timeout).unwrap() {
-          match event::read().unwrap() {
-            // Only process key press events, not release or repeat.
-            // This fixes duplicate key events on Windows where both
-            // Press and Release events are sent for each key press.
-            CrosstermEvent::Key(key) if key.kind == KeyEventKind::Press => {
-              let key = Key::from(key);
-              // If send fails, the receiver has been dropped (app is closing)
-              if event_tx.send(Event::Input(key)).is_err() {
+        match event::poll(poll_timeout).and_then(|ready| {
+          if ready {
+            event::read().map(Some)
+          } else {
+            Ok(None)
+          }
+        }) {
+          Ok(None) => failures = 0,
+          Ok(Some(event)) => {
+            failures = 0;
+            match event {
+              // Only process key press events, not release or repeat.
+              // This fixes duplicate key events on Windows where both
+              // Press and Release events are sent for each key press.
+              CrosstermEvent::Key(key) if key.kind == KeyEventKind::Press => {
+                let key = Key::from(key);
+                // If send fails, the receiver has been dropped (app is closing)
+                if event_tx.send(Event::Input(key)).is_err() {
+                  break;
+                }
+              }
+              CrosstermEvent::Mouse(mouse)
+                if forwards_mouse(mouse.kind) && event_tx.send(Event::Mouse(mouse)).is_err() =>
+              {
                 break;
               }
+              _ => {}
             }
-            CrosstermEvent::Mouse(mouse)
-              if forwards_mouse(mouse.kind) && event_tx.send(Event::Mouse(mouse)).is_err() =>
-            {
+          }
+          // A failed read is usually transient (a signal, a resize race). A run of them means the
+          // terminal is gone: tell the UI to quit in order instead of spinning on a dead pty.
+          Err(error) => {
+            failures += 1;
+            if terminal_gone(failures) {
+              log::warn!("[ui] terminal reads failed {failures} times in a row, quitting: {error}");
+              let _ = event_tx.send(Event::TerminalLost);
               break;
             }
-            _ => {}
+            thread::sleep(Duration::from_millis(50));
           }
         }
 
@@ -223,5 +289,37 @@ mod tests {
     assert!(!forwards_mouse(MouseEventKind::Moved));
     assert!(forwards_mouse(MouseEventKind::Down(MouseButton::Left)));
     assert!(forwards_mouse(MouseEventKind::ScrollUp));
+  }
+}
+
+#[cfg(all(test, unix))]
+mod shutdown_tests {
+  use super::*;
+
+  #[test]
+  fn a_failed_terminal_read_is_tolerated_until_the_limit() {
+    assert!(!terminal_gone(1));
+    assert!(!terminal_gone(TERMINAL_READ_FAILURE_LIMIT - 1));
+    assert!(terminal_gone(TERMINAL_READ_FAILURE_LIMIT));
+    assert!(terminal_gone(TERMINAL_READ_FAILURE_LIMIT + 5));
+  }
+
+  #[test]
+  fn a_terminate_signal_reaches_the_shutdown_listener() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+      .enable_all()
+      .build()
+      .unwrap();
+    runtime.block_on(async {
+      let mut signals = ShutdownSignals::install().unwrap();
+      // SAFETY: raise only queues a signal to this process; the handler installed above catches it.
+      unsafe {
+        libc::raise(libc::SIGTERM);
+      }
+      let name = tokio::time::timeout(Duration::from_secs(5), signals.recv())
+        .await
+        .expect("the signal reaches the listener");
+      assert_eq!(name, "SIGTERM");
+    });
   }
 }
