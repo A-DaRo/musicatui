@@ -1225,6 +1225,24 @@ mod tests {
       crate::core::i18n::EN.help.context_playlist.to_string(),
     ];
     entries.push(cross_detail.clone());
+    let en = &crate::core::i18n::EN.help;
+    let mut player_rows = Vec::new();
+    for (description, key, context) in [
+      (en.player_preview_open, "i", en.context_queue),
+      (en.player_keys, "P / o / r / v", en.context_player),
+      (
+        en.player_preview_keys,
+        "Enter / a / v / P / o",
+        en.context_player,
+      ),
+    ] {
+      player_rows.push(vec![
+        description.to_string(),
+        key.to_string(),
+        context.to_string(),
+      ]);
+    }
+    entries.extend(player_rows.iter().cloned());
     let enabled = |row: &Vec<String>| {
       row[0] != "Move selection to middle of list"
         && (cfg!(feature = "cover-art") || row[0] != "Go to cover art view")
@@ -1300,6 +1318,7 @@ mod tests {
       expected.push(cross_delete.clone());
       expected.push(cross_list.clone());
       expected.push(cross_detail.clone());
+      expected.extend(player_rows.iter().cloned());
       assert_eq!(
         help_rows(&app),
         expected,

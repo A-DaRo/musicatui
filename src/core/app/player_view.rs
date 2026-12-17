@@ -306,7 +306,7 @@ mod tests {
     let (tx, _rx) = channel();
     let mut app = App::new(tx, UserConfig::new(), None);
     app.open_player_preview(track(Some("youtube:abc"), "Preview me"));
-    crate::tui::handlers::handle_escape(&mut app);
+    app.go_back();
     assert_eq!(app.current_view(), View::Home);
     assert!(app.player_preview().is_none());
   }
