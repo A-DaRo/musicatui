@@ -49,7 +49,7 @@ fn activate(app: &mut App, shuffle: bool) {
 
 /// `N`: the name prompt, typed into the input box, which closes back to the screen on Enter
 /// or Esc.
-fn open_new_playlist_prompt(app: &mut App) {
+pub(super) fn open_new_playlist_prompt(app: &mut App) {
   app.view.input.clear();
   app.view.input_idx = 0;
   app.view.input_cursor_position = 0;

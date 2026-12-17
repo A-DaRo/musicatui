@@ -5,7 +5,10 @@ use crate::tui::event::Key;
 /// The keys the detail screen takes before the global bindings that share their letters
 /// (`d` manages devices, for example).
 pub fn captures_key_before_globals(key: Key) -> bool {
-  matches!(key, Key::Char('s' | 'd' | 'r' | 'P') | Key::Enter)
+  matches!(
+    key,
+    Key::Char('s' | 'd' | 'P' | 'J' | 'K' | '+' | 'a' | 'x') | Key::Enter
+  )
 }
 
 pub fn handler(key: Key, app: &mut App) {
@@ -26,10 +29,14 @@ pub fn handler(key: Key, app: &mut App) {
     Key::Char('s') => app.play_playlist_detail(0, true),
     Key::Char('d') => {
       if cursor < len {
-        app.remove_playlist_detail_entry(cursor);
+        app.begin_remove_playlist_detail_entry(cursor);
       }
     }
-    Key::Char('r') => app.set_status_message("Re-scan is not available yet", 4),
+    Key::Char('J') => app.move_playlist_detail_entry(true),
+    Key::Char('K') => app.move_playlist_detail_entry(false),
+    Key::Char('+') => app.add_playing_track_to_playlist_detail(),
+    Key::Char('x') if cursor < len => app.rescan_playlist_detail_entry(cursor),
+    Key::Char('a') if cursor < len => app.enqueue_playlist_detail_entry(cursor),
     Key::Char('P') => app.open_save_overlay_from_detail(cursor),
     Key::Char('D') => {
       if let Some(name) = app.playlist_detail().map(|detail| detail.name.clone()) {

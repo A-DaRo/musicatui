@@ -364,10 +364,12 @@ pub(crate) mod snapshot_tests {
       CrossPlaylistSummary {
         name: "Inbox".into(),
         entries: 2,
+        copies: Default::default(),
       },
       CrossPlaylistSummary {
         name: "Late".into(),
         entries: 1,
+        copies: Default::default(),
       },
     ]);
     app.publish_home_mixes(

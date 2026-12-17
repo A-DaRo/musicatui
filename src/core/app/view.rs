@@ -55,6 +55,10 @@ pub struct ViewState {
   pub home_cursor: [usize; 2],
   /// The Playlist Detail screen's row under the highlight.
   pub detail_cursor: usize,
+  /// The playlist a rename prompt is renaming (the name prompt's target).
+  pub playlist_rename_target: Option<String>,
+  /// The entry a removal confirmation would remove from the open Playlist Detail.
+  pub playlist_entry_removal: Option<usize>,
   /// The play queue screen's row under the highlight: user rows first, then the algo buffer.
   pub play_queue_cursor: usize,
   pub selected_playlist_index: Option<usize>,

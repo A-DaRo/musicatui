@@ -798,7 +798,11 @@ fn handle_escape(app: &mut App) {
     ActiveBlock::PlayQueue => {
       app.go_back();
     }
-    ActiveBlock::Error | ActiveBlock::PlaylistDetail => {
+    // Esc on the detail screen returns to the list it was opened from (Home or the Playlists view).
+    ActiveBlock::PlaylistDetail => {
+      app.go_back();
+    }
+    ActiveBlock::Error => {
       app.pop_navigation_stack();
     }
     ActiveBlock::Dialog(dialog_context) => dismiss_dialog(app, dialog_context),
