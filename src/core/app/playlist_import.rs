@@ -304,6 +304,7 @@ impl App {
       file.playlists.push(CrossPlaylist {
         name: name.clone(),
         entries: entries.clone(),
+        offline: false,
       });
       Ok(name)
     });
