@@ -382,24 +382,32 @@ fn mix_item(app: &App, row: &HomeMixRow) -> ListItem<'static> {
         CandidateSite::SoundCloud => ("[SC]", source_accent::SOUNDCLOUD.into()),
         CandidateSite::Bandcamp => ("[BC]", source_accent::BANDCAMP.into()),
       };
-      let (state, style) = match mix.load.blocked_reason() {
-        Some(reason) => (reason, muted),
+      // The name keeps the platform accent whatever the load; only the bracketed state is
+      // muted (a sign-in hint or a loading note) or the error colour (a failure).
+      let accent_style = Style::default().fg(accent);
+      let (state, state_style) = match mix.load.blocked_reason() {
+        Some(reason) => {
+          let style = if matches!(mix.load, crate::core::app::MixLoad::Failed(_)) {
+            Style::default().fg(app.user_config.theme.error_text.into())
+          } else {
+            muted
+          };
+          (reason, style)
+        }
         None => match mix.load {
-          crate::core::app::MixLoad::Seeded => (String::new(), Style::default().fg(accent)),
-          _ => (
-            format!("{} tracks", mix.tracks.len()),
-            Style::default().fg(accent),
-          ),
+          crate::core::app::MixLoad::Seeded => (String::new(), accent_style),
+          _ => (format!("{} tracks", mix.tracks.len()), accent_style),
         },
       };
       let mut text = format!("{tag} {}", mix.name);
       if !mix.subtitle.is_empty() {
         text.push_str(&format!(" — {}", mix.subtitle));
       }
+      let mut spans = vec![Span::styled(text, accent_style)];
       if !state.is_empty() {
-        text.push_str(&format!("  [{state}]"));
+        spans.push(Span::styled(format!("  [{state}]"), state_style));
       }
-      ListItem::new(Span::styled(text, style))
+      ListItem::new(Line::from(spans))
     }
     HomeMixRow::Placeholder(text) => ListItem::new(Span::styled(text.clone(), muted)),
   }
@@ -801,5 +809,69 @@ mod prompt_tests {
     assert_eq!(prompt_cursor(&app, area), Some((14 + 3, 19)));
     app.set_current_route_state(Some(ActiveBlock::Home), Some(ActiveBlock::Home));
     assert_eq!(prompt_cursor(&app, area), None);
+  }
+}
+
+#[cfg(test)]
+mod mix_row_colour_tests {
+  use super::*;
+  use crate::core::app::{HomeMixes, MixLoad, PlatformMix};
+  use crate::core::cross_playlists::CandidateSite;
+  use ratatui::{backend::TestBackend, style::Color, Terminal};
+
+  /// The foreground colour of each cell of the first screen row that contains `needle`,
+  /// keyed by the column where `needle` starts.
+  fn colour_at_needle(app: &App, needle: &str) -> Option<(Color, Vec<(String, Color)>)> {
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal
+      .draw(|f| draw_mixes_pane(f, app, f.area()))
+      .unwrap();
+    let buffer = terminal.backend().buffer();
+    for y in 0..30u16 {
+      let cells: Vec<(String, Color)> = (0..100u16)
+        .filter_map(|x| buffer.cell((x, y)))
+        .map(|cell| (cell.symbol().to_string(), cell.fg))
+        .collect();
+      let line: String = cells.iter().map(|(s, _)| s.as_str()).collect();
+      if let Some(byte) = line.find(needle) {
+        let column = line[..byte].chars().count();
+        return Some((cells[column].1, cells));
+      }
+    }
+    None
+  }
+
+  #[test]
+  fn a_failed_soundcloud_row_keeps_the_soundcloud_accent_on_its_tag() {
+    let mut app = App::default();
+    let generation = app.begin_home_mixes_load();
+    app.publish_home_mixes(
+      generation,
+      HomeMixes {
+        loaded: true,
+        themes: Vec::new(),
+        platform: vec![PlatformMix {
+          site: CandidateSite::SoundCloud,
+          name: "Related tracks: Morphology".to_string(),
+          subtitle: String::new(),
+          load: MixLoad::Failed("the mix has no tracks".to_string()),
+          tracks: Vec::new(),
+        }],
+      },
+    );
+    let accent: Color = source_accent::SOUNDCLOUD.into();
+    let error: Color = app.user_config.theme.error_text.into();
+    let (_, cells) = colour_at_needle(&app, "[SC]").expect("the SoundCloud row is drawn");
+    let tag_colour = |cells: &[(String, Color)], needle: &str| {
+      let line: String = cells.iter().map(|(s, _)| s.as_str()).collect();
+      let column = line
+        .find(needle)
+        .map(|b| line[..b].chars().count())
+        .unwrap();
+      cells[column + 1].1
+    };
+    assert_eq!(tag_colour(&cells, "[SC]"), accent);
+    assert_eq!(tag_colour(&cells, "Related"), accent);
+    assert_eq!(tag_colour(&cells, "failed"), error);
   }
 }

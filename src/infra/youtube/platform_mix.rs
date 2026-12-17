@@ -447,14 +447,20 @@ pub(crate) fn parse_soundcloud_mixes(body: &Value) -> Result<Vec<ListedMix>> {
         .unwrap_or_default()
         .trim()
         .to_string();
-      let inline: Vec<MixCandidate> = item
-        .get("tracks")
-        .and_then(Value::as_array)
+      let listed = item.get("tracks").and_then(Value::as_array);
+      let inline: Vec<MixCandidate> = listed
         .into_iter()
         .flatten()
         .filter_map(parse_soundcloud_track)
         .collect();
-      let tracks = if inline.is_empty() {
+      // A playlist with id-only stubs is read whole through its own endpoint, so the stubs are
+      // not dropped from a partial inline list.
+      let has_stubs = listed.is_some_and(|tracks| {
+        tracks
+          .iter()
+          .any(|track| parse_soundcloud_track(track).is_none())
+      });
+      let tracks = if inline.is_empty() || has_stubs {
         TrackSource::SoundCloudPlaylist(urn.to_string())
       } else {
         TrackSource::Known(inline)
@@ -504,12 +510,65 @@ pub(super) async fn soundcloud_get(url: reqwest::Url, token: &str) -> Result<Val
 }
 
 fn soundcloud_url(segments: &[&str]) -> Result<reqwest::Url> {
-  let mut url = reqwest::Url::parse(SOUNDCLOUD_API_BASE)?;
+  soundcloud_url_at(SOUNDCLOUD_API_BASE, segments)
+}
+
+fn soundcloud_url_at(base: &str, segments: &[&str]) -> Result<reqwest::Url> {
+  let mut url = reqwest::Url::parse(base)?;
   url
     .path_segments_mut()
     .map_err(|_| anyhow!("SoundCloud API address"))?
     .extend(segments);
   Ok(url)
+}
+
+/// The most track ids one `tracks?ids=` lookup takes.
+const TRACK_LOOKUP_BATCH: usize = 50;
+
+/// The id of a SoundCloud track object.
+fn track_id(track: &Value) -> Option<u64> {
+  track.get("id").and_then(Value::as_u64)
+}
+
+/// One entry of a system playlist's `tracks`: a track the listing carried in full, or a
+/// stub that holds only the id and needs its own lookup.
+#[derive(Debug)]
+enum PlaylistEntry {
+  Full(MixCandidate),
+  Stub(u64),
+}
+
+fn playlist_entry(track: &Value) -> Option<PlaylistEntry> {
+  match parse_soundcloud_track(track) {
+    Some(full) => Some(PlaylistEntry::Full(full)),
+    None => track_id(track).map(PlaylistEntry::Stub),
+  }
+}
+
+/// The full tracks of `ids`, read with the signed-in token in batches of at most
+/// [`TRACK_LOOKUP_BATCH`] ids per GET. An id the service does not return is left out.
+async fn soundcloud_tracks_by_ids(
+  base: &str,
+  token: &str,
+  ids: &[u64],
+) -> Result<std::collections::HashMap<u64, MixCandidate>> {
+  let mut found = std::collections::HashMap::new();
+  for batch in ids.chunks(TRACK_LOOKUP_BATCH) {
+    let joined = batch
+      .iter()
+      .map(u64::to_string)
+      .collect::<Vec<_>>()
+      .join(",");
+    let mut url = soundcloud_url_at(base, &["tracks"])?;
+    url.query_pairs_mut().append_pair("ids", &joined);
+    let value = soundcloud_get(url, token).await?;
+    for track in value.as_array().into_iter().flatten() {
+      if let (Some(id), Some(candidate)) = (track_id(track), parse_soundcloud_track(track)) {
+        found.insert(id, candidate);
+      }
+    }
+  }
+  Ok(found)
 }
 
 /// The mixes of SoundCloud's mixed selections.
@@ -518,19 +577,47 @@ pub(crate) async fn fetch_soundcloud_home(token: &str) -> Result<Vec<ListedMix>>
   parse_soundcloud_mixes(&soundcloud_get(url, token).await?)
 }
 
-/// The tracks of a SoundCloud system playlist.
+/// The tracks of a SoundCloud system playlist. Entries the playlist carries only as ids are
+/// expanded by a signed-in `tracks?ids=` lookup, and the playlist order is kept.
 pub(crate) async fn fetch_soundcloud_playlist_tracks(
   token: &str,
   urn: &str,
 ) -> Result<Vec<MixCandidate>> {
-  let url = soundcloud_url(&["system-playlists", urn])?;
+  fetch_soundcloud_playlist_tracks_at(SOUNDCLOUD_API_BASE, token, urn).await
+}
+
+async fn fetch_soundcloud_playlist_tracks_at(
+  base: &str,
+  token: &str,
+  urn: &str,
+) -> Result<Vec<MixCandidate>> {
+  let url = soundcloud_url_at(base, &["system-playlists", urn])?;
   let value = soundcloud_get(url, token).await?;
-  let tracks: Vec<MixCandidate> = value
+  let entries: Vec<PlaylistEntry> = value
     .get("tracks")
     .and_then(Value::as_array)
     .into_iter()
     .flatten()
-    .filter_map(parse_soundcloud_track)
+    .filter_map(playlist_entry)
+    .collect();
+  let stubs: Vec<u64> = entries
+    .iter()
+    .filter_map(|entry| match entry {
+      PlaylistEntry::Stub(id) => Some(*id),
+      PlaylistEntry::Full(_) => None,
+    })
+    .collect();
+  let looked_up = if stubs.is_empty() {
+    Default::default()
+  } else {
+    soundcloud_tracks_by_ids(base, token, &stubs).await?
+  };
+  let tracks: Vec<MixCandidate> = entries
+    .into_iter()
+    .filter_map(|entry| match entry {
+      PlaylistEntry::Full(track) => Some(track),
+      PlaylistEntry::Stub(id) => looked_up.get(&id).cloned(),
+    })
     .collect();
   if tracks.is_empty() {
     bail!("the mix has no tracks");
@@ -747,8 +834,7 @@ mod tests {
           "description": "Tracks you might like\nmore text",
           "tracks": [
             { "title": "Song", "permalink_url": "https://soundcloud.com/art/song",
-              "user": { "username": "Art" }, "duration": 201000 },
-            { "id": 99 }
+              "user": { "username": "Art" }, "duration": 201000 }
           ] },
         { "urn": "soundcloud:system-playlists:weekly-wave", "title": "Weekly Wave",
           "tracks": [ { "id": 1 } ] }
@@ -778,5 +864,156 @@ mod tests {
     let body = json!({ "collection": [ { "title": "Trending", "items": { "collection": [] } } ] });
     assert!(parse_soundcloud_mixes(&body).is_err());
     assert!(parse_soundcloud_mixes(&json!({})).is_err());
+  }
+}
+
+#[cfg(test)]
+mod playlist_lookup_tests {
+  use super::*;
+  use std::sync::{Arc, Mutex as StdMutex};
+  use tokio::io::{AsyncReadExt, AsyncWriteExt};
+  use tokio::net::{TcpListener, TcpStream};
+
+  /// A local API that answers the requests in order with `bodies` (then empty arrays) and
+  /// records each request head.
+  async fn scripted_api(bodies: Vec<String>) -> (String, Arc<StdMutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(StdMutex::new(Vec::new()));
+    let recorded = seen.clone();
+    tokio::spawn(async move {
+      let mut bodies = bodies.into_iter();
+      loop {
+        let Ok((mut stream, _)) = listener.accept().await else {
+          break;
+        };
+        let head = read_head(&mut stream).await;
+        recorded.lock().unwrap().push(head);
+        let body = bodies.next().unwrap_or_else(|| "[]".to_string());
+        let response = format!(
+          "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+          body.len()
+        );
+        let _ = stream.write_all(response.as_bytes()).await;
+      }
+    });
+    (base, seen)
+  }
+
+  async fn read_head(stream: &mut TcpStream) -> String {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+      let read = stream.read(&mut chunk).await.unwrap_or(0);
+      if read == 0 {
+        break;
+      }
+      buf.extend_from_slice(&chunk[..read]);
+      if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+        break;
+      }
+    }
+    String::from_utf8_lossy(&buf).to_string()
+  }
+
+  /// The `ids` query values of a recorded `GET /tracks?ids=…` request.
+  fn requested_ids(head: &str, base: &str) -> Vec<String> {
+    let path = head.split_whitespace().nth(1).unwrap();
+    let url = reqwest::Url::parse(&format!("{base}{path}")).unwrap();
+    let ids = url
+      .query_pairs()
+      .find(|(key, _)| key == "ids")
+      .map(|(_, value)| value.into_owned())
+      .unwrap_or_default();
+    ids.split(',').map(str::to_string).collect()
+  }
+
+  fn full_track(id: u64) -> Value {
+    json!({
+      "id": id,
+      "title": format!("Song {id}"),
+      "permalink_url": format!("https://soundcloud.com/art/song-{id}"),
+      "user": { "username": "Art" },
+      "duration": 200_000
+    })
+  }
+
+  const URN: &str = "soundcloud:system-playlists:track-mix-1";
+
+  #[tokio::test]
+  async fn a_stub_only_system_playlist_is_expanded_by_a_signed_in_lookup() {
+    let playlist = json!({ "tracks": [{ "id": 3 }, { "id": 1 }] }).to_string();
+    let lookup = json!([full_track(1), full_track(3)]).to_string();
+    let (base, seen) = scripted_api(vec![playlist, lookup]).await;
+    let tracks = fetch_soundcloud_playlist_tracks_at(&base, "fake-token", URN)
+      .await
+      .unwrap();
+    let titles: Vec<&str> = tracks.iter().map(|t| t.title.as_str()).collect();
+    assert_eq!(titles, ["Song 3", "Song 1"], "playlist order is kept");
+    let requests = seen.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert!(
+      requests[0].starts_with("GET /system-playlists/"),
+      "{}",
+      requests[0]
+    );
+    assert!(
+      requests[1].starts_with("GET /tracks?ids="),
+      "{}",
+      requests[1]
+    );
+    assert_eq!(requested_ids(&requests[1], &base), ["3", "1"]);
+    assert!(
+      requests[1]
+        .to_ascii_lowercase()
+        .contains("authorization: oauth fake-token"),
+      "the lookup is signed in"
+    );
+  }
+
+  #[tokio::test]
+  async fn the_lookup_asks_for_at_most_fifty_ids_per_call() {
+    let stubs: Vec<Value> = (1..=120u64).map(|id| json!({ "id": id })).collect();
+    let playlist = json!({ "tracks": stubs }).to_string();
+    let batches: Vec<String> = [(1..=50u64), (51..=100), (101..=120)]
+      .into_iter()
+      .map(|ids| Value::Array(ids.map(full_track).collect()).to_string())
+      .collect();
+    let mut bodies = vec![playlist];
+    bodies.extend(batches);
+    let (base, seen) = scripted_api(bodies).await;
+    let tracks = fetch_soundcloud_playlist_tracks_at(&base, "fake-token", URN)
+      .await
+      .unwrap();
+    assert_eq!(tracks.len(), 120);
+    let requests = seen.lock().unwrap().clone();
+    assert_eq!(requests.len(), 4, "one playlist read and three lookups");
+    let sizes: Vec<usize> = requests[1..]
+      .iter()
+      .map(|head| requested_ids(head, &base).len())
+      .collect();
+    assert_eq!(sizes, [50, 50, 20]);
+  }
+
+  #[tokio::test]
+  async fn a_playlist_whose_stubs_the_lookup_cannot_fill_is_an_error() {
+    let playlist = json!({ "tracks": [{ "id": 7 }] }).to_string();
+    let (base, _) = scripted_api(vec![playlist]).await;
+    let error = fetch_soundcloud_playlist_tracks_at(&base, "fake-token", URN)
+      .await
+      .unwrap_err();
+    assert_eq!(error.to_string(), "the mix has no tracks");
+  }
+
+  #[test]
+  fn a_selection_whose_playlist_carries_only_stubs_is_read_through_its_endpoint() {
+    let body = json!({ "collection": [{ "title": "Mixed for You", "items": { "collection": [
+      { "urn": URN, "title": "Daily Drops", "tracks": [{ "id": 5 }] }
+    ] } }] });
+    let mixes = parse_soundcloud_mixes(&body).unwrap();
+    assert_eq!(
+      mixes[0].tracks,
+      TrackSource::SoundCloudPlaylist(URN.to_string())
+    );
   }
 }
