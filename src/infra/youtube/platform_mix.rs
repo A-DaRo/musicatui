@@ -31,7 +31,6 @@ use crate::infra::credentials::refused;
 
 const CLIENT_VERSION: &str = "1.20261206.14.00";
 const HOME_TIMEOUT: Duration = Duration::from_secs(20);
-const SHELF_TITLE: &str = "mixed for you";
 
 /// Where a listed mix's tracks come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,7 +143,7 @@ fn joined_text(node: Option<&Value>) -> String {
     .to_string()
 }
 
-/// The mixes of the "Mixed for you" shelf of a YouTube Music home page, at most
+/// The mixes of a YouTube Music home page that come from the account's listening history, at most
 /// [`PLATFORM_MIXES_PER_SITE`].
 pub(crate) fn parse_home_mixes(body: &Value) -> Result<Vec<ListedMix>> {
   let sections = body
@@ -173,44 +172,36 @@ pub(crate) fn parse_home_mixes(body: &Value) -> Result<Vec<ListedMix>> {
       .filter_map(parse_home_card)
       .collect()
   };
-  // The shelf named "Mixed for you" when the page has it; otherwise the personal mixes
-  // (`RDTMAK…`: Supermix, My Mix 1–N, Discover and Replay mixes) wherever the page puts them,
-  // since the shelf's title changes with the account's language and with page experiments.
-  let mut mixes: Vec<ListedMix> = shelves
-    .iter()
-    .find(|shelf| title_of(shelf).trim().eq_ignore_ascii_case(SHELF_TITLE))
-    .map(|shelf| cards_of(shelf))
-    .unwrap_or_default();
-  if mixes.is_empty() {
-    mixes = shelves
-      .iter()
-      .flat_map(|shelf| cards_of(shelf))
-      .filter(
-        |mix| matches!(&mix.tracks, TrackSource::YouTubePlaylist(id) if id.starts_with("RDTMAK")),
-      )
-      .collect();
-  }
-  // No personal mix: the radio mixes of a shelf about mixes ("Song mixes", `RDAMVM…`), and
-  // failing that any mix card on the page.
-  if mixes.is_empty() {
-    mixes = shelves
-      .iter()
-      .filter(|shelf| title_of(shelf).to_lowercase().contains("mix"))
-      .flat_map(|shelf| cards_of(shelf))
-      .collect();
-  }
-  if mixes.is_empty() {
-    mixes = shelves.iter().flat_map(|shelf| cards_of(shelf)).collect();
+  // Only the mixes YouTube Music builds from the account's own listening (Supermix, My Mix 1–N,
+  // Replay Mix), wherever the page puts them. Every other card is left out, the rest of the
+  // "Mixed for you" shelf included: genre, mood, chart, new-release and Discover mixes are
+  // recommendations from outside the history. The names are English because the request asks
+  // for `hl: en`.
+  let mut mixes: Vec<ListedMix> = Vec::new();
+  for mix in shelves.iter().flat_map(|shelf| cards_of(shelf)) {
+    if is_history_mix(&mix.name) && !mixes.iter().any(|known| known.tracks == mix.tracks) {
+      mixes.push(mix);
+    }
   }
   mixes.truncate(PLATFORM_MIXES_PER_SITE);
   if mixes.is_empty() {
     let titles: Vec<String> = shelves.iter().map(|shelf| title_of(shelf)).collect();
     bail!(
-      "no personal mix on the YouTube Music home page (shelves: {})",
+      "no mix from your listening history on the YouTube Music home page (shelves: {})",
       titles.join(", ")
     );
   }
   Ok(mixes)
+}
+
+/// Whether a home-page mix is built from the account's own listening history: "My Supermix" (or
+/// "Supermix"), "My Mix" with its number, or "Replay Mix".
+fn is_history_mix(name: &str) -> bool {
+  let name = name.trim().to_lowercase();
+  let numbered_my_mix = name
+    .strip_prefix("my mix")
+    .is_some_and(|rest| rest.trim().chars().all(|c| c.is_ascii_digit()));
+  matches!(name.as_str(), "supermix" | "my supermix" | "replay mix") || numbered_my_mix
 }
 
 fn parse_home_card(card: &Value) -> Option<ListedMix> {
@@ -732,6 +723,18 @@ mod tests {
               "navigationEndpoint": { "watchPlaylistEndpoint": { "playlistId": "RDCLAK5uy_xyz" } }
             } },
             { "musicTwoRowItemRenderer": {
+              "title": text("Chill"),
+              "navigationEndpoint": { "watchPlaylistEndpoint": { "playlistId": "RDTMAK5uy_chill" } }
+            } },
+            { "musicTwoRowItemRenderer": {
+              "title": text("Discover Mix"),
+              "navigationEndpoint": { "watchPlaylistEndpoint": { "playlistId": "RDTMAK5uy_disc" } }
+            } },
+            { "musicTwoRowItemRenderer": {
+              "title": text("Replay Mix"),
+              "navigationEndpoint": { "watchPlaylistEndpoint": { "playlistId": "RDTMAK5uy_replay" } }
+            } },
+            { "musicTwoRowItemRenderer": {
               "title": text("Broken"),
               "navigationEndpoint": { "browseEndpoint": { "browseId": "MPREb_x" } }
             } }
@@ -742,9 +745,14 @@ mod tests {
   }
 
   #[test]
-  fn the_mixed_for_you_shelf_gives_its_playlist_mixes_with_their_subtitles() {
+  fn only_the_mixes_from_the_listening_history_are_kept_with_their_subtitles() {
     let mixes = parse_home_mixes(&home_body()).unwrap();
-    assert_eq!(mixes.len(), 2);
+    let names: Vec<&str> = mixes.iter().map(|mix| mix.name.as_str()).collect();
+    assert_eq!(
+      names,
+      ["Supermix", "My Mix 1", "Replay Mix"],
+      "genre and Discover mixes are left out"
+    );
     assert_eq!(mixes[0].name, "Supermix");
     assert_eq!(mixes[0].subtitle, "Artist A • Artist B");
     assert_eq!(
@@ -755,7 +763,7 @@ mod tests {
   }
 
   #[test]
-  fn without_personal_mixes_the_song_mixes_shelf_is_used() {
+  fn song_mixes_and_new_releases_are_not_history_mixes() {
     let body = json!({ "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [
       { "tabRenderer": { "content": { "sectionListRenderer": { "contents": [
         { "musicCarouselShelfRenderer": {
@@ -774,12 +782,11 @@ mod tests {
         } }
       ] } } } }
     ] } } });
-    let mixes = parse_home_mixes(&body).unwrap();
-    assert_eq!(mixes.len(), 1);
-    assert_eq!(mixes[0].name, "Roygbiv Mix");
-    assert_eq!(
-      mixes[0].tracks,
-      TrackSource::YouTubePlaylist("RDAMVMabc".into())
+    let error = parse_home_mixes(&body).unwrap_err();
+    assert!(error.to_string().contains("listening history"), "{error}");
+    assert!(
+      error.to_string().contains("Song mixes"),
+      "the error names the shelves: {error}"
     );
   }
 
@@ -791,7 +798,7 @@ mod tests {
           "header": { "musicCarouselShelfBasicHeaderRenderer": { "title": text("Song mixes") } },
           "contents": [ { "musicResponsiveListItemRenderer": {
             "flexColumns": [
-              { "musicResponsiveListItemFlexColumnRenderer": { "text": text("Airglow Fires Mix") } },
+              { "musicResponsiveListItemFlexColumnRenderer": { "text": text("My Mix 2") } },
               { "musicResponsiveListItemFlexColumnRenderer": { "text": text("Lone, Bicep") } }
             ],
             "overlay": { "musicItemThumbnailOverlayRenderer": { "content": {
@@ -805,7 +812,7 @@ mod tests {
     ] } } });
     let mixes = parse_home_mixes(&body).unwrap();
     assert_eq!(mixes.len(), 1);
-    assert_eq!(mixes[0].name, "Airglow Fires Mix");
+    assert_eq!(mixes[0].name, "My Mix 2");
     assert_eq!(mixes[0].subtitle, "Lone, Bicep");
     assert_eq!(
       mixes[0].tracks,
@@ -819,8 +826,32 @@ mod tests {
       { "tabRenderer": { "content": { "sectionListRenderer": { "contents": [] } } } }
     ] } } });
     let error = parse_home_mixes(&body).unwrap_err();
-    assert!(error.to_string().contains("personal mix"));
+    assert!(error.to_string().contains("listening history"));
     assert!(parse_home_mixes(&json!({})).is_err());
+  }
+
+  #[test]
+  fn history_mix_names_are_the_supermix_the_numbered_my_mixes_and_replay() {
+    for name in [
+      "My Supermix",
+      "Supermix",
+      "My Mix 1",
+      "my mix 7",
+      "Replay Mix",
+      "My Mix",
+    ] {
+      assert!(is_history_mix(name), "{name}");
+    }
+    for name in [
+      "Discover Mix",
+      "New Release Mix",
+      "Chill",
+      "Today's Top Hits",
+      "My Mixtape",
+      "Roygbiv Mix",
+    ] {
+      assert!(!is_history_mix(name), "{name}");
+    }
   }
 
   #[test]
