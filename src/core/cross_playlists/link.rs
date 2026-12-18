@@ -134,11 +134,23 @@ pub fn link_waiting_copy(
     Ok(pending::apply(file, &waiting, site, uri))
   })?;
   if count == 0 {
-    bail!(
-      "no cross playlist holds {} — {}",
-      waiting.artist,
-      waiting.title
-    );
+    // A track found from the queue or a mix is in no playlist yet: it joins the Inbox with the
+    // copy it played from and the copy just picked, as a match on the playing track does.
+    let track = PlayingTrack {
+      artist: waiting.artist.clone(),
+      title: waiting.title.clone(),
+      duration_ms: waiting.duration_ms,
+      copy_uri: waiting.uri.clone(),
+    };
+    let linked = link_playing_copy(cross_path, &track, site, uri).map_err(|_| {
+      anyhow!(
+        "no cross playlist holds {} — {}, and it has no copy to keep in the Inbox",
+        waiting.artist,
+        waiting.title
+      )
+    })?;
+    pending::clear(pending_path)?;
+    return Ok(linked);
   }
   pending::clear(pending_path)?;
   Ok(Linked {
@@ -353,6 +365,45 @@ mod tests {
     .unwrap();
     assert_eq!(
       copy_on(&cross, "Late", 0, CandidateSite::YouTube).as_deref(),
+      Some("youtube:abc123def45")
+    );
+    assert!(pending::load(&waiting).unwrap().is_none());
+  }
+
+  #[test]
+  fn a_waiting_track_in_no_playlist_joins_the_inbox_with_both_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    let cross = dir.path().join("cross.yml");
+    let waiting = dir.path().join("pending_match.json");
+    write(&cross, vec![]);
+    let now = Utc::now();
+    pending::save(
+      &waiting,
+      &pending::PendingMatch {
+        artist: "Mixmag".into(),
+        title: "Premiere".into(),
+        duration_ms: Some(300_000),
+        uri: Some("soundcloud:mixmag/premiere".into()),
+        site: "youtube".into(),
+        created_at: now,
+      },
+    )
+    .unwrap();
+    let linked = link_waiting_copy(
+      &cross,
+      &waiting,
+      now,
+      CandidateSite::YouTube,
+      "youtube:abc123def45",
+    )
+    .unwrap();
+    assert!(linked.added_to_inbox);
+    assert_eq!(
+      copy_on(&cross, "Inbox", 0, CandidateSite::SoundCloud).as_deref(),
+      Some("soundcloud:mixmag/premiere")
+    );
+    assert_eq!(
+      copy_on(&cross, "Inbox", 0, CandidateSite::YouTube).as_deref(),
       Some("youtube:abc123def45")
     );
     assert!(pending::load(&waiting).unwrap().is_none());
