@@ -66,6 +66,8 @@ pub const EN: SettingsStrings = SettingsStrings {
   behavior_keepawake_enabled_description: "Prevent the system from sleeping while music is playing",
   behavior_enable_media_keys_name: "Media Key Controls",
   behavior_enable_media_keys_description: "Let OS media keys, headphone buttons, and remote controls (playerctl, Now Playing) control playback",
+  behavior_volume_follows_system_name: "Volume Follows System",
+  behavior_volume_follows_system_description: "Use the default output's system volume as spotatui's volume (Linux, through wpctl); keys, MPRIS and the CLI set it",
   behavior_enable_streaming_name: "Native Streaming",
   behavior_enable_streaming_description: "Play Spotify in spotatui as a Connect device (applies on restart)",
   behavior_streaming_device_name_name: "Streaming Device Name",

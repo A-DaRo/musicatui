@@ -161,6 +161,8 @@ pub struct Driver {
   /// push a final stopped state to MPRIS clients.
   #[cfg(all(feature = "mpris", target_os = "linux"))]
   prev_is_streaming_active: bool,
+  /// Time since the system volume was last read (see `infra::audio::system_volume`).
+  volume_poll_elapsed: std::time::Duration,
   #[cfg(feature = "discord-rpc")]
   discord_presence: presence::DiscordPresenceState,
   #[cfg(all(feature = "mpris", target_os = "linux"))]
@@ -238,6 +240,7 @@ impl Driver {
     };
 
     Driver {
+      volume_poll_elapsed: crate::infra::audio::system_volume::POLL_INTERVAL,
       #[cfg(all(feature = "mpris", target_os = "linux"))]
       mpris_manager,
       #[cfg(feature = "discord-rpc")]
@@ -288,6 +291,13 @@ impl Driver {
     }
 
     app.update_on_tick(elapsed);
+
+    self.volume_poll_elapsed += elapsed;
+    if self.volume_poll_elapsed >= crate::infra::audio::system_volume::POLL_INTERVAL {
+      self.volume_poll_elapsed = std::time::Duration::ZERO;
+      crate::infra::audio::system_volume::refresh_in_background();
+    }
+    app.apply_system_volume();
 
     #[cfg(feature = "streaming")]
     app.flush_pending_native_seek();

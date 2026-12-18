@@ -514,6 +514,15 @@ impl App {
         description: strings.behavior_enable_media_keys_description.to_string(),
         value: SettingValue::Bool(self.user_config.behavior.enable_media_keys),
       },
+      #[cfg(target_os = "linux")]
+      SettingItem {
+        id: "behavior.volume_follows_system".to_string(),
+        name: strings.behavior_volume_follows_system_name.to_string(),
+        description: strings
+          .behavior_volume_follows_system_description
+          .to_string(),
+        value: SettingValue::Bool(self.user_config.behavior.volume_follows_system),
+      },
       #[cfg(feature = "streaming")]
       SettingItem {
         id: "behavior.enable_streaming".to_string(),

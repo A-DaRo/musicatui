@@ -1247,6 +1247,7 @@ impl StreamingPlayer {
 
   /// Set the volume (0-100)
   pub fn set_volume(&self, volume: u8) {
+    let volume = crate::infra::audio::system_volume::engine_percent(volume);
     let volume_u16 = (f64::from(volume.min(100)) / 100.0 * 65535.0).round() as u16;
     self.mixer.set_volume(volume_u16);
   }

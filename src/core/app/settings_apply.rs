@@ -318,6 +318,12 @@ impl App {
             self.user_config.behavior.enable_media_keys = *v;
           }
         }
+        "behavior.volume_follows_system" => {
+          if let SettingValue::Bool(v) = &setting.value {
+            self.user_config.behavior.volume_follows_system = *v;
+            crate::infra::audio::system_volume::set_following(*v);
+          }
+        }
         "behavior.enable_streaming" => {
           if let SettingValue::Bool(v) = &setting.value {
             self.user_config.behavior.enable_streaming = *v;

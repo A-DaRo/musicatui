@@ -64,6 +64,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use rodio::{Decoder, Player};
 
+use super::system_volume;
 use super::volume_gain;
 
 /// An audio player for local files, driving the system default output device.
@@ -661,7 +662,9 @@ impl LocalPlayer {
     fresh.player.pause();
     fresh
       .player
-      .set_volume(volume_gain(self.volume_percent.load(Ordering::Relaxed)));
+      .set_volume(volume_gain(system_volume::engine_percent(
+        self.volume_percent.load(Ordering::Relaxed),
+      )));
     *self.sink.lock().unwrap() = fresh;
     // A stage on the old sink no longer owns the one that plays.
     self.begin_stage();
@@ -908,10 +911,11 @@ impl LocalPlayer {
   /// curve as native streaming, so one setting is equally loud on every source.
   pub fn set_volume(&self, percent: u8) {
     self.volume_percent.store(percent, Ordering::Relaxed);
+    let engine = system_volume::engine_percent(percent);
     if let Some(mpv) = &self.mpv {
-      return mpv.set_volume(percent);
+      return mpv.set_volume(engine);
     }
-    self.player().set_volume(volume_gain(percent));
+    self.player().set_volume(volume_gain(engine));
   }
 
   /// The length mpv reports for the loaded file, once it has read the file's header. `None`

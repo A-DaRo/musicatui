@@ -875,6 +875,7 @@ pub struct BehaviorConfigString {
   pub dj_configured: Option<bool>,
   pub keepawake_enabled: Option<bool>,
   pub enable_media_keys: Option<bool>,
+  pub volume_follows_system: Option<bool>,
   pub enable_streaming: Option<bool>,
   pub streaming_device_name: Option<String>,
   pub streaming_bitrate: Option<u16>,
@@ -1081,6 +1082,8 @@ pub struct BehaviorConfig {
   /// play/pause/skip buttons, media keys, MPRIS/SMTC/Now Playing, playerctl).
   /// It still publishes track metadata to the OS; it just stops reacting.
   pub enable_media_keys: bool,
+  /// Use the default sink's system volume as the volume (Linux, through `wpctl`).
+  pub volume_follows_system: bool,
   /// Register spotatui as a Spotify Connect device and play through librespot.
   pub enable_streaming: bool,
   /// The Connect device name other Spotify apps show.
@@ -1612,6 +1615,7 @@ impl UserConfig {
         dj_configured: None,
         keepawake_enabled: true,
         enable_media_keys: true,
+        volume_follows_system: cfg!(target_os = "linux"),
         enable_streaming: cfg!(feature = "streaming"),
         streaming_device_name: default_device_name(),
         streaming_bitrate: STREAMING_BITRATE_DEFAULT,
@@ -2243,6 +2247,9 @@ impl UserConfig {
     }
     if let Some(enable_media_keys) = behavior_config.enable_media_keys {
       self.behavior.enable_media_keys = enable_media_keys;
+    }
+    if let Some(volume_follows_system) = behavior_config.volume_follows_system {
+      self.behavior.volume_follows_system = volume_follows_system;
     }
     if let Some(enable_streaming) = behavior_config.enable_streaming {
       // A phone always runs the player and has no row to turn it back on.
@@ -2931,6 +2938,7 @@ impl UserConfig {
       dj_configured: self.behavior.dj_configured,
       keepawake_enabled: Some(self.behavior.keepawake_enabled),
       enable_media_keys: Some(self.behavior.enable_media_keys),
+      volume_follows_system: Some(self.behavior.volume_follows_system),
       enable_streaming: Some(self.behavior.enable_streaming),
       streaming_device_name: Some(self.behavior.streaming_device_name.clone()),
       streaming_bitrate: Some(self.behavior.streaming_bitrate),

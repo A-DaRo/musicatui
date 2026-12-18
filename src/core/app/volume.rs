@@ -1,4 +1,36 @@
 use super::*;
+use crate::infra::audio::system_volume;
+
+impl App {
+  /// Writes a volume to the system output (see `infra::audio::system_volume`) and shows it
+  /// at once; the next reading confirms or corrects it.
+  fn follow_system_volume(&mut self, percent: u8) {
+    system_volume::request_percent(percent);
+    self.show_volume(percent);
+  }
+
+  /// Records a volume in the UI state, the player display, and MPRIS.
+  fn show_volume(&mut self, percent: u8) {
+    self.runtime_state.volume_percent = percent;
+    self.schedule_state_save(PersistedRuntimeState::volume_percent(percent));
+    #[cfg(all(feature = "mpris", target_os = "linux"))]
+    if let Some(ref mpris) = self.mpris_manager {
+      mpris.set_volume(percent);
+    }
+  }
+
+  /// Adopts a reading of the system volume taken by the driver. Only a changed value is shown.
+  pub fn apply_system_volume(&mut self) {
+    if !system_volume::active() {
+      return;
+    }
+    if let Some(reading) = system_volume::take_reading() {
+      if reading.percent != self.runtime_state.volume_percent {
+        self.show_volume(reading.percent);
+      }
+    }
+  }
+}
 
 impl App {
   /// Coalesced Web API volume for an external device.
@@ -69,6 +101,10 @@ impl App {
     if self.apple_music_owns_playback() {
       return self.apple_music_volume().into();
     }
+    // The system volume is the one volume: nothing pending or device-side applies.
+    if system_volume::active() {
+      return self.runtime_state.volume_percent as u32;
+    }
     // A decoded owner's volume is the one its setters wrote; the pending value
     // and the Spotify device volume both describe the other player.
     if self.active_decoded_source() {
@@ -99,6 +135,12 @@ impl App {
     let next_volume = volume.min(100);
     let current_volume = self.desired_volume() as u8;
 
+    if system_volume::active() {
+      if next_volume != current_volume {
+        self.follow_system_volume(next_volume);
+      }
+      return;
+    }
     if next_volume != current_volume {
       info!("setting volume to {}", next_volume);
       // A decoded source owns the sink: route the volume change to its
@@ -157,6 +199,12 @@ impl App {
       100,
     );
 
+    if system_volume::active() {
+      if next_volume != current_volume {
+        self.follow_system_volume(next_volume);
+      }
+      return;
+    }
     if next_volume != current_volume {
       info!("increasing volume: {} -> {}", current_volume, next_volume);
       // A decoded source owns the sink: route the volume change to its
@@ -215,6 +263,12 @@ impl App {
       0,
     );
 
+    if system_volume::active() {
+      if next_volume != current_volume {
+        self.follow_system_volume(next_volume as u8);
+      }
+      return;
+    }
     if next_volume != current_volume {
       let next_volume_u8 = next_volume as u8;
       info!(

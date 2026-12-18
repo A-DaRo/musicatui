@@ -57,6 +57,8 @@ pub const ZH_HANT: SettingsStrings = SettingsStrings {
   behavior_keepawake_enabled_description: "播放音樂時防止系統睡眠",
   behavior_enable_media_keys_name: "媒體按鍵控制",
   behavior_enable_media_keys_description: "允許系統媒體鍵、耳機按鈕和遙控工具（playerctl、Now Playing）控制播放",
+  behavior_volume_follows_system_name: "音量跟隨系統",
+  behavior_volume_follows_system_description: "將預設輸出的系統音量用作 spotatui 的音量（Linux，透過 wpctl）；按鍵、MPRIS 與 CLI 均調整它",
   behavior_enable_streaming_name: "內建串流",
   behavior_enable_streaming_description: "將 spotatui 用作 Connect 裝置播放 Spotify（重新啟動後生效）",
   behavior_streaming_device_name_name: "串流裝置名稱",

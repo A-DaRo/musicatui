@@ -75,6 +75,8 @@ pub struct SettingsStrings {
   pub behavior_keepawake_enabled_description: &'static str,
   pub behavior_enable_media_keys_name: &'static str,
   pub behavior_enable_media_keys_description: &'static str,
+  pub behavior_volume_follows_system_name: &'static str,
+  pub behavior_volume_follows_system_description: &'static str,
   pub behavior_enable_streaming_name: &'static str,
   pub behavior_enable_streaming_description: &'static str,
   pub behavior_streaming_device_name_name: &'static str,
@@ -532,6 +534,10 @@ impl SettingsStrings {
       "behavior.enable_media_keys" => (
         self.behavior_enable_media_keys_name,
         self.behavior_enable_media_keys_description,
+      ),
+      "behavior.volume_follows_system" => (
+        self.behavior_volume_follows_system_name,
+        self.behavior_volume_follows_system_description,
       ),
       "behavior.enable_streaming" => (
         self.behavior_enable_streaming_name,

@@ -798,7 +798,13 @@ mod tests {
         .map(|index| app.settings_items[*index].id.clone())
         .collect::<Vec<_>>()
     };
-    assert_eq!(ids("vol"), vec!["behavior.volume_increment"]);
+    assert_eq!(
+      ids("vol"),
+      vec![
+        "behavior.volume_increment",
+        "behavior.volume_follows_system"
+      ]
+    );
     assert_eq!(
       ids("behavior.volume").first().map(String::as_str),
       Some("behavior.volume_increment")
