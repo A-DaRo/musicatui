@@ -11,6 +11,9 @@
 //! fails, [`active`] turns false, the failure is logged once, and spotatui keeps its own
 //! volume as it did before.
 
+// Parts of this module serve the YouTube-family sources only; a build without them leaves them unused.
+#![cfg_attr(not(feature = "youtube"), allow(dead_code))]
+
 use std::fmt;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};

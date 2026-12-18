@@ -1128,12 +1128,6 @@ impl App {
 }
 
 /// A text setting without its padding; empty means unset.
-#[cfg(any(
-  feature = "subsonic",
-  feature = "local-files",
-  feature = "youtube",
-  feature = "soloist"
-))]
 fn trimmed(value: &str) -> Option<String> {
   Some(value.trim().to_string()).filter(|value| !value.is_empty())
 }

@@ -2,6 +2,9 @@
 //! offline again, the progress of the downloads, and the sizes the Playlists view shows.
 //! The downloads themselves run in `infra::offline`.
 
+// Parts of this module serve the YouTube-family sources only; a build without them leaves them unused.
+#![cfg_attr(not(feature = "youtube"), allow(dead_code))]
+
 use super::*;
 use crate::core::cross_playlists::offline as copies;
 use crate::core::cross_playlists::{store, CrossFile, CrossPlaylistSummary};

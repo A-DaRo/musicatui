@@ -6,6 +6,9 @@
 //! [`App::set_home_mixes`]). Playing a playlist or a mix goes through the play queue state
 //! and the native queue, the same path the other playback uses.
 
+// Parts of this module serve the YouTube-family sources only; a build without them leaves them unused.
+#![cfg_attr(not(feature = "youtube"), allow(dead_code))]
+
 use super::*;
 use crate::core::cross_playlists::{
   delete_playlist, resolver, store, CandidateSite, CrossEntry, CrossFile, CrossPlaylist,

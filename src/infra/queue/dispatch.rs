@@ -908,6 +908,7 @@ fn is_transient_stream_failure(error: &anyhow::Error) -> bool {
   .any(|needle| text.contains(needle))
 }
 
+#[cfg(feature = "youtube")]
 fn is_not_streamable(error: &anyhow::Error) -> bool {
   matches!(
     error.downcast_ref::<crate::infra::youtube::YtdlpError>(),

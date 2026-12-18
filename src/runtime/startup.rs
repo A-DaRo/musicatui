@@ -842,6 +842,7 @@ pub(super) async fn shutdown_frontend(
 
   // The session is saved; now end the decoded players (mpv) rather than leaving them to the
   // parent-death signal, so the audio stops with the UI.
+  #[cfg(feature = "audio-decode")]
   {
     let players = app.lock().await.take_decoded_sessions_except(None);
     for player in players {

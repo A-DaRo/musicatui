@@ -2,6 +2,9 @@
 //! always lands in the Liked playlist of the cross-playlist file; the platform call for the copy
 //! that plays runs afterwards and reports back through [`App::finish_platform_like`].
 
+// Parts of this module serve the YouTube-family sources only; a build without them leaves them unused.
+#![cfg_attr(not(feature = "youtube"), allow(dead_code))]
+
 use super::*;
 use crate::core::cross_playlists::{
   candidate_site_for_uri, liked_bandcamp_album_wishlisted, store, toggle_liked, LIKED_PLAYLIST,

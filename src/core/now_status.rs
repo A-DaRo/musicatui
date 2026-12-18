@@ -4,6 +4,9 @@
 //! control channel and prints [`status_line`] for it. Nothing here touches the
 //! terminal or the player, so the CLI and the tests use it directly.
 
+// Parts of this module serve the YouTube-family sources only; a build without them leaves them unused.
+#![cfg_attr(not(feature = "youtube"), allow(dead_code))]
+
 use serde::{Deserialize, Serialize};
 
 use crate::core::app::App;

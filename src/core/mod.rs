@@ -32,7 +32,6 @@ pub mod geometry;
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub mod gui_layout;
 // Headless builds still serialize the full table, including terminal-only formatters.
-#[cfg_attr(not(feature = "youtube"), allow(dead_code))]
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod engine;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]

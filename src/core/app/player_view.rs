@@ -3,6 +3,9 @@
 //! last playback error. The cross-playlist file is kept here as well, so the Player view never
 //! reads the disk while it draws.
 
+// Parts of this module serve the YouTube-family sources only; a build without them leaves them unused.
+#![cfg_attr(not(feature = "youtube"), allow(dead_code))]
+
 use super::*;
 
 /// How long a preview's sample plays before it stops by itself.

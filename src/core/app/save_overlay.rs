@@ -2,6 +2,9 @@
 //! with their counts, filters them as the name is typed, and offers to create one. Enter writes
 //! the entry at once; the copies on the other platforms are then looked up in the background.
 
+// Parts of this module serve the YouTube-family sources only; a build without them leaves them unused.
+#![cfg_attr(not(feature = "youtube"), allow(dead_code))]
+
 use super::*;
 use crate::core::cross_playlists::{
   store, Candidate, CandidateSite, CrossEntry, CrossFile, CrossPlaylist, CrossPlaylistSummary,

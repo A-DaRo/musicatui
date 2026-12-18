@@ -6,6 +6,9 @@
 //! newer query was submitted, is dropped. Each source fills only its own slot, so
 //! the reports may arrive in any order.
 
+// Parts of this module serve the YouTube-family sources only; a build without them leaves them unused.
+#![cfg_attr(not(feature = "youtube"), allow(dead_code))]
+
 use super::*;
 
 /// One of the three sources the combined search covers, in box order.

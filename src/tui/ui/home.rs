@@ -56,7 +56,7 @@ pub fn draw_home(f: &mut Frame<'_>, app: &App, area: Rect) {
 pub(crate) fn render_home(f: &mut Frame<'_>, app: &App, facts: &PlayerFacts, area: Rect) {
   // The sign-in header is drawn only in builds with the sites it reports.
   let header_height = if cfg!(feature = "youtube") { 1 } else { 0 };
-  let [header, body, hint] = area.layout(&Layout::vertical([
+  let [_header, body, hint] = area.layout(&Layout::vertical([
     Constraint::Length(header_height),
     Constraint::Min(0),
     Constraint::Length(1),
@@ -64,7 +64,7 @@ pub(crate) fn render_home(f: &mut Frame<'_>, app: &App, facts: &PlayerFacts, are
   #[cfg(feature = "youtube")]
   f.render_widget(
     Paragraph::new(sign_in_header(app)).style(app.user_config.theme.base_style()),
-    header,
+    _header,
   );
   let [now, mixes, playlists, recent] = card_areas(body, f.area().width);
   for (card, rect) in [now, mixes, playlists, recent].into_iter().enumerate() {

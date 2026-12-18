@@ -3,6 +3,9 @@
 //! history and interleaved by the configured weights. The fetching lives in
 //! `infra::youtube::mix`.
 
+// Parts of this module serve the YouTube-family sources only; a build without them leaves them unused.
+#![cfg_attr(not(feature = "youtube"), allow(dead_code))]
+
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};

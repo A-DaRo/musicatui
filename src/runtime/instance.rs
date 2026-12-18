@@ -8,6 +8,9 @@
 //! CLI subcommand, a second launch that was refused) refuses to start playback while the lock is
 //! held elsewhere, so there is never a second player beside the UI's own.
 
+// Parts of this module serve the YouTube-family sources only; a build without them leaves them unused.
+#![cfg_attr(not(feature = "youtube"), allow(dead_code))]
+
 use anyhow::{Context, Result};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;

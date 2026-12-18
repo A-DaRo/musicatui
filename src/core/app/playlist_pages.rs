@@ -1,3 +1,5 @@
+// Parts of this module serve the YouTube-family sources only; a build without them leaves them unused.
+#![cfg_attr(not(feature = "youtube"), allow(dead_code))]
 use super::*;
 
 fn sort_playlist_track_matches(matches: &mut [(TrackInfo, usize)], sort_state: SortState) {

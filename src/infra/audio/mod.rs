@@ -21,8 +21,17 @@ pub fn mpv_enabled() -> bool {
 }
 #[cfg(feature = "audio-decode")]
 pub use mpv::reap_stale_players;
+/// Without a decoded engine there is no mpv: playback never goes through it.
+#[cfg(not(feature = "audio-decode"))]
+pub fn mpv_enabled() -> bool {
+  false
+}
+/// Without a decoded engine no mpv player was ever started, so none is left to end.
+#[cfg(not(feature = "audio-decode"))]
+pub fn reap_stale_players() {}
 #[cfg(all(test, feature = "local-files", feature = "internet-radio"))]
 pub(crate) use player::tests::write_wav;
+#[cfg(feature = "audio-decode")]
 pub use player::LocalPlayer;
 #[cfg(any(feature = "internet-radio", feature = "qobuz"))]
 pub use player::PreparedStream;
