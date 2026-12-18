@@ -2,8 +2,8 @@
 //! user's own YouTube Music home page and SoundCloud selections list, read with
 //! the user's sign-in.
 //!
-//! YouTube Music: InnerTube `browse` of `FEmusic_home` with the YouTube cookies,
-//! the "Mixed for you" shelf; each mix is a playlist id whose tracks come from the
+//! YouTube Music: InnerTube `browse` of the "Mixed for you" page (`FEmusic_mixed_for_you`)
+//! with the YouTube cookies; each mix is a playlist id whose tracks come from the
 //! watch-next queue (`next`) of that playlist. The InnerTube calls go through
 //! [`super::mix::innertube_post`], the one InnerTube client of this crate.
 //!
@@ -51,8 +51,10 @@ pub(crate) struct ListedMix {
   pub tracks: TrackSource,
 }
 
-/// The `Cookie` header value of the YouTube and Google cookies in a Netscape cookie file.
-/// `None` when the file holds none of them. Values that would break the header are skipped.
+/// The `Cookie` header value a browser sends to YouTube Music: the cookies of `youtube.com` and
+/// its subdomains in a Netscape cookie file. The file also holds Google's cookies under the same
+/// names (`SID`, `SAPISID`, …) with other values; sent to YouTube they make every signed-in call
+/// fail with HTTP 401, so they are left out. `None` when the file holds no YouTube cookie. Values that would break the header are skipped.
 pub(crate) fn youtube_cookie_header(netscape: &str) -> Option<String> {
   let mut seen: HashSet<&str> = HashSet::new();
   let mut pairs = Vec::new();
@@ -66,11 +68,8 @@ pub(crate) fn youtube_cookie_header(netscape: &str) -> Option<String> {
       continue;
     }
     let domain = fields[0].trim_start_matches('.');
-    let on_google = domain == "youtube.com"
-      || domain.ends_with(".youtube.com")
-      || domain == "google.com"
-      || domain.ends_with(".google.com");
-    if !on_google {
+    let on_youtube = domain == "youtube.com" || domain.ends_with(".youtube.com");
+    if !on_youtube {
       continue;
     }
     let (name, value) = (fields[5], fields[6].trim());
@@ -143,7 +142,8 @@ fn joined_text(node: Option<&Value>) -> String {
     .to_string()
 }
 
-/// The mixes of a YouTube Music home page that come from the account's listening history, at most
+/// The mixes of a YouTube Music page (the "Mixed for you" page, or the home page in the tests'
+/// older shape) that come from the account's listening history, at most
 /// [`PLATFORM_MIXES_PER_SITE`].
 pub(crate) fn parse_home_mixes(body: &Value) -> Result<Vec<ListedMix>> {
   let sections = body
@@ -158,27 +158,17 @@ pub(crate) fn parse_home_mixes(body: &Value) -> Result<Vec<ListedMix>> {
     first_text(shelf.pointer("/header/musicCarouselShelfBasicHeaderRenderer/title"))
       .unwrap_or_default()
   };
-  let cards_of = |shelf: &Value| -> Vec<ListedMix> {
-    shelf
-      .get("contents")
-      .and_then(Value::as_array)
-      .into_iter()
-      .flatten()
-      .filter_map(|item| {
-        item
-          .get("musicTwoRowItemRenderer")
-          .or_else(|| item.get("musicResponsiveListItemRenderer"))
-      })
-      .filter_map(parse_home_card)
-      .collect()
-  };
   // Only the mixes YouTube Music builds from the account's own listening (Supermix, My Mix 1–N,
-  // Replay Mix), wherever the page puts them. Every other card is left out, the rest of the
-  // "Mixed for you" shelf included: genre, mood, chart, new-release and Discover mixes are
-  // recommendations from outside the history. The names are English because the request asks
+  // Replay Mix, Archive Mix), wherever the page puts them: in carousels on the home page, in a
+  // grid on the "Mixed for you" page. Every other card is left out: mood, activity, chart,
+  // new-release and Discover mixes are recommendations, not the history itself. The names are English because the request asks
   // for `hl: en`.
   let mut mixes: Vec<ListedMix> = Vec::new();
-  for mix in shelves.iter().flat_map(|shelf| cards_of(shelf)) {
+  let mut cards = Vec::new();
+  for section in sections {
+    collect_cards(section, &mut cards);
+  }
+  for mix in cards {
     if is_history_mix(&mix.name) && !mixes.iter().any(|known| known.tracks == mix.tracks) {
       mixes.push(mix);
     }
@@ -187,7 +177,7 @@ pub(crate) fn parse_home_mixes(body: &Value) -> Result<Vec<ListedMix>> {
   if mixes.is_empty() {
     let titles: Vec<String> = shelves.iter().map(|shelf| title_of(shelf)).collect();
     bail!(
-      "no mix from your listening history on the YouTube Music home page (shelves: {})",
+      "no mix from your listening history on the YouTube Music \"Mixed for you\" page (shelves: {})",
       titles.join(", ")
     );
   }
@@ -201,7 +191,28 @@ fn is_history_mix(name: &str) -> bool {
   let numbered_my_mix = name
     .strip_prefix("my mix")
     .is_some_and(|rest| rest.trim().chars().all(|c| c.is_ascii_digit()));
-  matches!(name.as_str(), "supermix" | "my supermix" | "replay mix") || numbered_my_mix
+  matches!(
+    name.as_str(),
+    "supermix" | "my supermix" | "replay mix" | "archive mix"
+  ) || numbered_my_mix
+}
+
+/// Every mix card under `node`, in page order, at any depth: a carousel's items, a grid's items
+/// or a list's rows. A card is not searched further.
+fn collect_cards(node: &Value, out: &mut Vec<ListedMix>) {
+  match node {
+    Value::Object(map) => {
+      for key in ["musicTwoRowItemRenderer", "musicResponsiveListItemRenderer"] {
+        if let Some(card) = map.get(key) {
+          out.extend(parse_home_card(card));
+          return;
+        }
+      }
+      map.values().for_each(|value| collect_cards(value, out));
+    }
+    Value::Array(items) => items.iter().for_each(|item| collect_cards(item, out)),
+    _ => {}
+  }
 }
 
 fn parse_home_card(card: &Value) -> Option<ListedMix> {
@@ -248,9 +259,9 @@ fn find_mix_playlist_id(node: &Value) -> Option<String> {
   }
 }
 
-/// Calls InnerTube `browse` for the YouTube Music home page with the cookie header.
+/// Calls InnerTube `browse` for the YouTube Music "Mixed for you" page with the cookie header.
 pub(crate) async fn fetch_youtube_home(cookie: &str) -> Result<Vec<ListedMix>> {
-  let body = json!({ "context": client_context(), "browseId": "FEmusic_home" });
+  let body = json!({ "context": client_context(), "browseId": "FEmusic_mixed_for_you" });
   let value = innertube_post(
     "/youtubei/v1/browse?prettyPrint=false",
     &body,
@@ -621,6 +632,7 @@ mod tests {
   use super::*;
 
   const NETSCAPE: &str = "# Netscape HTTP Cookie File\n\
+    .google.com\tTRUE\t/\tTRUE\t0\tSAPISID\tgoogle-value-401s-on-youtube\n\
     .youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tsapi-value\n\
     #HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t0\tLOGIN_INFO\tlogin-value\n\
     .google.com\tTRUE\t/\tTRUE\t0\t__Secure-3PSID\tsid-value\n\
@@ -628,12 +640,9 @@ mod tests {
     .youtube.com\tTRUE\t/\tTRUE\t0\tBAD\tbad;evil\n";
 
   #[test]
-  fn the_cookie_header_takes_only_google_domains_and_keeps_each_name_once() {
+  fn the_cookie_header_takes_only_youtube_cookies_and_keeps_each_name_once() {
     let header = youtube_cookie_header(NETSCAPE).unwrap();
-    assert_eq!(
-      header,
-      "SAPISID=sapi-value; LOGIN_INFO=login-value; __Secure-3PSID=sid-value"
-    );
+    assert_eq!(header, "SAPISID=sapi-value; LOGIN_INFO=login-value");
     assert_eq!(youtube_cookie_header("# only a comment\n"), None);
   }
 
@@ -831,6 +840,38 @@ mod tests {
   }
 
   #[test]
+  fn the_mixed_for_you_grid_gives_the_history_mixes_in_page_order() {
+    let card = |name: &str, id: &str| {
+      json!({ "musicTwoRowItemRenderer": {
+        "title": text(name),
+        "subtitle": text("Artist"),
+        "navigationEndpoint": { "watchPlaylistEndpoint": { "playlistId": id } }
+      } })
+    };
+    let body = json!({ "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [
+      { "tabRenderer": { "content": { "sectionListRenderer": { "contents": [
+        { "gridRenderer": { "items": [
+          card("My Supermix", "RDTMAK5uy_super"),
+          card("My Mix 1", "RDTMAK5uy_one"),
+          card("Archive Mix", "RDTMAK5uy_archive"),
+          card("Discover Mix", "RDTMAK5uy_discover"),
+          card("Focus Mix 1", "RDTMAK5uy_focus"),
+          card("Replay Mix", "RDTMAK5uy_replay")
+        ] } }
+      ] } } } }
+    ] } } });
+    let names: Vec<String> = parse_home_mixes(&body)
+      .unwrap()
+      .into_iter()
+      .map(|mix| mix.name)
+      .collect();
+    assert_eq!(
+      names,
+      ["My Supermix", "My Mix 1", "Archive Mix", "Replay Mix"]
+    );
+  }
+
+  #[test]
   fn history_mix_names_are_the_supermix_the_numbered_my_mixes_and_replay() {
     for name in [
       "My Supermix",
@@ -838,6 +879,7 @@ mod tests {
       "My Mix 1",
       "my mix 7",
       "Replay Mix",
+      "Archive Mix",
       "My Mix",
     ] {
       assert!(is_history_mix(name), "{name}");
@@ -849,6 +891,8 @@ mod tests {
       "Today's Top Hits",
       "My Mixtape",
       "Roygbiv Mix",
+      "Focus Mix 1",
+      "Workout Supermix",
     ] {
       assert!(!is_history_mix(name), "{name}");
     }

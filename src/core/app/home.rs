@@ -17,7 +17,7 @@ use crate::core::mix::{interleave, MixCandidate, MixSource, MixWeights};
 pub const TOTAL_MIX_THEMES: [&str; 3] = ["Mix 1", "Mix 2", "Mix 3"];
 
 /// How many platform mixes each platform lists, in the order its home page gives them.
-pub const PLATFORM_MIXES_PER_SITE: usize = 8;
+pub const PLATFORM_MIXES_PER_SITE: usize = 10;
 
 /// How often the autoplay mixes are read again while the app runs.
 pub const HOME_MIXES_REFRESH: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
