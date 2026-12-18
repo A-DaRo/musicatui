@@ -85,12 +85,7 @@ pub fn draw_search_collection(f: &mut Frame<'_>, app: &App, area: Rect) {
         .map(|track| {
           let uri = track.uri.as_deref();
           let marker = app.multi_search_row_marker(uri.unwrap_or_default());
-          ListItem::new(multi_search_row(
-            track,
-            marker,
-            &marks.row_prefix(uri),
-            false,
-          ))
+          ListItem::new(multi_search_row(track, marker, &marks.row_prefix(uri)))
         })
         .collect();
       let inner = body_block.inner(body);

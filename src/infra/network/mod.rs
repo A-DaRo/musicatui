@@ -400,11 +400,6 @@ pub enum IoEvent {
   /// generation of its request. Handled by `infra::youtube::dispatch`.
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
   GetCollectionTracks(crate::core::app::SearchCollection, u64),
-  /// Read the lengths of Bandcamp track pages for the combined search under the given
-  /// generation: the track page URLs of the batch. Handled by `infra::youtube::dispatch`,
-  /// which fills each length back under that generation as it arrives.
-  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
-  GetBandcampDurations(u64, Vec<String>),
   /// List the signed-in accounts' playlists for the import picker, under the request's
   /// generation. Handled by `infra::youtube::dispatch`.
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
@@ -727,7 +722,6 @@ impl Network {
         | IoEvent::GetCollectionTracks(..)
         | IoEvent::GetImportPicker(_)
         | IoEvent::ImportPlaylist(_)
-        | IoEvent::GetBandcampDurations(..)
         | IoEvent::GetYouTubePlaylists
         | IoEvent::LoadHomeMixes(_)
         | IoEvent::StartHomeMix { .. }
@@ -1378,7 +1372,6 @@ impl Network {
       | IoEvent::GetCollectionTracks(..)
       | IoEvent::GetImportPicker(_)
       | IoEvent::ImportPlaylist(_)
-      | IoEvent::GetBandcampDurations(..)
       | IoEvent::GetYouTubePlaylists
       | IoEvent::GetYouTubeTracks(..)
       | IoEvent::CreateYouTubePlaylist(_)

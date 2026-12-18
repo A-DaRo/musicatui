@@ -55,7 +55,7 @@ pub(crate) async fn resolve_track_art(uri: &str) -> Result<Option<String>> {
   };
   let client = reqwest::Client::builder()
     .timeout(Duration::from_secs(15))
-    .user_agent("Mozilla/5.0 (X11; Linux x86_64)")
+    .user_agent(super::bandcamp_gate::BROWSER_USER_AGENT)
     .build()?;
   let (site_of_uri, target) = Site::target_from_uri(uri)?;
   let page = site_of_uri.watch_url(&target)?;
@@ -66,7 +66,10 @@ pub(crate) async fn resolve_track_art(uri: &str) -> Result<Option<String>> {
       if let Some(cookie) = cookie {
         request = request.header(reqwest::header::COOKIE, cookie);
       }
-      let html = request.send().await?.error_for_status()?.text().await?;
+      let (status, html) = super::bandcamp_gate::send(request).await?;
+      if !status.is_success() {
+        anyhow::bail!("Bandcamp cover page answered HTTP {status}");
+      }
       Ok(parse_og_image(&html))
     }
     CandidateSite::SoundCloud => {

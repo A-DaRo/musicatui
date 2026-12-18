@@ -13,9 +13,8 @@
 //! playback calls never see the cookie: they go through yt-dlp with
 //! `--no-cookies`, and `SiteCredentials` does not hold it.
 
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock, PoisonError};
+
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
@@ -270,6 +269,7 @@ impl BandcampSearch {
   pub async fn search_tracks(&self, query: &str) -> Result<Vec<SiteHit>> {
     match self.autocomplete(query).await {
       Ok(hits) => Ok(hits),
+      Err(error) if error.is::<super::bandcamp_gate::Paused>() => Err(error),
       Err(error) => {
         log::info!("Bandcamp search endpoint failed, scraping the search page: {error:#}");
         self.scrape(query).await
@@ -277,10 +277,12 @@ impl BandcampSearch {
     }
   }
 
-  /// A fresh client with no cookie store (reqwest's default) and no proxy from
-  /// the environment. The only header it adds is the search cookie, when signed in.
+  /// A fresh client with no cookie store (reqwest's default), the browser user agent, and
+  /// no proxy from the environment. The only header it adds is the search cookie, when signed
+  /// in. Its requests go through the Bandcamp gate.
   fn client(&self) -> Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
+      .user_agent(super::bandcamp_gate::BROWSER_USER_AGENT)
       .connect_timeout(CONNECT_TIMEOUT)
       .timeout(REQUEST_TIMEOUT);
     if let Some(cookie) = &self.cookie {
@@ -305,14 +307,11 @@ impl BandcampSearch {
   /// cookie, when the process has one). Only a page on Bandcamp's own domain is fetched.
   pub async fn fetch_page(&self, page_url: &str) -> Result<String> {
     let url = Site::Bandcamp.watch_url(page_url)?;
-    let response = self.client()?.get(url).send().await?;
-    if !response.status().is_success() {
-      return Err(refused(
-        response.status(),
-        format!("Bandcamp page returned {}", response.status()),
-      ));
+    let (status, body) = super::bandcamp_gate::send(self.client()?.get(url)).await?;
+    if !status.is_success() {
+      return Err(refused(status, format!("Bandcamp page returned {status}")));
     }
-    Ok(response.text().await?)
+    Ok(body)
   }
 
   async fn autocomplete(&self, query: &str) -> Result<Vec<SiteHit>> {
@@ -328,38 +327,36 @@ impl BandcampSearch {
       "full_page": false,
       "fan_id": null,
     });
-    let response = self
+    let request = self
       .client()?
       .post(format!(
         "{}/api/bcsearch_public_api/1/autocomplete_elastic",
         self.base_url
       ))
-      .json(&body)
-      .send()
-      .await?;
-    if !response.status().is_success() {
+      .json(&body);
+    let (status, text) = super::bandcamp_gate::send(request).await?;
+    if !status.is_success() {
       return Err(refused(
-        response.status(),
-        format!("Bandcamp autocomplete returned {}", response.status()),
+        status,
+        format!("Bandcamp autocomplete returned {status}"),
       ));
     }
-    Ok(response.json().await?)
+    Ok(serde_json::from_str(&text)?)
   }
 
   async fn scrape(&self, query: &str) -> Result<Vec<SiteHit>> {
-    let response = self
+    let request = self
       .client()?
       .get(format!("{}/search", self.base_url))
-      .query(&[("q", query), ("item_type", "t")])
-      .send()
-      .await?;
-    if !response.status().is_success() {
+      .query(&[("q", query), ("item_type", "t")]);
+    let (status, body) = super::bandcamp_gate::send(request).await?;
+    if !status.is_success() {
       return Err(refused(
-        response.status(),
-        format!("Bandcamp search page returned {}", response.status()),
+        status,
+        format!("Bandcamp search page returned {status}"),
       ));
     }
-    Ok(parse_search_html(&response.text().await?))
+    Ok(parse_search_html(&body))
   }
 }
 
@@ -543,95 +540,6 @@ fn html_unescape(text: &str) -> String {
     .replace("&lt;", "<")
     .replace("&gt;", ">")
     .replace("&amp;", "&")
-}
-
-/// The track length in milliseconds that a Bandcamp track page carries in its
-/// `data-tralbum` attribute (`trackinfo[0].duration`, in seconds). `None` when the page
-/// has no such attribute, its JSON does not parse, or the length is not positive.
-pub fn parse_tralbum_duration_ms(html: &str) -> Option<u64> {
-  const ATTRIBUTE: &str = "data-tralbum=\"";
-  let start = html.find(ATTRIBUTE)? + ATTRIBUTE.len();
-  let rest = &html[start..];
-  // The JSON is HTML-attribute-escaped, so the first raw quote closes the attribute.
-  let end = rest.find('"')?;
-  let json = html_unescape(&rest[..end]);
-  let value: Value = serde_json::from_str(&json).ok()?;
-  let seconds = value
-    .pointer("/trackinfo/0/duration")
-    .and_then(Value::as_f64)?;
-  (seconds.is_finite() && seconds > 0.0).then(|| (seconds * 1000.0).round() as u64)
-}
-
-/// Track lengths read from Bandcamp track pages in this process, by page URL. A repeated
-/// search finds its lengths here instead of asking the site again.
-fn bandcamp_duration_cache() -> &'static Mutex<HashMap<String, u64>> {
-  static CACHE: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
-  CACHE.get_or_init(Default::default)
-}
-
-fn cached_bandcamp_duration(page_url: &str) -> Option<u64> {
-  bandcamp_duration_cache()
-    .lock()
-    .unwrap_or_else(PoisonError::into_inner)
-    .get(page_url)
-    .copied()
-}
-
-fn remember_bandcamp_duration(page_url: &str, duration_ms: u64) {
-  bandcamp_duration_cache()
-    .lock()
-    .unwrap_or_else(PoisonError::into_inner)
-    .insert(page_url.to_string(), duration_ms);
-}
-
-/// The length of one Bandcamp track page in milliseconds, read logged out. A page that
-/// answers with no length gives `None` and is not cached, so a later search asks again.
-pub async fn bandcamp_track_duration_ms(page_url: &str) -> Result<Option<u64>> {
-  if let Some(duration_ms) = cached_bandcamp_duration(page_url) {
-    return Ok(Some(duration_ms));
-  }
-  let page = BandcampSearch::new(BANDCAMP_BASE_URL)
-    .fetch_page(page_url)
-    .await?;
-  let duration_ms = parse_tralbum_duration_ms(&page);
-  if let Some(duration_ms) = duration_ms {
-    remember_bandcamp_duration(page_url, duration_ms);
-  }
-  Ok(duration_ms)
-}
-
-#[cfg(test)]
-mod duration_tests {
-  use super::*;
-
-  /// A track page as the site serves it: the attribute is HTML-escaped JSON.
-  const TRACK_PAGE: &str = r#"<html><head></head><body>
-    <script type="text/javascript" data-tralbum="{&quot;id&quot;:42,&quot;trackinfo&quot;:[{&quot;id&quot;:7,&quot;title&quot;:&quot;Tom &amp; Jerry&quot;,&quot;duration&quot;:184.5,&quot;file&quot;:null}],&quot;url&quot;:&quot;https://band.bandcamp.com/track/song-one&quot;}"></script>
-    </body></html>"#;
-
-  #[test]
-  fn the_tralbum_attribute_gives_the_track_length_in_milliseconds() {
-    assert_eq!(parse_tralbum_duration_ms(TRACK_PAGE), Some(184_500));
-  }
-
-  #[test]
-  fn a_page_without_a_usable_tralbum_gives_no_length() {
-    assert_eq!(parse_tralbum_duration_ms("<html>no attribute</html>"), None);
-    let unterminated = r#"<script data-tralbum="{&quot;trackinfo&quot;:[{&quot;duration&quot;:3}]"#;
-    assert_eq!(parse_tralbum_duration_ms(unterminated), None);
-    let zero = r#"<script data-tralbum="{&quot;trackinfo&quot;:[{&quot;duration&quot;:0}]}">"#;
-    assert_eq!(parse_tralbum_duration_ms(zero), None);
-    let no_track = r#"<script data-tralbum="{&quot;trackinfo&quot;:[]}">"#;
-    assert_eq!(parse_tralbum_duration_ms(no_track), None);
-  }
-
-  #[test]
-  fn the_cache_returns_a_length_it_was_given_and_nothing_for_an_unknown_page() {
-    let page = "https://cache-test.bandcamp.com/track/remembered-once";
-    assert_eq!(cached_bandcamp_duration(page), None);
-    remember_bandcamp_duration(page, 61_000);
-    assert_eq!(cached_bandcamp_duration(page), Some(61_000));
-  }
 }
 
 #[cfg(test)]

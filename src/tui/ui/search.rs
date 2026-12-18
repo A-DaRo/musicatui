@@ -267,14 +267,9 @@ pub(super) fn multi_search_collection_row(collection: &SearchCollection) -> Stri
   }
 }
 
-/// One track row of a box: title, artists and duration. A row whose length is still being read
-/// shows `…` in the duration column; a row without a length leaves the column out, not `0:00`.
-pub(super) fn multi_search_row(
-  track: &TrackInfo,
-  marker: char,
-  mark: &str,
-  duration_pending: bool,
-) -> String {
+/// One track row of a box: title, artists and duration. A row without a length leaves the
+/// duration column out, not `0:00`.
+pub(super) fn multi_search_row(track: &TrackInfo, marker: char, mark: &str) -> String {
   let artists = track.artists.join(", ");
   let marker = format!("{marker} ");
   let title = if artists.is_empty() {
@@ -283,11 +278,7 @@ pub(super) fn multi_search_row(
     format!("{} - {}", track.name, artists)
   };
   if track.duration_ms == 0 {
-    if duration_pending {
-      format!("{mark}{marker}{title}  …")
-    } else {
-      format!("{mark}{marker}{title}")
-    }
+    format!("{mark}{marker}{title}")
   } else {
     let duration = millis_to_minutes(u128::from(track.duration_ms));
     format!("{mark}{marker}{title}  {duration}")
@@ -320,25 +311,11 @@ mod row_tests {
 
   #[test]
   fn a_track_without_a_length_shows_no_duration_column() {
-    assert_eq!(multi_search_row(&row(0), ' ', "", false), "  Opener - Band");
+    assert_eq!(multi_search_row(&row(0), ' ', ""), "  Opener - Band");
     assert_eq!(
-      multi_search_row(&row(185_000), ' ', "", false),
+      multi_search_row(&row(185_000), ' ', ""),
       "  Opener - Band  3:05"
     );
-  }
-
-  #[test]
-  fn a_pending_length_shows_an_ellipsis_and_a_failed_one_stays_blank() {
-    assert_eq!(
-      multi_search_row(&row(0), ' ', "", true),
-      "  Opener - Band  …"
-    );
-    // Once the read has landed the length replaces the ellipsis.
-    assert_eq!(
-      multi_search_row(&row(185_000), ' ', "", true),
-      "  Opener - Band  3:05"
-    );
-    assert_eq!(multi_search_row(&row(0), ' ', "", false), "  Opener - Band");
   }
 }
 
@@ -462,13 +439,7 @@ fn draw_multi_search_box(
         .map(|track| {
           let uri = track.uri.as_deref();
           let marker = app.multi_search_row_marker(uri.unwrap_or_default());
-          let pending = search.duration_pending(uri);
-          ListItem::new(multi_search_row(
-            track,
-            marker,
-            &marks.row_prefix(uri),
-            pending,
-          ))
+          ListItem::new(multi_search_row(track, marker, &marks.row_prefix(uri)))
         })
         .chain(
           search

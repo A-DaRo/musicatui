@@ -197,7 +197,7 @@ impl BandcampWishlist {
     let mut retried = false;
     loop {
       let body = form_body(&fields, self.crumbs.get(endpoint).and_then(Value::as_str));
-      let answer = self
+      let request = self
         .client
         .post(format!("{}/{endpoint}", self.origin))
         .header("Cookie", &self.cookie)
@@ -208,12 +208,10 @@ impl BandcampWishlist {
         .header("Accept", "application/json")
         .header("X-Requested-With", "XMLHttpRequest")
         .header("Referer", &self.page_url)
-        .body(body)
-        .send()
+        .body(body);
+      let (status, text) = super::bandcamp_gate::send(request)
         .await
-        .map_err(|_| anyhow!("Bandcamp {endpoint} request failed"))?;
-      let status = answer.status();
-      let text = answer.text().await.unwrap_or_default();
+        .map_err(|error| gate_or(error, &format!("Bandcamp {endpoint} request failed")))?;
       let reply: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
 
       if !retried && reply.get("error").and_then(Value::as_str) == Some("invalid_crumb") {
@@ -234,6 +232,16 @@ impl BandcampWishlist {
         format!("Bandcamp {endpoint} answered HTTP {status}{detail}"),
       ));
     }
+  }
+}
+
+/// The gate's pause as it is, so its reason reaches the screen; any other failure of a request
+/// as `message` alone, which never carries the cookie.
+fn gate_or(error: anyhow::Error, message: &str) -> anyhow::Error {
+  if error.is::<super::bandcamp_gate::Paused>() {
+    error
+  } else {
+    anyhow!("{message}")
   }
 }
 
@@ -272,23 +280,19 @@ pub(crate) async fn set_bandcamp_wishlist(
   album_wishlisted: bool,
 ) -> Result<WishlistItem> {
   let client = reqwest::Client::builder()
-    .user_agent("spotatui")
+    .user_agent(super::bandcamp_gate::BROWSER_USER_AGENT)
     .timeout(LIKE_TIMEOUT)
     .build()?;
-  let page = client
-    .get(page_url)
-    .header("Cookie", cookie)
-    .send()
+  let (status, page) = super::bandcamp_gate::send(client.get(page_url).header("Cookie", cookie))
     .await
-    .map_err(|_| anyhow!("Bandcamp track page request failed"))?;
-  let status = page.status();
+    .map_err(|error| gate_or(error, "Bandcamp track page request failed"))?;
   if !status.is_success() {
     return Err(refused(
       status,
       format!("Bandcamp track page answered HTTP {status}"),
     ));
   }
-  let track = bandcamp_track_page(&page.text().await?)?;
+  let track = bandcamp_track_page(&page)?;
   let origin = reqwest::Url::parse(page_url)?
     .origin()
     .ascii_serialization();
