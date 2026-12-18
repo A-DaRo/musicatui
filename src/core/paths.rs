@@ -16,15 +16,16 @@ const XDG_CONFIG_HOME_ENV: &str = "XDG_CONFIG_HOME";
 const XDG_STATE_HOME_ENV: &str = "XDG_STATE_HOME";
 
 /// The directory helper processes (yt-dlp, mpv, the web opener) start in: the user's home,
-/// or `/` when there is none. A helper inherits the launch folder otherwise, and a deleted
+/// or `/` when there is none or it does not exist (a build sandbox sets HOME to a missing
+/// folder, and a spawn into a missing folder fails as if the program were missing). A helper inherits the launch folder otherwise, and a deleted
 /// launch folder breaks yt-dlp's JavaScript runtime lookup.
 pub fn helper_working_dir() -> PathBuf {
-  helper_working_dir_from(dirs::home_dir())
+  helper_working_dir_from(dirs::home_dir(), |dir| dir.is_dir())
 }
 
-fn helper_working_dir_from(home: Option<PathBuf>) -> PathBuf {
+fn helper_working_dir_from(home: Option<PathBuf>, exists: impl Fn(&Path) -> bool) -> PathBuf {
   home
-    .filter(|home| home.is_absolute())
+    .filter(|home| home.is_absolute() && exists(home))
     .unwrap_or_else(|| PathBuf::from("/"))
 }
 
@@ -378,11 +379,16 @@ mod tests {
   #[test]
   fn helper_working_dir_is_the_home_directory_or_root_without_one() {
     let home = test_home();
-    assert_eq!(helper_working_dir_from(Some(home.clone())), home);
-    assert_eq!(helper_working_dir_from(None), PathBuf::from("/"));
+    assert_eq!(helper_working_dir_from(Some(home.clone()), |_| true), home);
+    assert_eq!(helper_working_dir_from(None, |_| true), PathBuf::from("/"));
     assert_eq!(
-      helper_working_dir_from(Some(PathBuf::from("relative"))),
+      helper_working_dir_from(Some(PathBuf::from("relative")), |_| true),
       PathBuf::from("/")
+    );
+    assert_eq!(
+      helper_working_dir_from(Some(home), |_| false),
+      PathBuf::from("/"),
+      "a home folder that does not exist is never used"
     );
   }
 
