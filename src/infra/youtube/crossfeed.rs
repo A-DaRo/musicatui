@@ -1,5 +1,8 @@
-//! History cross-feed: a qualified listen on one platform is also recorded as
-//! a play on the other platform, when that platform carries the same recording.
+//! History cross-feed: a qualified listen is recorded as a play on every platform that carries
+//! the recording: on the platform it was played from (spotatui streams through yt-dlp, so the
+//! site never sees the play itself), and on the other one. A copy linked in the cross playlists
+//! is marked as it is; without one, the other platform gets a confident search match. A
+//! Bandcamp listen, which has no history to write, marks its YouTube and SoundCloud copies.
 //!
 //! What is sent where:
 //! - A YouTube listen posts a play-history entry to SoundCloud:
@@ -85,31 +88,53 @@ pub(crate) struct Job {
   /// The URI of the track that was heard.
   pub from_uri: String,
   pub to: Platform,
+  /// The copy on `to` when it is known (the played copy, or one linked in the cross playlists);
+  /// `None` makes the mirror search for a confident match.
+  pub copy: Option<String>,
   pub artist: String,
   pub title: String,
   pub duration_ms: u64,
 }
 
-/// The job for a finished listen, when the listen is one to mirror. Only
-/// YouTube and SoundCloud tracks qualify; a YouTube listen goes to SoundCloud
-/// and a SoundCloud listen goes to YouTube.
-pub(crate) fn job_for(record: &ListenRecord) -> Option<Job> {
+/// The jobs for a finished listen: one per platform, YouTube then SoundCloud, when the listen is
+/// one to mirror. The played copy is its own platform's copy; `linked` holds the copies the cross
+/// playlists link to it (any site), which stand in for a search on the other platform.
+pub(crate) fn jobs_for(record: &ListenRecord, linked: &[String]) -> Vec<Job> {
   if !counts_as_listen(record.duration_ms, record.listened_ms) {
-    return None;
+    return Vec::new();
   }
-  let uri = record.item_uri.as_deref()?;
-  let to = match Site::from_uri(uri)? {
-    Site::YouTube => Platform::SoundCloud,
-    Site::SoundCloud => Platform::YouTube,
-    Site::Bandcamp => return None,
+  let Some(uri) = record.item_uri.as_deref() else {
+    return Vec::new();
   };
-  Some(Job {
+  if Site::from_uri(uri).is_none() {
+    return Vec::new();
+  }
+  let copy_on = |site: Site| {
+    std::iter::once(uri)
+      .chain(linked.iter().map(String::as_str))
+      .find(|candidate| Site::from_uri(candidate) == Some(site))
+      .map(str::to_string)
+  };
+  [
+    (Platform::YouTube, Site::YouTube),
+    (Platform::SoundCloud, Site::SoundCloud),
+  ]
+  .into_iter()
+  .map(|(to, site)| Job {
     from_uri: uri.to_string(),
     to,
+    copy: copy_on(site),
     artist: record.artists.first().cloned().unwrap_or_default(),
     title: record.title.clone(),
     duration_ms: u64::from(record.duration_ms),
   })
+  .collect()
+}
+
+/// The ledger key of a job: the heard track and the platform, so one listen can be recorded once
+/// on each platform.
+fn ledger_key(job: &Job) -> String {
+  format!("{}>{}", job.from_uri, job.to.label())
 }
 
 /// The day's sent plays. Resets when the day changes.
@@ -258,14 +283,22 @@ impl Crossfeed {
       _ => {}
     }
     let day = Local::now().date_naive().to_string();
-    if !self.ledger_allows(&day, &job.from_uri) {
+    let key = ledger_key(job);
+    if !self.ledger_allows(&day, &key) {
       return "rate limited";
     }
 
+    // The track on the target platform: a known copy as it is, otherwise a confident search hit.
+    // A known SoundCloud copy is a page; its track id is resolved when the play is sent.
+    let known = job
+      .copy
+      .as_deref()
+      .and_then(|uri| Site::target_from_uri(uri).ok());
     let query = format!("{} {}", job.artist, job.title);
     let duration = (job.duration_ms > 0).then_some(job.duration_ms);
-    let track_id = match job.to {
-      Platform::SoundCloud => {
+    let track_id = match (job.to, known) {
+      (_, Some((_, target))) => target,
+      (Platform::SoundCloud, None) => {
         let Ok(hits) = self.source.search_soundcloud(&query).await else {
           return "search failed";
         };
@@ -278,7 +311,7 @@ impl Crossfeed {
           _ => return "no track id",
         }
       }
-      Platform::YouTube => {
+      (Platform::YouTube, None) => {
         let Ok(hits) = self.source.music.search_songs(&query).await else {
           return "search failed";
         };
@@ -289,9 +322,10 @@ impl Crossfeed {
         hit.video_id.clone()
       }
     };
-    *target = Some(match job.to {
-      Platform::SoundCloud => format!("soundcloud:tracks:{track_id}"),
-      Platform::YouTube => format!("youtube:{track_id}"),
+    *target = Some(match (&job.copy, job.to) {
+      (Some(copy), _) => copy.clone(),
+      (None, Platform::SoundCloud) => format!("soundcloud:tracks:{track_id}"),
+      (None, Platform::YouTube) => format!("youtube:{track_id}"),
     });
 
     if dry_run {
@@ -305,7 +339,14 @@ impl Crossfeed {
           .source
           .with_sign_in(Service::SoundCloud, |snapshot| async move {
             match snapshot.soundcloud_token {
-              Some(token) => self.post_play_history(token.expose(), track_id).await,
+              Some(token) => {
+                let id = if track_id.bytes().all(|b| b.is_ascii_digit()) {
+                  track_id.to_string()
+                } else {
+                  self.resolve_track_id(token.expose(), track_id).await?
+                };
+                self.post_play_history(token.expose(), &id).await
+              }
               None => Err(anyhow::anyhow!("no soundcloud sign-in")),
             }
           })
@@ -313,7 +354,7 @@ impl Crossfeed {
       }
       Platform::YouTube => self.source.mark_watched(&track_id).await,
     };
-    self.ledger_record(&day, &job.from_uri);
+    self.ledger_record(&day, &key);
     match sent {
       Ok(()) => {
         if job.to == Platform::SoundCloud {
@@ -340,6 +381,31 @@ impl Crossfeed {
 
   fn health(&self) -> std::sync::MutexGuard<'_, Health> {
     self.shared.health.lock().unwrap_or_else(|e| e.into_inner())
+  }
+
+  /// The numeric id of the SoundCloud track at `page`, through the API's `resolve`.
+  async fn resolve_track_id(&self, token: &str, page: &str) -> Result<String> {
+    let mut url = reqwest::Url::parse(&format!("{}/resolve", self.api_base))?;
+    url.query_pairs_mut().append_pair("url", page);
+    let response = self
+      .http
+      .get(url)
+      .header("Authorization", format!("OAuth {token}"))
+      .send()
+      .await?;
+    let status = response.status();
+    if !status.is_success() {
+      return Err(crate::infra::credentials::refused(
+        status,
+        format!("resolve answered HTTP {}", status.as_u16()),
+      ));
+    }
+    let body: serde_json::Value = response.json().await?;
+    body
+      .get("id")
+      .and_then(serde_json::Value::as_u64)
+      .map(|id| id.to_string())
+      .ok_or_else(|| anyhow::anyhow!("resolve answered no track id"))
   }
 
   /// Posts the play to SoundCloud. The token travels only in the
@@ -413,18 +479,50 @@ fn save_ledger(path: &Path, ledger: &Ledger) -> Result<()> {
 
 /// A mirror that the history collector runs in the background.
 pub(crate) struct Pending {
-  job: Job,
+  jobs: Vec<Job>,
   dry_run: bool,
   crossfeed: Crossfeed,
 }
 
 impl Pending {
   pub(crate) async fn run(self, app: Arc<Mutex<App>>) {
-    let outcome = self.crossfeed.mirror(&self.job, self.dry_run).await;
-    if outcome.soundcloud_switched_off {
-      app.lock().await.set_status_message(SWITCHED_OFF_NOTICE, 10);
+    for job in &self.jobs {
+      let outcome = self.crossfeed.mirror(job, self.dry_run).await;
+      if outcome.soundcloud_switched_off {
+        app.lock().await.set_status_message(SWITCHED_OFF_NOTICE, 10);
+      }
     }
   }
+}
+
+/// Every copy the cross playlists link to `uri`: the other candidates of each entry that holds it.
+/// Empty when the file cannot be read.
+fn linked_copies(uri: &str) -> Vec<String> {
+  use crate::core::cross_playlists::{store, CandidateSite};
+  let Ok(file) = store::default_path().and_then(|path| store::load(&path)) else {
+    return Vec::new();
+  };
+  let sites = [
+    CandidateSite::YouTube,
+    CandidateSite::SoundCloud,
+    CandidateSite::Bandcamp,
+  ];
+  let mut linked = Vec::new();
+  for entry in file.playlists.iter().flat_map(|list| list.entries.iter()) {
+    let copies: Vec<&str> = sites
+      .iter()
+      .filter_map(|site| entry.candidates.get(*site))
+      .map(|copy| copy.uri.as_str())
+      .collect();
+    if copies.contains(&uri) {
+      for copy in copies {
+        if copy != uri && !linked.iter().any(|known: &String| known == copy) {
+          linked.push(copy.to_string());
+        }
+      }
+    }
+  }
+  linked
 }
 
 /// The mirror for a finished listen, when the cross-feed is on and the listen
@@ -440,11 +538,18 @@ pub(crate) async fn prepare(app: &Arc<Mutex<App>>, record: &ListenRecord) -> Opt
   if !enabled {
     return None;
   }
-  let job = job_for(record)?;
+  let uri = record.item_uri.clone()?;
+  let linked = tokio::task::spawn_blocking(move || linked_copies(&uri))
+    .await
+    .unwrap_or_default();
+  let jobs = jobs_for(record, &linked);
+  if jobs.is_empty() {
+    return None;
+  }
   let state_dir = crate::core::paths::app_state_dir()?;
   let source = build_source(app).await;
   Some(Pending {
-    job,
+    jobs,
     dry_run,
     crossfeed: Crossfeed::new(source, state_dir),
   })
@@ -486,6 +591,7 @@ mod tests {
     Job {
       from_uri: from_uri.to_string(),
       to: Platform::SoundCloud,
+      copy: None,
       artist: "Daft Punk".into(),
       title: "One More Time".into(),
       duration_ms: 320_000,
@@ -598,24 +704,37 @@ mod tests {
   }
 
   #[test]
-  fn a_youtube_listen_goes_to_soundcloud_and_back_and_bandcamp_is_never_mirrored() {
-    let yt = job_for(&listen("youtube:aaaaaaaaaaa", 320_000, 320_000)).unwrap();
-    assert_eq!(yt.to, Platform::SoundCloud);
-    assert_eq!(yt.artist, "Daft Punk");
-    assert_eq!(yt.duration_ms, 320_000);
+  fn a_listen_is_recorded_on_its_own_platform_and_on_the_linked_copy_of_the_other() {
     let sc_uri = Site::SoundCloud
       .page_uri("https://soundcloud.com/a/b")
       .unwrap();
-    assert_eq!(
-      job_for(&listen(&sc_uri, 320_000, 320_000)).unwrap().to,
-      Platform::YouTube
-    );
     let bc_uri = Site::Bandcamp
       .page_uri("https://a.bandcamp.com/track/x")
       .unwrap();
-    assert!(job_for(&listen(&bc_uri, 320_000, 320_000)).is_none());
-    assert!(job_for(&listen("youtube:aaaaaaaaaaa", 320_000, 10_000)).is_none());
-    assert!(job_for(&listen("spotify:track:x", 320_000, 320_000)).is_none());
+    let copies = |jobs: Vec<Job>| -> Vec<(Platform, Option<String>)> {
+      jobs.into_iter().map(|job| (job.to, job.copy)).collect()
+    };
+    // A YouTube listen: the played video, and a search on SoundCloud.
+    let yt = jobs_for(&listen("youtube:aaaaaaaaaaa", 320_000, 320_000), &[]);
+    assert_eq!(yt[0].artist, "Daft Punk");
+    assert_eq!(
+      copies(yt),
+      [
+        (Platform::YouTube, Some("youtube:aaaaaaaaaaa".to_string())),
+        (Platform::SoundCloud, None)
+      ]
+    );
+    // A Bandcamp listen with linked copies marks both of them.
+    let linked = ["youtube:bbbbbbbbbbb".to_string(), sc_uri.clone()];
+    assert_eq!(
+      copies(jobs_for(&listen(&bc_uri, 320_000, 320_000), &linked)),
+      [
+        (Platform::YouTube, Some("youtube:bbbbbbbbbbb".to_string())),
+        (Platform::SoundCloud, Some(sc_uri))
+      ]
+    );
+    assert!(jobs_for(&listen("youtube:aaaaaaaaaaa", 320_000, 10_000), &[]).is_empty());
+    assert!(jobs_for(&listen("spotify:track:x", 320_000, 320_000), &[]).is_empty());
   }
 
   #[test]
@@ -726,6 +845,7 @@ mod tests {
     let job = Job {
       from_uri: sc_uri,
       to: Platform::YouTube,
+      copy: None,
       artist: "A".into(),
       title: "B".into(),
       duration_ms: 200_000,
@@ -758,6 +878,7 @@ mod tests {
     let job = Job {
       from_uri: sc_uri,
       to: Platform::YouTube,
+      copy: None,
       artist: "Artist A".into(),
       title: "Song One".into(),
       duration_ms: 117_000,

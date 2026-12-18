@@ -914,14 +914,22 @@ fn fill_seeds(bridged: &[QueueItem], history: Vec<Seed>, weights: MixWeights) ->
 
 /// The newest qualified listens of every platform as queue items, the seeds of a cold start.
 fn recent_seed_items(records: &[ListenRecord]) -> Vec<QueueItem> {
+  recent_seed_items_on(records, None)
+}
+
+/// The newest qualified listens as queue items, of `only` when it is given, at most
+/// [`SEED_COUNT`].
+fn recent_seed_items_on(records: &[ListenRecord], only: Option<CandidateSite>) -> Vec<QueueItem> {
   records
     .iter()
     .rev()
     .filter(|record| record.qualified)
-    .take(SEED_COUNT)
     .filter_map(|record| {
       let uri = record.item_uri.clone()?;
       let site = candidate_site_for_uri(&uri)?;
+      if only.is_some_and(|only| only != site) {
+        return None;
+      }
       Some(QueueItem {
         site,
         uri,
@@ -931,6 +939,7 @@ fn recent_seed_items(records: &[ListenRecord]) -> Vec<QueueItem> {
         origin: Origin::Pick,
       })
     })
+    .take(SEED_COUNT)
     .collect()
 }
 
@@ -961,11 +970,21 @@ async fn fetch_refill_lists(
       CandidateSite::SoundCloud => "SC Related",
       CandidateSite::Bandcamp => "BC Related",
     };
+    // A recommender with no seed of its own (no confident copy of the seeds on its site) still
+    // takes its turn, from the newest listens on its site, so the 1:1 blend never turns into one
+    // site alone.
+    let own: Vec<QueueItem>;
+    let site_seeds = if home_seeds(&seeds, *site).is_empty() {
+      own = recent_seed_items_on(&records, Some(*site));
+      &own
+    } else {
+      &seeds
+    };
     log::info!(
       "home mix refill ({hint}): seeds [{}]",
-      seed_names(&seeds, *site)
+      seed_names(site_seeds, *site)
     );
-    for seed in home_seeds(&seeds, *site) {
+    for seed in home_seeds(site_seeds, *site) {
       match seed {
         Seed::YouTube(id) => match fetch_youtube_next(&source, INNERTUBE_BASE, &id).await {
           Ok(more) => found.extend(more),
