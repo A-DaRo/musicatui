@@ -3,6 +3,7 @@ use crate::core::user_config::{normalize_tick_rate_milliseconds, DEFAULT_TICK_RA
 use crossterm::event::{
   self, Event as CrosstermEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
 };
+use std::io::IsTerminal;
 use std::{
   sync::{
     atomic::{AtomicU64, Ordering},
@@ -54,6 +55,11 @@ pub const TERMINAL_READ_FAILURE_LIMIT: u32 = 3;
 /// Whether `consecutive_failures` failed terminal reads in a row mean the terminal is gone.
 pub fn terminal_gone(consecutive_failures: u32) -> bool {
   consecutive_failures >= TERMINAL_READ_FAILURE_LIMIT
+}
+
+/// Whether the terminal was there at start and is gone now (its pty was hung up).
+pub fn tty_lost(was_terminal: bool, is_terminal: bool) -> bool {
+  was_terminal && !is_terminal
 }
 
 /// The termination signals that end the UI in order, as installed for one listener.
@@ -129,6 +135,21 @@ impl Events {
     let tick_rate_milliseconds = Arc::new(AtomicU64::new(normalize_tick_rate_milliseconds(
       config.tick_rate.as_millis().try_into().unwrap_or(i64::MAX),
     )));
+
+    // A hung-up pty never fails a read: crossterm reads zero bytes in a loop and never returns,
+    // so the reader thread below cannot notice. A watcher checks whether stdin, a terminal at
+    // start, is still one; after a hangup it no longer is.
+    if std::io::stdin().is_terminal() {
+      let watch_tx = tx.clone();
+      thread::spawn(move || loop {
+        thread::sleep(Duration::from_millis(500));
+        if tty_lost(true, std::io::stdin().is_terminal()) {
+          log::warn!("[ui] the terminal was closed, quitting");
+          let _ = watch_tx.send(Event::TerminalLost);
+          break;
+        }
+      });
+    }
 
     let event_tx = tx.clone();
     let event_tick_rate_milliseconds = tick_rate_milliseconds.clone();
@@ -302,6 +323,13 @@ mod shutdown_tests {
     assert!(!terminal_gone(TERMINAL_READ_FAILURE_LIMIT - 1));
     assert!(terminal_gone(TERMINAL_READ_FAILURE_LIMIT));
     assert!(terminal_gone(TERMINAL_READ_FAILURE_LIMIT + 5));
+  }
+
+  #[test]
+  fn only_a_terminal_that_was_there_at_start_can_be_lost() {
+    assert!(tty_lost(true, false));
+    assert!(!tty_lost(true, true));
+    assert!(!tty_lost(false, false));
   }
 
   #[test]
