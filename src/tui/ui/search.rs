@@ -537,7 +537,10 @@ fn footer_keys(app: &App) -> Vec<(&'static str, &'static str)> {
       Some(MultiSearchRow::Track(_)) => vec![
         ("Enter", "play"),
         ("a", "queue"),
-        ("i", "inbox"),
+        ("i", "preview"),
+        ("v", "sample"),
+        ("o", "web"),
+        ("I", "inbox"),
         ("w", "playlist"),
         ("P", "save"),
         ("m", "link"),
@@ -1174,10 +1177,14 @@ mod banner_tests {
     app.view.multi_search_cursor[0] = Some(0);
     let rows = lines(&app, 90, 30);
     assert!(
-      rows[29].contains("Enter play · a queue · i inbox · w playlist"),
+      rows[29].contains("Enter play · a queue · i preview · v sample · o web · I inbox"),
       "{rows:?}"
     );
-    assert!(rows[29].contains("P save · m link · ^H help"), "{rows:?}");
+    let rows = lines(&app, 140, 30);
+    assert!(
+      rows[29].contains("w playlist · P save · m link · ^H help"),
+      "{rows:?}"
+    );
   }
 
   #[test]

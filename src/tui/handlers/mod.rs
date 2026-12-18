@@ -842,6 +842,9 @@ fn search_screen_captures_key(app: &App, key: Key) -> bool {
         || (key == Key::Char('A')
           && app.multi_search().is_some()
           && app.selected_multi_row_is_collection())
+        // `v` (the global visualizer key) and `o` (the global jump-to-context key) are the
+        // sample and web page keys of a combined-search result.
+        || (app.multi_search().is_some() && matches!(key, Key::Char('v' | 'o')))
     }
     _ => false,
   }

@@ -495,7 +495,9 @@ fn selected_multi_track(app: &App, site: SearchSite) -> Option<TrackInfo> {
 /// between boxes, Tab moves on and wraps. Up and Down move the cursor in the
 /// focused box. Enter plays a track from its highlighted row, or opens an album or
 /// playlist. `a` queues a track, or every track of a collection, `A` queues the
-/// collection's tracks, and `i` opens a collection or adds a track to Inbox.
+/// collection's tracks. On a track, `i` opens it in the Player view as a preview, `I` adds it to
+/// the Inbox, `v` plays its 30-second sample and `o` opens its web page. Collections take no
+/// preview, sample, web page or Inbox entry: those keys say so in the status line.
 fn handle_multi_search_key(key: Key, app: &mut App) {
   let last = SearchSite::ALL.len() - 1;
   let focus = app.view.multi_search_focus.min(last);
@@ -581,8 +583,34 @@ fn handle_multi_search_key(key: Key, app: &mut App) {
       }
     }
     Key::Char('i') => match row {
+      Some(MultiSearchRow::Track(track)) => app.open_player_preview(track),
+      Some(MultiSearchRow::Collection(_)) => {
+        app.set_status_message("Albums and sets have no preview: open one with Enter", 3)
+      }
+      None => {}
+    },
+    Key::Char('I') => match row {
       Some(MultiSearchRow::Track(track)) => app.add_multi_search_track_to_inbox(&track),
-      Some(MultiSearchRow::Collection(collection)) => app.open_search_collection(collection),
+      Some(MultiSearchRow::Collection(_)) => app.set_status_message(
+        "Albums and sets do not go to the Inbox: open one with Enter and add a track",
+        4,
+      ),
+      None => {}
+    },
+    Key::Char('v') => match row {
+      Some(MultiSearchRow::Track(track)) => app.toggle_player_sample(&track),
+      Some(MultiSearchRow::Collection(_)) => app.set_status_message(
+        "Albums and sets have no sample: open one with Enter and press v on a track",
+        4,
+      ),
+      None => {}
+    },
+    Key::Char('o') => match row {
+      Some(MultiSearchRow::Track(track)) => app.open_track_page(track.uri.as_deref()),
+      Some(MultiSearchRow::Collection(_)) => app.set_status_message(
+        "Albums and sets have no web page of their own: open one with Enter and press o on a track",
+        4,
+      ),
       None => {}
     },
     _ if key == app.user_config.keys.add_item_to_queue => match row {
@@ -796,7 +824,7 @@ fn handle_save_track_event(app: &mut App) {
 mod tests {
   use super::*;
   use crate::core::{
-    app::{ActiveBlock, RouteId, TrackTableContext},
+    app::{ActiveBlock, RouteId, TrackTableContext, View},
     pagination::Paged,
     plugin_api::TrackInfo,
     test_helpers::{full_track, playlist_info, user_info},
@@ -1166,10 +1194,103 @@ mod tests {
   }
 
   #[test]
-  fn i_on_a_collection_row_also_opens_its_detail() {
+  fn i_on_a_collection_row_says_it_has_no_preview_and_stays_on_the_search() {
     let mut app = collection_row_app();
     handler(Key::Char('i'), &mut app);
-    assert_eq!(app.get_current_route().id, RouteId::SearchCollection);
+    assert_eq!(app.get_current_route().id, RouteId::Search);
+    assert_eq!(
+      app.status_message(),
+      Some("Albums and sets have no preview: open one with Enter")
+    );
+  }
+
+  #[test]
+  fn i_on_a_track_result_opens_it_in_the_player_view_as_a_preview() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    app.start_multi_source_search("kygo".to_string());
+    app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![result_track("one")]));
+    app.view.multi_search_focus = SearchSite::YouTubeMusic.index();
+    handler(Key::Char('i'), &mut app);
+    assert_eq!(app.current_view(), View::Player);
+    assert_eq!(
+      app.player_preview().map(|track| track.name.as_str()),
+      Some("one")
+    );
+  }
+
+  #[test]
+  fn capital_i_on_a_track_result_adds_it_to_the_inbox_not_the_player() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::core::cross_playlists::store::set_test_path(dir.path().join("cross.yml"));
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    app.start_multi_source_search("kygo".to_string());
+    app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![result_track("one")]));
+    app.view.multi_search_focus = SearchSite::YouTubeMusic.index();
+    handler(Key::Char('I'), &mut app);
+    assert!(app.player_preview().is_none(), "I must not preview");
+    assert!(app.status_message().is_some(), "I reports the Inbox write");
+  }
+
+  #[test]
+  fn i_on_a_collection_row_leaves_the_player_untouched_and_says_so() {
+    let mut app = collection_row_app();
+    handler(Key::Char('I'), &mut app);
+    assert!(app.player_preview().is_none());
+    assert_eq!(app.get_current_route().id, RouteId::Search);
+    assert!(app.status_message().is_some());
+  }
+
+  #[test]
+  fn v_on_a_track_result_starts_its_sample_or_says_why_it_cannot() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    app.start_multi_source_search("kygo".to_string());
+    app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![result_track("one")]));
+    app.view.multi_search_focus = SearchSite::YouTubeMusic.index();
+    handler(Key::Char('v'), &mut app);
+    assert!(
+      app.player_sample().is_some() || app.status_message().is_some(),
+      "v either starts the sample or names what is missing"
+    );
+  }
+
+  #[test]
+  fn v_on_a_collection_row_says_it_has_no_sample() {
+    let mut app = collection_row_app();
+    handler(Key::Char('v'), &mut app);
+    assert!(app.player_sample().is_none());
+    assert_eq!(
+      app.status_message(),
+      Some("Albums and sets have no sample: open one with Enter and press v on a track")
+    );
+  }
+
+  #[test]
+  fn o_on_a_track_result_without_a_copy_page_says_there_is_none() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    app.start_multi_source_search("kygo".to_string());
+    let mut track = result_track("one");
+    track.uri = None;
+    app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![track]));
+    app.view.multi_search_focus = SearchSite::YouTubeMusic.index();
+    handler(Key::Char('o'), &mut app);
+    assert_eq!(
+      app.status_message(),
+      Some(app.strings().screens.player_no_web_page)
+    );
+  }
+
+  #[test]
+  fn o_on_a_collection_row_says_it_has_no_web_page_of_its_own() {
+    let mut app = collection_row_app();
+    handler(Key::Char('o'), &mut app);
+    assert_eq!(app.get_current_route().id, RouteId::Search);
+    assert!(app
+      .status_message()
+      .is_some_and(|message| message.contains("no web page of their own")));
   }
 
   #[test]

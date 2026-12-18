@@ -23,7 +23,7 @@
     ["Move selection up", "k | <Up Arrow Key>", "General"],
     ["Move selection right", "l | <Right Arrow Key> | <Ctrl+f>", "General (Ctrl+f searches inside playlist track tables)"],
     ["Move selection to top of list", "H", "General"],
-    ["Add the result to Inbox (cross playlist)", "i", "General"],
+    ["Add the result to Inbox (cross playlist)", "I", "General"],
     ["Move selection to middle of list", "M", "General"],
     ["Move selection to bottom of list", "L", "General"],
     ["Enter input for search", "/", "General"],
