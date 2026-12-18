@@ -37,7 +37,7 @@ use crate::core::source::Searcher;
 use crate::infra::audio::LocalPlayer;
 use crate::infra::queue::ResumePoint;
 
-mod bandcamp_gate;
+mod bandcamp_throttle;
 mod collections;
 pub mod cross;
 pub(crate) mod crossfeed;
@@ -643,9 +643,9 @@ impl YouTubeSource {
   /// Run `yt-dlp` for `site`. The argv is `--ignore-config`, the site's extra
   /// arguments, `--no-download-archive`, then `args`.
   async fn run(&self, site: Site, args: &[&str], timeout: Duration) -> Result<String> {
-    // Bandcamp's yt-dlp runs wait their turn at the Bandcamp gate like its HTTP requests.
+    // Bandcamp's yt-dlp runs wait their turn at the Bandcamp throttle like its HTTP requests.
     if site == Site::Bandcamp {
-      bandcamp_gate::admit_site_call().await?;
+      bandcamp_throttle::admit_site_call().await?;
     }
     // The global options are read for YouTube only. Other sites never see them.
     let global = if site == Site::YouTube {

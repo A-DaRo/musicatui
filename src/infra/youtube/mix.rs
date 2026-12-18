@@ -435,19 +435,19 @@ pub(crate) async fn fetch_bandcamp_related(
     builder = builder.default_headers(headers);
   }
   let client = builder.build()?;
-  let (status, html) = super::bandcamp_gate::send(client.get(&track_url)).await?;
+  let (status, html) = super::bandcamp_throttle::send(client.get(&track_url)).await?;
   if !status.is_success() {
     anyhow::bail!("Bandcamp track page answered HTTP {status}");
   }
   let mut found = Vec::new();
   for album in parse_bandcamp_recommendations(&html) {
-    match super::bandcamp_gate::send(client.get(&album)).await {
+    match super::bandcamp_throttle::send(client.get(&album)).await {
       Ok((status, album_html)) if status.is_success() => {
         found.extend(parse_bandcamp_album_first_track(&album_html, &album))
       }
       Ok((status, _)) => log::info!("autoplay mix: Bandcamp album page answered HTTP {status}"),
       // A pause stops the walk: the other album pages would be refused as well.
-      Err(error) if error.is::<super::bandcamp_gate::Paused>() => break,
+      Err(error) if error.is::<super::bandcamp_throttle::Paused>() => break,
       Err(error) => log::info!("autoplay mix: Bandcamp album page failed: {error:#}"),
     }
   }

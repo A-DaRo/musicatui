@@ -269,7 +269,7 @@ impl BandcampSearch {
   pub async fn search_tracks(&self, query: &str) -> Result<Vec<SiteHit>> {
     match self.autocomplete(query).await {
       Ok(hits) => Ok(hits),
-      Err(error) if error.is::<super::bandcamp_gate::Paused>() => Err(error),
+      Err(error) if error.is::<super::bandcamp_throttle::Paused>() => Err(error),
       Err(error) => {
         log::info!("Bandcamp search endpoint failed, scraping the search page: {error:#}");
         self.scrape(query).await
@@ -279,10 +279,10 @@ impl BandcampSearch {
 
   /// A fresh client with no cookie store (reqwest's default), the browser user agent, and
   /// no proxy from the environment. The only header it adds is the search cookie, when signed
-  /// in. Its requests go through the Bandcamp gate.
+  /// in. Its requests go through the Bandcamp throttle.
   fn client(&self) -> Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
-      .user_agent(super::bandcamp_gate::BROWSER_USER_AGENT)
+      .user_agent(super::bandcamp_throttle::BROWSER_USER_AGENT)
       .connect_timeout(CONNECT_TIMEOUT)
       .timeout(REQUEST_TIMEOUT);
     if let Some(cookie) = &self.cookie {
@@ -307,7 +307,7 @@ impl BandcampSearch {
   /// cookie, when the process has one). Only a page on Bandcamp's own domain is fetched.
   pub async fn fetch_page(&self, page_url: &str) -> Result<String> {
     let url = Site::Bandcamp.watch_url(page_url)?;
-    let (status, body) = super::bandcamp_gate::send(self.client()?.get(url)).await?;
+    let (status, body) = super::bandcamp_throttle::send(self.client()?.get(url)).await?;
     if !status.is_success() {
       return Err(refused(status, format!("Bandcamp page returned {status}")));
     }
@@ -334,7 +334,7 @@ impl BandcampSearch {
         self.base_url
       ))
       .json(&body);
-    let (status, text) = super::bandcamp_gate::send(request).await?;
+    let (status, text) = super::bandcamp_throttle::send(request).await?;
     if !status.is_success() {
       return Err(refused(
         status,
@@ -349,7 +349,7 @@ impl BandcampSearch {
       .client()?
       .get(format!("{}/search", self.base_url))
       .query(&[("q", query), ("item_type", "t")]);
-    let (status, body) = super::bandcamp_gate::send(request).await?;
+    let (status, body) = super::bandcamp_throttle::send(request).await?;
     if !status.is_success() {
       return Err(refused(
         status,

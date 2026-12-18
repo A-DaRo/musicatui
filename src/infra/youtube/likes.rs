@@ -209,7 +209,7 @@ impl BandcampWishlist {
         .header("X-Requested-With", "XMLHttpRequest")
         .header("Referer", &self.page_url)
         .body(body);
-      let (status, text) = super::bandcamp_gate::send(request)
+      let (status, text) = super::bandcamp_throttle::send(request)
         .await
         .map_err(|error| gate_or(error, &format!("Bandcamp {endpoint} request failed")))?;
       let reply: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
@@ -235,10 +235,10 @@ impl BandcampWishlist {
   }
 }
 
-/// The gate's pause as it is, so its reason reaches the screen; any other failure of a request
+/// The throttle's pause as it is, so its reason reaches the screen; any other failure of a request
 /// as `message` alone, which never carries the cookie.
 fn gate_or(error: anyhow::Error, message: &str) -> anyhow::Error {
-  if error.is::<super::bandcamp_gate::Paused>() {
+  if error.is::<super::bandcamp_throttle::Paused>() {
     error
   } else {
     anyhow!("{message}")
@@ -280,12 +280,13 @@ pub(crate) async fn set_bandcamp_wishlist(
   album_wishlisted: bool,
 ) -> Result<WishlistItem> {
   let client = reqwest::Client::builder()
-    .user_agent(super::bandcamp_gate::BROWSER_USER_AGENT)
+    .user_agent(super::bandcamp_throttle::BROWSER_USER_AGENT)
     .timeout(LIKE_TIMEOUT)
     .build()?;
-  let (status, page) = super::bandcamp_gate::send(client.get(page_url).header("Cookie", cookie))
-    .await
-    .map_err(|error| gate_or(error, "Bandcamp track page request failed"))?;
+  let (status, page) =
+    super::bandcamp_throttle::send(client.get(page_url).header("Cookie", cookie))
+      .await
+      .map_err(|error| gate_or(error, "Bandcamp track page request failed"))?;
   if !status.is_success() {
     return Err(refused(
       status,

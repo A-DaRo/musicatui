@@ -1,14 +1,14 @@
-//! One gate for every request spotatui makes to Bandcamp.
+//! One throttle for every request spotatui makes to Bandcamp.
 //!
 //! Bandcamp sits behind a bot check that answers a burst of requests from one address with a
 //! "Client Challenge" page, and then lets the artist pages time out. Every Bandcamp request goes
-//! through this gate: requests leave one at a time, at least [`SPACING`] apart, with a browser
+//! through this throttle: requests leave one at a time, at least [`SPACING`] apart, with a browser
 //! user agent; and a challenge page, an HTTP 429 or 503, or a timed-out request pauses all
 //! Bandcamp calls for [`PAUSE`]. While paused, a call fails at once with [`Paused`], whose text
 //! says why and until when, so the screens show one clear reason and the site is left alone
 //! until the block can lift.
 //!
-//! Only requests to `bandcamp.com` and its subdomains are gated: the tests' local servers and
+//! Only requests to `bandcamp.com` and its subdomains are throttled: the tests' local servers and
 //! every other site pass straight through.
 
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -47,16 +47,16 @@ impl std::fmt::Display for Paused {
 
 impl std::error::Error for Paused {}
 
-/// The gate's state: when the next request may leave, and the pause, if one is running.
+/// The throttle's state: when the next request may leave, and the pause, if one is running.
 #[derive(Debug)]
-struct Gate {
+struct Throttle {
   next_slot: Option<Instant>,
   paused_until: Option<(Instant, DateTime<Local>)>,
 }
 
-impl Gate {
+impl Throttle {
   const fn new() -> Self {
-    Gate {
+    Throttle {
       next_slot: None,
       paused_until: None,
     }
@@ -90,12 +90,12 @@ impl Gate {
   }
 }
 
-fn gate() -> &'static Mutex<Gate> {
-  static GATE: OnceLock<Mutex<Gate>> = OnceLock::new();
-  GATE.get_or_init(|| Mutex::new(Gate::new()))
+fn throttle() -> &'static Mutex<Throttle> {
+  static THROTTLE: OnceLock<Mutex<Throttle>> = OnceLock::new();
+  THROTTLE.get_or_init(|| Mutex::new(Throttle::new()))
 }
 
-/// Whether `url` is on Bandcamp's own domain, the only requests the gate holds.
+/// Whether `url` is on Bandcamp's own domain, the only requests the throttle holds.
 fn is_bandcamp(url: &reqwest::Url) -> bool {
   url
     .host_str()
@@ -109,7 +109,7 @@ fn is_challenge(body: &str) -> bool {
 
 /// Wait for this request's turn, or fail at once with [`Paused`] while a pause runs.
 async fn admit() -> Result<()> {
-  let slot = gate()
+  let slot = throttle()
     .lock()
     .unwrap_or_else(PoisonError::into_inner)
     .reserve(Instant::now())?;
@@ -119,7 +119,7 @@ async fn admit() -> Result<()> {
 
 /// Start the pause and return its error, logging why once.
 fn trip(reason: &str) -> anyhow::Error {
-  let paused = gate()
+  let paused = throttle()
     .lock()
     .unwrap_or_else(PoisonError::into_inner)
     .trip(Instant::now(), Local::now());
@@ -136,7 +136,7 @@ pub(crate) async fn admit_site_call() -> Result<()> {
   admit().await
 }
 
-/// Send `request` through the gate and read its answer: the status and the body text.
+/// Send `request` through the throttle and read its answer: the status and the body text.
 ///
 /// A Bandcamp request waits for its turn first. An HTTP 429 or 503, a timeout, or a challenge
 /// page in place of the answer starts the pause and fails with [`Paused`]; any other status is
@@ -146,17 +146,17 @@ pub(crate) async fn send(
 ) -> Result<(reqwest::StatusCode, String)> {
   let (client, request) = request.build_split();
   let request = request?;
-  let gated = is_bandcamp(request.url());
-  if gated {
+  let throttled = is_bandcamp(request.url());
+  if throttled {
     admit().await?;
   }
   let response = match client.execute(request).await {
     Ok(response) => response,
-    Err(error) if gated && error.is_timeout() => return Err(trip("a request timed out")),
+    Err(error) if throttled && error.is_timeout() => return Err(trip("a request timed out")),
     Err(error) => return Err(error.into()),
   };
   let status = response.status();
-  if gated
+  if throttled
     && (status == reqwest::StatusCode::TOO_MANY_REQUESTS
       || status == reqwest::StatusCode::SERVICE_UNAVAILABLE)
   {
@@ -164,10 +164,10 @@ pub(crate) async fn send(
   }
   let body = match response.text().await {
     Ok(body) => body,
-    Err(error) if gated && error.is_timeout() => return Err(trip("a request timed out")),
+    Err(error) if throttled && error.is_timeout() => return Err(trip("a request timed out")),
     Err(error) => return Err(error.into()),
   };
-  if gated && is_challenge(&body) {
+  if throttled && is_challenge(&body) {
     return Err(trip("a challenge page"));
   }
   Ok((status, body))
@@ -185,41 +185,41 @@ mod tests {
 
   #[test]
   fn requests_asked_for_together_leave_a_second_apart() {
-    let mut gate = Gate::new();
+    let mut throttle = Throttle::new();
     let now = Instant::now();
-    let first = gate.reserve(now).unwrap();
-    let second = gate.reserve(now).unwrap();
-    let third = gate.reserve(now).unwrap();
+    let first = throttle.reserve(now).unwrap();
+    let second = throttle.reserve(now).unwrap();
+    let third = throttle.reserve(now).unwrap();
     assert_eq!(first, now);
     assert_eq!(second - first, SPACING);
     assert_eq!(third - second, SPACING);
     // A request after a quiet spell leaves at once.
     let later = now + Duration::from_secs(60);
-    assert_eq!(gate.reserve(later).unwrap(), later);
+    assert_eq!(throttle.reserve(later).unwrap(), later);
   }
 
   #[test]
   fn a_pause_refuses_every_call_until_it_ends_and_says_until_when() {
-    let mut gate = Gate::new();
+    let mut throttle = Throttle::new();
     let now = Instant::now();
-    let paused = gate.trip(now, wall());
+    let paused = throttle.trip(now, wall());
     assert_eq!(paused.until, wall() + chrono::Duration::minutes(30));
     assert_eq!(
-      gate.reserve(now + Duration::from_secs(60)),
+      throttle.reserve(now + Duration::from_secs(60)),
       Err(paused.clone())
     );
     assert!(paused
       .to_string()
       .starts_with("Bandcamp is slowing this connection down: paused until "));
-    assert!(gate.reserve(now + PAUSE).is_ok());
+    assert!(throttle.reserve(now + PAUSE).is_ok());
   }
 
   #[test]
   fn more_failures_during_a_pause_do_not_stretch_it() {
-    let mut gate = Gate::new();
+    let mut throttle = Throttle::new();
     let now = Instant::now();
-    let first = gate.trip(now, wall());
-    let again = gate.trip(
+    let first = throttle.trip(now, wall());
+    let again = throttle.trip(
       now + Duration::from_secs(600),
       wall() + chrono::Duration::minutes(10),
     );
@@ -227,7 +227,7 @@ mod tests {
   }
 
   #[test]
-  fn only_bandcamp_hosts_are_gated() {
+  fn only_bandcamp_hosts_are_throttled() {
     let url = |text: &str| reqwest::Url::parse(text).unwrap();
     assert!(is_bandcamp(&url("https://bandcamp.com/search?q=x")));
     assert!(is_bandcamp(&url("https://artist.bandcamp.com/track/song")));
