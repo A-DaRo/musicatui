@@ -64,7 +64,7 @@ fn entry_line(
 }
 
 /// The hint line under the entries.
-pub const DETAIL_HINTS: &str = "[Enter] Play [s] Shuffle [J/K] Move [d] Remove [+] Add playing [x] Re-scan [a] Queue [P] Save [Esc] Back";
+pub const DETAIL_HINTS: &str = "[Enter] Play [s] Shuffle [J/K] Move [d] Remove [+] Add playing [x] Re-scan [a] Queue [w] Playlist [Esc] Back";
 
 pub fn draw_playlist_detail(f: &mut Frame<'_>, app: &App, area: Rect) {
   let Some(detail) = app.playlist_detail() else {

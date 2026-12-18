@@ -9,7 +9,7 @@ use crate::tui::event::Key;
 pub fn captures_key_before_globals(key: Key) -> bool {
   matches!(
     key,
-    Key::Char('a' | 'c' | 'd' | 'e' | 'J' | 'K' | 'P' | 'C' | 'S' | 'R' | '+') | Key::Enter
+    Key::Char('a' | 'c' | 'd' | 'e' | 'J' | 'K' | 'P' | 'w' | 'C' | 'S' | 'R' | '+') | Key::Enter
   )
 }
 
@@ -46,7 +46,7 @@ pub fn handler(key: Key, app: &mut App) {
     Key::Char('d') if rows > 0 => app.play_queue_drop(cursor),
     Key::Char('J') => app.play_queue_move(cursor, false),
     Key::Char('K') => app.play_queue_move(cursor, true),
-    Key::Char('P') if rows > 0 => app.open_save_overlay_for_play_queue_row(cursor),
+    Key::Char('P' | 'w') if rows > 0 => app.open_save_overlay_for_play_queue_row(cursor),
     Key::Char('i') if rows > 0 => {
       let user_len = app.play_queue().user_len();
       let item = if cursor < user_len {

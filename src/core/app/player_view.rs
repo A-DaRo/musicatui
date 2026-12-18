@@ -220,6 +220,12 @@ impl App {
 
   /// Opens the web page of a copy through the configured opener. The outcome arrives later on
   /// the opener's channel and is shown by [`App::drain_web_open_results`].
+  /// How many page openings still wait for their outcome.
+  #[cfg(test)]
+  pub(crate) fn web_opens_pending(&self) -> usize {
+    self.web_open_waits.len()
+  }
+
   pub(crate) fn open_track_page(&mut self, uri: Option<&str>) {
     let Some((site, url)) = uri.and_then(page_target) else {
       let message = self.strings().screens.player_no_web_page;

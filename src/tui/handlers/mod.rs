@@ -574,8 +574,32 @@ pub(super) fn focus_global_search(app: &mut App) {
   app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
 }
 
+/// Whether a query typed now goes to the combined search: the YouTube sources are built in and the
+/// active source has no catalog of its own (the rule `input::process_input` follows).
+fn combined_search_answers(app: &App) -> bool {
+  #[cfg(feature = "youtube")]
+  {
+    use crate::core::source::Source;
+    !matches!(
+      app.active_source,
+      Source::Subsonic | Source::Qobuz | Source::Radio | Source::Local | Source::AppleMusic
+    )
+  }
+  #[cfg(not(feature = "youtube"))]
+  {
+    let _ = app;
+    false
+  }
+}
+
 /// Focuses the search input, or reports why the key does nothing now.
 pub(super) fn open_global_search(app: &mut App) -> bool {
+  // The combined search queries YouTube Music, SoundCloud and Bandcamp, none of which needs
+  // the Spotify session the old per-source search asked for, so it opens from every view.
+  if combined_search_answers(app) {
+    focus_global_search(app);
+    return true;
+  }
   match app.availability(Requirement::Capability(Capability::Search)) {
     Availability::Available => {
       focus_global_search(app);
@@ -835,10 +859,12 @@ fn search_screen_captures_key(app: &App, key: Key) -> bool {
   let route = app.get_current_route();
   match (route.id.clone(), route.active_block) {
     (RouteId::SearchCollection, ActiveBlock::SearchCollection) => {
-      matches!(key, Key::Char('P' | 'A'))
+      matches!(key, Key::Char('P' | 'w' | 'A' | 'a'))
     }
     (RouteId::Search, ActiveBlock::SearchResultBlock) => {
       key == Key::Char('P')
+        // `a` (queue, the global jump-to-album key) and `w` (add to a playlist) on a result.
+        || (app.multi_search().is_some() && matches!(key, Key::Char('a' | 'w')))
         || (key == Key::Char('A')
           && app.multi_search().is_some()
           && app.selected_multi_row_is_collection())
@@ -1781,15 +1807,21 @@ mod tests {
     assert_eq!(app.status_message(), Some("Clipboard not available"));
   }
 
+  /// Without the YouTube sources the only search is Spotify's, which needs its session. With them,
+  /// the combined search (YouTube Music, SoundCloud, Bandcamp) needs none and the input opens.
   #[test]
-  fn the_search_key_without_a_session_says_so_instead_of_opening_the_input() {
+  fn the_search_key_without_a_session_opens_the_combined_search_or_says_why_not() {
     let mut app = App::default();
     app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
 
     handle_app(app.user_config.keys.search, &mut app);
 
-    assert_ne!(app.get_current_route().active_block, ActiveBlock::Input);
-    assert_eq!(app.status_message(), Some("Search needs a Spotify session"));
+    if cfg!(feature = "youtube") {
+      assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
+    } else {
+      assert_ne!(app.get_current_route().active_block, ActiveBlock::Input);
+      assert_eq!(app.status_message(), Some("Search needs a Spotify session"));
+    }
   }
 
   #[test]

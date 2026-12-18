@@ -40,10 +40,10 @@ const NOW_PLAYING_STACKED_HEIGHT: u16 = 5;
 
 /// The keys shown on the hint line, per focused card.
 const HINTS: [&str; HOME_CARDS] = [
-  "Tab/h/l card  Enter open the Player view  P save  N new playlist",
+  "Tab/h/l card  Enter open the Player view  w playlist  N new playlist",
   "Tab/h/l card  j/k move  Enter play  v preview  e engine  Ctrl+r refresh  N new playlist",
   "Tab/h/l card  j/k move  Enter play  s shuffle  i detail  v preview  D delete  N new playlist",
-  "Tab/h/l card  j/k move  Enter play  a queue  P save  i preview  N new playlist",
+  "Tab/h/l card  j/k move  Enter play  a queue  w playlist  i preview  N new playlist",
 ];
 
 pub fn draw_home(f: &mut Frame<'_>, app: &App, area: Rect) {

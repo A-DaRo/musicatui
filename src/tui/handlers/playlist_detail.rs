@@ -7,7 +7,7 @@ use crate::tui::event::Key;
 pub fn captures_key_before_globals(key: Key) -> bool {
   matches!(
     key,
-    Key::Char('s' | 'd' | 'P' | 'J' | 'K' | '+' | 'a' | 'x') | Key::Enter
+    Key::Char('s' | 'd' | 'P' | 'w' | 'J' | 'K' | '+' | 'a' | 'x' | 'i' | 'D' | 'L') | Key::Enter
   )
 }
 
@@ -37,7 +37,7 @@ pub fn handler(key: Key, app: &mut App) {
     Key::Char('+') => app.add_playing_track_to_playlist_detail(),
     Key::Char('x') if cursor < len => app.rescan_playlist_detail_entry(cursor),
     Key::Char('a') if cursor < len => app.enqueue_playlist_detail_entry(cursor),
-    Key::Char('P') => app.open_save_overlay_from_detail(cursor),
+    Key::Char('P' | 'w') => app.open_save_overlay_from_detail(cursor),
     Key::Char('i') => {
       if let Some(entry) = app
         .playlist_detail()

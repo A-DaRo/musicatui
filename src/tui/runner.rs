@@ -287,7 +287,7 @@ fn sync_viewport(app: &mut App, area: ratatui::layout::Rect) {
 /// this guards against is not "does the DJ handler cope with `q`" but "does `q`
 /// ever get as far as the DJ handler". `Key::Ctrl('c')` stays at the call site,
 /// because it is an unconditional quit that predates any of this.
-fn dispatch_key(key: Key, app: &mut App) -> bool {
+pub(crate) fn dispatch_key(key: Key, app: &mut App) -> bool {
   let key = match key.plain_arrow() {
     Some(plain) if !handlers::pane_arrows_apply(app) => plain,
     _ => key,

@@ -247,21 +247,6 @@ impl App {
     rows
   }
 
-  /// Open the add-to-playlist picker for a row of the combined search. Only a
-  /// YouTube Music row has a destination here: the local YouTube playlists.
-  pub(crate) fn begin_multi_search_playlist_add(&mut self, track: &TrackInfo) {
-    let is_youtube = track
-      .uri
-      .as_deref()
-      .is_some_and(|uri| uri.starts_with("youtube:"));
-    match (is_youtube, track.id.clone()) {
-      (true, Some(track_id)) => {
-        self.begin_youtube_playlist_picker(track_id, track.name.clone());
-      }
-      _ => self.set_status_message(self.strings().status.app.track_cannot_add.to_string(), 4),
-    }
-  }
-
   /// Open the picker over the local YouTube playlists for `track_id`. The picker's
   /// Enter routes by the playlist's URI, so the active source does not matter here.
   fn begin_youtube_playlist_picker(&mut self, track_id: String, track_name: String) {

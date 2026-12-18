@@ -5,6 +5,8 @@ pub mod event;
 pub mod first_run;
 pub mod fuzzy;
 pub mod handlers;
+#[cfg(test)]
+mod key_contract;
 pub mod keymap;
 pub mod layout;
 pub mod onboarding;

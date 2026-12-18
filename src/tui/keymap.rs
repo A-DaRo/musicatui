@@ -670,7 +670,7 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
     row(help.home_refresh, Literal("Ctrl+r"), help.context_general),
     row(
       help.queue_keys,
-      Literal("a / e / c / d / J K / P"),
+      Literal("a / e / c / d / J K / w"),
       help.context_queue,
     ),
     row(
@@ -686,7 +686,7 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
     ),
     row(
       help.detail_keys,
-      Literal("Enter / s / d / P"),
+      Literal("Enter / s / d / w"),
       help.context_playlist,
     ),
     row(
@@ -723,12 +723,12 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
     row(help.player_preview_open, Literal("i"), help.context_queue),
     row(
       help.player_keys,
-      Literal("P / o / r / v"),
+      Literal("w / o / r / v"),
       help.context_player,
     ),
     row(
       help.player_preview_keys,
-      Literal("Enter / a / v / P / o"),
+      Literal("Enter / a / v / w / o"),
       help.context_player,
     ),
     row(help.player_find, Literal("f"), help.context_player),
@@ -752,7 +752,7 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
     ),
     row(
       help.home_recent,
-      Literal("Enter / a / P / i"),
+      Literal("Enter / a / w / i"),
       help.context_general,
     ),
     row(help.keys_help_page, Literal("Ctrl+h"), help.context_general),
@@ -841,8 +841,8 @@ const EXTRAS: &[PageExtra] = &[
   extra("Home", "Ctrl+r", "Refresh the autoplay mixes"),
   extra(
     "Home",
-    "P",
-    "Save the now playing track or the selected recent track",
+    "w | P",
+    "Add the now playing track, or the selected recent track, to a playlist",
   ),
   extra("Home", "a", "Queue the selected recent track"),
   extra(
@@ -863,7 +863,6 @@ const EXTRAS: &[PageExtra] = &[
     "A",
     "Queue every track of the selected album or set",
   ),
-  extra("Search", "w", "Add the selected track to a playlist"),
   extra(
     "Search",
     "i",
@@ -880,7 +879,7 @@ const EXTRAS: &[PageExtra] = &[
     "Open the selected track's copy in the web page",
   ),
   extra("Search", "I", "Add the selected track to the inbox"),
-  extra("Search", "P", "Save the selected track"),
+  extra("Search", "w | P", "Add the selected track to a playlist"),
   extra("Search", "Tab | l", "Switch to the next results column"),
   extra("Search", "h", "Switch to the previous results column"),
   PageExtra {
@@ -911,7 +910,7 @@ const EXTRAS: &[PageExtra] = &[
   extra("Queue", "d", "Remove the selected row from the queue"),
   extra("Queue", "J", "Move the selected row down"),
   extra("Queue", "K", "Move the selected row up"),
-  extra("Queue", "P", "Save the selected row as a playlist"),
+  extra("Queue", "w | P", "Add the selected row to a playlist"),
   extra("Queue", "i", "Preview the selected row"),
   extra(
     "Queue",
@@ -928,7 +927,7 @@ const EXTRAS: &[PageExtra] = &[
   extra("Player", "o", "Open the track page"),
   extra("Player", "L", "Like or unlike the track"),
   extra("Player", "a", "Queue this copy"),
-  extra("Player", "P", "Save this track"),
+  extra("Player", "w | P", "Add this track to a playlist"),
   extra("Playlists", "Enter", "Play the selected playlist"),
   extra("Playlists", "s", "Shuffle the selected playlist"),
   extra("Playlists", "O", "Keep the selected playlist offline"),
@@ -953,7 +952,11 @@ const EXTRAS: &[PageExtra] = &[
     "d",
     "Remove the selected entry from this playlist",
   ),
-  extra("Playlist detail", "P", "Save the selected entry"),
+  extra(
+    "Playlist detail",
+    "w | P",
+    "Add the selected entry to another playlist",
+  ),
   extra("Playlist detail", "i", "Preview the selected entry"),
   extra("Playlist detail", "D", "Delete this playlist"),
   extra("Playlist detail", "L", "Like the selected entry"),
@@ -1438,7 +1441,7 @@ mod tests {
       ("Read the autoplay mixes again", "Ctrl+r", "General"),
       (
         "Queue: mode, engine, reroll, drop, move, save",
-        "a / e / c / d / J K / P",
+        "a / e / c / d / J K / w",
         "Queue",
       ),
       (
@@ -1454,7 +1457,7 @@ mod tests {
       ),
       (
         "Playlist detail: play, shuffle, remove, save entry",
-        "Enter / s / d / P",
+        "Enter / s / d / w",
         "Playlist",
       ),
       (
@@ -1599,10 +1602,10 @@ mod tests {
     let mut player_rows = Vec::new();
     for (description, key, context) in [
       (en.player_preview_open, "i", en.context_queue),
-      (en.player_keys, "P / o / r / v", en.context_player),
+      (en.player_keys, "w / o / r / v", en.context_player),
       (
         en.player_preview_keys,
-        "Enter / a / v / P / o",
+        "Enter / a / v / w / o",
         en.context_player,
       ),
       (en.player_find, "f", en.context_player),
@@ -1620,7 +1623,7 @@ mod tests {
       (en.home_cards, "Tab / h / l"),
       (en.home_now_playing, "Enter"),
       (en.home_top_playlists, "Enter / s / i / D"),
-      (en.home_recent, "Enter / a / P / i"),
+      (en.home_recent, "Enter / a / w / i"),
     ]
     .into_iter()
     .map(|(description, key)| {

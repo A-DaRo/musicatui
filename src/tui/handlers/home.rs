@@ -11,7 +11,7 @@ use crate::tui::ui::home::{HOME_CARDS, MIXES_PANE, NOW_PLAYING_CARD, PLAYLISTS_P
 pub fn captures_key_before_globals(key: Key) -> bool {
   matches!(
     key,
-    Key::Char('h' | 'l' | 's' | 'e' | 'N' | 'v' | 'i' | 'P' | 'a')
+    Key::Char('h' | 'l' | 's' | 'e' | 'N' | 'v' | 'i' | 'P' | 'w' | 'a')
       | Key::Tab
       | Key::Enter
       | Key::Ctrl('r')
@@ -145,11 +145,11 @@ pub fn handler(key: Key, app: &mut App) {
       app.refresh_home_mixes();
       app.set_status_message("Refreshing autoplay mixes...", 3);
     }
-    Key::Char('P') if card == RECENT_CARD => {
+    Key::Char('P' | 'w') if card == RECENT_CARD => {
       let index = app.view.home_cursor[RECENT_CARD];
       app.save_home_recent(index);
     }
-    Key::Char('P') => app.open_save_overlay_for_now_playing(),
+    Key::Char('P' | 'w') => app.open_save_overlay_for_now_playing(),
     Key::Char('a') if card == RECENT_CARD => {
       let index = app.view.home_cursor[RECENT_CARD];
       app.enqueue_home_recent(index);

@@ -12,7 +12,7 @@ use crate::tui::event::Key;
 pub fn captures_key_before_globals(key: Key) -> bool {
   matches!(
     key,
-    Key::Char('a' | 'o' | 'P' | 'v' | 'r' | 'L') | Key::Enter
+    Key::Char('a' | 'o' | 'P' | 'w' | 'v' | 'r' | 'L' | 'f') | Key::Enter
   )
 }
 
@@ -55,7 +55,7 @@ fn preview_handler(key: Key, app: &mut App, track: &TrackInfo) {
     Key::Enter => app.play_multi_search_track(track),
     Key::Char('a') => app.enqueue_multi_search_track(track),
     Key::Char('v') => app.toggle_player_sample(track),
-    Key::Char('P') => app.open_save_overlay_for_track(track),
+    Key::Char('P' | 'w') => app.open_save_overlay_for_track(track),
     Key::Char('o') => app.open_track_page(track.uri.as_deref()),
     Key::Char('L') => app.toggle_like(LikeTarget::from_track(track)),
     Key::Char('f') => app.open_player_find(find_target_of_track(track)),
@@ -66,7 +66,7 @@ fn preview_handler(key: Key, app: &mut App, track: &TrackInfo) {
 /// The keys while the playing track shows: save it, open its page, re-match its copies.
 fn playing_handler(key: Key, app: &mut App) {
   match key {
-    Key::Char('P') => app.open_save_overlay_for_now_playing(),
+    Key::Char('P' | 'w') => app.open_save_overlay_for_now_playing(),
     Key::Char('L') => match current_playback_snapshot(app) {
       Some(snapshot) => {
         let target = LikeTarget {

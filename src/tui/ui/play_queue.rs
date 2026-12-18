@@ -19,7 +19,7 @@ use ratatui::{
 };
 
 /// Keys shown on the hint line.
-pub const HINT: &str = "[Enter] Play  [J/K] Move  [d] Drop  [+] Promote  [C] Clear  [S] Save  [c] Reroll  [a] Mode  [e] Engine  [R] Repeat";
+pub const HINT: &str = "[Enter] Play  [J/K] Move  [d] Drop  [+] Promote  [C] Clear  [S] Save  [w] Playlist  [c] Reroll  [a] Mode  [e] Engine  [R] Repeat";
 
 /// The prompt that asks for the name of the playlist the picks are saved to.
 pub const SAVE_PROMPT: &str = "Save queue as: ";

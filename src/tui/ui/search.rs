@@ -542,7 +542,6 @@ fn footer_keys(app: &App) -> Vec<(&'static str, &'static str)> {
         ("o", "web"),
         ("I", "inbox"),
         ("w", "playlist"),
-        ("P", "save"),
         ("m", "link"),
         ("^H", "help"),
       ],
@@ -1182,7 +1181,7 @@ mod banner_tests {
     );
     let rows = lines(&app, 140, 30);
     assert!(
-      rows[29].contains("w playlist · P save · m link · ^H help"),
+      rows[29].contains("w playlist · m link · ^H help"),
       "{rows:?}"
     );
   }

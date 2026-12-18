@@ -59,7 +59,7 @@ pub fn handler(key: Key, app: &mut App) {
       }
     }
     Key::Char('A') => app.queue_open_collection_tracks(),
-    Key::Char('P') => {
+    Key::Char('P' | 'w') => {
       if let Some(track) = cursor.and_then(|index| app.search_collection_tracks().get(index)) {
         let track = track.clone();
         app.open_save_overlay_for_track(&track);

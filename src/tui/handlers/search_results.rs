@@ -520,7 +520,7 @@ fn handle_multi_search_key(key: Key, app: &mut App) {
         app.multi_search_mark(&track);
       }
     }
-    Key::Char('P') => match row {
+    Key::Char('P' | 'w') => match row {
       Some(MultiSearchRow::Track(track)) => app.open_save_overlay_for_track(&track),
       Some(MultiSearchRow::Collection(_)) => app.set_status_message(
         "Save one track at a time: open the album or set with Enter, then press P on a track",
@@ -575,11 +575,6 @@ fn handle_multi_search_key(key: Key, app: &mut App) {
     Key::Char('A') => {
       if let Some(MultiSearchRow::Collection(collection)) = row {
         app.queue_search_collection(collection);
-      }
-    }
-    Key::Char('w') => {
-      if let Some(track) = selected_multi_track(app, site) {
-        app.begin_multi_search_playlist_add(&track);
       }
     }
     Key::Char('i') => match row {
