@@ -47,6 +47,12 @@ pub struct SettingsStrings {
   pub behavior_animation_tick_rate_milliseconds_description: &'static str,
   pub behavior_status_message_ttl_percent_name: &'static str,
   pub behavior_status_message_ttl_percent_description: &'static str,
+  pub behavior_web_open_name: &'static str,
+  pub behavior_web_open_description: &'static str,
+  pub behavior_web_open_profile_name: &'static str,
+  pub behavior_web_open_profile_description: &'static str,
+  pub behavior_web_open_browser_name: &'static str,
+  pub behavior_web_open_browser_description: &'static str,
   pub behavior_web_open_command_name: &'static str,
   pub behavior_web_open_command_description: &'static str,
   pub behavior_qobuz_quality_name: &'static str,
@@ -480,6 +486,18 @@ impl SettingsStrings {
       "behavior.status_message_ttl_percent" => (
         self.behavior_status_message_ttl_percent_name,
         self.behavior_status_message_ttl_percent_description,
+      ),
+      "behavior.web_open" => (
+        self.behavior_web_open_name,
+        self.behavior_web_open_description,
+      ),
+      "behavior.web_open_profile" => (
+        self.behavior_web_open_profile_name,
+        self.behavior_web_open_profile_description,
+      ),
+      "behavior.web_open_browser" => (
+        self.behavior_web_open_browser_name,
+        self.behavior_web_open_browser_description,
       ),
       "behavior.web_open_command" => (
         self.behavior_web_open_command_name,

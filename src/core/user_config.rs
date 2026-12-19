@@ -418,6 +418,46 @@ impl PlaybackEngine {
   }
 }
 
+/// How a track's web page opens (`behavior.web_open`). See `core::web_open` for what each
+/// preset runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WebOpen {
+  /// The system opener, which hands the page to the default browser.
+  #[default]
+  System,
+  /// Firefox in the profile named by `behavior.web_open_profile`, in a new window.
+  FirefoxProfile,
+  /// The browser named by `behavior.web_open_browser`, as an app window.
+  ChromiumApp,
+  /// The program in `behavior.web_open_command`, run as `<words…> <site> <url>`.
+  Custom,
+}
+
+impl WebOpen {
+  pub fn name(self) -> &'static str {
+    match self {
+      WebOpen::System => "system",
+      WebOpen::FirefoxProfile => "firefox-profile",
+      WebOpen::ChromiumApp => "chromium-app",
+      WebOpen::Custom => "custom",
+    }
+  }
+
+  pub fn options() -> &'static [&'static str] {
+    &["system", "firefox-profile", "chromium-app", "custom"]
+  }
+
+  pub fn from_name(name: &str) -> Self {
+    match name {
+      "firefox-profile" => WebOpen::FirefoxProfile,
+      "chromium-app" => WebOpen::ChromiumApp,
+      "custom" => WebOpen::Custom,
+      _ => WebOpen::System,
+    }
+  }
+}
+
 /// The stream quality Soloist asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -912,6 +952,13 @@ pub struct BehaviorConfigString {
   pub playbar_control_labels: Option<HashMap<String, String>>,
   // --- Phase 3: behavior constants / startup / sort ---
   pub status_message_ttl_percent: Option<u16>,
+  /// How a track's web page opens. Absent in configs written before the presets, which
+  /// load a non-empty `web_open_command` as `custom`.
+  pub web_open: Option<WebOpen>,
+  /// The Firefox profile the `firefox-profile` preset opens pages in; empty uses the default one.
+  pub web_open_profile: Option<String>,
+  /// The browser program the `chromium-app` preset runs.
+  pub web_open_browser: Option<String>,
   /// The program that opens a track page as `<program> <site> <url>`; empty opens the system browser.
   pub web_open_command: Option<String>,
   pub playback_poll_seconds: Option<u64>,
@@ -1155,6 +1202,12 @@ pub struct BehaviorConfig {
   pub playbar_control_labels: HashMap<String, String>,
   // --- Phase 3: behavior constants / startup / sort ---
   pub status_message_ttl_percent: u16,
+  /// How a track's web page opens (see [`WebOpen`]).
+  pub web_open: WebOpen,
+  /// The Firefox profile the `firefox-profile` preset opens pages in; empty uses the default one.
+  pub web_open_profile: String,
+  /// The browser program the `chromium-app` preset runs.
+  pub web_open_browser: String,
   /// The program that opens a track page as `<program> <site> <url>`; empty opens the system browser.
   pub web_open_command: String,
   pub playback_poll_seconds: u64,
@@ -1656,6 +1709,9 @@ impl UserConfig {
         playbar_control_labels: HashMap::new(),
         // --- Phase 3: behavior constants / startup / sort ---
         status_message_ttl_percent: 100,
+        web_open: WebOpen::System,
+        web_open_profile: String::new(),
+        web_open_browser: "chromium".to_string(),
         web_open_command: String::new(),
         playback_poll_seconds: 5,
         table_scroll_padding: 5,
@@ -2466,6 +2522,18 @@ impl UserConfig {
     if let Some(command) = behavior_config.web_open_command {
       self.behavior.web_open_command = command.trim().to_string();
     }
+    if let Some(open) = behavior_config.web_open {
+      self.behavior.web_open = open;
+    } else if !self.behavior.web_open_command.is_empty() {
+      // A config from before the presets names only a command: it keeps running that command.
+      self.behavior.web_open = WebOpen::Custom;
+    }
+    if let Some(profile) = behavior_config.web_open_profile {
+      self.behavior.web_open_profile = profile.trim().to_string();
+    }
+    if let Some(browser) = trim_to_none(behavior_config.web_open_browser) {
+      self.behavior.web_open_browser = browser;
+    }
     if let Some(secs) = behavior_config.playback_poll_seconds {
       if secs < 1 {
         return Err(anyhow!(
@@ -2975,6 +3043,9 @@ impl UserConfig {
         Some(self.behavior.playbar_control_labels.clone())
       },
       status_message_ttl_percent: Some(self.behavior.status_message_ttl_percent),
+      web_open: Some(self.behavior.web_open),
+      web_open_profile: Some(self.behavior.web_open_profile.clone()),
+      web_open_browser: Some(self.behavior.web_open_browser.clone()),
       web_open_command: Some(self.behavior.web_open_command.clone()),
       playback_poll_seconds: Some(self.behavior.playback_poll_seconds),
       table_scroll_padding: Some(self.behavior.table_scroll_padding),
@@ -3844,6 +3915,56 @@ mod tests {
     assert_eq!(config.playback_engine, Some(PlaybackEngine::Soloist));
     assert_eq!(config.soloist_path.as_deref(), Some("C:/soloist.exe"));
     assert_eq!(config.soloist_audio_quality, Some(SoloistQuality::VeryHigh));
+  }
+
+  #[test]
+  fn a_web_open_command_without_a_preset_loads_as_custom() {
+    use super::{BehaviorConfigString, UserConfig, WebOpen};
+
+    let mut config = UserConfig::new();
+    let legacy: BehaviorConfigString =
+      serde_yaml::from_str("web_open_command: /usr/bin/opener").unwrap();
+    config.load_behaviorconfig(legacy).unwrap();
+    assert_eq!(config.behavior.web_open, WebOpen::Custom);
+    assert_eq!(config.behavior.web_open_command, "/usr/bin/opener");
+
+    let explicit: BehaviorConfigString =
+      serde_yaml::from_str("web_open: system\nweb_open_command: /usr/bin/opener").unwrap();
+    let mut config = UserConfig::new();
+    config.load_behaviorconfig(explicit).unwrap();
+    assert_eq!(config.behavior.web_open, WebOpen::System);
+
+    let mut config = UserConfig::new();
+    let no_command: BehaviorConfigString = serde_yaml::from_str("web_open_command: ''").unwrap();
+    config.load_behaviorconfig(no_command).unwrap();
+    assert_eq!(config.behavior.web_open, WebOpen::System);
+  }
+
+  #[test]
+  fn web_open_presets_and_their_settings_survive_a_save_and_load() {
+    use super::{BehaviorConfigString, UserConfig, UserConfigPaths, WebOpen};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.yml");
+    let mut config = UserConfig::new();
+    config.path_to_config = Some(UserConfigPaths {
+      config_file_path: path.clone(),
+    });
+    config.behavior.web_open = WebOpen::FirefoxProfile;
+    config.behavior.web_open_profile = "music".to_string();
+    config.behavior.web_open_browser = "brave".to_string();
+    config.behavior.web_open_command = "opener --tab".to_string();
+    config.save_config().unwrap();
+
+    let saved: super::UserConfigString =
+      serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let behavior: BehaviorConfigString = saved.behavior.unwrap();
+    let mut reloaded = UserConfig::new();
+    reloaded.load_behaviorconfig(behavior).unwrap();
+    assert_eq!(reloaded.behavior.web_open, WebOpen::FirefoxProfile);
+    assert_eq!(reloaded.behavior.web_open_profile, "music");
+    assert_eq!(reloaded.behavior.web_open_browser, "brave");
+    assert_eq!(reloaded.behavior.web_open_command, "opener --tab");
   }
 
   #[test]

@@ -175,6 +175,21 @@ impl App {
             self.user_config.behavior.status_message_ttl_percent = (*v).clamp(10, 1000) as u16;
           }
         }
+        "behavior.web_open" => {
+          if let SettingValue::Cycle(v, _) = &setting.value {
+            self.user_config.behavior.web_open = crate::core::user_config::WebOpen::from_name(v);
+          }
+        }
+        "behavior.web_open_profile" => {
+          if let SettingValue::String(v) = &setting.value {
+            self.user_config.behavior.web_open_profile = v.trim().to_string();
+          }
+        }
+        "behavior.web_open_browser" => {
+          if let SettingValue::String(v) = &setting.value {
+            self.user_config.behavior.web_open_browser = v.trim().to_string();
+          }
+        }
         "behavior.web_open_command" => {
           if let SettingValue::String(v) = &setting.value {
             self.user_config.behavior.web_open_command = v.trim().to_string();
