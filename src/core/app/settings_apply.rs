@@ -4,17 +4,11 @@ impl App {
   /// Commit `settings_items` and write `config.yml`; `false` when the write
   /// failed (the error frame is on top, do not close the screen over it).
   pub(crate) fn save_settings_from_items(&mut self) -> bool {
-    #[cfg(feature = "telemetry")]
-    let global_count_was_enabled = self.user_config.behavior.enable_global_song_count;
     // Apply settings to user_config and save to file
     self.apply_settings_changes();
 
     // If the user just turned the global counter on, fetch the current count now so
     // the home banner reflects it without waiting for the next launch.
-    #[cfg(feature = "telemetry")]
-    if !global_count_was_enabled && self.user_config.behavior.enable_global_song_count {
-      self.dispatch(IoEvent::FetchGlobalSongCount);
-    }
     #[cfg(target_os = "macos")]
     if self.user_config.keys.open_settings != Key::Ctrl(',') {
       self.keybinding_runtime.effective_open_settings = None;
@@ -56,10 +50,8 @@ impl App {
       (SettingValue::Number(_), SettingInput::Number(v)) => SettingValue::Number(v),
       // Match the settings editors' validation before accepting either value.
       (SettingValue::String(_), SettingInput::Text(v))
-        if (id == "behavior.auto_update_delay"
-          && crate::core::user_config::parse_update_delay_secs(&v).is_err())
-          || (id == "behavior.streaming_audio_cache_limit"
-            && crate::core::user_config::parse_audio_cache_limit(&v).is_err()) =>
+        if id == "behavior.streaming_audio_cache_limit"
+          && crate::core::user_config::parse_audio_cache_limit(&v).is_err() =>
       {
         return false;
       }
@@ -401,24 +393,6 @@ impl App {
         "behavior.pin_community_playlist" => {
           if let SettingValue::Bool(v) = &setting.value {
             self.user_config.behavior.pin_community_playlist = *v;
-          }
-        }
-        #[cfg(feature = "telemetry")]
-        "behavior.enable_global_song_count" => {
-          if let SettingValue::Bool(v) = &setting.value {
-            self.user_config.behavior.enable_global_song_count = *v;
-          }
-        }
-        #[cfg(feature = "self-update")]
-        "behavior.disable_auto_update" => {
-          if let SettingValue::Bool(v) = &setting.value {
-            self.user_config.behavior.disable_auto_update = *v;
-          }
-        }
-        #[cfg(feature = "self-update")]
-        "behavior.auto_update_delay" => {
-          if let SettingValue::String(v) = &setting.value {
-            self.user_config.behavior.auto_update_delay = v.clone();
           }
         }
         #[cfg(feature = "subsonic")]

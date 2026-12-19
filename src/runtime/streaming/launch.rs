@@ -3,8 +3,6 @@
 use super::{startup_device_decision, StartupDeviceEvent};
 use crate::core::app::App;
 use crate::core::user_config::StartupBehavior;
-#[cfg(all(feature = "macos-media", target_os = "macos"))]
-use crate::infra::macos_media;
 #[cfg(all(feature = "mpris", target_os = "linux"))]
 use crate::infra::mpris;
 use crate::infra::network::requests::spotify_get_typed_for;
@@ -81,10 +79,6 @@ pub(crate) struct DeferredStreamingContext {
   pub(crate) shared_is_playing: Arc<std::sync::atomic::AtomicBool>,
   #[cfg(all(feature = "mpris", target_os = "linux"))]
   pub(crate) mpris_manager: Option<Arc<mpris::MprisManager>>,
-  #[cfg(all(feature = "macos-media", target_os = "macos"))]
-  pub(crate) macos_media_manager: Option<Arc<macos_media::MacMediaManager>>,
-  #[cfg(all(feature = "windows-media", target_os = "windows"))]
-  pub(crate) windows_media_manager: Option<Arc<smtc_tokio::WindowsMediaManager>>,
 }
 
 /// End startup's pending window only while it still owns it. Returns whether
@@ -229,10 +223,6 @@ async fn deferred_streaming_startup_inner(ctx: DeferredStreamingContext) {
         recovery_tx: ctx.recovery_tx,
         #[cfg(all(feature = "mpris", target_os = "linux"))]
         mpris_manager: ctx.mpris_manager,
-        #[cfg(all(feature = "macos-media", target_os = "macos"))]
-        macos_media_manager: ctx.macos_media_manager,
-        #[cfg(all(feature = "windows-media", target_os = "windows"))]
-        windows_media_manager: ctx.windows_media_manager,
       });
       streaming_player
     }

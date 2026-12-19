@@ -1,7 +1,6 @@
 //! Sidebar labels and messages shared by frontends.
 
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct SidebarStrings {
   pub library: &'static str,
   pub discover: &'static str,

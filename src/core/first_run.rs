@@ -101,8 +101,6 @@ pub(crate) fn complete_first_run(
   state_path: Option<&Path>,
   onboarding: &dyn Onboarding,
 ) -> Result<()> {
-  // The global song counter opt-in is asked before this picker runs, so the
-  // user's choice already sits on `user_config`; save_config persists it here.
   // Save the active source and completion together, after source setup finishes.
   save_config_or_warn(user_config, onboarding);
   if let Some(state_path) = state_path {
@@ -642,7 +640,6 @@ mod tests {
 mod localization_tests {
   use super::*;
   use crate::core::i18n::{Language, Strings};
-  use crate::core::onboarding::{OnboardingAnswer, OnboardingPrompt};
   use crate::core::test_helpers::ScriptedOnboarding;
 
   struct LocalizedOnboarding {
@@ -662,14 +659,6 @@ mod localization_tests {
   impl Onboarding for LocalizedOnboarding {
     fn strings(&self) -> &'static Strings {
       self.strings
-    }
-
-    fn is_interactive(&self) -> bool {
-      self.scripted.is_interactive()
-    }
-
-    fn ask(&self, prompt: &OnboardingPrompt) -> Result<OnboardingAnswer> {
-      self.scripted.ask(prompt)
     }
 
     fn info(&self, text: &str) {

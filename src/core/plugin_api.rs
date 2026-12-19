@@ -16,7 +16,6 @@ pub const API_VERSION: u32 = 6;
 
 /// A popup dialog produced by a plugin.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct PluginPopup {
   pub title: String,
   pub lines: Vec<PopupLine>,
@@ -24,7 +23,6 @@ pub struct PluginPopup {
 
 /// A single line in a [`PluginPopup`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct PopupLine {
   pub text: String,
   pub fg: Option<crate::core::theme::Color>,
@@ -33,7 +31,6 @@ pub struct PopupLine {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct TrackInfo {
   pub uri: Option<String>,
   pub name: String,
@@ -79,13 +76,11 @@ pub struct TrackInfo {
   pub release_date: Option<String>,
   // Identity of a generated title, retained when a queue is saved and restored.
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  #[cfg_attr(all(test, feature = "gui"), ts(optional))]
   pub generated_name: Option<GeneratedTrackName>,
 }
 
 /// Generated track titles are translated at display time; real tags stay literal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum GeneratedTrackName {
   LocalUnknown,
 }
@@ -129,7 +124,6 @@ pub struct PlaybackState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct DeviceInfo {
   pub id: Option<String>,
   pub name: String,
@@ -140,11 +134,9 @@ pub struct DeviceInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct PlaylistInfo {
   /// In-memory identity for generated labels; frontends receive the rendered name.
   #[serde(skip)]
-  #[cfg_attr(all(test, feature = "gui"), ts(skip))]
   pub generated_name: Option<GeneratedPlaylistName>,
   pub uri: String,
   pub name: String,
@@ -187,14 +179,12 @@ impl PlaylistInfo {
 /// Reused by [`TrackInfo`], [`AlbumInfo`], and [`ArtistInfo`]. `id` is `None`
 /// for local/unknown sources or when the API omits it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct ArtistRef {
   pub id: Option<String>,
   pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct ArtistInfo {
   pub id: Option<String>,
   pub uri: Option<String>,
@@ -204,7 +194,6 @@ pub struct ArtistInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct AlbumInfo {
   pub id: Option<String>,
   pub uri: Option<String>,
@@ -239,7 +228,6 @@ pub struct SavedAlbumInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct ShowInfo {
   pub id: Option<String>,
   pub uri: Option<String>,
@@ -257,14 +245,12 @@ pub struct ShowInfo {
 /// `ResumePoint`; carried so the episode list can render the "fully played"
 /// marker and resume position.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct ResumePointInfo {
   pub fully_played: bool,
   pub resume_position_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct EpisodeInfo {
   pub id: Option<String>,
   pub uri: Option<String>,
@@ -318,7 +304,6 @@ pub struct SearchResults {
 /// design: draw runs with `&App` only (the engine is unreachable there), so
 /// plugins publish content via effects and the renderer just reads it.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct PluginScreenContent {
   pub title: String,
   pub widgets: Vec<PluginWidget>,
@@ -326,7 +311,6 @@ pub struct PluginScreenContent {
 
 /// A size along one axis: an absolute cell count, or a percentage of the parent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum PluginLength {
   Cells(u16),
   /// 1..=100 (validated at the API layer).
@@ -340,7 +324,6 @@ pub enum PluginLength {
 /// that some terminals misbehave when it does (Alacritty's sixel branch is
 /// named explicitly).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum PluginCoverArtFit {
   /// Fit inside the area, keeping the aspect ratio, never upscaling.
   #[default]
@@ -355,7 +338,6 @@ pub enum PluginCoverArtFit {
 /// container's axis is used (the top level is an implicit vertical stack).
 /// `None` means "share the remaining space evenly".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct PluginWidget {
   pub kind: PluginWidgetKind,
   pub width: Option<PluginLength>,
@@ -376,7 +358,6 @@ impl PluginWidget {
 /// The content of a [`PluginWidget`]. `Row`/`Column` are pure layout containers:
 /// they draw no border and no title, they only split their area.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum PluginWidgetKind {
   Paragraph {
     lines: Vec<PopupLine>,
@@ -413,7 +394,6 @@ pub enum PluginWidgetKind {
 /// serde shape (`{ Track = {...} }`) is hostile to Lua, so queue items are
 /// flattened into an explicit `kind` plus at most one populated payload field.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct QueueItemSnapshot {
   /// `"track"` or `"episode"`.
   pub kind: String,
@@ -442,7 +422,6 @@ impl QueueItemSnapshot {
 
 /// The playback queue as exposed to plugins.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct QueueSnapshot {
   #[serde(default)]
   pub currently_playing: Option<QueueItemSnapshot>,

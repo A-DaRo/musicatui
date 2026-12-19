@@ -8,7 +8,6 @@ pub use zh_hans::ZH_HANS;
 pub use zh_hant::ZH_HANT;
 
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct SettingsStrings {
   pub behavior_ytdlp_path_description: &'static str,
   pub behavior_ytdlp_path_name: &'static str,
@@ -121,12 +120,6 @@ pub struct SettingsStrings {
   pub behavior_enable_monthly_recap_prompt_description: &'static str,
   pub behavior_pin_community_playlist_name: &'static str,
   pub behavior_pin_community_playlist_description: &'static str,
-  pub behavior_enable_global_song_count_name: &'static str,
-  pub behavior_enable_global_song_count_description: &'static str,
-  pub behavior_disable_auto_update_name: &'static str,
-  pub behavior_disable_auto_update_description: &'static str,
-  pub behavior_auto_update_delay_name: &'static str,
-  pub behavior_auto_update_delay_description: &'static str,
   pub behavior_announcement_feed_url_name: &'static str,
   pub behavior_announcement_feed_url_description: &'static str,
   pub behavior_sync_token_name: &'static str,
@@ -627,18 +620,6 @@ impl SettingsStrings {
         self.behavior_pin_community_playlist_name,
         self.behavior_pin_community_playlist_description,
       ),
-      "behavior.enable_global_song_count" => (
-        self.behavior_enable_global_song_count_name,
-        self.behavior_enable_global_song_count_description,
-      ),
-      "behavior.disable_auto_update" => (
-        self.behavior_disable_auto_update_name,
-        self.behavior_disable_auto_update_description,
-      ),
-      "behavior.auto_update_delay" => (
-        self.behavior_auto_update_delay_name,
-        self.behavior_auto_update_delay_description,
-      ),
       "behavior.announcement_feed_url" => (
         self.behavior_announcement_feed_url_name,
         self.behavior_announcement_feed_url_description,
@@ -1112,7 +1093,7 @@ impl SettingsStrings {
     super::format_template(self.icon_width_template, &[("name", name)])
   }
 
-  #[cfg(any(feature = "self-update", test))]
+  #[cfg(test)]
   pub fn invalid_delay(&self, error: &str) -> String {
     super::format_template(self.invalid_delay_template, &[("error", error)])
   }

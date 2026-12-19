@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 /// so switching the active source never interrupts what is currently playing.
 ///
 /// The enum is deliberately unconditional: every variant compiles in every
-/// build (including the slim `telemetry`-only CI build) so handlers and UI code
+/// build (including the slim `tui`-only CI build) so handlers and UI code
 /// never need `#[cfg]`. Only the per-source *data loading* is gated behind that
 /// source's feature (`local-files`, `subsonic`).
 ///
@@ -41,7 +41,6 @@ use serde::{Deserialize, Serialize};
 /// variant strings coincide with the `to_config_str()` tokens, while the
 /// `state.yml` persistence keeps its own lenient hand-written helpers.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum Source {
   #[default]
   Spotify,

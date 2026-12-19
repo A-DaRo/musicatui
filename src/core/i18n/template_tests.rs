@@ -165,16 +165,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_STATUS_中", "SENTINEL_BODY_中"]
     );
     check!(
-      "gui.open_browser",
-      strings.gui.open_browser("SENTINEL_URL_中"),
-      ["SENTINEL_URL_中"]
-    );
-    check!(
-      "gui.start_failed",
-      strings.gui.start_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
       "help.no_matches",
       strings.help.no_matches("SENTINEL_FILTER_中"),
       ["SENTINEL_FILTER_中"]
@@ -484,11 +474,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       "screens.listened_today",
       strings.screens.listened_today("SENTINEL_DURATION_中"),
       ["SENTINEL_DURATION_中"]
-    );
-    check!(
-      "screens.global_counter",
-      strings.screens.global_counter("SENTINEL_COUNT_中"),
-      ["SENTINEL_COUNT_中"]
     );
     check!(
       "screens.visualization_title",
@@ -1793,14 +1778,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["9107", "SENTINEL_PATH_中", "9108"]
     );
     check!(
-      "status_runtime.song_counter_save_failed",
-      strings
-        .status
-        .runtime
-        .song_counter_save_failed("SENTINEL_PATH_中"),
-      ["SENTINEL_PATH_中"]
-    );
-    check!(
       "status_runtime.local_file_missing",
       strings
         .status
@@ -2078,7 +2055,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
   // above; catalogue placeholder parity alone cannot catch a wrong argument key.
   let mut declared = BTreeSet::new();
   for (group, source) in [
-    ("gui", include_str!("gui.rs")),
     ("help", include_str!("help.rs")),
     ("onboarding", include_str!("onboarding.rs")),
     ("popups", include_str!("popups.rs")),

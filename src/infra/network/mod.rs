@@ -259,8 +259,6 @@ pub enum IoEvent {
   /// mid-drain cannot inherit a stale index.
   #[cfg_attr(not(feature = "streaming"), allow(dead_code))]
   ResumeNativeShuffleSession(Option<usize>, u64),
-  IncrementGlobalSongCount,
-  FetchGlobalSongCount,
   FetchAnnouncements,
   /// Title, artists, duration in seconds, and the base62 id of a Spotify track.
   GetLyrics(String, Vec<String>, f64, Option<String>),
@@ -632,7 +630,7 @@ impl Network {
   /// True for `IoEvent`s whose handlers need no Spotify login, so they run
   /// even without one (free-source launch). Keep this in sync with the
   /// handlers: an event listed here must not call Spotify. Covered here: the login,
-  /// source-agnostic services (telemetry, announcements, LRCLIB lyrics, cover
+  /// source-agnostic services (announcements, LRCLIB lyrics, cover
   /// art), the spotatui.com friends/party features (their own HTTP/relay
   /// clients), pure-state updates, and the per-source browse events that the
   /// source dispatchers handle upstream (only reaching here as no-ops when their
@@ -683,8 +681,6 @@ impl Network {
       IoEvent::BeginSpotifyLogin
         | IoEvent::CompleteSpotifyLogin
         | IoEvent::CancelSpotifyLogin(_)
-        | IoEvent::FetchGlobalSongCount
-        | IoEvent::IncrementGlobalSongCount
         | IoEvent::FetchAnnouncements
         | IoEvent::GetLyrics(..)
         | IoEvent::UpdateSearchLimits(..)
@@ -769,9 +765,7 @@ impl Network {
     }
     matches!(
       io_event,
-      IoEvent::FetchGlobalSongCount
-        | IoEvent::IncrementGlobalSongCount
-        | IoEvent::FetchAnnouncements
+      IoEvent::FetchAnnouncements
         | IoEvent::GetLyrics(..)
         | IoEvent::GetFriendCode
         | IoEvent::GetFriends
@@ -1220,14 +1214,6 @@ impl Network {
       IoEvent::ToggleNativeShuffleSession(_)
       | IoEvent::ReshuffleNativeShuffleLap
       | IoEvent::ResumeNativeShuffleSession(_, _) => {}
-      // A build without `telemetry` never contacts the counter, whatever config.yml says.
-      IoEvent::IncrementGlobalSongCount if cfg!(feature = "telemetry") => {
-        self.increment_global_song_count().await;
-      }
-      IoEvent::FetchGlobalSongCount if cfg!(feature = "telemetry") => {
-        self.fetch_global_song_count().await;
-      }
-      IoEvent::IncrementGlobalSongCount | IoEvent::FetchGlobalSongCount => {}
       IoEvent::FetchAnnouncements => {
         self.fetch_announcements().await;
       }
@@ -2269,8 +2255,6 @@ mod tests {
   fn every_service_lane_event_bypasses_spotify_auth() {
     use crate::infra::history::RecapPeriod;
     let events = [
-      IoEvent::FetchGlobalSongCount,
-      IoEvent::IncrementGlobalSongCount,
       IoEvent::FetchAnnouncements,
       IoEvent::GetLyrics(String::new(), Vec::new(), 0.0, None),
       IoEvent::GetFriendCode,

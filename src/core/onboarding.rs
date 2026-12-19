@@ -14,45 +14,6 @@
 use crate::core::i18n::{Language, Strings, EN};
 use crate::core::source::Source;
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
-
-/// The 58-character rule line both first-run banners draw.
-pub(crate) const BANNER_RULE: &str = "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━";
-
-/// A typed question a caller needs answered before it can continue. The
-/// frontend owns presentation and input parsing; callers never interpret
-/// prompt prose.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum OnboardingPrompt {
-  /// A yes/no question. The terminal frontend draws the banner rule around
-  /// `title`, then `body`, then asks `question` on its own line.
-  Confirm {
-    title: String,
-    body: String,
-    question: String,
-  },
-}
-
-/// The typed answer to [`OnboardingPrompt::Confirm`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum OnboardingAnswer {
-  Yes,
-  No,
-}
-
-/// The console text of an [`OnboardingPrompt::Confirm`]: the banner, the body, and the question with its `(Y/n)` hint.
-pub(crate) fn confirm_console_text(title: &str, body: &str, question: &str) -> String {
-  format!("\n{BANNER_RULE}\n{title}\n{BANNER_RULE}\n\n{body}\n\n{question} (Y/n): ")
-}
-
-/// Parse one raw console line for [`OnboardingPrompt::Confirm`]: empty input,
-/// `y`, or `yes` (case-insensitive) means yes; anything else means no.
-pub(crate) fn confirm_answer(raw: &str) -> OnboardingAnswer {
-  match raw.trim().to_lowercase().as_str() {
-    "" | "y" | "yes" => OnboardingAnswer::Yes,
-    _ => OnboardingAnswer::No,
-  }
-}
 
 pub trait Onboarding: Send + Sync {
   /// UI text for this frontend's resolved language. Scripted and headless
@@ -64,16 +25,6 @@ pub trait Onboarding: Send + Sync {
   /// Select the resolved language after configuration has been loaded.
   /// Frontends with their own language state may keep that selection instead.
   fn set_language(&self, _language: Language) {}
-
-  /// Whether this frontend can ask questions at all. The terminal frontend
-  /// checks stdin and stdout; a windowed frontend answers true while its
-  /// event loop runs.
-  fn is_interactive(&self) -> bool;
-
-  /// Ask one typed question and wait for the answer. Blocking on the
-  /// terminal frontend; a windowed frontend bridges to its event loop from
-  /// a blocking thread.
-  fn ask(&self, prompt: &OnboardingPrompt) -> Result<OnboardingAnswer>;
 
   /// Show one informational message, terminated like a line (a `println!` on
   /// the console). Multi-line text is passed whole.
@@ -105,29 +56,4 @@ pub trait Onboarding: Send + Sync {
   /// user cancelled or confirmed with nothing selected (the caller falls
   /// through to the Spotify wizard, matching the historical default).
   fn pick_sources(&self, options: &[Source]) -> Result<Option<Vec<Source>>>;
-}
-
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn the_console_confirm_keeps_the_banner_layout_and_adds_the_yes_no_hint() {
-    let text = confirm_console_text("Title", "Body.", "Join?");
-    assert_eq!(
-      text,
-      format!("\n{BANNER_RULE}\nTitle\n{BANNER_RULE}\n\nBody.\n\nJoin? (Y/n): ")
-    );
-  }
-
-  #[test]
-  fn confirm_answer_treats_empty_y_and_yes_as_yes() {
-    assert_eq!(confirm_answer(""), OnboardingAnswer::Yes);
-    assert_eq!(confirm_answer("\n"), OnboardingAnswer::Yes);
-    assert_eq!(confirm_answer(" y "), OnboardingAnswer::Yes);
-    assert_eq!(confirm_answer("YES\n"), OnboardingAnswer::Yes);
-    assert_eq!(confirm_answer("n"), OnboardingAnswer::No);
-    assert_eq!(confirm_answer("no"), OnboardingAnswer::No);
-    assert_eq!(confirm_answer("banana"), OnboardingAnswer::No);
-  }
 }

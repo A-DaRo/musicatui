@@ -232,21 +232,9 @@ pub(crate) fn soloist_cache_dir() -> Option<PathBuf> {
   app_cache_dir().map(|dir| dir.join("soloist"))
 }
 
-/// The user's own MilkDrop presets, scanned at start: `<config dir>/milkdrop`.
-#[cfg(feature = "milkdrop")]
-pub(crate) fn milkdrop_presets_dir() -> Option<PathBuf> {
-  app_config_dir().map(|dir| dir.join("milkdrop"))
-}
-
 /// The waiting match of the Player's find key, while a copy is picked in a web app.
 pub(crate) fn pending_match_path() -> Option<PathBuf> {
   app_state_dir().map(|dir| dir.join("pending_match.json"))
-}
-
-/// The player-bar visualizer's look: `<config dir>/visualizer.yml`, never written by the app.
-#[cfg(feature = "gui")]
-pub(crate) fn visualizer_config_path() -> Option<PathBuf> {
-  app_config_dir().map(|dir| dir.join("visualizer.yml"))
 }
 
 /// Directory holding this run's log file.

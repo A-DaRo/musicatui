@@ -43,7 +43,7 @@ fn start_playback_uri(event: &IoEvent) -> Option<&str> {
 /// Local and radio starts retire the previous session or queue slot when ready.
 /// Bypass the queue and foreign-start teardown arms while they prepare.
 #[cfg(any(feature = "local-files", feature = "internet-radio"))]
-#[cfg_attr(not(any(feature = "tui", feature = "gui", test)), allow(dead_code))]
+#[cfg_attr(not(any(feature = "tui", test)), allow(dead_code))]
 async fn route_decoded_handoff(
   app: &std::sync::Arc<tokio::sync::Mutex<crate::core::app::App>>,
   event: &IoEvent,
@@ -233,7 +233,7 @@ pub(super) async fn start_tokio(
       event => event,
     };
 
-    // Source-agnostic service events (lyrics, cover art, telemetry,
+    // Source-agnostic service events (lyrics, cover art,
     // announcements, friends, stats/recap) only touch `App` and their own HTTP
     // clients — never the Spotify login or `Network` state — so they
     // run concurrently on a detached task instead of queueing behind
@@ -785,40 +785,6 @@ exec sleep 30"#,
     assert!(!app.lock().await.is_source_track_table_loading());
   }
 
-  #[cfg(feature = "gui")]
-  #[tokio::test]
-  async fn a_spotify_start_without_a_session_pushes_the_status_channel() {
-    use crate::core::app::{App, SPOTIFY_NOT_CONNECTED_STATUS};
-    use crate::core::user_config::UserConfig;
-    use std::sync::Arc;
-    use tokio::sync::Mutex;
-
-    let (app_tx, _app_rx) = std::sync::mpsc::channel();
-    let app = App::new(app_tx, UserConfig::new(), None);
-    let before = app.display_revisions();
-    let app = Arc::new(Mutex::new(app));
-    let mut network = Network::new(None, &app);
-    let (pump_tx, pump_rx) = std::sync::mpsc::channel();
-    pump_tx
-      .send(IoEvent::StartPlayback(
-        None,
-        Some(vec!["spotify:track:x".to_string()]),
-        Some(0),
-      ))
-      .unwrap();
-    drop(pump_tx);
-
-    start_tokio(pump_rx, &mut network, RadioRestore::new()).await;
-
-    let app = app.lock().await;
-    let status = crate::gui::protocol::pushed(
-      &crate::gui::protocol::diff(&before, &app, crate::core::i18n::Language::En),
-      "status",
-    );
-    assert_eq!(status["payload"]["message"], SPOTIFY_NOT_CONNECTED_STATUS);
-    assert_eq!(status["payload"]["is_error"], false);
-  }
-
   #[cfg(any(feature = "mcp-server", feature = "ai-dj"))]
   #[tokio::test]
   async fn a_routed_event_runs_while_the_dj_crawl_is_in_flight() {
@@ -996,7 +962,7 @@ exec sleep 30"#,
       assert_eq!(app.native_is_playing, Some(true));
     }
 
-    #[cfg(any(feature = "tui", feature = "gui"))]
+    #[cfg(feature = "tui")]
     fn saved_file(
       path: &Path,
       position_ms: u64,
@@ -1012,7 +978,7 @@ exec sleep 30"#,
       }
     }
 
-    #[cfg(any(feature = "tui", feature = "gui"))]
+    #[cfg(feature = "tui")]
     #[tokio::test]
     async fn a_delayed_startup_restore_does_not_replace_a_manual_start() {
       use crate::core::user_config::StartupBehavior;
@@ -1076,7 +1042,7 @@ exec sleep 30"#,
       assert_eq!(app.lock().await.track_table.tracks[0].name, "Browsed");
     }
 
-    #[cfg(any(feature = "tui", feature = "gui"))]
+    #[cfg(feature = "tui")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_local_startup_restore_does_not_hold_the_app_lock_during_seek() {
       use crate::core::user_config::StartupBehavior;
@@ -1272,8 +1238,6 @@ exec sleep 30"#,
     app.claim_decoded_sink(crate::core::source::Source::Qobuz);
     app.note_display_changes();
     let seen = app.display_revisions().get(DisplayDomain::Playback);
-    #[cfg(feature = "gui")]
-    let before = app.display_revisions();
     let app = Arc::new(Mutex::new(app));
     let mut network = Network::new(None, &app);
     let (pump_tx, pump_rx) = std::sync::mpsc::channel();
@@ -1291,13 +1255,5 @@ exec sleep 30"#,
       crate::infra::media_metadata::current_playback_snapshot(&app).map(|s| s.metadata.title),
       Some("Suspended".to_string())
     );
-    #[cfg(feature = "gui")]
-    {
-      let playback = crate::gui::protocol::pushed(
-        &crate::gui::protocol::diff(&before, &app, crate::core::i18n::Language::En),
-        "playback",
-      );
-      assert_eq!(playback["payload"]["item"]["title"], "Suspended");
-    }
   }
 }

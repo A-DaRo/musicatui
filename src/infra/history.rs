@@ -265,7 +265,7 @@ impl RecapPeriod {
   }
 
   /// The inverse of [`parse_recap_period`].
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub fn key(self) -> &'static str {
     match self {
       RecapPeriod::SevenDays => "7d",
@@ -294,22 +294,22 @@ pub struct StatsData {
   pub top_albums: Vec<RankedEntry>,
   pub days: Vec<RankedEntry>,
   /// Qualified plays in each of [`RecapPeriod::ALL_PERIODS`], whatever the selected period.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub period_plays: Vec<(RecapPeriod, usize)>,
   /// The top five tracks of the last 7 days, whatever the selected period.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub week_tracks: Vec<RankedEntry>,
   /// One per `top_artists` entry, in the same order.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub artist_ranks: Vec<ArtistRank>,
   /// Empty for [`RecapPeriod::All`].
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub movements: Vec<ArtistMovement>,
 }
 
 /// An artist's rank over all time next to the selected period.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+#[allow(dead_code)]
 pub struct ArtistRank {
   /// 1-based, by listened time.
   pub all_time: Option<u32>,
@@ -318,7 +318,7 @@ pub struct ArtistRank {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+#[allow(dead_code)]
 pub enum MovementKind {
   Climb,
   Fall,
@@ -327,7 +327,7 @@ pub enum MovementKind {
 
 /// One artist whose rank in the period differs from its all-time rank.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+#[allow(dead_code)]
 pub struct ArtistMovement {
   pub name: String,
   pub kind: MovementKind,
@@ -2536,7 +2536,7 @@ pub struct RankedEntry {
   pub value: u64,
   pub uri: Option<String>,
   /// A track's title and artists apart; `None` for other entries.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub parts: Option<(String, String)>,
 }
 

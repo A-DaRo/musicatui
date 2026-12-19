@@ -5,7 +5,6 @@ use crate::core::source::Source;
 use super::format_template;
 
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct OnboardingStrings {
   pub welcome_sources: &'static str,
   pub welcome_source: &'static str,

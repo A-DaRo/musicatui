@@ -13,8 +13,6 @@ pub mod home;
 pub mod library;
 pub mod link_overlay;
 pub mod lyrics;
-#[cfg(feature = "milkdrop")]
-pub mod milkdrop;
 pub mod now_playing;
 pub mod panes;
 pub mod play_queue;

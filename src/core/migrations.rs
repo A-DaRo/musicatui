@@ -870,7 +870,6 @@ behavior:
       "a default value is not written"
     );
     assert_eq!(behavior["streaming_audio_cache"].as_bool(), Some(true));
-    assert!(!behavior.contains_key(yaml_key("enable_global_song_count")));
     assert_eq!(config["theme"]["active"].as_str(), Some("#ffffff"));
     assert_eq!(config["plugin_commands"]["example"].as_str(), Some("x"));
   }

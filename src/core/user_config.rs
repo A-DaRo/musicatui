@@ -147,36 +147,6 @@ fn qobuz_quality_or_default(quality: u8) -> u8 {
   }
 }
 
-/// Parse a human-readable update delay into seconds.
-/// Accepts: "0", "30s", "10m", "2h", "7d", or a bare second count.
-pub fn parse_update_delay_secs(value: &str) -> Result<u64, String> {
-  let value = value.trim();
-  if value == "0" || value.is_empty() {
-    return Ok(0);
-  }
-
-  for (suffix, multiplier, label) in [
-    ("d", 86400_u64, "days"),
-    ("h", 3600_u64, "hours"),
-    ("m", 60_u64, "minutes"),
-    ("s", 1_u64, "seconds"),
-  ] {
-    if let Some(amount) = value.strip_suffix(suffix) {
-      let amount = amount
-        .trim()
-        .parse::<u64>()
-        .map_err(|_| format!("Invalid {label} value"))?;
-      return amount
-        .checked_mul(multiplier)
-        .ok_or_else(|| format!("Invalid {label} value: delay is too large"));
-    }
-  }
-
-  value
-    .parse::<u64>()
-    .map_err(|_| "Invalid numeric value or unknown suffix".to_string())
-}
-
 /// Parse an audio cache limit in bytes, with optional binary K, M or G units.
 /// Empty values and zero (with or without a unit) mean unlimited.
 pub fn parse_audio_cache_limit(value: &str) -> Result<Option<u64>, String> {
@@ -205,19 +175,6 @@ pub fn parse_audio_cache_limit(value: &str) -> Result<Option<u64>, String> {
     .and_then(|size| size.checked_mul(multiplier))
     .ok_or_else(|| "Size is too large".to_string())?;
   Ok(Some(bytes).filter(|&size| size != 0))
-}
-
-#[cfg(feature = "self-update")]
-pub fn format_update_delay_secs(secs: u64) -> String {
-  if secs >= 86400 {
-    format!("{}d", secs / 86400)
-  } else if secs >= 3600 {
-    format!("{}h", secs / 3600)
-  } else if secs >= 60 {
-    format!("{}m", secs / 60)
-  } else {
-    format!("{}s", secs)
-  }
 }
 
 pub(crate) fn default_app_config_dir() -> Option<PathBuf> {
@@ -262,7 +219,6 @@ pub struct UserTheme {
 
 /// Available audio visualizer styles
 #[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum VisualizerStyle {
   /// Cava mode: cava's engine and mirrored stereo layout drawn in eighth blocks
   ///
@@ -683,8 +639,6 @@ pub struct KeyBindingsString {
   copy_song_url: Option<String>,
   copy_album_url: Option<String>,
   audio_analysis: Option<String>,
-  #[cfg(feature = "milkdrop")]
-  milkdrop: Option<String>,
   #[serde(alias = "basic_view")]
   lyrics_view: Option<String>,
   miniplayer_view: Option<String>,
@@ -763,8 +717,6 @@ pub struct KeyBindings {
   pub copy_song_url: Key,
   pub copy_album_url: Key,
   pub audio_analysis: Key,
-  #[cfg(feature = "milkdrop")]
-  pub milkdrop: Key,
   pub lyrics_view: Key,
   pub miniplayer_view: Key,
   pub cover_art_view: Key,
@@ -807,7 +759,6 @@ pub struct BehaviorConfigString {
   pub show_loading_indicator: Option<bool>,
   pub enforce_wide_search_bar: Option<bool>,
   pub group_folders_first: Option<bool>,
-  pub enable_global_song_count: Option<bool>,
   pub disable_mouse_inputs: Option<bool>,
   pub enable_discord_rpc: Option<bool>,
   pub discord_rpc_client_id: Option<String>,
@@ -829,8 +780,6 @@ pub struct BehaviorConfigString {
   pub relay_server_url: Option<String>,
   pub stop_after_current_track: Option<bool>,
   pub startup_behavior: Option<StartupBehavior>,
-  pub disable_auto_update: Option<bool>,
-  pub auto_update_delay: Option<String>,
   #[cfg(feature = "art-decode")]
   pub draw_cover_art: Option<bool>,
   #[cfg(feature = "art-decode")]
@@ -951,7 +900,6 @@ pub struct BehaviorConfig {
   pub show_loading_indicator: bool,
   pub enforce_wide_search_bar: bool,
   pub group_folders_first: bool,
-  pub enable_global_song_count: bool,
   pub disable_mouse_inputs: bool,
   pub enable_discord_rpc: bool,
   pub discord_rpc_client_id: Option<String>,
@@ -977,8 +925,6 @@ pub struct BehaviorConfig {
   pub relay_server_url: String,
   pub stop_after_current_track: bool,
   pub startup_behavior: StartupBehavior,
-  pub disable_auto_update: bool,
-  pub auto_update_delay: String,
   #[cfg(feature = "art-decode")]
   pub draw_cover_art: bool,
   #[cfg(feature = "art-decode")]
@@ -1425,13 +1371,6 @@ pub struct UserConfig {
 }
 
 impl UserConfig {
-  /// Get the spotatui app config directory.
-  /// Returns None if neither an absolute XDG config directory nor $HOME is set.
-  #[cfg(feature = "self-update")]
-  pub fn get_app_config_dir() -> Option<PathBuf> {
-    default_app_config_dir()
-  }
-
   pub fn new() -> UserConfig {
     // Detect platform for platform-specific defaults
     #[cfg(target_os = "macos")]
@@ -1494,8 +1433,6 @@ impl UserConfig {
         copy_song_url: Key::Char('c'),
         copy_album_url: Key::Char('C'),
         audio_analysis: Key::Char('v'),
-        #[cfg(feature = "milkdrop")]
-        milkdrop: Key::Char('m'),
         lyrics_view: Key::Char('B'),
         miniplayer_view: Key::Char('T'),
         cover_art_view: Key::Char('G'),
@@ -1543,7 +1480,6 @@ impl UserConfig {
         show_loading_indicator: true,
         enforce_wide_search_bar: false,
         group_folders_first: false,
-        enable_global_song_count: true,
         disable_mouse_inputs: false,
         enable_discord_rpc: true,
         discord_rpc_client_id: None,
@@ -1565,8 +1501,6 @@ impl UserConfig {
         relay_server_url: "wss://spotatui-party.spotatui.workers.dev/ws".to_string(),
         stop_after_current_track: false,
         startup_behavior: StartupBehavior::Continue,
-        disable_auto_update: false,
-        auto_update_delay: "0".to_string(),
         #[cfg(feature = "art-decode")]
         draw_cover_art: true,
         #[cfg(feature = "art-decode")]
@@ -1758,8 +1692,6 @@ impl UserConfig {
     to_keys!(copy_song_url);
     to_keys!(copy_album_url);
     to_keys!(audio_analysis);
-    #[cfg(feature = "milkdrop")]
-    to_keys!(milkdrop);
     to_keys!(lyrics_view);
     to_keys!(miniplayer_view);
     to_keys!(cover_art_view);
@@ -2008,10 +1940,6 @@ impl UserConfig {
       self.behavior.set_window_title = set_window_title;
     }
 
-    if let Some(enable_global_song_count) = behavior_config.enable_global_song_count {
-      self.behavior.enable_global_song_count = enable_global_song_count;
-    }
-
     if let Some(disable_mouse_inputs) = behavior_config.disable_mouse_inputs {
       self.behavior.disable_mouse_inputs = disable_mouse_inputs;
     }
@@ -2103,16 +2031,6 @@ impl UserConfig {
 
     if let Some(player_bar_visualizer) = behavior_config.player_bar_visualizer {
       self.behavior.player_bar_visualizer = player_bar_visualizer;
-    }
-
-    if let Some(disable_auto_update) = behavior_config.disable_auto_update {
-      self.behavior.disable_auto_update = disable_auto_update;
-    }
-
-    if let Some(auto_update_delay) = behavior_config.auto_update_delay {
-      parse_update_delay_secs(&auto_update_delay)
-        .map_err(|e| anyhow!("Invalid auto-update delay: {e}"))?;
-      self.behavior.auto_update_delay = auto_update_delay;
     }
 
     #[cfg(feature = "art-decode")]
@@ -2616,8 +2534,6 @@ impl UserConfig {
       k.copy_song_url,
       k.copy_album_url,
       k.audio_analysis,
-      #[cfg(feature = "milkdrop")]
-      k.milkdrop,
       k.lyrics_view,
       k.miniplayer_view,
       k.cover_art_view,
@@ -2711,8 +2627,8 @@ impl UserConfig {
     self.plugin_command_keys = result;
   }
 
-  /// Load settings and return the user's explicit song-counter choice, if any.
-  pub fn load_config(&mut self) -> Result<Option<bool>> {
+  /// Load settings from `config.yml`, when it exists.
+  pub fn load_config(&mut self) -> Result<()> {
     let paths = match &self.path_to_config {
       Some(path) => path,
       None => {
@@ -2724,7 +2640,7 @@ impl UserConfig {
       let config_string = fs::read_to_string(&paths.config_file_path)?;
       // serde fails if file is empty
       if config_string.trim().is_empty() {
-        return Ok(None);
+        return Ok(());
       }
 
       let config_yml: UserConfigString = serde_yaml::from_str(&config_string)?;
@@ -2737,10 +2653,6 @@ impl UserConfig {
         .behavior
         .as_ref()
         .and_then(|behavior| behavior.banner_gradient);
-      let song_counter_answer = config_yml
-        .behavior
-        .as_ref()
-        .and_then(|behavior| behavior.enable_global_song_count);
       if let Some(behavior) = config_yml.behavior {
         self.load_behaviorconfig(behavior)?;
       }
@@ -2758,9 +2670,9 @@ impl UserConfig {
         self.load_tablesconfig(tables);
       }
 
-      Ok(song_counter_answer)
+      Ok(())
     } else {
-      Ok(None)
+      Ok(())
     }
   }
 
@@ -2848,7 +2760,6 @@ impl UserConfig {
       show_loading_indicator: Some(self.behavior.show_loading_indicator),
       enforce_wide_search_bar: Some(self.behavior.enforce_wide_search_bar),
       group_folders_first: Some(self.behavior.group_folders_first),
-      enable_global_song_count: Some(self.behavior.enable_global_song_count),
       disable_mouse_inputs: Some(self.behavior.disable_mouse_inputs),
       enable_discord_rpc: Some(self.behavior.enable_discord_rpc),
       discord_rpc_client_id: self.behavior.discord_rpc_client_id.clone(),
@@ -2886,8 +2797,6 @@ impl UserConfig {
       stop_after_current_track: Some(self.behavior.stop_after_current_track),
       startup_behavior: Some(self.behavior.startup_behavior),
       player_bar_visualizer: Some(self.behavior.player_bar_visualizer),
-      disable_auto_update: Some(self.behavior.disable_auto_update),
-      auto_update_delay: Some(self.behavior.auto_update_delay.clone()),
       #[cfg(feature = "art-decode")]
       draw_cover_art: Some(self.behavior.draw_cover_art),
       #[cfg(feature = "art-decode")]
@@ -3028,8 +2937,6 @@ impl UserConfig {
       copy_song_url: Some(key_to_config_string(self.keys.copy_song_url)),
       copy_album_url: Some(key_to_config_string(self.keys.copy_album_url)),
       audio_analysis: Some(key_to_config_string(self.keys.audio_analysis)),
-      #[cfg(feature = "milkdrop")]
-      milkdrop: Some(key_to_config_string(self.keys.milkdrop)),
       lyrics_view: Some(key_to_config_string(self.keys.lyrics_view)),
       miniplayer_view: Some(key_to_config_string(self.keys.miniplayer_view)),
       cover_art_view: Some(key_to_config_string(self.keys.cover_art_view)),
@@ -3305,42 +3212,6 @@ mod tests {
       app_config_dir.join(super::FILE_NAME)
     );
     assert!(app_config_dir.is_dir());
-  }
-
-  #[test]
-  fn update_delay_rejects_overflow_without_panicking() {
-    for (suffix, multiplier) in [("d", 86400), ("h", 3600), ("m", 60)] {
-      let max = u64::MAX / multiplier;
-      assert_eq!(
-        super::parse_update_delay_secs(&format!("{max}{suffix}")),
-        Ok(max * multiplier)
-      );
-      let error = super::parse_update_delay_secs(&format!("{}{suffix}", max + 1))
-        .expect_err("overflow must be rejected");
-      assert!(error.contains("too large"), "{error}");
-    }
-    assert_eq!(
-      super::parse_update_delay_secs(&u64::MAX.to_string()),
-      Ok(u64::MAX)
-    );
-    assert_eq!(
-      super::parse_update_delay_secs(&format!("{}s", u64::MAX)),
-      Ok(u64::MAX)
-    );
-    let too_many_digits = (u128::from(u64::MAX) + 1).to_string();
-    assert!(super::parse_update_delay_secs(&too_many_digits).is_err());
-    assert!(super::parse_update_delay_secs(&format!("{too_many_digits}d")).is_err());
-  }
-
-  #[test]
-  fn an_overflowing_configured_update_delay_returns_a_load_error() {
-    let behavior: super::BehaviorConfigString =
-      serde_yaml::from_str(&format!("auto_update_delay: '{}d'", u64::MAX)).unwrap();
-    let error = super::UserConfig::new()
-      .load_behaviorconfig(behavior)
-      .unwrap_err();
-    assert!(error.to_string().contains("Invalid auto-update delay"));
-    assert!(error.to_string().contains("too large"));
   }
 
   #[test]
@@ -3872,30 +3743,6 @@ mod tests {
 
       assert!(config.load_behaviorconfig(behavior).is_err());
     }
-  }
-
-  #[test]
-  fn parse_update_delay_secs_accepts_supported_units() {
-    use super::parse_update_delay_secs;
-
-    assert_eq!(parse_update_delay_secs("0"), Ok(0));
-    assert_eq!(parse_update_delay_secs(""), Ok(0));
-    assert_eq!(parse_update_delay_secs("7d"), Ok(7 * 86400));
-    assert_eq!(parse_update_delay_secs("2h"), Ok(2 * 3600));
-    assert_eq!(parse_update_delay_secs("10m"), Ok(10 * 60));
-    assert_eq!(parse_update_delay_secs("30s"), Ok(30));
-    assert_eq!(parse_update_delay_secs("120"), Ok(120));
-    assert!(parse_update_delay_secs("bogus").is_err());
-  }
-
-  #[test]
-  fn invalid_auto_update_delay_is_rejected() {
-    use super::{BehaviorConfigString, UserConfig};
-
-    let behavior: BehaviorConfigString = serde_yaml::from_str("auto_update_delay: bogus").unwrap();
-    let mut config = UserConfig::new();
-
-    assert!(config.load_behaviorconfig(behavior).is_err());
   }
 
   #[test]

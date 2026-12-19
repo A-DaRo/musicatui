@@ -1,14 +1,6 @@
 use super::*;
 
 impl App {
-  #[cfg(all(feature = "macos-media", target_os = "macos"))]
-  pub(crate) fn install_macos_media_manager(
-    &mut self,
-    manager: Option<Arc<crate::infra::macos_media::MacMediaManager>>,
-  ) {
-    self.macos_media_manager = manager;
-  }
-
   pub(crate) fn apple_music_state(&self) -> &crate::infra::apple_music::RemoteState {
     &self.apple_music
   }
@@ -281,10 +273,6 @@ impl App {
       self.apple_music.intent_revision = self.apple_music.intent_revision.wrapping_add(1);
     }
     self.apple_music.claimed = true;
-    #[cfg(all(feature = "macos-media", target_os = "macos"))]
-    if let Some(manager) = &self.macos_media_manager {
-      manager.set_remote_owned(true);
-    }
     self.apple_music.switching = false;
     self.apple_music.recovered_handoff = None;
     self.apple_music.generation = self.apple_music.generation.wrapping_add(1);
@@ -380,10 +368,6 @@ impl App {
       return false;
     }
     self.apple_music.claimed = false;
-    #[cfg(all(feature = "macos-media", target_os = "macos"))]
-    if let Some(manager) = &self.macos_media_manager {
-      manager.set_remote_owned(false);
-    }
     self.apple_music.switching = false;
     self.apple_music.snapshot = None;
     self.apple_music.observed_at = None;
@@ -536,10 +520,6 @@ impl App {
   /// delivered. Invalidate queued work and any held handoff start together.
   fn release_apple_music(&mut self) {
     self.apple_music.claimed = false;
-    #[cfg(all(feature = "macos-media", target_os = "macos"))]
-    if let Some(manager) = &self.macos_media_manager {
-      manager.set_remote_owned(false);
-    }
     self.apple_music.switching = false;
     self.apple_music.recovered_handoff = None;
     self.apple_music.desired_playing = false;
@@ -597,7 +577,7 @@ impl App {
 
   /// Whether Music has not given this sidebar row's count (yet), so its 0 is
   /// not a real one.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub(crate) fn apple_music_count_unknown(&self, uri: &str) -> bool {
     self.apple_music.uncounted.contains(uri)
   }
@@ -1683,30 +1663,6 @@ mod tests {
     assert_eq!(list.index, 0);
     // The track that never played is not in what previous retraces.
     assert!(list.history.is_empty());
-  }
-
-  #[cfg(feature = "gui")]
-  #[test]
-  fn an_apple_music_list_names_its_uri_once_its_first_page_lands() {
-    use crate::infra::apple_music::{Browse, LIBRARY_URI};
-    let mut app = App {
-      source_table_uri: Some("qobuz:playlist:1".into()),
-      ..Default::default()
-    };
-    app.open_source_playlist_tracks(LIBRARY_URI.into());
-    app.apple_music.browse = Some(Browse::Tracks(LIBRARY_URI.into()));
-    app.note_track_table_changes();
-    assert_eq!(app.track_table_view().uri, None);
-
-    app.append_apple_music_tracks(
-      vec![crate::core::app::test_support::queue_track(
-        Some("applemusic:FEDCBA9876543210"),
-        "Song",
-      )],
-      false,
-    );
-    app.note_track_table_changes();
-    assert_eq!(app.track_table_view().uri.as_deref(), Some(LIBRARY_URI));
   }
 
   #[cfg(all(feature = "apple-music", target_os = "macos"))]

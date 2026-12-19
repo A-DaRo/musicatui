@@ -1,6 +1,5 @@
 //! Startup and routing messages, shared by both frontends.
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct RuntimeStatusStrings {
   pub local_file_missing: &'static str,
   pub mcp_listening: &'static str,
@@ -14,12 +13,6 @@ pub struct RuntimeStatusStrings {
   pub apple_music_needs_macos: &'static str,
   pub feature_missing: &'static str,
   pub spotify_login_failed: &'static str,
-  pub song_counter_title: &'static str,
-  pub song_counter_body: &'static str,
-  pub song_counter_question: &'static str,
-  pub song_counter_save_failed: &'static str,
-  pub song_counter_thanks: &'static str,
-  pub song_counter_opted_out: &'static str,
   pub forgetting_spotify_login: &'static str,
 }
 
@@ -36,12 +29,6 @@ pub const EN: RuntimeStatusStrings = RuntimeStatusStrings {
   apple_music_needs_macos: "Apple Music playback needs macOS",
   feature_missing: "This spotatui was built without the `{feature}` feature, so nothing can play that.",
   spotify_login_failed: "Spotify login failed: {error}. Press `d` and pick Spotify to try again.",
-  song_counter_title: "Global Song Counter",
-  song_counter_body: "spotatui can contribute to a global counter showing total songs played by all users worldwide.\n\nPrivacy: This feature is completely anonymous.\n• No personal information is collected\n• No song names, artists, or listening history\n• Only a simple increment once a song has played for 30 seconds",
-  song_counter_question: "Would you like to participate?",
-  song_counter_save_failed: "Could not save your answer to {path} (read-only config?). Set `enable_global_song_count` under `behavior:` there to stop this prompt.\n",
-  song_counter_thanks: "Thank you for participating!\n",
-  song_counter_opted_out: "Opted out. You can change this anytime in Settings -> Behavior.\n",
   forgetting_spotify_login: "\nForgetting the saved Spotify login...",
 };
 
@@ -60,12 +47,6 @@ pub const ZH_HANS: RuntimeStatusStrings = RuntimeStatusStrings {
   apple_music_needs_macos: "Apple Music 播放需要 macOS",
   feature_missing: "此 spotatui 未编译 `{feature}` 功能，无法播放此内容。",
   spotify_login_failed: "Spotify 登录失败：{error}。按 `d` 并选择 Spotify 重试。",
-  song_counter_title: "全球播放计数",
-  song_counter_body: "spotatui 可以为全球计数器贡献数据，统计所有用户播放的歌曲总数。\n\n隐私：此功能完全匿名。\n• 不收集个人信息\n• 不收集歌曲名、艺人或收听历史\n• 每首歌播放满 30 秒后，仅将计数加一",
-  song_counter_question: "是否参与？",
-  song_counter_save_failed: "无法将选择保存到 {path}（配置可能为只读）。请在该文件的 `behavior:` 下设置 `enable_global_song_count`，以关闭此提示。\n",
-  song_counter_thanks: "感谢参与！\n",
-  song_counter_opted_out: "已选择不参与。你可随时在“设置 → 行为”中更改。\n",
   forgetting_spotify_login: "\n正在清除保存的 Spotify 登录信息…",
   ..EN
 };
@@ -85,12 +66,6 @@ pub const ZH_HANT: RuntimeStatusStrings = RuntimeStatusStrings {
   apple_music_needs_macos: "Apple Music 播放需要 macOS",
   feature_missing: "此 spotatui 未編譯 `{feature}` 功能，無法播放此內容。",
   spotify_login_failed: "Spotify 登入失敗：{error}。按 `d` 並選擇 Spotify 重試。",
-  song_counter_title: "全球播放計數",
-  song_counter_body: "spotatui 可以為全球計數器貢獻資料，統計所有使用者播放的歌曲總數。\n\n隱私：此功能完全匿名。\n• 不收集個人資訊\n• 不收集歌曲名稱、藝人或聆聽紀錄\n• 每首歌播放滿 30 秒後，僅將計數加一",
-  song_counter_question: "是否參與？",
-  song_counter_save_failed: "無法將選擇儲存至 {path}（設定檔可能為唯讀）。請在該檔案的 `behavior:` 下設定 `enable_global_song_count`，以關閉此提示。\n",
-  song_counter_thanks: "感謝參與！\n",
-  song_counter_opted_out: "已選擇不參與。你可隨時在「設定 → 行為」中變更。\n",
   forgetting_spotify_login: "\n正在清除儲存的 Spotify 登入資訊…",
   ..EN
 };
@@ -115,9 +90,6 @@ pub const ZH_HANT: RuntimeStatusStrings = RuntimeStatusStrings {
   allow(dead_code)
 )]
 impl RuntimeStatusStrings {
-  pub fn song_counter_save_failed(&self, path: &str) -> String {
-    super::format_template(self.song_counter_save_failed, &[("path", path)])
-  }
   pub fn local_file_missing(&self, path: &str) -> String {
     super::format_template(self.local_file_missing, &[("path", path)])
   }

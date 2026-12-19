@@ -643,14 +643,6 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       help.context_sidebar_playlists,
     )
     .needs(Requirement::BrowseSource(Source::Spotify)),
-    #[cfg(feature = "milkdrop")]
-    row(help.milkdrop_preset, Literal("[ ]"), help.context_general),
-    #[cfg(feature = "milkdrop")]
-    row(
-      help.milkdrop_open,
-      Binding(|k| k.milkdrop),
-      help.context_general,
-    ),
     row(
       help.reconnect_streaming,
       Binding(|k| k.reconnect_native_streaming),
@@ -1533,22 +1525,6 @@ mod tests {
       "Spotify playlists sidebar".to_string(),
     ];
     entries.push(playlist_pin.clone());
-    #[cfg(feature = "milkdrop")]
-    let milkdrop_row = vec![
-      "Previous / next MilkDrop preset (in MilkDrop)".to_string(),
-      "[ ]".to_string(),
-      "General".to_string(),
-    ];
-    #[cfg(feature = "milkdrop")]
-    entries.push(milkdrop_row.clone());
-    #[cfg(feature = "milkdrop")]
-    let milkdrop_open_row = vec![
-      "Show MilkDrop visuals".to_string(),
-      "m".to_string(),
-      "General".to_string(),
-    ];
-    #[cfg(feature = "milkdrop")]
-    entries.push(milkdrop_open_row.clone());
     let reconnect = vec![
       "Reconnect native streaming".to_string(),
       "F8".to_string(),
@@ -1707,10 +1683,6 @@ mod tests {
           .unavailable_description(&pin_row[0], &hint);
       }
       expected.push(pin_row);
-      #[cfg(feature = "milkdrop")]
-      expected.push(milkdrop_row.clone());
-      #[cfg(feature = "milkdrop")]
-      expected.push(milkdrop_open_row.clone());
       expected.push(reconnect.clone());
       expected.extend(queue_screen_and_home_rows());
       expected.push(cross_delete.clone());

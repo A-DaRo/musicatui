@@ -26,10 +26,6 @@ impl Default for App {
       browse_view: BrowseView::default(),
       search_liked_view: Vec::new(),
       liked_marks_view: Vec::new(),
-      #[cfg(feature = "gui")]
-      update_status: None,
-      #[cfg(feature = "gui")]
-      visualizer_look: Default::default(),
       source_table_uri: None,
       track_table_view: TrackTableView::default(),
       stats_period: RecapPeriod::ThirtyDays,
@@ -42,8 +38,6 @@ impl Default for App {
       local_playlists: Vec::new(),
       subsonic_playlists: Vec::new(),
       apple_music: Default::default(),
-      #[cfg(all(feature = "macos-media", target_os = "macos"))]
-      macos_media_manager: None,
       qobuz_playlists: Vec::new(),
       radio_stations: Vec::new(),
       youtube_playlists: Vec::new(),
@@ -180,8 +174,6 @@ impl Default for App {
       lyrics_status: LyricsStatus::default(),
       desired_lyrics_identity: None,
       lyrics_synced: false,
-      global_song_count: None,
-      global_song_count_failed: false,
       // Settings defaults
       settings_items: Vec::new(),
       settings_saved_items: Vec::new(),

@@ -1,10 +1,5 @@
 #![cfg_attr(
-  not(any(
-    feature = "discord-rpc",
-    all(feature = "mpris", target_os = "linux"),
-    all(feature = "macos-media", target_os = "macos"),
-    all(feature = "windows-media", target_os = "windows")
-  )),
+  not(any(feature = "discord-rpc", all(feature = "mpris", target_os = "linux"))),
   allow(dead_code)
 )]
 
@@ -372,13 +367,13 @@ fn source_playback_snapshot(
   None
 }
 
-#[cfg(any(feature = "audio-decode", feature = "art-decode", feature = "gui"))]
+#[cfg(any(feature = "audio-decode", feature = "art-decode"))]
 fn is_subsonic(uri: &str) -> bool {
   crate::core::queue::queue_item_source(uri) == crate::core::queue::QueueItemSource::Subsonic
 }
 
 /// The cover URL to fetch in this process; for Subsonic it carries the login, so it is not in the snapshot.
-#[cfg(any(feature = "art-decode", feature = "gui"))]
+#[cfg(feature = "art-decode")]
 pub fn cover_fetch_url(app: &App, snapshot: &PlaybackSnapshot) -> Option<String> {
   if snapshot.metadata.image_url.is_some() {
     return snapshot.metadata.image_url.clone();
@@ -406,13 +401,13 @@ pub fn cover_fetch_url(app: &App, snapshot: &PlaybackSnapshot) -> Option<String>
 
 /// The cover address a track's URI implies when the track carries none: a YouTube video's
 /// thumbnail. SoundCloud and Bandcamp covers come only from their search answers.
-#[cfg(all(any(feature = "art-decode", feature = "gui"), feature = "youtube"))]
+#[cfg(all(feature = "art-decode", feature = "youtube"))]
 fn fallback_art_url(uri: &str) -> Option<String> {
   let video_id = uri.strip_prefix("youtube:")?;
   Some(crate::infra::youtube::thumbnail_url_for_video_id(video_id))
 }
 
-#[cfg(all(any(feature = "art-decode", feature = "gui"), not(feature = "youtube")))]
+#[cfg(all(feature = "art-decode", not(feature = "youtube")))]
 fn fallback_art_url(_uri: &str) -> Option<String> {
   None
 }
@@ -566,13 +561,7 @@ fn matching_context_image_url(
 /// that consumes it (MPRIS on Linux, Now Playing on macOS) are enabled, so
 /// other combos (e.g. local-files + discord-rpc alone) stay free of dead-code
 /// warnings under `-D warnings`.
-#[cfg(all(
-  feature = "local-files",
-  any(
-    all(feature = "mpris", target_os = "linux"),
-    all(feature = "macos-media", target_os = "macos")
-  )
-))]
+#[cfg(all(feature = "local-files", all(feature = "mpris", target_os = "linux")))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct LocalMediaMetadata {
   pub title: String,
@@ -590,13 +579,7 @@ pub struct LocalMediaMetadata {
 ///
 /// This is a pure function over plain fields so it is unit-testable without a
 /// live D-Bus connection or an audio device.
-#[cfg(all(
-  feature = "local-files",
-  any(
-    all(feature = "mpris", target_os = "linux"),
-    all(feature = "macos-media", target_os = "macos")
-  )
-))]
+#[cfg(all(feature = "local-files", all(feature = "mpris", target_os = "linux")))]
 pub fn select_media_metadata(
   local: Option<LocalMediaMetadata>,
   spotify: Option<PlaybackMetadata>,
@@ -1087,13 +1070,7 @@ pub(crate) mod tests {
     assert_eq!(current_playback_snapshot(&app), None);
   }
 
-  #[cfg(all(
-    feature = "local-files",
-    any(
-      all(feature = "mpris", target_os = "linux"),
-      all(feature = "macos-media", target_os = "macos")
-    )
-  ))]
+  #[cfg(all(feature = "local-files", all(feature = "mpris", target_os = "linux")))]
   #[test]
   fn local_metadata_is_selected_when_local_active() {
     use super::{select_media_metadata, LocalMediaMetadata};
@@ -1122,13 +1099,7 @@ pub(crate) mod tests {
     assert_eq!(selected.image_url, None);
   }
 
-  #[cfg(all(
-    feature = "local-files",
-    any(
-      all(feature = "mpris", target_os = "linux"),
-      all(feature = "macos-media", target_os = "macos")
-    )
-  ))]
+  #[cfg(all(feature = "local-files", all(feature = "mpris", target_os = "linux")))]
   #[test]
   fn spotify_metadata_is_selected_when_local_inactive() {
     use super::select_media_metadata;
@@ -1146,13 +1117,7 @@ pub(crate) mod tests {
     assert_eq!(selected, spotify);
   }
 
-  #[cfg(all(
-    feature = "local-files",
-    any(
-      all(feature = "mpris", target_os = "linux"),
-      all(feature = "macos-media", target_os = "macos")
-    )
-  ))]
+  #[cfg(all(feature = "local-files", all(feature = "mpris", target_os = "linux")))]
   #[test]
   fn no_metadata_when_neither_source_active() {
     use super::select_media_metadata;
@@ -1160,7 +1125,7 @@ pub(crate) mod tests {
     assert_eq!(select_media_metadata(None, None), None);
   }
 
-  #[cfg(all(any(feature = "art-decode", feature = "gui"), feature = "youtube"))]
+  #[cfg(all(feature = "art-decode", feature = "youtube"))]
   #[test]
   fn a_youtube_track_without_an_image_falls_back_to_its_thumbnail() {
     assert_eq!(

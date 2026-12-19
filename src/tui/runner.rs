@@ -357,8 +357,6 @@ impl TerminalSession {
     if self.keyboard_enhancement_enabled {
       let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
     }
-    #[cfg(feature = "milkdrop")]
-    ui::milkdrop::clear(&mut stdout());
     ratatui::restore();
   }
 }
@@ -374,8 +372,6 @@ pub async fn start_ui(
   // `App` construction must not touch stdout.
   #[cfg(feature = "cover-art")]
   crate::tui::cover_art::init_renderer();
-  #[cfg(feature = "milkdrop")]
-  ui::milkdrop::probe_frame_files(&mut stdout());
   execute!(stdout(), EnableMouseCapture)?;
   let keyboard_enhancement_supported = supports_keyboard_enhancement().unwrap_or(false);
   let keyboard_enhancement_enabled = keyboard_enhancement_supported
@@ -446,8 +442,6 @@ pub async fn start_ui(
 
       let frame = terminal.draw(|f| draw_frame(f, &mut app, active_block))?;
       // The MilkDrop image goes after ratatui's cells, over the cells it skipped.
-      #[cfg(feature = "milkdrop")]
-      ui::milkdrop::flush(frame.buffer, &mut stdout())?;
       if let (Some(inspector), Some(snapshot)) = (&inspector, pending_snapshot.take()) {
         let route = format!("{:?}/{:?}", app.get_current_route().id, active_block);
         inspector.write_frame(&snapshot, &route, frame.buffer);
@@ -499,11 +493,6 @@ pub async fn start_ui(
       event::Event::Tick(elapsed) => {
         // The frontend owns the macOS main thread, so its run loop is pumped
         // here rather than by the driver.
-        #[cfg(all(feature = "macos-media", target_os = "macos"))]
-        {
-          use objc2_foundation::{NSDate, NSRunLoop};
-          NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.001));
-        }
 
         let mut app = app.lock().await;
         // The frame counter the equalizer and the spinner cycle on.
@@ -525,12 +514,6 @@ pub async fn start_ui(
             cover_art_full_image_support: cover_art_full_image_support(),
           },
         );
-        #[cfg(feature = "milkdrop")]
-        if app.view.milkdrop {
-          if let Some(audio) = driver.recent_audio() {
-            ui::milkdrop::feed(&audio);
-          }
-        }
       }
     }
 

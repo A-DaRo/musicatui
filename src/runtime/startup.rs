@@ -7,20 +7,12 @@ use super::pump::{start_tokio, RadioRestore};
 #[cfg(feature = "streaming")]
 use super::streaming::launch::{deferred_streaming_startup, DeferredStreamingContext};
 use crate::core::app::App;
-#[cfg(all(
-  feature = "streaming",
-  any(
-    all(feature = "mpris", target_os = "linux"),
-    all(feature = "macos-media", target_os = "macos")
-  )
-))]
+#[cfg(all(feature = "streaming", all(feature = "mpris", target_os = "linux")))]
 use crate::core::app::PlaybackOwner;
 use crate::core::driver::{Driver, MprisHandle};
 use crate::core::user_config::{StartupBehavior, UserConfig};
 #[cfg(feature = "discord-rpc")]
 use crate::infra::discord_rpc;
-#[cfg(all(feature = "macos-media", target_os = "macos"))]
-use crate::infra::macos_media;
 #[cfg(all(feature = "mpris", target_os = "linux"))]
 use crate::infra::mpris;
 use crate::infra::network::{IoEvent, Network};
@@ -45,26 +37,6 @@ type DiscordRpcHandle = Option<()>;
 #[cfg(feature = "discord-rpc")]
 const DEFAULT_DISCORD_CLIENT_ID: &str = "1464235043462447166";
 
-#[cfg(all(feature = "macos-media", target_os = "macos"))]
-#[derive(Default, PartialEq)]
-struct MacosMetadata {
-  title: String,
-  artists: Vec<String>,
-  album: String,
-  duration_ms: u32,
-  art_url: Option<String>,
-}
-
-#[cfg(all(feature = "windows-media", target_os = "windows"))]
-#[derive(Default, PartialEq)]
-struct WindowsMetadata {
-  title: String,
-  artists: Vec<String>,
-  album: String,
-  duration: u64,
-  art_url: Option<String>,
-}
-
 #[cfg(feature = "discord-rpc")]
 fn resolve_discord_app_id(user_config: &UserConfig) -> Option<String> {
   std::env::var("SPOTATUI_DISCORD_APP_ID")
@@ -72,132 +44,6 @@ fn resolve_discord_app_id(user_config: &UserConfig) -> Option<String> {
     .filter(|value| !value.trim().is_empty())
     .or_else(|| user_config.behavior.discord_rpc_client_id.clone())
     .or_else(|| Some(DEFAULT_DISCORD_CLIENT_ID.to_string()))
-}
-
-#[cfg(all(feature = "macos-media", target_os = "macos"))]
-fn update_macos_metadata(
-  manager: &macos_media::MacMediaManager,
-  last_metadata: &mut Option<MacosMetadata>,
-  app: &App,
-) {
-  // Music publishes its own entry while it owns playback.
-  if app.apple_music_owns_playback() {
-    *last_metadata = None;
-    return;
-  }
-  // Local-file playback owns its own state and never populates the Spotify
-  // playback context, so Now Playing must read metadata, play state, and
-  // position straight from the live local player when local is active. Skipped
-  // while the native queue owns the sink: `local_playback` is then a *suspended*
-  // context, so fall through to the snapshot path, which describes the queued
-  // track actually playing. Mirrors the same filter on the MPRIS twin in
-  // `update_mpris_state` in `core/driver/presence.rs`.
-  #[cfg(feature = "local-files")]
-  if let Some(local) = app
-    .local_playback
-    .as_ref()
-    .filter(|_| !app.queue_owns_playback())
-  {
-    use crate::infra::media_metadata::{select_media_metadata, LocalMediaMetadata};
-
-    let is_playing = !local.player.is_paused();
-    let position_ms = local.player.position().as_millis() as u64;
-
-    // `select_media_metadata` is the single, unit-tested decision for which
-    // source the OS integration follows; local always wins while it is active.
-    let metadata = select_media_metadata(
-      Some(LocalMediaMetadata {
-        title: local.name.clone(),
-        artists: vec![local.artists.clone()],
-        album: local.album.clone(),
-        duration_ms: local.duration_ms as u32,
-      }),
-      None,
-    )
-    .expect("local metadata is present");
-
-    let new_metadata = MacosMetadata {
-      title: metadata.title.clone(),
-      artists: metadata.artists.clone(),
-      album: metadata.album.clone(),
-      duration_ms: metadata.duration_ms,
-      art_url: metadata.image_url.clone(),
-    };
-
-    if last_metadata.as_ref() != Some(&new_metadata) {
-      manager.set_metadata(
-        &metadata.title,
-        &metadata.artists,
-        &metadata.album,
-        metadata.duration_ms,
-        metadata.image_url,
-      );
-      *last_metadata = Some(new_metadata);
-    }
-
-    manager.set_playback_status(is_playing);
-    manager.set_position(position_ms);
-    return;
-  }
-
-  if let Some(snapshot) = crate::infra::media_metadata::current_playback_snapshot(app) {
-    let new_metadata = MacosMetadata {
-      title: snapshot.metadata.title.clone(),
-      artists: snapshot.metadata.artists.clone(),
-      album: snapshot.metadata.album.clone(),
-      duration_ms: snapshot.metadata.duration_ms,
-      art_url: snapshot.metadata.image_url.clone(),
-    };
-
-    // Only update if metadata changed to avoid repeated artwork fetches.
-    if last_metadata.as_ref() != Some(&new_metadata) {
-      manager.set_metadata(
-        &snapshot.metadata.title,
-        &snapshot.metadata.artists,
-        &snapshot.metadata.album,
-        snapshot.metadata.duration_ms,
-        snapshot.metadata.image_url,
-      );
-      *last_metadata = Some(new_metadata);
-    }
-  } else if last_metadata.is_some() {
-    *last_metadata = None;
-  }
-}
-
-/// Returns the snapshot's play state and position, `None` with no snapshot.
-#[cfg(all(feature = "windows-media", target_os = "windows"))]
-fn update_windows_metadata(
-  manager: &smtc_tokio::WindowsMediaManager,
-  last_metadata: &mut Option<WindowsMetadata>,
-  app: &App,
-) -> Option<(bool, u64)> {
-  if let Some(snapshot) = crate::infra::media_metadata::current_playback_snapshot(app) {
-    let new_metadata = WindowsMetadata {
-      title: snapshot.metadata.title.clone(),
-      artists: snapshot.metadata.artists.clone(),
-      album: snapshot.metadata.album.clone(),
-      duration: snapshot.metadata.duration_ms as u64,
-      art_url: snapshot.metadata.image_url.clone(),
-    };
-
-    if last_metadata.as_ref() != Some(&new_metadata) {
-      manager.set_metadata(
-        &snapshot.metadata.title,
-        &snapshot.metadata.artists,
-        &snapshot.metadata.album,
-        snapshot.metadata.duration_ms as u64,
-        snapshot.metadata.image_url,
-      );
-      *last_metadata = Some(new_metadata);
-    }
-    Some((snapshot.is_playing, snapshot.progress_ms as u64))
-  } else {
-    if last_metadata.is_some() {
-      *last_metadata = None;
-    }
-    None
-  }
 }
 
 /// What `prepare_frontend` hands the frontend that runs next.
@@ -326,8 +172,6 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
   let shared_is_playing_for_mpris = Arc::clone(&shared_is_playing);
   #[cfg(all(feature = "mpris", target_os = "linux"))]
   let shared_position_for_mpris = Arc::clone(&shared_position);
-  #[cfg(all(feature = "macos-media", target_os = "macos"))]
-  let shared_is_playing_for_macos = Arc::clone(&shared_is_playing);
   #[cfg(feature = "streaming")]
   let (streaming_recovery_tx, streaming_recovery_rx) =
     tokio::sync::mpsc::unbounded_channel::<player::StreamingRecoveryRequest>();
@@ -376,45 +220,10 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
   // This registers with MPRemoteCommandCenter for media key events
   // Registered without a Spotify session, like MPRIS and SMTC, so decoded
   // sources get media keys too; the handlers no-op while nothing plays.
-  #[cfg(all(feature = "macos-media", target_os = "macos"))]
-  let macos_media_manager: Option<Arc<macos_media::MacMediaManager>> =
-    match macos_media::MacMediaManager::new() {
-      Ok(mgr) => {
-        info!("macos now playing interface registered - media keys enabled");
-        Some(Arc::new(mgr))
-      }
-      Err(e) => {
-        info!(
-          "failed to initialize macos media control: {} - media keys disabled",
-          e
-        );
-        None
-      }
-    };
 
   // An Apple Music claim withdraws spotatui's Now Playing entry through it.
-  #[cfg(all(feature = "macos-media", target_os = "macos"))]
-  app
-    .lock()
-    .await
-    .install_macos_media_manager(macos_media_manager.clone());
 
   // Registered without a Spotify session, like MPRIS, so decoded sources get media keys too.
-  #[cfg(all(feature = "windows-media", target_os = "windows"))]
-  let windows_media_manager: Option<Arc<smtc_tokio::WindowsMediaManager>> =
-    match smtc_tokio::WindowsMediaManager::new() {
-      Ok(mgr) => {
-        info!("windows smtc com registered - media keys enabled");
-        Some(Arc::new(mgr))
-      }
-      Err(e) => {
-        info!(
-          "failed to initialize windows smtc com: {} - media keys disabled",
-          e
-        );
-        None
-      }
-    };
 
   #[cfg(feature = "discord-rpc")]
   let discord_rpc_manager: DiscordRpcHandle = if user_config.behavior.enable_discord_rpc {
@@ -457,92 +266,19 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
   }
 
   // Spawn macOS media event handler to process external control requests (media keys, Control Center)
-  #[cfg(all(feature = "macos-media", target_os = "macos"))]
-  if let Some(ref macos_media) = macos_media_manager {
-    if let Some(event_rx) = macos_media.take_event_rx() {
-      let app_for_macos = Arc::clone(&app);
-      tokio::spawn(async move {
-        handle_macos_media_events(event_rx, app_for_macos, shared_is_playing_for_macos).await;
-      });
-    }
-  }
 
   // Keep Now Playing metadata (including artwork URL from Web API playback state)
   // synchronized with Control Center.
-  #[cfg(all(feature = "macos-media", target_os = "macos"))]
-  if let Some(ref macos_media) = macos_media_manager {
-    let macos_media_for_metadata = Arc::clone(macos_media);
-    let app_for_macos_metadata = Arc::clone(&app);
-    tokio::spawn(async move {
-      let mut last_metadata: Option<MacosMetadata> = None;
-      let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(1));
-
-      loop {
-        interval.tick().await;
-        if let Ok(app) = app_for_macos_metadata.try_lock() {
-          update_macos_metadata(&macos_media_for_metadata, &mut last_metadata, &app);
-        }
-      }
-    });
-  }
-
-  #[cfg(all(feature = "windows-media", target_os = "windows"))]
-  if let Some(ref windows_media) = windows_media_manager {
-    if let Some(event_rx) = windows_media.take_event_rx() {
-      let app_for_windows = Arc::clone(&app);
-      tokio::spawn(async move {
-        handle_windows_media_events(event_rx, app_for_windows).await;
-      });
-    }
-  }
-
-  #[cfg(all(feature = "windows-media", target_os = "windows"))]
-  if let Some(ref windows_media) = windows_media_manager {
-    let windows_media_for_metadata = Arc::clone(windows_media);
-    let app_for_windows_metadata = Arc::clone(&app);
-    tokio::spawn(async move {
-      let mut last_metadata: Option<WindowsMetadata> = None;
-      let mut last_playing: Option<bool> = None; // Track play state
-      let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(1));
-
-      loop {
-        interval.tick().await;
-        if let Ok(app) = app_for_windows_metadata.try_lock() {
-          let snapshot_state =
-            update_windows_metadata(&windows_media_for_metadata, &mut last_metadata, &app);
-          // Native playback pushes its own state from the player events; an
-          // external device or a decoded source (over paused librespot) is
-          // polled here from the snapshot.
-          if app.native_track_info.is_none() || app.active_decoded_source() {
-            let (is_playing, position_ms) =
-              snapshot_state.unwrap_or((false, app.song_progress_ms as u64));
-            if last_playing != Some(is_playing) {
-              windows_media_for_metadata.set_playback_status(is_playing);
-              last_playing = Some(is_playing);
-            }
-            windows_media_for_metadata.set_position(position_ms);
-          } else {
-            last_playing = Some(app.native_is_playing.unwrap_or(false));
-          }
-        }
-      }
-    });
-  }
 
   // Clone MPRIS manager for player event handler
   #[cfg(all(feature = "streaming", feature = "mpris", target_os = "linux"))]
   let mpris_for_events = mpris_manager.clone();
 
   // Clone macOS media manager for player event handler
-  #[cfg(all(feature = "macos-media", target_os = "macos"))]
-  let macos_media_for_events = macos_media_manager.clone();
 
   // Clone MPRIS manager for UI loop (to update status on device changes)
   #[cfg(all(feature = "mpris", target_os = "linux"))]
   let mpris_for_ui = mpris_manager.clone();
-
-  #[cfg(all(feature = "windows-media", target_os = "windows"))]
-  let windows_media_for_events = windows_media_manager.clone();
 
   #[cfg(feature = "streaming")]
   let streaming_config = {
@@ -581,10 +317,6 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
       streaming_config: streaming_config.clone(),
       #[cfg(all(feature = "mpris", target_os = "linux"))]
       mpris_manager: mpris_for_events.clone(),
-      #[cfg(all(feature = "macos-media", target_os = "macos"))]
-      macos_media_manager: macos_media_for_events.clone(),
-      #[cfg(all(feature = "windows-media", target_os = "windows"))]
-      windows_media_manager: windows_media_for_events.clone(),
     });
   }
   // Kick off the deferred native-streaming startup: account probe, librespot
@@ -630,10 +362,6 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
       shared_is_playing: shared_is_playing_for_events,
       #[cfg(all(feature = "mpris", target_os = "linux"))]
       mpris_manager: mpris_for_events,
-      #[cfg(all(feature = "macos-media", target_os = "macos"))]
-      macos_media_manager: macos_media_for_events,
-      #[cfg(all(feature = "windows-media", target_os = "windows"))]
-      windows_media_manager: windows_media_for_events,
     });
   }
 
@@ -1360,7 +1088,7 @@ async fn handle_mpris_events(
 /// source is actually audible instead of the paused librespot session.
 /// Non-transport events (shuffle/loop) return `false` so existing behaviour is
 /// preserved.
-#[cfg(all(feature = "mpris", target_os = "linux", feature = "audio-decode",))]
+#[cfg(all(feature = "mpris", target_os = "linux", feature = "audio-decode"))]
 async fn route_decoded_mpris_event(
   event: &mpris::MprisEvent,
   app: &Arc<Mutex<App>>,
@@ -1500,137 +1228,11 @@ async fn route_decoded_mpris_event(
   }
 }
 
-/// Handle macOS media events from external sources (media keys, Control Center, AirPods, etc.)
-/// Routes control requests to the native streaming player
-#[cfg(all(feature = "macos-media", target_os = "macos"))]
-async fn handle_macos_media_events(
-  mut event_rx: tokio::sync::mpsc::UnboundedReceiver<macos_media::MacMediaEvent>,
-  app: Arc<Mutex<App>>,
-  shared_is_playing: Arc<std::sync::atomic::AtomicBool>,
-) {
-  use macos_media::MacMediaEvent;
-  use std::sync::atomic::Ordering;
-
-  while let Some(event) = event_rx.recv().await {
-    if !app.lock().await.user_config.behavior.enable_media_keys {
-      continue;
-    }
-
-    if route_apple_music_macos_event(&event, &mut *app.lock().await) {
-      continue;
-    }
-
-    // A decoded source (local file, Subsonic, radio, or YouTube) owns the
-    // session: route transport through the same IoEvents the keyboard uses
-    // (intercepted by the per-source route_*_event dispatchers before the
-    // Spotify network) so media keys follow the audible source instead of
-    // librespot. This must run *before* `active_streaming_player` below, since
-    // a paused librespot stays active while a decoded source is playing.
-    #[cfg(feature = "audio-decode")]
-    if route_decoded_macos_event(&event, &app).await {
-      continue;
-    }
-
-    let play_key = match &event {
-      MacMediaEvent::PlayPause => Some(None),
-      MacMediaEvent::Play => Some(Some(true)),
-      MacMediaEvent::Pause => Some(Some(false)),
-      _ => None,
-    };
-    if let Some(play) = play_key {
-      if app.lock().await.relay_party_play_key(play) {
-        continue;
-      }
-    }
-
-    if route_remote_spotify_macos_event(&event, &mut *app.lock().await, &shared_is_playing) {
-      continue;
-    }
-
-    // The local player takes the same paths as the TUI's play/pause, so the App
-    // state and the playbar follow at once (#985). Checked under the lock that
-    // runs the action: recovery can remove the player in between.
-    let local_key = match event {
-      MacMediaEvent::PlayPause => Some(None),
-      MacMediaEvent::Play => Some(Some(true)),
-      MacMediaEvent::Pause | MacMediaEvent::Stop => Some(Some(false)),
-      MacMediaEvent::Next | MacMediaEvent::Previous => None,
-    };
-    if let Some(play) = local_key {
-      let mut app_lock = app.lock().await;
-      let has_player = app_lock
-        .streaming_player
-        .as_ref()
-        .is_some_and(|player| player.is_available());
-      if has_player {
-        press_local_play_key(
-          &mut app_lock,
-          play,
-          shared_is_playing.load(Ordering::Relaxed),
-        );
-      } else if play != Some(false) && app_lock.native_parked_here() {
-        // A parked backend resumes through the fallback, which rebuilds it.
-        app_lock.dispatch_spotify_fallback(IoEvent::StartPlayback(None, None, None));
-      }
-      continue;
-    }
-
-    if player::active_streaming_player(&app).await.is_none() {
-      continue;
-    }
-
-    match event {
-      MacMediaEvent::Next => app.lock().await.next_track(),
-      MacMediaEvent::Previous => app.lock().await.previous_track(),
-      MacMediaEvent::PlayPause
-      | MacMediaEvent::Play
-      | MacMediaEvent::Pause
-      | MacMediaEvent::Stop => {}
-    }
-  }
-}
-
-/// While another Spotify device plays (a phone, a Connect speaker), a media key
-/// drives it through the same transport the keyboard uses, not the idle local
-/// player, which would swallow it (#797). Next/previous already went this way.
-#[cfg(all(feature = "macos-media", target_os = "macos"))]
-fn route_remote_spotify_macos_event(
-  event: &macos_media::MacMediaEvent,
-  app: &mut App,
-  shared_is_playing: &std::sync::atomic::AtomicBool,
-) -> bool {
-  use macos_media::MacMediaEvent;
-  use std::sync::atomic::Ordering;
-  let native_playing = local_player_is_playing(
-    shared_is_playing.load(Ordering::Relaxed),
-    app.native_is_playing,
-  );
-  if local_player_takes_media_keys(app.playback_owner(), native_playing) {
-    return false;
-  }
-  match event {
-    MacMediaEvent::PlayPause => app.toggle_playback(),
-    MacMediaEvent::Play => app.dispatch_spotify_fallback(IoEvent::StartPlayback(None, None, None)),
-    MacMediaEvent::Pause | MacMediaEvent::Stop => {
-      app.dispatch_spotify_fallback(IoEvent::PausePlayback)
-    }
-    MacMediaEvent::Next => app.next_track(),
-    MacMediaEvent::Previous => app.previous_track(),
-  }
-  true
-}
-
 /// Whether a media key (MPRIS, macOS) goes to the local librespot player. Not
 /// while another Spotify device owns playback: the local player is idle then and
 /// ignores it (#797). A local player that is itself playing still takes it, as
 /// in a pull-back that Spotify has not confirmed yet (#693).
-#[cfg(all(
-  feature = "streaming",
-  any(
-    all(feature = "mpris", target_os = "linux"),
-    all(feature = "macos-media", target_os = "macos")
-  )
-))]
+#[cfg(all(feature = "streaming", all(feature = "mpris", target_os = "linux")))]
 fn local_player_takes_media_keys(owner: PlaybackOwner, native_playing: bool) -> bool {
   native_playing || owner != PlaybackOwner::Spotify
 }
@@ -1674,13 +1276,7 @@ fn play_key_goes_to_local_player(
 /// player as playing only while the App agrees, so PlayPause pauses the other
 /// device instead of resuming here. An active pull-back (#693) has the App
 /// flag set.
-#[cfg(all(
-  feature = "streaming",
-  any(
-    all(feature = "mpris", target_os = "linux"),
-    all(feature = "macos-media", target_os = "macos")
-  )
-))]
+#[cfg(all(feature = "streaming", all(feature = "mpris", target_os = "linux")))]
 fn local_player_is_playing(shared_is_playing: bool, native_is_playing: Option<bool>) -> bool {
   shared_is_playing && native_is_playing != Some(false)
 }
@@ -1688,13 +1284,7 @@ fn local_player_is_playing(shared_is_playing: bool, native_is_playing: Option<bo
 /// A play key (`None` toggles, `Some(true)` plays, `Some(false)` pauses or
 /// stops) on the local player, through the same App paths as the TUI's
 /// play/pause, so the App's play state follows at once (#985).
-#[cfg(all(
-  feature = "streaming",
-  any(
-    all(feature = "mpris", target_os = "linux"),
-    all(feature = "macos-media", target_os = "macos")
-  )
-))]
+#[cfg(all(feature = "streaming", all(feature = "mpris", target_os = "linux")))]
 fn press_local_play_key(app: &mut App, play: Option<bool>, shared_is_playing: bool) {
   if play_key_resumes(play, app.native_is_playing, shared_is_playing) {
     app.resume_native_playback();
@@ -1705,13 +1295,7 @@ fn press_local_play_key(app: &mut App, play: Option<bool>, shared_is_playing: bo
 
 /// Whether a play key resumes. A toggle reads the App's own play state first:
 /// librespot's last event can be stale.
-#[cfg(all(
-  feature = "streaming",
-  any(
-    all(feature = "mpris", target_os = "linux"),
-    all(feature = "macos-media", target_os = "macos")
-  )
-))]
+#[cfg(all(feature = "streaming", all(feature = "mpris", target_os = "linux")))]
 fn play_key_resumes(
   play: Option<bool>,
   native_is_playing: Option<bool>,
@@ -1720,221 +1304,10 @@ fn play_key_resumes(
   play.unwrap_or_else(|| !native_is_playing.unwrap_or(shared_is_playing))
 }
 
-/// While Music owns playback, a media key that still reaches spotatui drives
-/// Music through the same transport the keyboard uses. There is no native
-/// player to toggle.
-#[cfg(all(feature = "macos-media", target_os = "macos"))]
-fn route_apple_music_macos_event(event: &macos_media::MacMediaEvent, app: &mut App) -> bool {
-  use macos_media::MacMediaEvent;
-  if !app.apple_music_owns_playback() {
-    return false;
-  }
-  match event {
-    MacMediaEvent::PlayPause => app.toggle_playback(),
-    MacMediaEvent::Play => app.set_apple_music_playing(true),
-    MacMediaEvent::Pause | MacMediaEvent::Stop => app.set_apple_music_playing(false),
-    MacMediaEvent::Next => app.next_track(),
-    MacMediaEvent::Previous => app.previous_track(),
-  }
-  true
-}
-
-/// Route a macOS media transport event through the standard dispatch path when
-/// any decoded source (local file, Subsonic, internet radio, or YouTube) owns
-/// the session.
-///
-/// Returns `true` if the event was consumed (and the caller must skip the
-/// streaming-player branches). Play/pause/next/previous/stop map onto the same
-/// `IoEvent`s the keyboard uses; the per-source `route_*_event` dispatchers
-/// intercept them before the Spotify network, so the control lands on whichever
-/// source is actually audible instead of the paused librespot session.
-#[cfg(all(feature = "macos-media", target_os = "macos", feature = "audio-decode",))]
-async fn route_decoded_macos_event(
-  event: &macos_media::MacMediaEvent,
-  app: &Arc<Mutex<App>>,
-) -> bool {
-  use macos_media::MacMediaEvent;
-
-  let mut app_lock = app.lock().await;
-  // Read the live source-player state up front, then drop the borrow so the
-  // immutable read does not conflict with the `&mut self` dispatch calls below.
-  // A decoded claim with no player (a start in flight, a lost output device)
-  // consumes the event: nothing can serve it, and librespot must not.
-  let Some(player) = app_lock.active_decoded_player() else {
-    return app_lock.active_decoded_source();
-  };
-  let is_paused = app_lock.decoded_player_paused(player);
-
-  match event {
-    MacMediaEvent::PlayPause => {
-      if is_paused {
-        app_lock.dispatch(IoEvent::StartPlayback(None, None, None));
-      } else {
-        app_lock.dispatch(IoEvent::PausePlayback);
-      }
-    }
-    MacMediaEvent::Play => {
-      app_lock.dispatch(IoEvent::StartPlayback(None, None, None));
-    }
-    MacMediaEvent::Pause | MacMediaEvent::Stop => {
-      app_lock.dispatch(IoEvent::PausePlayback);
-    }
-    MacMediaEvent::Next => {
-      app_lock.dispatch(IoEvent::NextTrack);
-    }
-    MacMediaEvent::Previous => {
-      app_lock.dispatch(IoEvent::PreviousTrack);
-    }
-  }
-  true
-}
-
-#[cfg(all(feature = "windows-media", target_os = "windows"))]
-async fn handle_windows_media_events(
-  mut event_rx: tokio::sync::mpsc::UnboundedReceiver<smtc_tokio::WindowsMediaEvent>,
-  app: Arc<Mutex<App>>,
-) {
-  use smtc_tokio::WindowsMediaEvent;
-
-  while let Some(event) = event_rx.recv().await {
-    if !app.lock().await.user_config.behavior.enable_media_keys {
-      continue;
-    }
-
-    // A decoded source (local file, Subsonic, radio, or YouTube) owns the
-    // session: route transport through the same IoEvents the keyboard uses
-    // (intercepted by the per-source route_*_event dispatchers before the
-    // Spotify network) so SMTC controls follow the audible source instead of
-    // librespot. This must run *before* the streaming-player branches below,
-    // since a paused librespot stays active while a decoded source is playing.
-    #[cfg(feature = "audio-decode")]
-    if route_decoded_windows_event(&event, &app).await {
-      continue;
-    }
-
-    let play_key = match &event {
-      WindowsMediaEvent::Play => Some(Some(true)),
-      WindowsMediaEvent::Pause => Some(Some(false)),
-      _ => None,
-    };
-    if let Some(play) = play_key {
-      if app.lock().await.relay_party_play_key(play) {
-        continue;
-      }
-    }
-
-    // The local player takes the same paths as the TUI's play/pause, so the App
-    // state and the playbar follow at once (#985). Checked under the lock that
-    // runs the action: recovery can remove the player in between.
-    let play = match event {
-      WindowsMediaEvent::Play => Some(true),
-      WindowsMediaEvent::Pause | WindowsMediaEvent::Stop => Some(false),
-      _ => None,
-    };
-    if let Some(play) = play {
-      let mut app_lock = app.lock().await;
-      let has_player = app_lock
-        .streaming_player
-        .as_ref()
-        .is_some_and(|player| player.is_available());
-      if has_player && app_lock.native_track_info.is_some() {
-        if play {
-          app_lock.resume_native_playback();
-        } else {
-          app_lock.pause_native_playback();
-        }
-      } else if play {
-        app_lock.dispatch_spotify_fallback(IoEvent::StartPlayback(None, None, None));
-      } else {
-        app_lock.dispatch_spotify_fallback(IoEvent::PausePlayback);
-      }
-      continue;
-    }
-
-    let player_opt = player::active_streaming_player(&app).await;
-
-    let is_native_loaded = app.lock().await.native_track_info.is_some();
-
-    match event {
-      WindowsMediaEvent::Next => {
-        app.lock().await.next_track();
-      }
-      WindowsMediaEvent::Previous => {
-        app.lock().await.previous_track();
-      }
-      WindowsMediaEvent::Play | WindowsMediaEvent::Pause | WindowsMediaEvent::Stop => {}
-      WindowsMediaEvent::SetPosition(pos) => {
-        if let Some(player) = &player_opt {
-          if is_native_loaded {
-            player.seek(pos as u32);
-            continue;
-          }
-        }
-        let mut app_lock = app.lock().await;
-        app_lock.song_progress_ms = pos as u128;
-        app_lock.dispatch_spotify_fallback(IoEvent::Seek(pos as u32));
-      }
-    }
-  }
-}
-
-/// Route a Windows SMTC media transport event through the standard dispatch
-/// path when any decoded source (local file, Subsonic, internet radio, or
-/// YouTube) owns the session.
-///
-/// Returns `true` if the event was consumed (and the caller must skip the
-/// streaming-player branches). Play/pause/next/previous/stop/seek map onto the
-/// same `IoEvent`s the keyboard uses; the per-source `route_*_event` dispatchers
-/// intercept them before the Spotify network, so the control lands on whichever
-/// source is actually audible instead of the paused librespot session.
-#[cfg(all(
-  feature = "windows-media",
-  target_os = "windows",
-  feature = "audio-decode",
-))]
-async fn route_decoded_windows_event(
-  event: &smtc_tokio::WindowsMediaEvent,
-  app: &Arc<Mutex<App>>,
-) -> bool {
-  use smtc_tokio::WindowsMediaEvent;
-
-  let mut app_lock = app.lock().await;
-  // Only consume the event while a decoded source owns the session; otherwise
-  // fall through to the streaming-player branches for Spotify/librespot.
-  // A decoded claim with no player (a start in flight, a lost output device)
-  // consumes the event: nothing can serve it, and librespot must not.
-  if app_lock.active_decoded_player().is_none() {
-    return app_lock.active_decoded_source();
-  }
-
-  match event {
-    WindowsMediaEvent::Play => {
-      app_lock.dispatch(IoEvent::StartPlayback(None, None, None));
-    }
-    WindowsMediaEvent::Pause | WindowsMediaEvent::Stop => {
-      app_lock.dispatch(IoEvent::PausePlayback);
-    }
-    WindowsMediaEvent::Next => {
-      app_lock.dispatch(IoEvent::NextTrack);
-    }
-    WindowsMediaEvent::Previous => {
-      app_lock.dispatch(IoEvent::PreviousTrack);
-    }
-    WindowsMediaEvent::SetPosition(pos) => {
-      app_lock.song_progress_ms = *pos as u128;
-      app_lock.dispatch(IoEvent::Seek(*pos as u32));
-    }
-  }
-  true
-}
-
 #[cfg(all(
   test,
   feature = "streaming",
-  any(
-    all(feature = "mpris", target_os = "linux"),
-    all(feature = "macos-media", target_os = "macos")
-  )
+  all(feature = "mpris", target_os = "linux")
 ))]
 mod media_key_tests {
   use super::*;

@@ -283,25 +283,6 @@ fn handle_string_edit(key: Key, app: &mut App) {
       if let Some(setting) = app.settings_items.get_mut(app.view.settings_selected_index) {
         let new_value = app.view.settings_edit_buffer.clone();
 
-        #[cfg(feature = "self-update")]
-        if let Some(error) = (setting.id == "behavior.auto_update_delay")
-          .then(|| crate::core::user_config::parse_update_delay_secs(&new_value))
-          .and_then(Result::err)
-        {
-          let detail = match new_value.trim().chars().last() {
-            Some('d') => strings.delay_days,
-            Some('h') => strings.delay_hours,
-            Some('m') => strings.delay_minutes,
-            Some('s') => strings.delay_seconds,
-            _ => strings.delay_number,
-          };
-          app.handle_error_with_message(
-            anyhow::anyhow!("Invalid delay format: {}", error),
-            strings.invalid_delay(detail),
-          );
-          return;
-        }
-
         if let Some(error) = (setting.id == "behavior.streaming_audio_cache_limit")
           .then(|| crate::core::user_config::parse_audio_cache_limit(&new_value))
           .and_then(Result::err)

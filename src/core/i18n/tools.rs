@@ -1,6 +1,5 @@
 //! Visible DJ tool summaries; protocol and model-facing tool text stays unchanged.
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct ToolStrings {
   pub skipped: &'static str,
   pub vibe_set: &'static str,

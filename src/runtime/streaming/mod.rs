@@ -8,7 +8,7 @@ use crate::core::user_config::StartupBehavior;
 pub(super) mod launch;
 
 /// Soloist runs only when it is compiled in and Spotify ships a build for this CPU.
-#[cfg(all(feature = "streaming", any(feature = "tui", feature = "gui")))]
+#[cfg(all(feature = "streaming", feature = "tui"))]
 pub(super) fn effective_engine(
   setting: crate::core::user_config::PlaybackEngine,
   soloist_compiled: bool,
@@ -362,7 +362,7 @@ mod tests {
   }
 }
 
-#[cfg(all(test, feature = "streaming", any(feature = "tui", feature = "gui")))]
+#[cfg(all(test, feature = "streaming", feature = "tui"))]
 mod engine_tests {
   use super::effective_engine;
   use crate::core::user_config::PlaybackEngine;

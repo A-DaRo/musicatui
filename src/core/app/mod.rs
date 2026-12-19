@@ -1,6 +1,5 @@
 use crate::core::action::LibraryTarget;
 use crate::core::geometry::Viewport;
-use crate::core::gui_layout::GuiLayout;
 use crate::core::input::Key;
 use crate::core::pagination::{CursorPaged, Paged};
 use crate::core::pane::{Pane, PaneNode};
@@ -156,8 +155,6 @@ mod transport;
 mod view;
 mod views;
 pub use views::View;
-#[cfg(feature = "gui")]
-mod visualizer_look;
 mod volume;
 mod welcome;
 
@@ -417,10 +414,6 @@ pub struct App {
   /// The Music.app remote: whether it owns playback, the handoff generation
   /// and the last status it reported.
   apple_music: crate::infra::apple_music::RemoteState,
-  /// Lets an Apple Music claim withdraw spotatui's own Now Playing entry, so
-  /// Music's is the only one.
-  #[cfg(all(feature = "macos-media", target_os = "macos"))]
-  macos_media_manager: Option<Arc<crate::infra::macos_media::MacMediaManager>>,
   /// The Qobuz sidebar rows (favorites, playlists, albums) shown by the Qobuz
   /// browser. Populated by `GetQobuzPlaylists` dispatch.
   qobuz_playlists: Vec<PlaylistInfo>,
@@ -520,8 +513,6 @@ pub struct App {
   /// Whether the current `lyrics` carry real LRC timestamps rather than
   /// synthesized evenly-spaced ones derived from plain lyrics.
   lyrics_synced: bool,
-  pub global_song_count: Option<u64>,
-  pub global_song_count_failed: bool,
   // Settings screen state
   pub settings_items: Vec<SettingItem>,
   settings_saved_items: Vec<SettingItem>,
@@ -587,14 +578,8 @@ pub struct App {
   /// The liked marks the Search revision last counted.
   search_liked_view: Vec<String>,
   /// The liked marks the LikedMarks revision last counted.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   liked_marks_view: Vec<String>,
-  /// The desktop shell's updater; `None` without one.
-  #[cfg(feature = "gui")]
-  update_status: Option<crate::core::update::UpdateStatus>,
-  /// The player-bar visualizer's look from `visualizer.yml`.
-  #[cfg(feature = "gui")]
-  visualizer_look: crate::core::visualizer_look::VisualizerLook,
   /// The decoded-source list whose rows landed in the track table.
   source_table_uri: Option<String>,
   track_table_view: TrackTableView,

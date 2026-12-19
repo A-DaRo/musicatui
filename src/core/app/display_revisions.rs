@@ -3,7 +3,7 @@ use super::*;
 #[derive(Clone, Copy)]
 pub enum DisplayDomain {
   /// The GUI window layout; first, so a page has it before the route draws the frame.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   PaneLayout,
   Route,
   Status,
@@ -35,13 +35,10 @@ pub enum DisplayDomain {
   /// Spotify's recently played tracks.
   RecentlyPlayed,
   /// The liked track ids among the rows a frontend can show.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   LikedMarks,
   /// The settings rows a frontend offers.
   Settings,
-  /// The desktop shell's updater.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
-  Update,
   /// The podcast show the app holds for its show page, with its episodes.
   Show,
   /// The spotatui announcement that is active now.
@@ -50,8 +47,6 @@ pub enum DisplayDomain {
 
 /// Per-domain revisions that move only when that domain's displayed state changed.
 #[derive(Default, Clone, Copy)]
-#[cfg_attr(feature = "gui", derive(serde::Serialize))]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct DisplayRevisions {
   pane_layout: u64,
   route: u64,
@@ -77,14 +72,13 @@ pub struct DisplayRevisions {
   recently_played: u64,
   liked_marks: u64,
   settings: u64,
-  update: u64,
   show: u64,
   announcement: u64,
 }
 
 impl DisplayDomain {
   /// Every domain, in declaration order.
-  pub const ALL: [DisplayDomain; 27] = [
+  pub const ALL: [DisplayDomain; 26] = [
     DisplayDomain::PaneLayout,
     DisplayDomain::Route,
     DisplayDomain::Status,
@@ -109,7 +103,6 @@ impl DisplayDomain {
     DisplayDomain::RecentlyPlayed,
     DisplayDomain::LikedMarks,
     DisplayDomain::Settings,
-    DisplayDomain::Update,
     DisplayDomain::Show,
     DisplayDomain::Announcement,
   ];
@@ -142,14 +135,13 @@ impl DisplayRevisions {
       DisplayDomain::RecentlyPlayed => &mut self.recently_played,
       DisplayDomain::LikedMarks => &mut self.liked_marks,
       DisplayDomain::Settings => &mut self.settings,
-      DisplayDomain::Update => &mut self.update,
       DisplayDomain::Show => &mut self.show,
       DisplayDomain::Announcement => &mut self.announcement,
     };
     *slot = slot.wrapping_add(1);
   }
 
-  #[cfg(any(test, feature = "gui"))]
+  #[cfg(test)]
   pub fn get(&self, domain: DisplayDomain) -> u64 {
     match domain {
       DisplayDomain::PaneLayout => self.pane_layout,
@@ -176,7 +168,6 @@ impl DisplayRevisions {
       DisplayDomain::RecentlyPlayed => self.recently_played,
       DisplayDomain::LikedMarks => self.liked_marks,
       DisplayDomain::Settings => self.settings,
-      DisplayDomain::Update => self.update,
       DisplayDomain::Show => self.show,
       DisplayDomain::Announcement => self.announcement,
     }
@@ -195,37 +186,8 @@ impl App {
   }
 
   /// A copy of every display revision, for a frontend to diff against.
-  #[cfg(any(test, feature = "gui"))]
+  #[cfg(test)]
   pub fn display_revisions(&self) -> DisplayRevisions {
     self.display_revisions
-  }
-
-  /// The playback view the Playback revision counted.
-  #[cfg(feature = "gui")]
-  pub(crate) fn playback_view(&self) -> &super::PlaybackView {
-    &self.playback_view
-  }
-
-  /// The queue view the Queue revision counted.
-  #[cfg(feature = "gui")]
-  pub(crate) fn queue_view(&self) -> &(Option<QueueState>, Vec<TrackInfo>, Option<TrackInfo>) {
-    &self.queue_view
-  }
-
-  #[cfg(feature = "gui")]
-  pub(crate) fn update_status(&self) -> Option<&crate::core::update::UpdateStatus> {
-    self.update_status.as_ref()
-  }
-
-  #[cfg(feature = "gui")]
-  pub(crate) fn set_update_status(&mut self, status: crate::core::update::UpdateStatus) {
-    if self.update_status.as_ref() != Some(&status) {
-      // The Updates rows show only with an updater.
-      if self.update_status.is_none() {
-        self.display_revisions.bump(DisplayDomain::Settings);
-      }
-      self.update_status = Some(status);
-      self.display_revisions.bump(DisplayDomain::Update);
-    }
   }
 }

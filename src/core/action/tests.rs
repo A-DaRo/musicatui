@@ -3520,31 +3520,6 @@ fn set_setting_refuses_invalid_audio_cache_limits_without_writing() {
   assert_eq!(std::fs::read(path).unwrap(), written);
 }
 
-#[cfg(feature = "self-update")]
-#[test]
-fn set_setting_refuses_an_auto_update_delay_that_does_not_parse() {
-  use crate::core::action::SettingInput;
-  use crate::core::user_config::UserConfigPaths;
-
-  let dir = tempfile::tempdir().unwrap();
-  let (mut app, _rx) = app_with_channel();
-  app.user_config.path_to_config = Some(UserConfigPaths {
-    config_file_path: dir.path().join("config.yml"),
-  });
-  let delay = |text: &str| Action::SetSetting {
-    id: "behavior.auto_update_delay".to_string(),
-    value: SettingInput::Text(text.to_string()),
-  };
-
-  let bad = app.apply(delay("1 week"));
-  assert_eq!(bad, ActionOutcome::SettingsSaved { saved: false });
-  assert!(!dir.path().join("config.yml").exists());
-
-  let good = app.apply(delay("2h"));
-  assert_eq!(good, ActionOutcome::SettingsSaved { saved: true });
-  assert_eq!(app.user_config.behavior.auto_update_delay, "2h");
-}
-
 #[test]
 fn set_setting_pushes_the_settings_rows_even_when_the_write_fails() {
   use crate::core::action::SettingInput;

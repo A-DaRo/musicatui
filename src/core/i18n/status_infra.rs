@@ -1,7 +1,6 @@
 //! User-visible infrastructure status messages. Raw diagnostics remain untranslated.
 
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct InfraStatusStrings {
   pub sync_spotify_not_connected: &'static str,
   pub sync_qobuz_not_logged_in: &'static str,

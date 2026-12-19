@@ -1,6 +1,5 @@
 //! Frontend-neutral, serializable UI messages. Add English fields first; each
 //! translated instance inherits untranslated fields from its English instance.
-pub mod gui;
 pub mod help;
 mod locale;
 mod message;
@@ -18,13 +17,11 @@ pub mod tools;
 pub use locale::{system_language, Language};
 
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct Strings {
   pub recap: recap::RecapStrings,
   pub onboarding: onboarding::OnboardingStrings,
   pub popups: popups::PopupStrings,
   pub status: StatusStrings,
-  pub gui: gui::GuiStrings,
   pub screens: screens::ScreenStrings,
   pub settings: settings::SettingsStrings,
   pub sidebar: sidebar::SidebarStrings,
@@ -41,7 +38,6 @@ pub static EN: Strings = Strings {
     runtime: status_runtime::EN,
     tools: tools::EN,
   },
-  gui: gui::EN,
   screens: screens::EN,
   settings: settings::EN,
   sidebar: sidebar::EN,
@@ -60,7 +56,6 @@ pub static ZH_HANS: Strings = Strings {
     runtime: status_runtime::ZH_HANS,
     tools: tools::ZH_HANS,
   },
-  gui: gui::ZH_HANS,
   screens: screens::ZH_HANS,
   settings: settings::ZH_HANS,
   sidebar: sidebar::ZH_HANS,
@@ -80,7 +75,6 @@ pub static ZH_HANT: Strings = Strings {
     runtime: status_runtime::ZH_HANT,
     tools: tools::ZH_HANT,
   },
-  gui: gui::ZH_HANT,
   screens: screens::ZH_HANT,
   settings: settings::ZH_HANT,
   sidebar: sidebar::ZH_HANT,
@@ -89,7 +83,6 @@ pub static ZH_HANT: Strings = Strings {
 };
 
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct StatusStrings {
   pub tools: tools::ToolStrings,
   pub app: status_app::AppStatusStrings,

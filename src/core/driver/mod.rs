@@ -18,7 +18,6 @@
 //! seconds, instead of leaving a silently frozen playbar.
 
 mod plan;
-mod play_count;
 mod presence;
 #[cfg(any(feature = "audio-viz", feature = "audio-viz-cpal"))]
 mod viz_capture;
@@ -142,7 +141,7 @@ pub enum VizNeed {
   /// Only the capture: the frontend reads `Driver::recent_audio` or
   /// `Driver::spectrum` itself and closes a failed capture to try again; no
   /// status message.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   Samples,
 }
 
@@ -174,7 +173,6 @@ pub struct Driver {
   /// The item and position the last tick saw, so "Up next" refreshes on every
   /// playback transition, a repeated track included.
   last_playback_mark: plan::PlaybackMark,
-  play_counter: play_count::PlayCounter,
   /// Cache key (URL / file URI) of the cover art last requested, so the
   /// per-tick cover-art evaluation dispatches a fetch only when the resolved
   /// art changes.
@@ -258,7 +256,6 @@ impl Driver {
       window_title: presence::WindowTitleState::default(),
       last_track_identity: None,
       last_playback_mark: plan::PlaybackMark::default(),
-      play_counter: play_count::PlayCounter::default(),
       #[cfg(feature = "art-decode")]
       last_cover_art_key: None,
       last_session_save: None,
@@ -329,8 +326,6 @@ impl Driver {
     // path.
     let playing = {
       let snapshot = crate::infra::media_metadata::tracking_playback_snapshot(app);
-
-      self.play_counter.tick(app, snapshot.as_ref());
 
       // Lyrics fire once per track (identity latch): their inputs — title,
       // artist, duration — ARE the identity, so they are correct at the
@@ -932,7 +927,7 @@ impl Driver {
 
   /// The open capture's newest tenth of a second, for `VizNeed::Samples`.
   #[cfg(any(feature = "audio-viz", feature = "audio-viz-cpal"))]
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub fn recent_audio(&self) -> Option<audio::RecentAudio> {
     self.audio_capture.current()?.recent_audio()
   }
@@ -940,7 +935,7 @@ impl Driver {
   /// cava's next frame from the open capture at `bars` bands, for a frontend
   /// that asked for `VizNeed::Samples` and draws the terminal's styles.
   #[cfg(any(feature = "audio-viz", feature = "audio-viz-cpal"))]
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub fn spectrum(&self, bars: usize) -> Option<audio::SpectrumData> {
     self.audio_capture.current()?.get_spectrum(bars)
   }
@@ -965,9 +960,6 @@ impl Driver {
     // A persisted non-Spotify active source needs its sidebar data loaded
     // too (all of these are inert no-ops when the feature is off).
     app.load_source_sidebar(app.active_source);
-    if app.user_config.behavior.enable_global_song_count {
-      app.dispatch(IoEvent::FetchGlobalSongCount);
-    }
     app.dispatch(IoEvent::FetchAnnouncements);
 
     // `--play-file`: kick off local playback now that dispatch is wired.

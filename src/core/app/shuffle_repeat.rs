@@ -126,7 +126,7 @@ impl App {
   /// client's property instead, because reaching this method at all means a
   /// decoded source (radio, or the queue slot) owns playback and the Spotify
   /// context is not what the user is listening to.
-  #[cfg(all(feature = "mpris", target_os = "linux", feature = "audio-decode",))]
+  #[cfg(all(feature = "mpris", target_os = "linux", feature = "audio-decode"))]
   pub fn set_decoded_shuffle(&mut self, on: bool) -> bool {
     if !self.active_queueable_decoded_source() {
       return false;

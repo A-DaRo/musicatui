@@ -813,29 +813,6 @@ impl App {
           .to_string(),
         value: SettingValue::Bool(self.user_config.behavior.pin_community_playlist),
       },
-      #[cfg(feature = "telemetry")]
-      SettingItem {
-        id: "behavior.enable_global_song_count".to_string(),
-        name: strings.behavior_enable_global_song_count_name.to_string(),
-        description: strings
-          .behavior_enable_global_song_count_description
-          .to_string(),
-        value: SettingValue::Bool(self.user_config.behavior.enable_global_song_count),
-      },
-      #[cfg(feature = "self-update")]
-      SettingItem {
-        id: "behavior.disable_auto_update".to_string(),
-        name: strings.behavior_disable_auto_update_name.to_string(),
-        description: strings.behavior_disable_auto_update_description.to_string(),
-        value: SettingValue::Bool(self.user_config.behavior.disable_auto_update),
-      },
-      #[cfg(feature = "self-update")]
-      SettingItem {
-        id: "behavior.auto_update_delay".to_string(),
-        name: strings.behavior_auto_update_delay_name.to_string(),
-        description: strings.behavior_auto_update_delay_description.to_string(),
-        value: SettingValue::String(self.user_config.behavior.auto_update_delay.clone()),
-      },
       SettingItem {
         id: "behavior.announcement_feed_url".to_string(),
         name: strings.behavior_announcement_feed_url_name.to_string(),

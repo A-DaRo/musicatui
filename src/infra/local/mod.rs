@@ -496,7 +496,7 @@ pub(crate) fn extract_embedded_cover(path: &Path) -> Result<image::DynamicImage>
 }
 
 /// The first embedded cover picture of a local audio file, undecoded and at most `max_bytes`; synchronous file I/O.
-#[cfg_attr(not(any(feature = "gui", feature = "art-decode")), allow(dead_code))]
+#[cfg_attr(not(feature = "art-decode"), allow(dead_code))]
 pub(crate) fn embedded_cover_bytes(path: &Path, max_bytes: usize) -> Result<Vec<u8>> {
   let tagged = read_from_path(path).with_context(|| format!("reading tags from {:?}", path))?;
   let tag = tagged

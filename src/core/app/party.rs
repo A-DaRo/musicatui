@@ -104,14 +104,7 @@ impl App {
   }
 
   /// An OS play (`Some(true)`), pause (`Some(false)`) or play/pause (`None`) key for a relaying guest.
-  #[cfg_attr(
-    not(any(
-      all(feature = "mpris", target_os = "linux"),
-      all(feature = "macos-media", target_os = "macos"),
-      all(feature = "windows-media", target_os = "windows")
-    )),
-    allow(dead_code)
-  )]
+  #[cfg_attr(not(all(feature = "mpris", target_os = "linux")), allow(dead_code))]
   pub(crate) fn relay_party_play_key(&mut self, play: Option<bool>) -> bool {
     match play {
       None => self.relay_party_toggle(),

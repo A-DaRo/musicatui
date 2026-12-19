@@ -10,22 +10,16 @@ use crate::core::migrations::{
   apply_legacy_client_config_migration, apply_legacy_config_radio_station_migration,
   apply_legacy_config_runtime_state_migration,
 };
-use crate::core::onboarding::{Onboarding, OnboardingAnswer, OnboardingPrompt};
+use crate::core::onboarding::Onboarding;
 use crate::core::state::{PersistedRuntimeState, RuntimeState};
 use crate::core::user_config::{
   validate_tick_rate_milliseconds, BehaviorConfig, StartupBehavior, UserConfig, UserConfigPaths,
 };
 use crate::infra::network::IoEvent;
-use anyhow::{anyhow, Context, Result};
+use anyhow::Result;
 use backtrace::Backtrace;
 use log::info;
-use std::{
-  fs,
-  io::Write,
-  panic,
-  path::{Path, PathBuf},
-  sync::Arc,
-};
+use std::{io::Write, panic, path::PathBuf, sync::Arc};
 use tokio::sync::Mutex;
 
 #[cfg(all(target_os = "linux", feature = "streaming"))]
@@ -197,86 +191,6 @@ pub(super) fn install_panic_hook() {
   }));
 }
 
-/// Prompt once for the anonymous global song counter opt-in and persist the
-/// choice into `config.yml`. Asked before the first-run source picker so the
-/// answer applies to whichever source(s) the user sets up. Non-interactive runs
-/// default to opt-out so telemetry is never enabled for a user we couldn't ask.
-fn prompt_global_song_count_opt_in(
-  user_config: &mut UserConfig,
-  first_run: bool,
-  saved_answer: Option<bool>,
-  onboarding: &dyn Onboarding,
-) -> Result<()> {
-  if !should_prompt_global_song_count(first_run, saved_answer.is_some()) {
-    return Ok(());
-  }
-
-  let config_paths = match &user_config.path_to_config {
-    Some(path) => path,
-    None => {
-      user_config.get_or_build_paths()?;
-      user_config.path_to_config.as_ref().unwrap()
-    }
-  };
-
-  if !first_run && config_paths.config_file_path.exists() {
-    let contents = fs::read_to_string(&config_paths.config_file_path)?;
-    // The typed loader accepts some configs (e.g. duplicate plugin commands)
-    // that cannot be patched as a YAML Value. Stay opted out without repeatedly
-    // asking for an answer that cannot be saved.
-    if serde_yaml::from_str::<serde_yaml::Value>(&contents).is_err() {
-      user_config.behavior.enable_global_song_count = false;
-      return Ok(());
-    }
-  }
-
-  let interactive = onboarding.is_interactive();
-  let enable = if interactive {
-    matches!(
-      onboarding.ask(&global_song_counter_prompt(onboarding.strings()))?,
-      OnboardingAnswer::Yes
-    )
-  } else {
-    // Never enable anonymous telemetry for a user we couldn't prompt.
-    false
-  };
-
-  user_config.behavior.enable_global_song_count = enable;
-
-  if let Err(e) = persist_global_song_count(&config_paths.config_file_path, enable) {
-    log::warn!(
-      "could not save the global song counter answer to {}: {e}",
-      config_paths.config_file_path.display()
-    );
-    if interactive {
-      onboarding.info(
-        &onboarding
-          .strings()
-          .status
-          .runtime
-          .song_counter_save_failed(&config_paths.config_file_path.display().to_string()),
-      );
-    }
-    return Ok(());
-  }
-
-  if interactive {
-    if enable {
-      onboarding.info(onboarding.strings().status.runtime.song_counter_thanks);
-    } else {
-      onboarding.info(onboarding.strings().status.runtime.song_counter_opted_out);
-    }
-  }
-
-  Ok(())
-}
-
-/// A genuine first run has no answer yet; a stale config predating the setting
-/// is asked again on a later launch.
-fn should_prompt_global_song_count(first_run: bool, config_has_answer: bool) -> bool {
-  first_run || !config_has_answer
-}
-
 /// How boot obtains a Spotify session.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SpotifyAuthMode {
@@ -304,59 +218,6 @@ fn spotify_auth_mode(
       Some(_) => SpotifyAuthMode::CachedOrFail,
     }
   }
-}
-
-fn global_song_counter_prompt(strings: &crate::core::i18n::Strings) -> OnboardingPrompt {
-  OnboardingPrompt::Confirm {
-    title: strings.status.runtime.song_counter_title.to_string(),
-    body: strings.status.runtime.song_counter_body.to_string(),
-    question: strings.status.runtime.song_counter_question.to_string(),
-  }
-}
-
-/// Merge `enable` into the `behavior` section of `config.yml`, creating the file
-/// when absent. Sibling keys are preserved; this hand-patch bypasses
-/// `UserConfig::save_config` on purpose: a full save writes every default back
-/// into a config that predates the setting, and a written key reads as chosen.
-fn persist_global_song_count(config_file_path: &Path, enable: bool) -> Result<()> {
-  let config_yml = match fs::read_to_string(config_file_path) {
-    Ok(config) => config,
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-    Err(error) => {
-      return Err(error).with_context(|| format!("reading {}", config_file_path.display()))
-    }
-  };
-
-  let mut config: serde_yaml::Value = if config_yml.trim().is_empty() {
-    serde_yaml::Value::Mapping(serde_yaml::Mapping::new())
-  } else {
-    serde_yaml::from_str(&config_yml)?
-  };
-
-  let map = config
-    .as_mapping_mut()
-    .ok_or_else(|| anyhow!("{} is not a YAML mapping", config_file_path.display()))?;
-  let behavior = map
-    .entry(serde_yaml::Value::String("behavior".to_string()))
-    .or_insert(serde_yaml::Value::Null);
-  if behavior.is_null() {
-    *behavior = serde_yaml::Value::Mapping(serde_yaml::Mapping::new());
-  }
-  let behavior_map = behavior.as_mapping_mut().ok_or_else(|| {
-    anyhow!(
-      "`behavior` in {} is not a YAML mapping",
-      config_file_path.display()
-    )
-  })?;
-  behavior_map.insert(
-    serde_yaml::Value::String("enable_global_song_count".to_string()),
-    serde_yaml::Value::Bool(enable),
-  );
-
-  let updated_config = serde_yaml::to_string(&config)?;
-  auth::write_private_file_atomic(config_file_path, updated_config.as_bytes())?;
-
-  Ok(())
 }
 
 fn apply_configured_runtime_defaults(
@@ -432,18 +293,13 @@ pub(super) struct BootOptions {
   pub(super) subcommand: Option<String>,
   pub(super) reconfigure_auth: bool,
   pub(super) play_file: Option<String>,
-  pub(super) no_update: bool,
 }
 
 /// The shared bootstrap sequence: user config, runtime state, the persisted
 /// playback session, client credentials, Spotify authentication (joined with
 /// the auto-update check), and `App` construction. Frontend-neutral: every
 /// interactive step goes through `onboarding`.
-pub(super) async fn boot(
-  options: BootOptions,
-  onboarding: Arc<dyn Onboarding>,
-  instance_lock: &mut Option<std::fs::File>,
-) -> Result<Boot> {
+pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) -> Result<Boot> {
   // On Android librespot's TLS brings rustls' ring provider next to our aws-lc-rs one,
   // and rustls panics on the first connection unless the process has a default.
   #[cfg(feature = "spotify-session")]
@@ -455,7 +311,7 @@ pub(super) async fn boot(
     let path = UserConfigPaths { config_file_path };
     user_config.path_to_config.replace(path);
   }
-  let song_counter_answer = user_config.load_config()?;
+  user_config.load_config()?;
   crate::infra::audio::system_volume::set_following(user_config.behavior.volume_follows_system);
   let system_language = if options.subcommand.is_some() {
     crate::core::i18n::Language::En
@@ -608,20 +464,6 @@ pub(super) async fn boot(
       validate_tick_rate_milliseconds(tick_rate, "Tick rate")?;
   }
 
-  // Global song counter opt-in (interactive TUI only). Asked before the source
-  // picker so the choice applies no matter which source(s) the user sets up.
-  // A build without Spotify skips the first-run screens, so it skips this too.
-  // Telemetry stays off by default in that build: no consent prompt runs and the
-  // answer is left unset, so nothing is sent until the user opts in.
-  if options.subcommand.is_none() && cfg!(feature = "spotify-session") {
-    prompt_global_song_count_opt_in(
-      &mut user_config,
-      first_run,
-      song_counter_answer,
-      onboarding.as_ref(),
-    )?;
-  }
-
   // First-run source picker (interactive UI launch only): picking Spotify logs
   // in below; picking only free sources starts without Spotify.
   let mut picked_spotify = false;
@@ -674,27 +516,13 @@ pub(super) async fn boot(
     picked_spotify,
   );
 
-  // The GitHub update check runs concurrently with the login: both are network
-  // round trips and neither depends on the other. (An update that actually
-  // installs still restarts the process, exactly as before.)
-  let (logged_in, installed_update) = tokio::join!(
-    spotify_login_with(
-      auth_mode,
-      options.subcommand.is_none(),
-      onboarding.as_ref(),
-      language.strings(),
-    ),
-    super::cli::run_auto_update(
-      options.subcommand.is_some() || options.no_update,
-      &user_config
-    )
-  );
-
-  // Runs before the `?` below so a broken login is still allowed to restart
-  // into the newer build, which may be what fixes it.
-  super::cli::restart_after_update(installed_update, instance_lock)?;
-
-  let (spotify, startup_notice) = logged_in?;
+  let (spotify, startup_notice) = spotify_login_with(
+    auth_mode,
+    options.subcommand.is_none(),
+    onboarding.as_ref(),
+    language.strings(),
+  )
+  .await?;
   // A saved source this build does not compile in (Spotify without `spotify-session`,
   // Local without `local-files`, ...) starts on the first compiled-in source instead,
   // and the correction is saved so the next launch does not repeat it.
@@ -821,12 +649,9 @@ async fn live_spotify_session() -> Result<SpotifyLogin> {
 #[cfg(test)]
 mod tests {
   use super::{
-    apply_configured_runtime_defaults, global_song_counter_prompt, persist_global_song_count,
-    prompt_global_song_count_opt_in, should_prompt_global_song_count, spotify_auth_mode,
-    spotify_login, SpotifyAuthMode,
+    apply_configured_runtime_defaults, spotify_auth_mode, spotify_login, SpotifyAuthMode,
   };
   use crate::core::limits::MAX_PLAYBAR_ROWS;
-  use crate::core::onboarding::OnboardingPrompt;
   use crate::core::state::{PersistedRuntimeState, RuntimeState};
   use crate::core::test_helpers::ScriptedOnboarding;
   use crate::core::user_config::UserConfig;
@@ -888,13 +713,6 @@ mod tests {
     assert_eq!(runtime.library_height_percent, 60);
   }
 
-  fn user_config_at(config_file_path: std::path::PathBuf) -> UserConfig {
-    let mut config = UserConfig::new();
-    let path = crate::core::user_config::UserConfigPaths { config_file_path };
-    config.path_to_config.replace(path);
-    config
-  }
-
   fn boot_options(subcommand: Option<&str>) -> super::BootOptions {
     super::BootOptions {
       system_language: Some(crate::core::i18n::Language::En),
@@ -903,7 +721,6 @@ mod tests {
       subcommand: subcommand.map(str::to_string),
       reconfigure_auth: false,
       play_file: None,
-      no_update: true,
     }
   }
 
@@ -918,14 +735,13 @@ mod tests {
     let client = crate::core::paths::legacy_client_config_path().unwrap();
     std::fs::create_dir_all(client.parent().unwrap()).unwrap();
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-      let mut lock = None;
       for contents in [
         "streaming_device_name: Desk\ndevice_id: saved-device\n",
         "streaming_device_name: Other\ndevice_id: other-device\n",
       ] {
         std::fs::write(&client, contents).unwrap();
-        let onboarding = std::sync::Arc::new(ScriptedOnboarding::non_interactive(&[]));
-        let booted = super::boot(boot_options(Some("sync")), onboarding, &mut lock)
+        let onboarding = std::sync::Arc::new(ScriptedOnboarding::with_answers(&[]));
+        let booted = super::boot(boot_options(Some("sync")), onboarding)
           .await
           .unwrap();
         let app = booted.app.lock().await;
@@ -954,11 +770,9 @@ mod tests {
 
     tokio::runtime::Runtime::new().unwrap().block_on(async {
       let onboarding = std::sync::Arc::new(ScriptedOnboarding::with_answers(&[]));
-      let mut lock = None;
-      let booted = super::boot(boot_options(None), onboarding.clone(), &mut lock)
+      let booted = super::boot(boot_options(None), onboarding.clone())
         .await
         .unwrap();
-      assert!(onboarding.asked.lock().unwrap().is_empty());
       assert!(booted.runtime_state.first_run_complete);
       assert_eq!(
         Some(booted.runtime_state.active_source),
@@ -971,9 +785,9 @@ mod tests {
 
   #[cfg(feature = "spotify-session")]
   #[test]
-  fn subcommands_and_interrupted_prompts_keep_the_first_run_pending() {
+  fn subcommands_keep_the_first_run_pending() {
     if !crate::core::test_helpers::in_isolated_process(
-      "runtime::bootstrap::tests::subcommands_and_interrupted_prompts_keep_the_first_run_pending",
+      "runtime::bootstrap::tests::subcommands_keep_the_first_run_pending",
       "config",
     ) {
       return;
@@ -981,30 +795,12 @@ mod tests {
 
     tokio::runtime::Runtime::new().unwrap().block_on(async {
       let state_path = crate::core::state::default_state_path().unwrap();
-      let mut lock = None;
       for subcommand in ["sync", "playback", "list"] {
-        let onboarding = std::sync::Arc::new(ScriptedOnboarding::non_interactive(&[]));
-        let result = super::boot(
-          boot_options(Some(subcommand)),
-          onboarding.clone(),
-          &mut lock,
-        )
-        .await;
+        let onboarding = std::sync::Arc::new(ScriptedOnboarding::with_answers(&[]));
+        let result = super::boot(boot_options(Some(subcommand)), onboarding.clone()).await;
         assert_eq!(result.is_ok(), subcommand == "sync");
-        assert!(onboarding.asked.lock().unwrap().is_empty());
         assert!(crate::core::first_run::is_first_run(&state_path, None));
       }
-
-      // Running out of scripted answers interrupts boot at the consent prompt,
-      // after the initial state save and before the source picker.
-      let interrupted = std::sync::Arc::new(ScriptedOnboarding::with_answers(&[]));
-      assert!(
-        super::boot(boot_options(None), interrupted.clone(), &mut lock)
-          .await
-          .is_err()
-      );
-      assert_eq!(interrupted.asked.lock().unwrap().len(), 1);
-      assert!(crate::core::first_run::is_first_run(&state_path, None));
     });
   }
 
@@ -1020,7 +816,7 @@ mod tests {
       .unwrap()
       .join("config.yml");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
-    std::fs::write(&config, "behavior:\n  enable_global_song_count: false\n").unwrap();
+    std::fs::write(&config, "behavior:\n  tick_rate_milliseconds: 100\n").unwrap();
     let state = crate::core::state::default_state_path().unwrap();
     std::fs::create_dir_all(state.parent().unwrap()).unwrap();
     std::fs::write(&state, "volume_percent: 300\n").unwrap();
@@ -1029,11 +825,9 @@ mod tests {
       .exists());
 
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-      let mut lock = None;
       let initial = super::boot(
         boot_options(Some("sync")),
-        std::sync::Arc::new(ScriptedOnboarding::non_interactive(&[])),
-        &mut lock,
+        std::sync::Arc::new(ScriptedOnboarding::with_answers(&[])),
       )
       .await
       .unwrap();
@@ -1041,308 +835,15 @@ mod tests {
       crate::core::state::save(&state, &PersistedRuntimeState::volume_percent(42)).unwrap();
 
       let onboarding = std::sync::Arc::new(ScriptedOnboarding::with_answers(&[]));
-      let rebooted = super::boot(boot_options(None), onboarding.clone(), &mut lock)
+      let rebooted = super::boot(boot_options(None), onboarding.clone())
         .await
         .unwrap();
-      assert!(onboarding.asked.lock().unwrap().is_empty());
       assert!(rebooted.runtime_state.first_run_complete);
       assert_eq!(
         crate::core::state::load(&state).unwrap().first_run_complete,
         Some(true)
       );
     });
-  }
-
-  #[test]
-  fn global_song_counter_prompt_predicate_matches_first_run_and_stale_configs() {
-    // Genuine first run, nothing answered.
-    assert!(should_prompt_global_song_count(true, false));
-    // Stale config predating the setting.
-    assert!(should_prompt_global_song_count(false, false));
-    // A first run, even with an answer present.
-    assert!(should_prompt_global_song_count(true, true));
-    // Asked and answered already.
-    assert!(!should_prompt_global_song_count(false, true));
-  }
-
-  #[test]
-  fn first_run_prompts_carry_frontend_neutral_text() {
-    let OnboardingPrompt::Confirm {
-      title,
-      body,
-      question,
-    } = global_song_counter_prompt(&crate::core::i18n::EN);
-    assert_eq!(title, "Global Song Counter");
-    assert_eq!(
-      body,
-      "spotatui can contribute to a global counter showing total songs played by all users worldwide.\n\nPrivacy: This feature is completely anonymous.\n• No personal information is collected\n• No song names, artists, or listening history\n• Only a simple increment once a song has played for 30 seconds"
-    );
-    assert_eq!(question, "Would you like to participate?");
-  }
-
-  #[test]
-  fn scripted_yes_answers_the_global_song_counter_without_stdin() {
-    let dir = tempfile::tempdir().unwrap();
-    let config_path = dir.path().join("config.yml");
-    std::fs::write(
-      &config_path,
-      "theme:\n  background: '#000000'\nbehavior:\n  volume_percent: 42\n",
-    )
-    .unwrap();
-    let mut user_config = user_config_at(config_path.clone());
-    let onboarding = ScriptedOnboarding::with_answers(&["y"]);
-
-    prompt_global_song_count_opt_in(&mut user_config, true, None, &onboarding).unwrap();
-
-    assert!(user_config.behavior.enable_global_song_count);
-    let persisted = std::fs::read_to_string(&config_path).unwrap();
-    assert!(persisted.contains("enable_global_song_count: true"));
-    assert!(persisted.contains("volume_percent: 42"));
-    assert!(persisted.contains("'#000000'"));
-    assert!(onboarding.saw("Global Song Counter"));
-    assert!(onboarding.saw("Would you like to participate?"));
-    assert!(onboarding.saw("Thank you for participating!\n"));
-  }
-
-  #[test]
-  fn scripted_no_answers_the_global_song_counter_and_persists_opt_out() {
-    let dir = tempfile::tempdir().unwrap();
-    let config_path = dir.path().join("config.yml");
-    let mut user_config = user_config_at(config_path.clone());
-    let onboarding = ScriptedOnboarding::with_answers(&["nope"]);
-
-    prompt_global_song_count_opt_in(&mut user_config, true, None, &onboarding).unwrap();
-
-    assert!(!user_config.behavior.enable_global_song_count);
-    let persisted = std::fs::read_to_string(&config_path).unwrap();
-    assert!(persisted.contains("enable_global_song_count: false"));
-    assert!(onboarding.saw("Opted out. You can change this anytime in Settings -> Behavior.\n"));
-  }
-
-  #[test]
-  fn non_interactive_onboarding_silently_opts_out_and_persists_false() {
-    let dir = tempfile::tempdir().unwrap();
-    let config_path = dir.path().join("config.yml");
-    let mut user_config = user_config_at(config_path.clone());
-    let onboarding = ScriptedOnboarding::non_interactive(&[]);
-
-    prompt_global_song_count_opt_in(&mut user_config, true, None, &onboarding).unwrap();
-
-    // Never enable anonymous telemetry for a user we couldn't prompt.
-    assert!(!user_config.behavior.enable_global_song_count);
-    let persisted = std::fs::read_to_string(&config_path).unwrap();
-    assert!(persisted.contains("enable_global_song_count: false"));
-    assert!(!onboarding.saw("Would you like to participate?"));
-    assert!(!onboarding.saw("Opted out. You can change this anytime in Settings -> Behavior.\n"));
-    assert!(!onboarding.saw("Thank you for participating!\n"));
-  }
-
-  #[test]
-  fn duplicate_plugin_commands_without_a_song_counter_key_keep_the_counter_off() {
-    let contents =
-      "behavior:\n  show_loading_indicator: true\nplugin_commands:\n  example: x\n  example: y\n";
-    for (interactive, label) in [
-      (true, "interactive launch"),
-      (false, "non-interactive launch"),
-    ] {
-      let dir = tempfile::tempdir().unwrap();
-      let config_path = dir.path().join("config.yml");
-      std::fs::write(&config_path, contents).unwrap();
-      let mut config = user_config_at(config_path.clone());
-      let saved_answer = config.load_config().unwrap();
-      assert!(config.behavior.enable_global_song_count, "{label}");
-      let onboarding = if interactive {
-        ScriptedOnboarding::with_answers(&["y"])
-      } else {
-        ScriptedOnboarding::non_interactive(&[])
-      };
-
-      prompt_global_song_count_opt_in(&mut config, false, saved_answer, &onboarding).unwrap();
-
-      assert!(!onboarding.saw("Would you like to participate?"), "{label}");
-      assert!(!config.behavior.enable_global_song_count, "{label}");
-      assert_eq!(
-        std::fs::read_to_string(config_path).unwrap(),
-        contents,
-        "{label}"
-      );
-    }
-  }
-
-  #[test]
-  fn duplicate_plugin_commands_keep_the_saved_song_counter_answer() {
-    let contents =
-      "behavior:\n  enable_global_song_count: true\nplugin_commands:\n  example: x\n  example: y\n";
-    for (interactive, label) in [
-      (true, "interactive launch"),
-      (false, "non-interactive launch"),
-    ] {
-      let dir = tempfile::tempdir().unwrap();
-      let config_path = dir.path().join("config.yml");
-      std::fs::write(&config_path, contents).unwrap();
-      let mut config = user_config_at(config_path.clone());
-      let saved_answer = config.load_config().unwrap();
-      assert!(config.behavior.enable_global_song_count, "{label}");
-      let onboarding = if interactive {
-        ScriptedOnboarding::with_answers(&["n"])
-      } else {
-        ScriptedOnboarding::non_interactive(&[])
-      };
-
-      prompt_global_song_count_opt_in(&mut config, false, saved_answer, &onboarding).unwrap();
-
-      assert!(!onboarding.saw("Would you like to participate?"), "{label}");
-      assert!(config.behavior.enable_global_song_count, "{label}");
-      assert_eq!(
-        std::fs::read_to_string(config_path).unwrap(),
-        contents,
-        "{label}"
-      );
-    }
-  }
-
-  #[test]
-  fn duplicate_plugin_commands_do_not_turn_null_into_song_counter_consent() {
-    let contents =
-      "behavior:\n  enable_global_song_count: null\nplugin_commands:\n  example: x\n  example: y\n";
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("config.yml");
-    std::fs::write(&path, contents).unwrap();
-    let mut config = user_config_at(path.clone());
-    let saved_answer = config.load_config().unwrap();
-    let onboarding = ScriptedOnboarding::with_answers(&[]);
-
-    prompt_global_song_count_opt_in(&mut config, false, saved_answer, &onboarding).unwrap();
-
-    assert!(!config.behavior.enable_global_song_count);
-    assert!(onboarding.asked.lock().unwrap().is_empty());
-    assert_eq!(std::fs::read_to_string(path).unwrap(), contents);
-  }
-
-  #[test]
-  fn duplicate_plugin_commands_keep_quoted_song_counter_consent() {
-    let contents = "behavior:\n  \"enable_global_song_count\": true\nplugin_commands:\n  example: x\n  example: y\n";
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("config.yml");
-    std::fs::write(&path, contents).unwrap();
-    let mut config = user_config_at(path.clone());
-    let saved_answer = config.load_config().unwrap();
-    let onboarding = ScriptedOnboarding::with_answers(&[]);
-
-    prompt_global_song_count_opt_in(&mut config, false, saved_answer, &onboarding).unwrap();
-
-    assert!(config.behavior.enable_global_song_count);
-    assert!(onboarding.asked.lock().unwrap().is_empty());
-    assert_eq!(std::fs::read_to_string(path).unwrap(), contents);
-  }
-
-  #[test]
-  fn a_failed_global_song_counter_write_does_not_abort_boot() {
-    let dir = tempfile::tempdir().unwrap();
-    // A missing parent fails the write on every platform, root included.
-    let config_path = dir.path().join("no-such-directory").join("config.yml");
-    let mut user_config = user_config_at(config_path.clone());
-    let onboarding = ScriptedOnboarding::with_answers(&["y"]);
-
-    prompt_global_song_count_opt_in(&mut user_config, true, None, &onboarding).unwrap();
-
-    assert!(user_config.behavior.enable_global_song_count);
-    assert!(!config_path.exists());
-    assert!(onboarding.saw(&format!(
-      "Could not save your answer to {} (read-only config?). Set `enable_global_song_count` under `behavior:` there to stop this prompt.\n",
-      config_path.display()
-    )));
-    assert!(!onboarding.saw("Thank you for participating!\n"));
-  }
-
-  #[test]
-  fn a_null_behavior_records_the_song_counter_answer_only_once() {
-    for (answer, enable) in [("y", true), ("n", false)] {
-      let dir = tempfile::tempdir().unwrap();
-      let config_path = dir.path().join("config.yml");
-      std::fs::write(
-        &config_path,
-        "behavior:\n  # seek_milliseconds: 5000\ntheme:\n  preset: Dracula\n",
-      )
-      .unwrap();
-      let mut config = user_config_at(config_path.clone());
-      let saved_answer = config.load_config().unwrap();
-      let onboarding = ScriptedOnboarding::with_answers(&[answer]);
-
-      prompt_global_song_count_opt_in(&mut config, false, saved_answer, &onboarding).unwrap();
-
-      let saved: serde_yaml::Value =
-        serde_yaml::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
-      assert_eq!(
-        saved["behavior"]["enable_global_song_count"].as_bool(),
-        Some(enable)
-      );
-      assert_eq!(saved["theme"]["preset"].as_str(), Some("Dracula"));
-      let mut reloaded = user_config_at(config_path);
-      let saved_answer = reloaded.load_config().unwrap();
-      assert_eq!(reloaded.behavior.enable_global_song_count, enable);
-      let second_launch = ScriptedOnboarding::with_answers(&[]);
-      prompt_global_song_count_opt_in(&mut reloaded, false, saved_answer, &second_launch).unwrap();
-      assert!(second_launch.asked.lock().unwrap().is_empty());
-    }
-  }
-
-  #[test]
-  fn invalid_song_counter_config_shapes_fail_without_rewriting_the_file() {
-    for contents in ["null\n", "[]\n", "behavior: []\n", "behavior: invalid\n"] {
-      let dir = tempfile::tempdir().unwrap();
-      let path = dir.path().join("config.yml");
-      std::fs::write(&path, contents).unwrap();
-
-      assert!(persist_global_song_count(&path, true).is_err());
-      assert_eq!(std::fs::read_to_string(path).unwrap(), contents);
-    }
-  }
-
-  #[test]
-  fn commented_or_null_song_counter_keys_still_need_an_answer() {
-    for contents in [
-      "behavior:\n  # enable_global_song_count: true\n",
-      "behavior:\n  enable_global_song_count: null\n",
-    ] {
-      let dir = tempfile::tempdir().unwrap();
-      let path = dir.path().join("config.yml");
-      std::fs::write(&path, contents).unwrap();
-      let mut config = user_config_at(path.clone());
-      let saved_answer = config.load_config().unwrap();
-      let onboarding = ScriptedOnboarding::with_answers(&["n"]);
-
-      prompt_global_song_count_opt_in(&mut config, false, saved_answer, &onboarding).unwrap();
-
-      assert_eq!(onboarding.asked.lock().unwrap().len(), 1);
-      let saved: serde_yaml::Value =
-        serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-      assert_eq!(
-        saved["behavior"]["enable_global_song_count"].as_bool(),
-        Some(false)
-      );
-    }
-  }
-
-  #[test]
-  fn unreadable_song_counter_config_bytes_are_preserved() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("config.yml");
-    let contents = [0xff, 0xfe];
-    std::fs::write(&path, contents).unwrap();
-    assert!(persist_global_song_count(&path, true).is_err());
-    assert_eq!(std::fs::read(path).unwrap(), contents);
-  }
-
-  #[test]
-  fn global_song_counter_write_creates_the_config_when_absent() {
-    let dir = tempfile::tempdir().unwrap();
-    let config_path = dir.path().join("config.yml");
-
-    persist_global_song_count(&config_path, true).unwrap();
-
-    let persisted = std::fs::read_to_string(&config_path).unwrap();
-    assert!(persisted.contains("enable_global_song_count: true"));
   }
 
   #[test]

@@ -1,6 +1,4 @@
 use crate::core::app::{self, App, NativeTrackKind};
-#[cfg(all(feature = "macos-media", target_os = "macos"))]
-use crate::infra::macos_media;
 #[cfg(all(feature = "mpris", target_os = "linux"))]
 use crate::infra::mpris;
 use crate::infra::network::IoEvent;
@@ -79,14 +77,10 @@ pub struct PlayerEventContext {
   pub recovery_tx: tokio::sync::mpsc::UnboundedSender<StreamingRecoveryRequest>,
   #[cfg(all(feature = "mpris", target_os = "linux"))]
   pub mpris_manager: Option<Arc<mpris::MprisManager>>,
-  #[cfg(all(feature = "macos-media", target_os = "macos"))]
-  pub macos_media_manager: Option<Arc<macos_media::MacMediaManager>>,
-  #[cfg(all(feature = "windows-media", target_os = "windows"))]
-  pub windows_media_manager: Option<Arc<smtc_tokio::WindowsMediaManager>>,
 }
 
 // Only a frontend launch starts the supervisor (`runtime/startup.rs`).
-#[cfg_attr(not(any(feature = "tui", feature = "gui")), allow(dead_code))]
+#[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub struct StreamingRecoveryContext {
   pub app: Arc<Mutex<App>>,
   pub shared_position: Arc<AtomicU64>,
@@ -97,13 +91,9 @@ pub struct StreamingRecoveryContext {
   pub streaming_config: StreamingConfig,
   #[cfg(all(feature = "mpris", target_os = "linux"))]
   pub mpris_manager: Option<Arc<mpris::MprisManager>>,
-  #[cfg(all(feature = "macos-media", target_os = "macos"))]
-  pub macos_media_manager: Option<Arc<macos_media::MacMediaManager>>,
-  #[cfg(all(feature = "windows-media", target_os = "windows"))]
-  pub windows_media_manager: Option<Arc<smtc_tokio::WindowsMediaManager>>,
 }
 
-#[cfg_attr(not(any(feature = "tui", feature = "gui")), allow(dead_code))]
+#[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub fn spawn_streaming_recovery_handler(ctx: StreamingRecoveryContext) {
   tokio::spawn(async move {
     handle_streaming_recovery(ctx, LibrespotBackend).await;
@@ -539,10 +529,6 @@ impl RecoveryBackend for LibrespotBackend {
       recovery_tx: ctx.recovery_tx.clone(),
       #[cfg(all(feature = "mpris", target_os = "linux"))]
       mpris_manager: ctx.mpris_manager.clone(),
-      #[cfg(all(feature = "macos-media", target_os = "macos"))]
-      macos_media_manager: ctx.macos_media_manager.clone(),
-      #[cfg(all(feature = "windows-media", target_os = "windows"))]
-      windows_media_manager: ctx.windows_media_manager.clone(),
     });
   }
 
@@ -727,13 +713,7 @@ async fn handle_streaming_recovery<B: RecoveryBackend>(
 }
 
 /// Get the currently active streaming player (if any).
-#[cfg_attr(
-  not(any(
-    all(feature = "macos-media", target_os = "macos"),
-    all(feature = "windows-media", target_os = "windows")
-  )),
-  allow(dead_code)
-)]
+#[allow(dead_code)]
 pub async fn active_streaming_player(app: &Arc<Mutex<App>>) -> Option<Arc<StreamingPlayer>> {
   let app = app.lock().await;
   LibrespotBackend.available_published_player(&app)
@@ -750,10 +730,6 @@ pub fn spawn_player_event_handler(ctx: PlayerEventContext) {
   let recovery_tx = ctx.recovery_tx.clone();
   #[cfg(all(feature = "mpris", target_os = "linux"))]
   let mpris_manager = ctx.mpris_manager.clone();
-  #[cfg(all(feature = "macos-media", target_os = "macos"))]
-  let macos_media_manager = ctx.macos_media_manager.clone();
-  #[cfg(all(feature = "windows-media", target_os = "windows"))]
-  let windows_media_manager = ctx.windows_media_manager.clone();
 
   tokio::spawn(async move {
     handle_player_events(
@@ -765,10 +741,6 @@ pub fn spawn_player_event_handler(ctx: PlayerEventContext) {
       recovery_tx,
       #[cfg(all(feature = "mpris", target_os = "linux"))]
       mpris_manager,
-      #[cfg(all(feature = "macos-media", target_os = "macos"))]
-      macos_media_manager,
-      #[cfg(all(feature = "windows-media", target_os = "windows"))]
-      windows_media_manager,
     )
     .await;
   });
@@ -785,12 +757,6 @@ async fn handle_player_events(
   recovery_tx: tokio::sync::mpsc::UnboundedSender<StreamingRecoveryRequest>,
   #[cfg(all(feature = "mpris", target_os = "linux"))] mpris_manager: Option<
     Arc<mpris::MprisManager>,
-  >,
-  #[cfg(all(feature = "macos-media", target_os = "macos"))] macos_media_manager: Option<
-    Arc<macos_media::MacMediaManager>,
-  >,
-  #[cfg(all(feature = "windows-media", target_os = "windows"))] windows_media_manager: Option<
-    Arc<smtc_tokio::WindowsMediaManager>,
   >,
 ) {
   use chrono::TimeDelta;
@@ -1057,16 +1023,6 @@ async fn handle_player_events(
           mpris.set_playback_status(true);
         }
 
-        #[cfg(all(feature = "macos-media", target_os = "macos"))]
-        if let Some(ref macos_media) = macos_media_manager {
-          macos_media.set_playback_status(true);
-        }
-
-        #[cfg(all(feature = "windows-media", target_os = "windows"))]
-        if let Some(ref windows_media) = windows_media_manager {
-          windows_media.set_playback_status(true);
-        }
-
         {
           let mut app_lock = app.lock().await;
           app_lock.native_is_playing = Some(true);
@@ -1131,16 +1087,6 @@ async fn handle_player_events(
           mpris.set_playback_status(false);
         }
 
-        #[cfg(all(feature = "macos-media", target_os = "macos"))]
-        if let Some(ref macos_media) = macos_media_manager {
-          macos_media.set_playback_status(false);
-        }
-
-        #[cfg(all(feature = "windows-media", target_os = "windows"))]
-        if let Some(ref windows_media) = windows_media_manager {
-          windows_media.set_playback_status(false);
-        }
-
         {
           let mut app_lock = app.lock().await;
           app_lock.native_is_playing = Some(false);
@@ -1174,16 +1120,6 @@ async fn handle_player_events(
         track_id: _,
         position_ms,
       } => {
-        #[cfg(all(feature = "macos-media", target_os = "macos"))]
-        if let Some(ref macos_media) = macos_media_manager {
-          macos_media.set_position(position_ms as u64);
-        }
-
-        #[cfg(all(feature = "windows-media", target_os = "windows"))]
-        if let Some(ref windows_media) = windows_media_manager {
-          windows_media.set_position(position_ms as u64);
-        }
-
         {
           let mut app = app.lock().await;
           app.seek_ms = None;
@@ -1231,28 +1167,6 @@ async fn handle_player_events(
             &artists,
             &album,
             audio_item.duration_ms,
-            None,
-          );
-        }
-
-        #[cfg(all(feature = "macos-media", target_os = "macos"))]
-        if let Some(ref macos_media) = macos_media_manager {
-          macos_media.set_metadata(
-            &audio_item.name,
-            &artists,
-            &album,
-            audio_item.duration_ms,
-            None,
-          );
-        }
-
-        #[cfg(all(feature = "windows-media", target_os = "windows"))]
-        if let Some(ref windows_media) = windows_media_manager {
-          windows_media.set_metadata(
-            &audio_item.name,
-            &artists,
-            &album,
-            audio_item.duration_ms as u64,
             None,
           );
         }
@@ -1330,16 +1244,6 @@ async fn handle_player_events(
           mpris.set_stopped();
         }
 
-        #[cfg(all(feature = "macos-media", target_os = "macos"))]
-        if let Some(ref macos_media) = macos_media_manager {
-          macos_media.set_stopped();
-        }
-
-        #[cfg(all(feature = "windows-media", target_os = "windows"))]
-        if let Some(ref windows_media) = windows_media_manager {
-          windows_media.set_stopped();
-        }
-
         {
           let mut app = app.lock().await;
           if let Some(ref mut ctx) = app.current_playback_context {
@@ -1363,16 +1267,6 @@ async fn handle_player_events(
         #[cfg(all(feature = "mpris", target_os = "linux"))]
         if let Some(ref mpris) = mpris_manager {
           mpris.set_stopped();
-        }
-
-        #[cfg(all(feature = "macos-media", target_os = "macos"))]
-        if let Some(ref macos_media) = macos_media_manager {
-          macos_media.set_stopped();
-        }
-
-        #[cfg(all(feature = "windows-media", target_os = "windows"))]
-        if let Some(ref windows_media) = windows_media_manager {
-          windows_media.set_stopped();
         }
 
         // Recovery and queue continuation compare against the bare Web API
@@ -1458,11 +1352,6 @@ async fn handle_player_events(
           mpris.set_volume(volume_percent);
         }
 
-        #[cfg(all(feature = "macos-media", target_os = "macos"))]
-        if let Some(ref macos_media) = macos_media_manager {
-          macos_media.set_volume(volume_percent);
-        }
-
         if let Ok(mut app) = app.try_lock() {
           if let Some(pending) = app.pending_volume {
             if volume_percent == pending {
@@ -1499,31 +1388,11 @@ async fn handle_player_events(
         if let Some(ref mpris) = mpris_manager {
           mpris.set_position(position_ms as u64);
         }
-
-        #[cfg(all(feature = "macos-media", target_os = "macos"))]
-        if let Some(ref macos_media) = macos_media_manager {
-          macos_media.set_position(position_ms as u64);
-        }
-
-        #[cfg(all(feature = "windows-media", target_os = "windows"))]
-        if let Some(ref windows_media) = windows_media_manager {
-          windows_media.set_position(position_ms as u64);
-        }
       }
       PlayerEvent::SessionDisconnected { reason, .. } => {
         #[cfg(all(feature = "mpris", target_os = "linux"))]
         if let Some(ref mpris) = mpris_manager {
           mpris.set_stopped();
-        }
-
-        #[cfg(all(feature = "macos-media", target_os = "macos"))]
-        if let Some(ref macos_media) = macos_media_manager {
-          macos_media.set_stopped();
-        }
-
-        #[cfg(all(feature = "windows-media", target_os = "windows"))]
-        if let Some(ref windows_media) = windows_media_manager {
-          windows_media.set_stopped();
         }
 
         let recovery = session_disconnect_recovery(reason);
@@ -2008,10 +1877,6 @@ mod tests {
         streaming_config: StreamingConfig::default(),
         #[cfg(all(feature = "mpris", target_os = "linux"))]
         mpris_manager: None,
-        #[cfg(all(feature = "macos-media", target_os = "macos"))]
-        macos_media_manager: None,
-        #[cfg(all(feature = "windows-media", target_os = "windows"))]
-        windows_media_manager: None,
       },
       recovery_tx,
     )

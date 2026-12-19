@@ -42,7 +42,7 @@ pub enum TrackTableContext {
 #[derive(Default)]
 pub struct SearchResult {
   /// The query these results answer; `None` for a search that did not name one.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub query: Option<String>,
   pub albums: Option<crate::core::pagination::Paged<crate::core::plugin_api::AlbumInfo>>,
   pub artists: Option<crate::core::pagination::Paged<crate::core::plugin_api::ArtistInfo>>,
@@ -151,7 +151,7 @@ impl App {
     }
   }
 
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   /// The liked track ids among the track table, the album page, the artist's top
   /// tracks, recently played and Liked Songs, sorted.
   pub(crate) fn visible_liked_ids(&self) -> Vec<String> {
@@ -187,23 +187,8 @@ impl App {
   }
 
   /// Bump LikedMarks when the liked state of a visible row changes.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
-  pub(super) fn note_liked_marks_changes(&mut self) {
-    #[cfg(feature = "gui")]
-    {
-      let liked = self.visible_liked_ids();
-      if liked != self.liked_marks_view {
-        self.liked_marks_view = liked;
-        self.display_revisions.bump(DisplayDomain::LikedMarks);
-      }
-    }
-  }
-
-  /// The liked marks the LikedMarks revision counted.
-  #[cfg(feature = "gui")]
-  pub(crate) fn liked_marks_view(&self) -> &[String] {
-    &self.liked_marks_view
-  }
+  #[allow(dead_code)]
+  pub(super) fn note_liked_marks_changes(&mut self) {}
 
   /// The playlist the track table holds, once its rows landed.
   fn track_table_uri(&self) -> Option<String> {
@@ -255,12 +240,6 @@ impl App {
       radio,
     };
     self.display_revisions.bump(DisplayDomain::TrackTable);
-  }
-
-  /// The track table the TrackTable revision counted.
-  #[cfg(feature = "gui")]
-  pub(crate) fn track_table_view(&self) -> &TrackTableView {
-    &self.track_table_view
   }
 
   /// Name the seed track of the recommendation rows the caller writes with it.

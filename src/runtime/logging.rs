@@ -122,27 +122,21 @@ macro_rules! feature_list {
 // members are listed one by one. `every_cargo_feature_is_in_the_startup_header`
 // fails when a feature is added to `Cargo.toml` without a line here.
 feature_list![
-  "telemetry",
   "tui",
-  "gui",
   "spotify-session",
   "streaming",
   "soloist",
-  "milkdrop",
   "apple-music",
   "audio-viz",
   "audio-viz-cpal",
   "cover-art",
   "art-decode",
   "scripting",
-  "self-update",
   "mcp-server",
   "ai-dj",
   "dj-core",
   "mpris",
   "discord-rpc",
-  "macos-media",
-  "windows-media",
   "local-files",
   "subsonic",
   "internet-radio",
@@ -417,7 +411,7 @@ mod tests {
       "1.2.3",
       "linux",
       "x86_64",
-      &["telemetry", "tui"],
+      &["tui", "youtube"],
       Some("xterm-256color"),
       Some("iTerm.app"),
       false,
@@ -425,7 +419,7 @@ mod tests {
     assert!(header.contains("1.2.3"));
     assert!(header.contains("linux"));
     assert!(header.contains("x86_64"));
-    assert!(header.contains("telemetry, tui"));
+    assert!(header.contains("tui, youtube"));
     assert!(header.contains("xterm-256color"));
     assert!(header.contains("iTerm.app"));
     assert!(header.contains("Windows Terminal=no"));

@@ -4,7 +4,6 @@
 use super::bootstrap::{Boot, BootOptions};
 use crate::cli;
 use crate::core::banner::BANNER;
-use crate::core::user_config::UserConfig;
 use crate::infra::network::Network;
 use anyhow::{anyhow, Context, Result};
 use clap::{builder::PossibleValue, Arg, ArgMatches, Command as ClapApp};
@@ -19,18 +18,13 @@ pub(super) fn boot_options(matches: &ArgMatches) -> BootOptions {
     subcommand: matches.subcommand_name().map(str::to_owned),
     reconfigure_auth: matches.get_flag("reconfigure-auth"),
     play_file: matches.get_one::<String>("play-file").cloned(),
-    no_update: cfg!(feature = "self-update") && matches.get_flag("no-update"),
   }
 }
 
 pub(super) fn build_clap_app() -> ClapApp {
   // `mut` is only exercised by the feature-gated subcommand additions below.
-  #[cfg_attr(
-    not(any(feature = "scripting", feature = "mcp-server")),
-    allow(unused_mut)
-  )]
-  let mut clap_app = add_self_update_cli(
-    ClapApp::new(env!("CARGO_PKG_NAME"))
+  #[cfg_attr(not(any(feature = "scripting", feature = "mcp-server")), allow(unused_mut))]
+  let mut clap_app = ClapApp::new(env!("CARGO_PKG_NAME"))
     .version(env!("CARGO_PKG_VERSION"))
     .author(env!("CARGO_PKG_AUTHORS"))
     .about(env!("CARGO_PKG_DESCRIPTION"))
@@ -108,8 +102,7 @@ publicly.",
     .subcommand(cli::list_subcommand())
     .subcommand(cli::history_subcommand())
     .subcommand(cli::search_subcommand())
-    .subcommand(cli::sync_subcommand()),
-  );
+    .subcommand(cli::sync_subcommand());
 
   #[cfg(feature = "scripting")]
   {
@@ -163,153 +156,6 @@ async fn run_sync(boot: Boot, matches: &ArgMatches) -> Result<()> {
     return Err(anyhow!("playlist sync failed"));
   }
   Ok(())
-}
-
-#[cfg(feature = "self-update")]
-fn add_self_update_cli(clap_app: ClapApp) -> ClapApp {
-  clap_app
-    .arg(
-      Arg::new("no-update")
-        .short('U')
-        .long("no-update")
-        .action(clap::ArgAction::SetTrue)
-        .help("Skip the automatic update check on startup"),
-    )
-    .subcommand(
-      ClapApp::new("update")
-        .version(env!("CARGO_PKG_VERSION"))
-        .about("Check for and install updates")
-        .arg(
-          Arg::new("install")
-            .short('i')
-            .long("install")
-            .action(clap::ArgAction::SetTrue)
-            .help("Install the update if available"),
-        ),
-    )
-}
-
-#[cfg(not(feature = "self-update"))]
-fn add_self_update_cli(clap_app: ClapApp) -> ClapApp {
-  clap_app
-}
-
-#[cfg(feature = "self-update")]
-pub(super) async fn handle_self_update_command(matches: &ArgMatches) -> Result<bool> {
-  if let Some(update_matches) = matches.subcommand_matches("update") {
-    let do_install = update_matches.get_flag("install");
-    // Must use spawn_blocking because self_update uses reqwest::blocking internally,
-    // which creates its own tokio runtime and panics if called from an async context.
-    tokio::task::spawn_blocking(move || cli::check_for_update(do_install)).await??;
-    return Ok(true);
-  }
-
-  Ok(false)
-}
-
-#[cfg(not(feature = "self-update"))]
-pub(super) async fn handle_self_update_command(_matches: &ArgMatches) -> Result<bool> {
-  Ok(false)
-}
-
-/// Run the auto-update check, returning the new version when one was installed.
-///
-/// Deliberately does NOT restart here. This runs concurrently with the
-/// Spotify login, and restarting mid-login stalls startup: the re-exec blocks
-/// this task in `Command::status()`, which stops the joined login from being
-/// polled while it still owns the terminal and waits for the approval. See
-/// `restart_after_update`, which the caller invokes once the login has
-/// finished.
-#[cfg(feature = "self-update")]
-pub(super) async fn run_auto_update(skip: bool, user_config: &UserConfig) -> Option<String> {
-  if skip
-    || std::env::var_os("SPOTATUI_SKIP_UPDATE").is_some()
-    || user_config.behavior.disable_auto_update
-  {
-    return None;
-  }
-
-  println!("Checking for updates...");
-  // Must use spawn_blocking because self_update uses reqwest::blocking internally,
-  // which creates its own tokio runtime and panics if called from an async context.
-  let delay_secs =
-    crate::core::user_config::parse_update_delay_secs(&user_config.behavior.auto_update_delay)
-      .unwrap_or(0);
-  let update_result =
-    match tokio::task::spawn_blocking(move || cli::install_update_silent(delay_secs)).await {
-      Ok(Ok(outcome)) => Some(outcome),
-      Ok(Err(e)) => {
-        log::warn!("auto-update failed: {:#}", e);
-        None
-      }
-      Err(e) => {
-        log::warn!("auto-update task panicked: {}", e);
-        None
-      }
-    };
-
-  match update_result {
-    Some(cli::UpdateOutcome::Installed(new_version)) => Some(new_version),
-    Some(cli::UpdateOutcome::Pending {
-      version,
-      secs_remaining,
-    }) => {
-      println!(
-        "Update v{} detected — will install in {}. Run `spotatui update --install` to update now.",
-        version,
-        crate::core::user_config::format_update_delay_secs(secs_remaining)
-      );
-      None
-    }
-    // Up-to-date, check failed, or no update — continue normally.
-    _ => None,
-  }
-}
-
-#[cfg(not(feature = "self-update"))]
-pub(super) async fn run_auto_update(_skip: bool, _user_config: &UserConfig) -> Option<String> {
-  None
-}
-
-/// Re-exec into the freshly installed binary. Never returns when an update was
-/// installed.
-///
-/// Must be called only once startup is no longer holding resources the child
-/// will need. The child repeats startup from scratch, so anything this process
-/// still owns (stdin, the terminal) it would contend with. A finished login is
-/// cached before it returns, so the child reuses it rather than asking for a
-/// second login. The
-/// single-instance lock is released just before the re-exec, since the child
-/// takes it again while this process waits.
-pub(super) fn restart_after_update(
-  new_version: Option<String>,
-  instance_lock: &mut Option<std::fs::File>,
-) -> Result<()> {
-  let Some(new_version) = new_version else {
-    return Ok(());
-  };
-
-  println!("Updated to v{}! Restarting...", new_version);
-  // Re-exec the current binary with the same args, skipping the update check.
-  // Reported rather than panicked: the update is already installed by now, so
-  // an unreadable executable path should surface as an error the user can act
-  // on, not a backtrace.
-  let exe = std::env::current_exe()
-    .context("failed to get current executable path while restarting after an update")?;
-  let args: Vec<String> = std::env::args().skip(1).collect();
-  drop(instance_lock.take());
-  let status = std::process::Command::new(&exe)
-    .args(&args)
-    .env("SPOTATUI_SKIP_UPDATE", "1")
-    .status();
-  match status {
-    Ok(exit_status) => std::process::exit(exit_status.code().unwrap_or(0)),
-    Err(e) => {
-      eprintln!("Failed to restart after update: {}", e);
-      eprintln!("Please restart spotatui manually.");
-      std::process::exit(1);
-    }
-  }
 }
 
 #[cfg(test)]
@@ -440,19 +286,10 @@ mod tests {
     assert_eq!(options.subcommand, None);
     assert!(options.reconfigure_auth);
     assert_eq!(options.play_file.as_deref(), Some("a.mp3"));
-    assert!(!options.no_update);
 
     let matches = build_clap_app()
       .try_get_matches_from(["spotatui", "sync"])
       .unwrap();
     assert_eq!(boot_options(&matches).subcommand.as_deref(), Some("sync"));
-
-    #[cfg(feature = "self-update")]
-    {
-      let matches = build_clap_app()
-        .try_get_matches_from(["spotatui", "-U"])
-        .unwrap();
-      assert!(boot_options(&matches).no_update);
-    }
   }
 }

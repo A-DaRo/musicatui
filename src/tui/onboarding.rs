@@ -6,9 +6,7 @@
 //! `tui/first_run.rs`.
 
 use crate::core::i18n::{Language, Strings, EN};
-use crate::core::onboarding::{
-  confirm_answer, confirm_console_text, Onboarding, OnboardingAnswer, OnboardingPrompt,
-};
+use crate::core::onboarding::Onboarding;
 use crate::core::source::Source;
 use anyhow::Result;
 use std::io::{stdin, stdout, Write};
@@ -39,26 +37,6 @@ impl Onboarding for ConsoleOnboarding {
       .strings
       .lock()
       .unwrap_or_else(|error| error.into_inner()) = language.strings();
-  }
-
-  fn is_interactive(&self) -> bool {
-    use std::io::IsTerminal;
-    stdin().is_terminal() && stdout().is_terminal()
-  }
-
-  fn ask(&self, prompt: &OnboardingPrompt) -> Result<OnboardingAnswer> {
-    let (title, body, question) = match prompt {
-      OnboardingPrompt::Confirm {
-        title,
-        body,
-        question,
-      } => (title, body, question),
-    };
-    println!("{}", confirm_console_text(title, body, question));
-    let _ = stdout().flush();
-    let mut input = String::new();
-    stdin().read_line(&mut input)?;
-    Ok(confirm_answer(&input))
   }
 
   fn info(&self, text: &str) {
