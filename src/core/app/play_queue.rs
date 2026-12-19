@@ -28,6 +28,10 @@ impl App {
     if let Some(request) = self.play_queue.refill_request() {
       self.dispatch(IoEvent::RefillPlayQueue(request));
     }
+    let seeds = self.play_queue.seed_requests();
+    if !seeds.is_empty() {
+      self.dispatch_without_spinner(IoEvent::FetchSeedSuggestions(seeds));
+    }
   }
 
   /// The rows the play queue screen's cursor moves over: the user queue, then the algo buffer.
@@ -43,8 +47,13 @@ impl App {
       .min(self.play_queue_row_count().saturating_sub(1))
   }
 
-  /// `a` on the play queue screen: the next mode. Mode changes rebuild the buffer.
+  /// `a` on the play queue screen: the next mode the queue allows (Partial and Zero for a
+  /// playlist or picks; a mix always runs in Total). Mode changes rebuild the suggestions.
   pub(crate) fn play_queue_cycle_mode(&mut self) {
+    if !self.play_queue.mode_can_change() {
+      self.set_status_message("A mix always runs in Total", 3);
+      return;
+    }
     let mode = self.play_queue.cycle_mode();
     self.set_status_message(format!("Mode: {}", mode.label()), 3);
     self.request_play_queue_refill();
