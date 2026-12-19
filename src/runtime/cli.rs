@@ -63,6 +63,19 @@ screens more often and cost more CPU. Animation-heavy views keep their separate 
         .help("Forget the cached Spotify login and log in again"),
     )
     .arg(
+      Arg::new("foreground")
+        .long("foreground")
+        .action(clap::ArgAction::SetTrue)
+        .help("Run the UI in this terminal only: playback stops when it closes"),
+    )
+    .arg(
+      Arg::new("serve")
+        .long("serve")
+        .action(clap::ArgAction::SetTrue)
+        .hide(true)
+        .help("Run the UI on a pseudo-terminal for attaching clients (started by the client)"),
+    )
+    .arg(
       Arg::new("replace")
         .long("replace")
         .action(clap::ArgAction::SetTrue)

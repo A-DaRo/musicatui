@@ -6,11 +6,31 @@
 //! terminal UI. The IoEvent pump every frontend drives lives in `pump`, and
 //! the native-streaming startup every frontend shares lives in `streaming`.
 
+#[cfg(any(feature = "tui", feature = "gui"))]
+#[cfg(all(feature = "tui", target_os = "linux"))]
+pub(crate) mod attach;
 mod bootstrap;
 mod cli;
 #[cfg(feature = "gui")]
 mod gui;
-#[cfg(any(feature = "tui", feature = "gui"))]
+/// Without a pseudo-terminal server the UI always runs in the foreground.
+#[cfg(all(feature = "tui", not(target_os = "linux")))]
+pub(crate) mod attach {
+  pub(crate) fn serving() -> bool {
+    false
+  }
+  pub(crate) fn attached() -> bool {
+    true
+  }
+  pub(crate) fn take_redraw() -> bool {
+    false
+  }
+  pub(crate) fn detach_instead_of_quit(_keeps_playing: bool) -> bool {
+    false
+  }
+  pub(crate) fn detach_client() {}
+  pub(crate) fn set_keyboard_enhancement(_enabled: bool) {}
+}
 pub(crate) mod instance;
 mod logging;
 mod pump;
@@ -170,6 +190,18 @@ async fn run_cli_inner() -> Result<()> {
   // Handle self-update command (doesn't need Spotify auth)
   if cli::handle_self_update_command(&matches).await? {
     return Ok(());
+  }
+
+  // A UI launch attaches to the player running in the background, or starts it: the UI then runs
+  // on the player's own pseudo-terminal, so closing this terminal does not stop the music.
+  #[cfg(all(feature = "tui", target_os = "linux"))]
+  if matches.subcommand_name().is_none() {
+    if matches.get_flag("serve") {
+      attach::prepare_server()?;
+    } else if !matches.get_flag("foreground") && attach::available() {
+      let args: Vec<String> = std::env::args().skip(1).collect();
+      return attach::run_client(&args, matches.get_flag("replace"));
+    }
   }
 
   let mut instance_lock = None;
