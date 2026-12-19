@@ -3,6 +3,7 @@ use crate::core::driver::{Driver, TickEnv};
 use crate::core::pane::Pane;
 use crate::core::user_config::UserConfig;
 use crate::infra::network::IoEvent;
+use crate::runtime::attach;
 use crate::tui::event::{self, Key};
 use crate::tui::handlers;
 use crate::tui::ui;
@@ -21,7 +22,7 @@ use std::{
   cmp::{max, min},
   io::stdout,
   sync::Arc,
-  time::Instant,
+  time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
 
@@ -299,6 +300,14 @@ pub(crate) fn dispatch_key(key: Key, app: &mut App) -> bool {
   } else if current_active_block == ActiveBlock::ExitPrompt {
     match key {
       Key::Enter | Key::Char('y') | Key::Char('Y') => {
+        // The background player keeps playing with the screen detached; with nothing to play it
+        // quits as before.
+        if attach::detach_instead_of_quit(keeps_playing(app)) {
+          app.pop_navigation_stack();
+          app.set_status_message("Detached: playback continues", 4);
+          attach::detach_client();
+          return false;
+        }
         app.close_io_channel();
         return true;
       }
@@ -338,6 +347,26 @@ pub(crate) fn dispatch_key(key: Key, app: &mut App) -> bool {
     handlers::handle_app(key, app);
   }
   false
+}
+
+/// The tick of a UI that no one sees: the driver still runs, about once a second.
+const DETACHED_TICK_MILLISECONDS: u64 = 1000;
+
+/// How long a detached UI with nothing to play waits before it exits.
+const DETACHED_IDLE_EXIT: Duration = Duration::from_secs(30);
+
+/// Whether something plays, is paused or is queued: what keeps a detached UI running.
+pub(crate) fn keeps_playing(app: &App) -> bool {
+  app.active_decoded_source() || app.play_queue_has_next()
+}
+
+/// Whether a detached UI has had nothing to play for [`DETACHED_IDLE_EXIT`].
+async fn detached_idle_too_long(app: &Arc<Mutex<App>>, idle_since: &mut Option<Instant>) -> bool {
+  if keeps_playing(&*app.lock().await) {
+    *idle_since = None;
+    return false;
+  }
+  idle_since.get_or_insert_with(Instant::now).elapsed() >= DETACHED_IDLE_EXIT
 }
 
 /// The terminal state `start_ui` leaves for the exit path; fields drop in the order the old locals did.
@@ -391,6 +420,7 @@ pub async fn start_ui(
   if keyboard_enhancement_enabled {
     info!("enabled keyboard enhancement flags");
   }
+  attach::set_keyboard_enhancement(keyboard_enhancement_enabled);
   {
     let mut app = app.lock().await;
     // The startup screen lists the playlists file and the autoplay mixes at launch.
@@ -421,9 +451,23 @@ pub async fn start_ui(
   let mut pending_snapshot = None;
 
   let mut is_first_render = true;
+  // While the server runs with no client: since when nothing has played.
+  let mut idle_since: Option<Instant> = None;
 
   loop {
-    let title_update = {
+    // A client attached after the first sees a blank screen: draw all of it once.
+    if attach::take_redraw() {
+      // `resize` clears the screen and the back buffer without asking the terminal where its
+      // cursor is (`clear` asks, and a terminal that does not answer would end the UI).
+      let size = terminal.size()?;
+      terminal.resize(ratatui::layout::Rect::new(0, 0, size.width, size.height))?;
+    }
+    let attached = attach::attached();
+    let title_update = if !attached {
+      // No one sees the screen: skip the frame and tick slowly, the driver keeps playing.
+      events.set_tick_rate(DETACHED_TICK_MILLISECONDS);
+      None
+    } else {
       let mut app = app.lock().await;
 
       handlers::show_main_for_new_screen(&mut app, route_depth);
@@ -497,6 +541,14 @@ pub async fn start_ui(
         }
       }
       event::Event::Tick(elapsed) => {
+        if attached {
+          // The idle time counts from the moment the last client left, not from startup.
+          idle_since = None;
+        } else if detached_idle_too_long(app, &mut idle_since).await {
+          log::info!("[ui] nothing plays and no client is attached; exiting");
+          app.lock().await.close_io_channel();
+          break;
+        }
         // The frontend owns the macOS main thread, so its run loop is pumped
         // here rather than by the driver.
         #[cfg(all(feature = "macos-media", target_os = "macos"))]
