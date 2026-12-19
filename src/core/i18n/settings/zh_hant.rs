@@ -5,6 +5,8 @@ use super::{SettingsStrings, EN};
 pub const ZH_HANT: SettingsStrings = SettingsStrings {
   behavior_ytdlp_path_description: "YouTube 使用的 yt-dlp 程式；留空則在 PATH 中查詢",
   behavior_ytdlp_path_name: "yt-dlp 路徑",
+  behavior_credential_command_description: "為 YouTube、SoundCloud 和 Bandcamp 提供登入的程式；服務名是它的最後一個參數。預設 webtoken get；留空則關閉。下次啟動時生效。",
+  behavior_credential_command_name: "登入助手",
   behavior_offline_dir_description: "播放清單離線副本的資料夾；開頭的 ~ 表示主目錄",
   behavior_offline_dir_name: "離線資料夾",
   behavior_local_music_path_description: "本機檔案讀取的資料夾",

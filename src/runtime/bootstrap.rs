@@ -456,6 +456,9 @@ pub(super) async fn boot(
     user_config.path_to_config.replace(path);
   }
   let song_counter_answer = user_config.load_config()?;
+  // Before anything can read a sign-in: the helper command is fixed for the process.
+  #[cfg(feature = "youtube")]
+  crate::infra::credentials::configure(&user_config.behavior.credential_command);
   crate::infra::audio::system_volume::set_following(user_config.behavior.volume_follows_system);
   let system_language = if options.subcommand.is_some() {
     crate::core::i18n::Language::En

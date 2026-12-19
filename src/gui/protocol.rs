@@ -379,6 +379,7 @@ const GUI_SETTINGS: &[(&str, &str)] = &[
   ("behavior.subsonic_password", "sources"),
   ("behavior.local_music_path", "sources"),
   ("behavior.ytdlp_path", "sources"),
+  ("behavior.credential_command", "sources"),
   ("behavior.offline_dir", "sources"),
   ("behavior.qobuz_quality", "sources"),
   ("behavior.disable_auto_update", "updates"),
@@ -386,7 +387,11 @@ const GUI_SETTINGS: &[(&str, &str)] = &[
 ];
 
 /// Page rows that name a program to run; only `config.yml` or the terminal change them.
-const PAGE_LOCKED_SETTINGS: &[&str] = &["behavior.ytdlp_path", "behavior.soloist_path"];
+const PAGE_LOCKED_SETTINGS: &[&str] = &[
+  "behavior.ytdlp_path",
+  "behavior.soloist_path",
+  "behavior.credential_command",
+];
 
 /// Applies an action from the page; a setting only when it is a page row and not a locked one.
 pub(crate) fn apply_page_action(app: &mut App, action: Action) {

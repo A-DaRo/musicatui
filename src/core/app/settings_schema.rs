@@ -414,6 +414,13 @@ impl App {
             .unwrap_or_default(),
         ),
       },
+      #[cfg(feature = "youtube")]
+      SettingItem {
+        id: "behavior.credential_command".to_string(),
+        name: strings.behavior_credential_command_name.to_string(),
+        description: strings.behavior_credential_command_description.to_string(),
+        value: SettingValue::String(self.user_config.behavior.credential_command.clone()),
+      },
       SettingItem {
         id: "behavior.offline_dir".to_string(),
         name: strings.behavior_offline_dir_name.to_string(),
