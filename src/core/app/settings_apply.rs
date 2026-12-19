@@ -451,6 +451,13 @@ impl App {
             self.user_config.behavior.ytdlp_path = trimmed(v);
           }
         }
+        #[cfg(feature = "youtube")]
+        "behavior.credential_command" => {
+          // Empty is a value here: it turns the helper off, so it is not trimmed to unset.
+          if let SettingValue::String(v) = &setting.value {
+            self.user_config.behavior.credential_command = v.trim().to_string();
+          }
+        }
         "behavior.offline_dir" => {
           if let SettingValue::String(v) = &setting.value {
             if let Some(dir) = trimmed(v) {

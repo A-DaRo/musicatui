@@ -1,17 +1,22 @@
 //! Sign-in credentials for the YouTube, SoundCloud and Bandcamp calls.
 //!
-//! Each service's credential comes from the environment first, which keeps the
-//! `webtoken run` wrapper working, and otherwise from `webtoken get <service>`,
-//! which reads the login keyring. `webtoken` is run with its stdout captured and
-//! its stderr discarded, so a credential never reaches a log.
+//! Each service's credential comes from the environment first, which keeps a wrapper
+//! such as `webtoken run` working, and otherwise from a credential helper the user names
+//! in `behavior.credential_command`. The helper's words are split on whitespace, not run
+//! through a shell: the first word is the program, the rest are leading arguments, and
+//! the service name (`youtube`, `soundcloud`, `bandcamp`) is appended last. The default
+//! is `webtoken get`, which reads the login keyring. An empty setting turns the helper
+//! off, so only the environment is read. The helper's stdout is captured and its stderr
+//! discarded, so a credential never reaches a log. A non-zero exit or empty output means
+//! signed out for that service.
 //!
-//! A cookie file from the keyring is written to `<runtime dir>/spotatui/<service>.cookies`:
+//! A cookie file from the helper is written to `<runtime dir>/spotatui/<service>.cookies`:
 //! the directory is 0700, the file 0600, and each write replaces the file in one rename.
 //! The file is removed when the UI exits. A SoundCloud token stays in memory. A cookie
 //! file named by the environment is the wrapper's own file, so it is never removed here.
 //!
 //! When a request is refused with HTTP 401 or 403, or yt-dlp reports a sign-in failure,
-//! [`CredentialSource::with_refresh`] reads the keyring again and retries once. If the
+//! [`CredentialSource::with_refresh`] reads the helper again and retries once. If the
 //! retry is refused too, the service is marked signed out: its calls run in public mode
 //! for the rest of the session, and the other services are not affected.
 
@@ -29,8 +34,27 @@ use crate::infra::youtube::site::{
   SiteCredentials, BANDCAMP_COOKIES_ENV, REDACTED, SOUNDCLOUD_TOKEN_ENV, YOUTUBE_COOKIES_ENV,
 };
 
-/// The stand-in command that refreshes credentials: `webtoken` on `$PATH`.
-pub const WEBTOKEN_COMMAND: &str = "webtoken";
+/// The credential helper used when the user has not set `behavior.credential_command`.
+pub const DEFAULT_CREDENTIAL_COMMAND: &str = "webtoken get";
+
+/// The helper command the user configured, read by [`shared`] when it first runs. Set by
+/// [`configure`] at boot; unset means the default.
+static CONFIGURED_COMMAND: OnceLock<String> = OnceLock::new();
+
+/// Splits a helper command on whitespace into its program and leading arguments. Blank
+/// text gives `None`, which turns the helper off.
+pub fn parse_command(line: &str) -> Option<(PathBuf, Vec<String>)> {
+  let mut words = line.split_whitespace().map(str::to_string);
+  let program = words.next()?;
+  Some((PathBuf::from(program), words.collect()))
+}
+
+/// Sets the helper command that [`shared`] will use. Call once at boot, after the user
+/// config is loaded and before any credential is read. A call after [`shared`] has run
+/// changes nothing until the next launch.
+pub fn configure(command: &str) {
+  let _ = CONFIGURED_COMMAND.set(command.to_string());
+}
 
 /// Yt-dlp and HTTP messages that mean the request was refused for want of a valid sign-in.
 const SIGN_IN_FAILURES: [&str; 4] = [
@@ -52,7 +76,7 @@ impl Service {
   /// Every service, in the order the header shows them.
   pub const ALL: [Service; 3] = [Service::YouTube, Service::SoundCloud, Service::Bandcamp];
 
-  /// The name `webtoken` knows the service by.
+  /// The name the credential helper knows the service by.
   pub fn name(self) -> &'static str {
     match self {
       Service::YouTube => "youtube",
@@ -190,7 +214,8 @@ struct Slot {
 
 /// The sign-in state of the process: one credential per service, shared by every call.
 pub struct CredentialSource {
-  command: PathBuf,
+  /// The helper's program and its leading arguments; `None` turns the helper off.
+  command: Option<(PathBuf, Vec<String>)>,
   cookie_dir: PathBuf,
   env: EnvCredentials,
   slots: Mutex<[Slot; 3]>,
@@ -205,13 +230,16 @@ pub fn shared() -> Arc<CredentialSource> {
       // environment is not read.
       if cfg!(test) {
         Arc::new(CredentialSource::new(
-          PathBuf::from("spotatui-test-no-webtoken"),
+          Some((PathBuf::from("spotatui-test-no-webtoken"), Vec::new())),
           default_cookie_dir(),
           EnvCredentials::default(),
         ))
       } else {
+        let line = CONFIGURED_COMMAND
+          .get()
+          .map_or(DEFAULT_CREDENTIAL_COMMAND, String::as_str);
         Arc::new(CredentialSource::new(
-          PathBuf::from(WEBTOKEN_COMMAND),
+          parse_command(line),
           default_cookie_dir(),
           EnvCredentials::from_process_env(),
         ))
@@ -236,7 +264,11 @@ pub fn default_cookie_dir() -> PathBuf {
 }
 
 impl CredentialSource {
-  pub fn new(command: PathBuf, cookie_dir: PathBuf, env: EnvCredentials) -> Self {
+  pub fn new(
+    command: Option<(PathBuf, Vec<String>)>,
+    cookie_dir: PathBuf,
+    env: EnvCredentials,
+  ) -> Self {
     CredentialSource {
       command,
       cookie_dir,
@@ -250,7 +282,7 @@ impl CredentialSource {
   #[cfg(test)]
   pub fn fixed(snapshot: Snapshot) -> Self {
     let source = CredentialSource::new(
-      PathBuf::from("spotatui-test-no-webtoken"),
+      Some((PathBuf::from("spotatui-test-no-webtoken"), Vec::new())),
       std::env::temp_dir().join("spotatui-test-unused"),
       EnvCredentials::default(),
     );
@@ -301,11 +333,11 @@ impl CredentialSource {
     self.lock()[service.index()].credential.is_some()
   }
 
-  /// Reads `service`'s credential from the keyring again and replaces the old one: the
-  /// cookie file is rewritten, the token value is swapped. Returns whether the keyring
+  /// Reads `service`'s credential from the helper again and replaces the old one: the
+  /// cookie file is rewritten, the token value is swapped. Returns whether the helper
   /// gave a credential. The environment is not consulted here.
   pub fn refresh(&self, service: Service) -> bool {
-    let fetched = self.read_webtoken(service);
+    let fetched = self.read_helper(service);
     let signed_in = fetched.is_some();
     self.store(service, fetched);
     signed_in
@@ -373,19 +405,22 @@ impl CredentialSource {
         credential,
         owned: false,
       })
-      .or_else(|| self.read_webtoken(service));
+      .or_else(|| self.read_helper(service));
     // Another thread may have loaded the service meanwhile; its answer stands.
     if !self.lock()[service.index()].loaded {
       self.store(service, fetched);
     }
   }
 
-  /// Runs `webtoken get <service>` and turns its output into a credential. A cookie
-  /// file's contents are written to the cookie directory.
-  fn read_webtoken(&self, service: Service) -> Option<Fetched> {
+  /// Runs the credential helper for `service` and turns its output into a credential. The
+  /// service name is the helper's last argument. A cookie file's contents are written to
+  /// the cookie directory. No helper configured means no credential.
+  fn read_helper(&self, service: Service) -> Option<Fetched> {
+    let (program, leading) = self.command.as_ref()?;
     let output = run_retrying_busy(|| {
-      Command::new(&self.command)
-        .args(["get", service.name()])
+      Command::new(program)
+        .args(leading)
+        .arg(service.name())
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -605,7 +640,90 @@ mod tests {
   }
 
   fn source(dir: &Path, env: EnvCredentials) -> CredentialSource {
-    CredentialSource::new(stand_in(dir), dir.join("cookies"), env)
+    CredentialSource::new(
+      Some((stand_in(dir), vec!["get".to_string()])),
+      dir.join("cookies"),
+      env,
+    )
+  }
+
+  /// Writes a `#!/bin/sh` helper with `body` to `dir`, executable.
+  fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+    let path = dir.join(name);
+    fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    path
+  }
+
+  #[test]
+  fn splitting_the_default_command_gives_the_program_and_its_leading_word() {
+    assert_eq!(
+      parse_command(DEFAULT_CREDENTIAL_COMMAND),
+      Some((PathBuf::from("webtoken"), vec!["get".to_string()]))
+    );
+  }
+
+  #[test]
+  fn splitting_on_whitespace_keeps_every_leading_word_in_order() {
+    assert_eq!(
+      parse_command("  pass   --store  keyring  "),
+      Some((
+        PathBuf::from("pass"),
+        vec!["--store".to_string(), "keyring".to_string()]
+      ))
+    );
+  }
+
+  #[test]
+  fn a_blank_command_turns_the_helper_off() {
+    assert_eq!(parse_command(""), None);
+    assert_eq!(parse_command("  "), None);
+  }
+
+  #[test]
+  fn a_helper_script_is_called_with_its_leading_words_then_the_service() {
+    let _serial = SERIAL.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let helper = script(
+      dir.path(),
+      "helper",
+      r#"[ "$1" = "fetch" ] && [ "$2" = "soundcloud" ] && echo script-token"#,
+    );
+    let source = CredentialSource::new(
+      Some((helper, vec!["fetch".to_string()])),
+      dir.path().join("cookies"),
+      EnvCredentials::default(),
+    );
+    let token = source.snapshot().soundcloud_token.unwrap();
+    assert_eq!(token.expose(), "script-token");
+  }
+
+  #[test]
+  fn a_helper_that_exits_non_zero_means_signed_out() {
+    let _serial = SERIAL.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let helper = script(dir.path(), "failing", "echo leaked-token\nexit 3");
+    let source = CredentialSource::new(
+      Some((helper, Vec::new())),
+      dir.path().join("cookies"),
+      EnvCredentials::default(),
+    );
+    assert!(source.snapshot().soundcloud_token.is_none());
+    assert!(!source.signed_in(Service::SoundCloud));
+  }
+
+  #[test]
+  fn with_no_helper_only_the_environment_gives_a_credential() {
+    let _serial = SERIAL.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let source = CredentialSource::new(
+      None,
+      dir.path().join("cookies"),
+      EnvCredentials::default().with(Service::SoundCloud, "env-tok"),
+    );
+    let snapshot = source.snapshot();
+    assert_eq!(snapshot.soundcloud_token.unwrap().expose(), "env-tok");
+    assert!(snapshot.youtube_cookies.is_none());
   }
 
   #[test]
