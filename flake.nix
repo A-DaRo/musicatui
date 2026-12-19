@@ -22,8 +22,8 @@
       version = manifest.package.version;
       mainProgram = (builtins.head (manifest.bin or [ { } ])).name or pname;
 
-      # The unwrapped package builds with the crate's default features and runs
-      # the test suite.
+      # The unwrapped package builds with the crate's default features. The test
+      # suite runs in `checks.tests`, so a host rebuild compiles the crate once.
       unwrappedFor =
         pkgs:
         pkgs.rustPlatform.buildRustPackage {
@@ -53,12 +53,10 @@
             pkgs.aws-lc
           ];
 
-          # The radio tests build an HTTP client, which loads the CA store.
-          doCheck = true;
-          nativeCheckInputs = [ pkgs.cacert ];
+          doCheck = false;
 
           meta = {
-            description = "Terminal music player for Spotify, local files, Subsonic, radio, YouTube, Qobuz";
+            description = "Terminal music player for YouTube Music, SoundCloud and Bandcamp";
             homepage = "https://github.com/A-DaRo/musicatui";
             license = lib.licenses.mit;
             inherit mainProgram;
@@ -129,7 +127,12 @@
       });
 
       checks = forAllSystems (pkgs: {
-        unwrapped = unwrappedFor pkgs;
+        # The tests build HTTP clients, which load the CA store.
+        tests = (unwrappedFor pkgs).overrideAttrs (_: {
+          pname = "${pname}-tests";
+          doCheck = true;
+          nativeCheckInputs = [ pkgs.cacert ];
+        });
       });
 
       formatter = forAllSystems (pkgs: pkgs.nixfmt);
