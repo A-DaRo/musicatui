@@ -182,8 +182,20 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       super::mix::start_home_mix(app, *shuffle).await;
       true
     }
+    // Recommender calls take seconds, so they run on their own task, off the pump.
     IoEvent::RefillPlayQueue(request) => {
-      super::mix::refill_play_queue(app, request).await;
+      let app = Arc::clone(app);
+      let request = request.clone();
+      tokio::spawn(async move {
+        super::mix::refill_play_queue(&app, &request).await;
+      });
+      true
+    }
+    IoEvent::FetchSeedSuggestions(requests) => {
+      tokio::spawn(super::mix::fetch_seed_suggestions(
+        Arc::clone(app),
+        requests.clone(),
+      ));
       true
     }
     IoEvent::PreviewMix {

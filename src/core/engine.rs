@@ -4,24 +4,30 @@
 //! * The **algo buffer** below it is a short rolling lookahead (3 to 5 tracks) that the
 //!   recommenders of YouTube Music and SoundCloud fill.
 //!
-//! Three modes decide when the buffer is used:
+//! Three modes decide when the recommenders are used:
 //!
-//! * [`AlgoMode::Zero`]: playlists and picks only; the buffer stays empty.
-//! * [`AlgoMode::Partial`]: the user queue plays first; when one track or fewer is left, the
-//!   buffer is seeded from the last tracks the user chose.
-//! * [`AlgoMode::Total`]: a cold start from a mix; the buffer is all there is.
+//! * [`AlgoMode::Zero`]: playlists and picks only; nothing is suggested.
+//! * [`AlgoMode::Partial`]: the user queue and suggestions take turns. After each track of the
+//!   user queue comes a suggestion based on that track; once the user queue is empty the
+//!   suggestions continue from the last tracks played.
+//! * [`AlgoMode::Total`]: a mix; the recommenders choose every track.
+//!
+//! What was started decides which modes are reachable ([`QueueContext`]): a playlist or picks
+//! switch between Partial and Zero, a mix always runs in Total.
 //!
 //! The [`Engine`] picks which recommenders fill the buffer: both in turn (1:1), or one only.
 //!
 //! Everything here is pure: no network, no player. The app asks [`PlayQueue::refill_request`]
-//! what to fetch, fetches it, and hands the results to [`PlayQueue::accept_refill`]. Each
-//! request carries a generation number; results for an older generation (the user rerolled,
-//! switched engine or mode meanwhile) are dropped.
+//! (the buffer a mix, or the end of a playlist, plays from) and [`PlayQueue::seed_requests`]
+//! (the suggestion after each upcoming track of the user queue) what to fetch, fetches it, and
+//! hands the results to [`PlayQueue::accept_refill`] and [`PlayQueue::accept_seed_suggestions`].
+//! Each request carries a generation number; results for an older generation (the user
+//! rerolled, switched engine or mode meanwhile) are dropped.
 
 // The queue, startup and search screens adopt this module; until they do, nothing calls it.
 #![allow(dead_code)]
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +44,12 @@ pub const BUFFER_SIZE_RANGE: (usize, usize) = (3, 5);
 pub const PARTIAL_REFILL_AT: usize = 1;
 /// How many tracks from the end of the user's picks seed the recommenders.
 pub const SEED_COUNT: usize = 2;
+/// How many upcoming tracks of the user queue have their suggestion fetched ahead of time.
+pub const SEED_WINDOW: usize = 20;
+/// How many suggestions are kept for one track of the user queue.
+pub const SEED_LIST_CAP: usize = 10;
+/// How many unused suggestions of tracks already played are kept as fallbacks.
+const SPARE_CAP: usize = 30;
 /// Two copies whose durations differ by more than this are different recordings.
 const SAME_RECORDING_TOLERANCE_MS: u64 = 5_000;
 
@@ -54,16 +66,37 @@ pub enum AlgoMode {
   Total,
 }
 
-impl AlgoMode {
-  /// The next mode in the cycle Zero, Partial, Total.
-  pub fn next(self) -> Self {
+/// What the queue was started from. It decides which modes are reachable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QueueContext {
+  /// A playlist, or picks from search and lists: Partial or Zero.
+  #[default]
+  List,
+  /// A mix: always Total.
+  Mix,
+}
+
+impl QueueContext {
+  /// The modes this context can run in, in the order the mode key steps through them.
+  pub fn allowed_modes(self) -> &'static [AlgoMode] {
     match self {
-      AlgoMode::Zero => AlgoMode::Partial,
-      AlgoMode::Partial => AlgoMode::Total,
-      AlgoMode::Total => AlgoMode::Zero,
+      QueueContext::List => &[AlgoMode::Partial, AlgoMode::Zero],
+      QueueContext::Mix => &[AlgoMode::Total],
     }
   }
 
+  /// `mode` if this context allows it, else the context's first mode.
+  pub fn clamp(self, mode: AlgoMode) -> AlgoMode {
+    let allowed = self.allowed_modes();
+    if allowed.contains(&mode) {
+      mode
+    } else {
+      allowed[0]
+    }
+  }
+}
+
+impl AlgoMode {
   pub fn label(self) -> &'static str {
     match self {
       AlgoMode::Zero => "Zero",
@@ -83,8 +116,9 @@ impl AlgoMode {
   }
 }
 
-/// How the play queue repeats. `List` replays a playlist's tracks once the user queue runs out,
-/// in zero mode only; `Track` replays the track that is playing when it ends on its own.
+/// How the play queue repeats. `List` replays a playlist's tracks once the user queue runs out
+/// (dealt again in a random order when it was shuffled), outside a mix; `Track` replays the
+/// track that is playing when it ends on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum PlayRepeat {
   #[default]
@@ -272,6 +306,28 @@ pub struct PlayQueue {
   repeat: PlayRepeat,
   /// The playlist the user queue was started from, replayed by [`PlayRepeat::List`].
   origin: Vec<QueueItem>,
+  context: QueueContext,
+  /// The playlist was dealt in a random order; a list repeat deals it again.
+  shuffled: bool,
+  /// Partial mode: the suggestions for each track of the user queue, by the track's URI.
+  pool: HashMap<String, VecDeque<QueueItem>>,
+  /// The URIs whose suggestions were requested and have not arrived yet.
+  requested: HashSet<String>,
+  /// Unused suggestions of tracks already played: the fallback when a track's own list is empty.
+  spare: VecDeque<QueueItem>,
+  /// The URI of the user-queue track playing now, whose suggestion plays next (Partial mode).
+  pending_seed: Option<String>,
+}
+
+/// One track of the user queue whose suggestions should be fetched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeedRequest {
+  /// Pass back to [`PlayQueue::accept_seed_suggestions`] or [`PlayQueue::seed_failed`].
+  pub generation: u64,
+  /// The track the suggestions continue from.
+  pub seed: QueueItem,
+  /// The recommenders to ask, in the order they take turns.
+  pub sites: Vec<CandidateSite>,
 }
 
 impl PlayQueue {
@@ -290,7 +346,17 @@ impl PlayQueue {
       turn: 0,
       repeat: PlayRepeat::Off,
       origin: Vec::new(),
+      context: QueueContext::List,
+      shuffled: false,
+      pool: HashMap::new(),
+      requested: HashSet::new(),
+      spare: VecDeque::new(),
+      pending_seed: None,
     }
+  }
+
+  pub fn context(&self) -> QueueContext {
+    self.context
   }
 
   pub fn mode(&self) -> AlgoMode {
@@ -307,9 +373,9 @@ impl PlayQueue {
     self.repeat
   }
 
-  /// Whether the playlist list repeats: zero mode, the list was started and repeat is on.
+  /// Whether the playlist list repeats: a playlist was started (not a mix) and repeat is on.
   pub fn list_repeats(&self) -> bool {
-    self.mode == AlgoMode::Zero && self.repeat == PlayRepeat::List && !self.origin.is_empty()
+    self.context == QueueContext::List && self.repeat == PlayRepeat::List && !self.origin.is_empty()
   }
 
   /// Whether a track that ends on its own plays again.
@@ -356,31 +422,42 @@ impl PlayQueue {
     self.generation += 1;
     self.pending = false;
     self.turn = 0;
+    self.pool.clear();
+    self.requested.clear();
+    self.spare.clear();
   }
 
-  /// A pick from search, queued at the end of the user queue. In total mode the queue moves to
-  /// partial: the pick plays after the user's other picks and the buffer is rebuilt around it.
+  /// A pick from search, queued at the end of the user queue. The mode stays: in a mix the
+  /// pick plays after the earlier picks and the mix continues after it.
   pub fn enqueue(&mut self, item: QueueItem) {
-    self.leave_total_for_pick();
     self.user.push_back(item);
   }
 
-  /// A pick from search that plays next (Enter on a result). Same mode rule as [`Self::enqueue`].
+  /// A pick from search that plays next (Enter on a result), before any pending suggestion.
   pub fn play_next(&mut self, item: QueueItem) {
-    self.leave_total_for_pick();
+    self.pending_seed = None;
     self.user.push_front(item);
   }
 
-  fn leave_total_for_pick(&mut self) {
-    if self.mode == AlgoMode::Total {
-      self.mode = AlgoMode::Partial;
-      self.invalidate_buffer();
-    }
+  /// Starts a playlist in file order: its tracks become the user queue, in partial mode.
+  pub fn start_playlist(&mut self, tracks: Vec<QueueItem>) {
+    self.begin_list(tracks, false);
   }
 
-  /// Starts a playlist: its tracks become the user queue and the mode becomes zero.
-  pub fn start_playlist(&mut self, tracks: Vec<QueueItem>) {
-    self.mode = AlgoMode::Zero;
+  /// Starts a playlist dealt in a random order, in partial mode. A list repeat deals it again.
+  pub fn start_shuffled_playlist(&mut self, mut tracks: Vec<QueueItem>) {
+    use rand::seq::SliceRandom;
+    let origin = tracks.clone();
+    tracks.shuffle(&mut rand::rng());
+    self.begin_list(tracks, true);
+    self.origin = origin;
+  }
+
+  fn begin_list(&mut self, tracks: Vec<QueueItem>, shuffled: bool) {
+    self.context = QueueContext::List;
+    self.mode = AlgoMode::Partial;
+    self.shuffled = shuffled;
+    self.pending_seed = None;
     self.origin = tracks.clone();
     self.user = tracks.into();
     self.invalidate_buffer();
@@ -389,7 +466,10 @@ impl PlayQueue {
   /// Starts a mix: the user queue is emptied and the mode becomes total. A platform's own mix
   /// locks the engine to that platform; the 1:1 mixes pass `None` and keep the engine.
   pub fn start_mix(&mut self, engine: Option<Engine>) {
+    self.context = QueueContext::Mix;
     self.mode = AlgoMode::Total;
+    self.shuffled = false;
+    self.pending_seed = None;
     if let Some(engine) = engine {
       self.engine = engine;
     }
@@ -408,7 +488,14 @@ impl PlayQueue {
     repeat: PlayRepeat,
     picks: Vec<QueueItem>,
   ) {
+    self.context = if mode == AlgoMode::Total {
+      QueueContext::Mix
+    } else {
+      QueueContext::List
+    };
     self.mode = mode;
+    self.shuffled = false;
+    self.pending_seed = None;
     self.engine = engine;
     self.repeat = repeat;
     self.now = None;
@@ -422,6 +509,8 @@ impl PlayQueue {
   pub fn clear_user(&mut self) {
     self.user.clear();
     self.origin.clear();
+    self.pool.clear();
+    self.requested.clear();
   }
 
   /// Moves suggestion `index` to the end of the user queue. Returns whether it existed.
@@ -439,6 +528,7 @@ impl PlayQueue {
   /// in the user queue go, and for a suggestion the whole user queue and the suggestions before
   /// it go. Returns whether the row existed.
   pub fn skip_to(&mut self, index: usize) -> bool {
+    self.pending_seed = None;
     let user_len = self.user.len();
     if index < user_len {
       self.user.drain(..index);
@@ -460,22 +550,173 @@ impl PlayQueue {
   }
 
   /// Moves to the next track and returns it. The track that was playing goes into the recent
-  /// plays. The user queue comes first; the buffer only outside zero mode.
+  /// plays. Zero mode plays the user queue alone. Partial mode plays, after each user-queue
+  /// track, a suggestion based on it (its own list, else a spare one, else none: the next
+  /// user-queue track plays instead of waiting), and the buffer once the user queue is empty.
+  /// Total mode plays the user queue (the mix's opening and picks), then the buffer.
   pub fn advance(&mut self) -> Option<&QueueItem> {
     if let Some(done) = self.now.take() {
       self.remember(&done);
     }
     if self.list_repeats() && self.user.is_empty() {
-      self.user = self.origin.iter().cloned().collect();
+      self.deal_origin_again();
     }
-    self.now = self.user.pop_front().or_else(|| {
-      if self.mode == AlgoMode::Zero {
-        None
-      } else {
-        self.algo.pop_front()
+    let seed = self.pending_seed.take();
+    let next = match self.mode {
+      AlgoMode::Zero => self.user.pop_front(),
+      AlgoMode::Total => self.user.pop_front().or_else(|| self.algo.pop_front()),
+      AlgoMode::Partial => {
+        let suggestion = seed.and_then(|uri| self.take_suggestion(&uri));
+        match suggestion {
+          Some(item) => Some(item),
+          None => match self.user.pop_front() {
+            Some(item) => {
+              self.pending_seed = Some(item.uri.clone());
+              Some(item)
+            }
+            None => self.algo.pop_front(),
+          },
+        }
       }
-    });
+    };
+    self.now = next;
     self.now.as_ref()
+  }
+
+  /// Refills the user queue from the playlist for a list repeat, in a new random order when the
+  /// playlist was shuffled.
+  fn deal_origin_again(&mut self) {
+    let mut tracks = self.origin.clone();
+    if self.shuffled {
+      use rand::seq::SliceRandom;
+      tracks.shuffle(&mut rand::rng());
+    }
+    self.user = tracks.into();
+  }
+
+  /// The suggestion to play after the user-queue track `uri`: the first of its own list that is
+  /// not already known, else the first such spare. The rest of its list becomes spares.
+  fn take_suggestion(&mut self, uri: &str) -> Option<QueueItem> {
+    let own = self.pool.remove(uri).unwrap_or_default();
+    self.requested.remove(uri);
+    let mut chosen = None;
+    for item in own {
+      if chosen.is_none() && !self.is_known(&item.identity()) {
+        chosen = Some(item);
+      } else if self.spare.len() < SPARE_CAP {
+        self.spare.push_back(item);
+      }
+    }
+    if chosen.is_some() {
+      return chosen;
+    }
+    while let Some(item) = self.spare.pop_front() {
+      if !self.is_known(&item.identity()) {
+        return Some(item);
+      }
+    }
+    None
+  }
+
+  /// The suggestion that would play after the user-queue track `uri`, for the queue view.
+  pub fn suggestion_after(&self, uri: &str) -> Option<&QueueItem> {
+    self
+      .pool
+      .get(uri)?
+      .iter()
+      .find(|item| !self.is_known(&item.identity()))
+  }
+
+  /// Partial mode: the user-queue tracks within [`SEED_WINDOW`] of the front (and the track
+  /// playing now, while its suggestion is still due) that have no suggestions yet. Each is
+  /// handed out once, until it arrives, fails or the queue changes.
+  pub fn seed_requests(&mut self) -> Vec<SeedRequest> {
+    if self.mode != AlgoMode::Partial {
+      return Vec::new();
+    }
+    let playing = self
+      .pending_seed
+      .as_ref()
+      .and_then(|uri| self.now.as_ref().filter(|now| &now.uri == uri));
+    let wanted: Vec<QueueItem> = playing
+      .into_iter()
+      .chain(self.user.iter().take(SEED_WINDOW))
+      .filter(|item| !self.pool.contains_key(&item.uri) && !self.requested.contains(&item.uri))
+      .cloned()
+      .collect();
+    let sites = self.engine.sites().to_vec();
+    wanted
+      .into_iter()
+      .map(|seed| {
+        self.requested.insert(seed.uri.clone());
+        SeedRequest {
+          generation: self.generation,
+          seed,
+          sites: sites.clone(),
+        }
+      })
+      .collect()
+  }
+
+  /// The recommenders' answer for one seed: each site's ranked list and its hint. The lists
+  /// are merged in the engine's turns, without known tracks or repeats, up to
+  /// [`SEED_LIST_CAP`]. Returns how many were kept; a stale generation keeps nothing.
+  pub fn accept_seed_suggestions(
+    &mut self,
+    generation: u64,
+    seed_uri: &str,
+    lists: Vec<(CandidateSite, String, Vec<MixCandidate>)>,
+  ) -> usize {
+    if generation != self.generation {
+      return 0;
+    }
+    self.requested.remove(seed_uri);
+    let mut queues: Vec<(CandidateSite, String, VecDeque<MixCandidate>)> = self
+      .engine
+      .sites()
+      .iter()
+      .filter_map(|site| {
+        lists
+          .iter()
+          .find(|(s, _, _)| s == site)
+          .map(|(s, hint, list)| (*s, hint.clone(), list.iter().cloned().collect()))
+      })
+      .collect();
+    let mut merged: VecDeque<QueueItem> = VecDeque::new();
+    let mut seen: Vec<Identity> = Vec::new();
+    let mut dry_turns = 0;
+    let mut turn = 0;
+    while merged.len() < SEED_LIST_CAP && !queues.is_empty() && dry_turns < queues.len() {
+      let index = turn % queues.len();
+      turn += 1;
+      let (site, hint, list) = &mut queues[index];
+      let mut taken = false;
+      while let Some(candidate) = list.pop_front() {
+        let identity = Identity::new(&candidate.artist, &candidate.title, candidate.duration_ms);
+        if self.is_known(&identity) || seen.iter().any(|s| s.same_recording(&identity)) {
+          continue;
+        }
+        seen.push(identity);
+        merged.push_back(QueueItem::recommended(*site, candidate, hint));
+        taken = true;
+        break;
+      }
+      if taken {
+        dry_turns = 0;
+      } else {
+        dry_turns += 1;
+      }
+    }
+    let kept = merged.len();
+    self.pool.insert(seed_uri.to_string(), merged);
+    kept
+  }
+
+  /// The fetch for one seed failed; a later [`Self::seed_requests`] may ask again.
+  pub fn seed_failed(&mut self, generation: u64, seed_uri: &str) {
+    if generation == self.generation {
+      self.requested.remove(seed_uri);
+    }
   }
 
   /// The move at the end of a track that ended on its own: under [`PlayRepeat::Track`] the same
@@ -494,13 +735,23 @@ impl PlayQueue {
     }
   }
 
-  /// Cycles Zero, Partial, Total. Zero empties the buffer.
+  /// Steps to the next mode the context allows (Partial and Zero for a playlist; a mix stays
+  /// in Total). Returns the mode now in force.
   pub fn cycle_mode(&mut self) -> AlgoMode {
-    self.set_mode(self.mode.next());
+    let allowed = self.context.allowed_modes();
+    let at = allowed.iter().position(|m| *m == self.mode).unwrap_or(0);
+    self.set_mode(allowed[(at + 1) % allowed.len()]);
     self.mode
   }
 
+  /// Whether the mode key can change anything: false in a mix.
+  pub fn mode_can_change(&self) -> bool {
+    self.context.allowed_modes().len() > 1
+  }
+
+  /// Sets `mode`, clamped to what the context allows.
   pub fn set_mode(&mut self, mode: AlgoMode) {
+    let mode = self.context.clamp(mode);
     if mode != self.mode {
       self.mode = mode;
       self.invalidate_buffer();
@@ -761,7 +1012,9 @@ mod tests {
   fn zero_mode_never_asks_for_recommendations() {
     let mut q = PlayQueue::new(AlgoMode::Zero, Engine::Alternate, 4);
     q.start_playlist(vec![item(CandidateSite::Bandcamp, "a", "1")]);
+    q.set_mode(AlgoMode::Zero);
     assert_eq!(q.advance().unwrap().title, "1");
+    assert!(q.seed_requests().is_empty());
     assert!(q.refill_request().is_none());
     assert!(q.advance().is_none());
   }
@@ -818,7 +1071,7 @@ mod tests {
     let mut q = PlayQueue::new(AlgoMode::Total, Engine::YouTubeOnly, 3);
     q.start_mix(None);
     q.play_next(item(CandidateSite::YouTube, "a", "1"));
-    assert_eq!(q.mode(), AlgoMode::Partial);
+    assert_eq!(q.mode(), AlgoMode::Total);
     q.advance();
     let req = q.refill_request().unwrap();
     let mut long_version = cand("a", "1");
@@ -838,18 +1091,27 @@ mod tests {
   }
 
   #[test]
-  fn a_pick_in_total_mode_moves_to_partial_and_drops_stale_results() {
+  fn a_pick_in_a_mix_stays_in_total_and_plays_before_the_suggestions() {
+    let mut q = PlayQueue::new(AlgoMode::Total, Engine::Alternate, 4);
+    q.start_mix(None);
+    let req = q.refill_request().unwrap();
+    q.accept_refill(req.generation, lists(&[("y", "1")], &[("s", "1")]));
+    q.enqueue(item(CandidateSite::SoundCloud, "p", "1"));
+    assert_eq!(q.mode(), AlgoMode::Total);
+    assert_eq!(q.advance().unwrap().artist, "p");
+    assert_eq!(q.advance().unwrap().artist, "y");
+  }
+
+  #[test]
+  fn a_stale_refill_is_dropped_after_the_queue_changes() {
     let mut q = PlayQueue::new(AlgoMode::Total, Engine::Alternate, 4);
     q.start_mix(None);
     let stale = q.refill_request().unwrap();
-    q.enqueue(item(CandidateSite::SoundCloud, "p", "1"));
-    assert_eq!(q.mode(), AlgoMode::Partial);
+    q.reroll();
     assert_eq!(
       q.accept_refill(stale.generation, lists(&[("y", "1")], &[])),
       0
     );
-    let fresh = q.refill_request().unwrap();
-    assert_eq!(fresh.seeds.last().unwrap().title, "1");
   }
 
   #[test]
@@ -868,11 +1130,10 @@ mod tests {
 
   #[test]
   fn mode_cycle_and_buffer_clamp() {
-    let mut q = PlayQueue::new(AlgoMode::Zero, Engine::Alternate, 99);
+    let mut q = PlayQueue::new(AlgoMode::Partial, Engine::Alternate, 99);
     assert_eq!(q.buffer_size(), 5);
-    assert_eq!(q.cycle_mode(), AlgoMode::Partial);
-    assert_eq!(q.cycle_mode(), AlgoMode::Total);
     assert_eq!(q.cycle_mode(), AlgoMode::Zero);
+    assert_eq!(q.cycle_mode(), AlgoMode::Partial);
     assert_eq!(AlgoMode::from_config_str("Total"), Some(AlgoMode::Total));
     assert_eq!(
       Engine::from_config_str("alternate"),
@@ -1051,5 +1312,207 @@ mod tests {
     assert_eq!(q.user_len(), 0);
     assert_eq!(q.algo_len(), q.algo_buffer().count());
     assert!(q.advance().is_some());
+  }
+
+  fn playlist(titles: &[&str]) -> Vec<QueueItem> {
+    titles
+      .iter()
+      .map(|t| item(CandidateSite::Bandcamp, "p", t))
+      .collect()
+  }
+
+  /// Answers every open seed request with one suggestion per seed, named after the seed.
+  fn answer_seeds(q: &mut PlayQueue) {
+    for req in q.seed_requests() {
+      let title = format!("after {}", req.seed.title);
+      q.accept_seed_suggestions(
+        req.generation,
+        &req.seed.uri,
+        lists(&[("y", title.as_str())], &[]),
+      );
+    }
+  }
+
+  fn titles_played(q: &mut PlayQueue, n: usize) -> Vec<String> {
+    (0..n)
+      .filter_map(|_| q.advance().map(|item| item.title.clone()))
+      .collect()
+  }
+
+  #[test]
+  fn a_playlist_starts_in_partial_and_switches_only_to_zero() {
+    let mut q = PlayQueue::new(AlgoMode::Zero, Engine::Alternate, 4);
+    q.start_playlist(playlist(&["1", "2"]));
+    assert_eq!(q.mode(), AlgoMode::Partial);
+    assert!(q.mode_can_change());
+    assert_eq!(q.cycle_mode(), AlgoMode::Zero);
+    assert_eq!(q.cycle_mode(), AlgoMode::Partial);
+    q.set_mode(AlgoMode::Total);
+    assert_eq!(
+      q.mode(),
+      AlgoMode::Partial,
+      "Total is out of reach of a playlist"
+    );
+  }
+
+  #[test]
+  fn a_mix_is_locked_in_total() {
+    let mut q = PlayQueue::new(AlgoMode::Partial, Engine::Alternate, 4);
+    q.start_mix(None);
+    assert!(!q.mode_can_change());
+    assert_eq!(q.cycle_mode(), AlgoMode::Total);
+    q.set_mode(AlgoMode::Zero);
+    assert_eq!(q.mode(), AlgoMode::Total);
+  }
+
+  #[test]
+  fn a_restored_queue_keeps_its_context_rules() {
+    let mut q = PlayQueue::new(AlgoMode::Partial, Engine::Alternate, 4);
+    q.restore(
+      AlgoMode::Total,
+      Engine::Alternate,
+      PlayRepeat::Off,
+      Vec::new(),
+    );
+    assert_eq!(q.context(), QueueContext::Mix);
+    q.restore(
+      AlgoMode::Zero,
+      Engine::Alternate,
+      PlayRepeat::Off,
+      playlist(&["1"]),
+    );
+    assert_eq!(q.context(), QueueContext::List);
+    q.set_mode(AlgoMode::Total);
+    assert_eq!(q.mode(), AlgoMode::Partial);
+  }
+
+  #[test]
+  fn partial_alternates_each_playlist_track_with_a_suggestion_based_on_it() {
+    let mut q = PlayQueue::new(AlgoMode::Partial, Engine::YouTubeOnly, 4);
+    q.start_playlist(playlist(&["1", "2", "3"]));
+    answer_seeds(&mut q);
+    assert_eq!(
+      titles_played(&mut q, 6),
+      vec!["1", "after 1", "2", "after 2", "3", "after 3"]
+    );
+  }
+
+  #[test]
+  fn zero_mode_plays_the_playlist_without_suggestions() {
+    let mut q = PlayQueue::new(AlgoMode::Partial, Engine::YouTubeOnly, 4);
+    q.start_playlist(playlist(&["1", "2"]));
+    answer_seeds(&mut q);
+    q.set_mode(AlgoMode::Zero);
+    assert_eq!(titles_played(&mut q, 3), vec!["1", "2"]);
+  }
+
+  #[test]
+  fn a_track_without_suggestions_takes_a_spare_or_moves_on_without_waiting() {
+    let mut q = PlayQueue::new(AlgoMode::Partial, Engine::YouTubeOnly, 4);
+    q.start_playlist(playlist(&["1", "2", "3"]));
+    let reqs = q.seed_requests();
+    // Track 1 gets two suggestions; tracks 2 and 3 get nothing yet.
+    q.accept_seed_suggestions(
+      reqs[0].generation,
+      &reqs[0].seed.uri,
+      lists(&[("y", "a"), ("y", "b")], &[]),
+    );
+    assert_eq!(
+      titles_played(&mut q, 5),
+      vec!["1", "a", "2", "b", "3"],
+      "the unused suggestion of track 1 fills in after track 2; track 3 has none and no spare"
+    );
+  }
+
+  #[test]
+  fn suggestions_are_requested_for_at_most_twenty_tracks_ahead_and_once() {
+    let names: Vec<String> = (0..30).map(|i| i.to_string()).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut q = PlayQueue::new(AlgoMode::Partial, Engine::Alternate, 4);
+    q.start_playlist(playlist(&refs));
+    let first = q.seed_requests();
+    assert_eq!(first.len(), SEED_WINDOW);
+    assert_eq!(first[0].seed.title, "0");
+    assert_eq!(
+      first[0].sites,
+      vec![CandidateSite::YouTube, CandidateSite::SoundCloud]
+    );
+    assert!(q.seed_requests().is_empty(), "handed out once");
+    q.advance();
+    let next = q.seed_requests();
+    assert_eq!(next.len(), 1, "the window moved by one track");
+    assert_eq!(next[0].seed.title, "20");
+  }
+
+  #[test]
+  fn a_failed_seed_can_be_asked_again_and_a_stale_answer_is_dropped() {
+    let mut q = PlayQueue::new(AlgoMode::Partial, Engine::YouTubeOnly, 4);
+    q.start_playlist(playlist(&["1"]));
+    let req = q.seed_requests().remove(0);
+    q.seed_failed(req.generation, &req.seed.uri);
+    let again = q.seed_requests().remove(0);
+    q.reroll();
+    assert_eq!(
+      q.accept_seed_suggestions(again.generation, &again.seed.uri, lists(&[("y", "a")], &[])),
+      0
+    );
+  }
+
+  #[test]
+  fn suggestions_continue_once_the_playlist_runs_out() {
+    let mut q = PlayQueue::new(AlgoMode::Partial, Engine::YouTubeOnly, 3);
+    q.start_playlist(playlist(&["1"]));
+    answer_seeds(&mut q);
+    assert_eq!(titles_played(&mut q, 2), vec!["1", "after 1"]);
+    let req = q
+      .refill_request()
+      .expect("the buffer continues from the last tracks");
+    assert!(!req.seeds.is_empty());
+    q.accept_refill(req.generation, lists(&[("z", "next")], &[]));
+    assert_eq!(q.advance().unwrap().title, "next");
+  }
+
+  #[test]
+  fn a_list_repeat_replays_the_playlist_still_interleaved() {
+    let mut q = PlayQueue::new(AlgoMode::Partial, Engine::YouTubeOnly, 4);
+    q.start_playlist(playlist(&["1"]));
+    q.cycle_repeat();
+    assert!(q.list_repeats());
+    answer_seeds(&mut q);
+    assert_eq!(titles_played(&mut q, 2), vec!["1", "after 1"]);
+    assert_eq!(q.advance().unwrap().title, "1", "the playlist starts again");
+    for req in q.seed_requests() {
+      q.accept_seed_suggestions(req.generation, &req.seed.uri, lists(&[("y", "again")], &[]));
+    }
+    let next = q.advance().unwrap();
+    assert!(
+      matches!(next.origin, Origin::Recommended { .. }),
+      "a suggestion follows the replayed track"
+    );
+  }
+
+  #[test]
+  fn a_shuffled_playlist_keeps_every_track_and_interleaves() {
+    let mut q = PlayQueue::new(AlgoMode::Zero, Engine::YouTubeOnly, 4);
+    q.start_shuffled_playlist(playlist(&["1", "2", "3", "4"]));
+    assert_eq!(q.mode(), AlgoMode::Partial);
+    answer_seeds(&mut q);
+    let played = titles_played(&mut q, 8);
+    let mut own: Vec<&str> = played.iter().step_by(2).map(String::as_str).collect();
+    own.sort_unstable();
+    assert_eq!(own, vec!["1", "2", "3", "4"]);
+    for pair in played.chunks(2) {
+      assert_eq!(pair[1], format!("after {}", pair[0]));
+    }
+  }
+
+  #[test]
+  fn play_next_plays_the_pick_before_the_pending_suggestion() {
+    let mut q = PlayQueue::new(AlgoMode::Partial, Engine::YouTubeOnly, 4);
+    q.start_playlist(playlist(&["1", "2"]));
+    answer_seeds(&mut q);
+    q.advance();
+    q.play_next(item(CandidateSite::YouTube, "pick", "x"));
+    assert_eq!(q.advance().unwrap().title, "x");
   }
 }

@@ -187,6 +187,10 @@ pub enum IoEvent {
   /// by `infra::youtube::dispatch::route_youtube_event`.
   #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
   RefillPlayQueue(crate::core::engine::RefillRequest),
+  /// Fetches the suggestions that follow the given tracks of the user queue (partial mode).
+  /// Consumed by `infra::youtube::dispatch::route_youtube_event`.
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
+  FetchSeedSuggestions(Vec<crate::core::engine::SeedRequest>),
   /// Builds the opening of a mix for the play queue's preview screen (the first tracks the
   /// mix would play, from the given engine, or the queue's own engine when `None`). Consumed by
   /// `infra::youtube::dispatch::route_youtube_event`.
@@ -726,6 +730,7 @@ impl Network {
         | IoEvent::LoadHomeMixes(_)
         | IoEvent::StartHomeMix { .. }
         | IoEvent::RefillPlayQueue(_)
+        | IoEvent::FetchSeedSuggestions(_)
         | IoEvent::PreviewMix { .. }
         | IoEvent::FillCrossCopies { .. }
         | IoEvent::DownloadOfflinePlaylist { .. }
@@ -1179,6 +1184,7 @@ impl Network {
       IoEvent::LoadHomeMixes(_)
       | IoEvent::StartHomeMix { .. }
       | IoEvent::RefillPlayQueue(_)
+      | IoEvent::FetchSeedSuggestions(_)
       | IoEvent::PreviewMix { .. }
       | IoEvent::StartPlayerSample { .. }
       | IoEvent::FillCrossCopies { .. }

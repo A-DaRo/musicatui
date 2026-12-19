@@ -295,19 +295,19 @@ pub(crate) mod key_flow_tests {
   }
 
   #[test]
-  fn enter_on_a_playlist_plays_it_in_zero_mode() {
+  fn enter_on_a_playlist_plays_it_in_partial_mode() {
     let dir = tempfile::tempdir().unwrap();
     file_with(&dir, vec![("Inbox", vec![entry("A", "One")])]);
     let mut app = App::default();
     app.refresh_home_playlists();
     app.view.home_card = PLAYLISTS_PANE;
     handler(Key::Enter, &mut app);
-    assert_eq!(app.play_queue().mode(), AlgoMode::Zero);
+    assert_eq!(app.play_queue().mode(), AlgoMode::Partial);
     assert_eq!(app.play_queue().user_len(), 1);
   }
 
   #[test]
-  fn s_on_a_top_playlist_shuffles_it_in_zero_mode() {
+  fn s_on_a_top_playlist_shuffles_it_in_partial_mode() {
     let dir = tempfile::tempdir().unwrap();
     file_with(
       &dir,
@@ -320,7 +320,7 @@ pub(crate) mod key_flow_tests {
     app.refresh_home_playlists();
     app.view.home_card = PLAYLISTS_PANE;
     handler(Key::Char('s'), &mut app);
-    assert_eq!(app.play_queue().mode(), AlgoMode::Zero);
+    assert_eq!(app.play_queue().mode(), AlgoMode::Partial);
     assert_eq!(app.play_queue().user_len(), 3);
   }
 
