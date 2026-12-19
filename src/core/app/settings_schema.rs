@@ -421,6 +421,15 @@ impl App {
         description: strings.behavior_credential_command_description.to_string(),
         value: SettingValue::String(self.user_config.behavior.credential_command.clone()),
       },
+      #[cfg(feature = "youtube")]
+      SettingItem {
+        id: "behavior.cookies_from_browser".to_string(),
+        name: strings.behavior_cookies_from_browser_name.to_string(),
+        description: strings
+          .behavior_cookies_from_browser_description
+          .to_string(),
+        value: SettingValue::String(self.user_config.behavior.cookies_from_browser.clone()),
+      },
       SettingItem {
         id: "behavior.offline_dir".to_string(),
         name: strings.behavior_offline_dir_name.to_string(),

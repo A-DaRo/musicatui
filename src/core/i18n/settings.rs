@@ -14,6 +14,8 @@ pub struct SettingsStrings {
   pub behavior_ytdlp_path_name: &'static str,
   pub behavior_credential_command_description: &'static str,
   pub behavior_credential_command_name: &'static str,
+  pub behavior_cookies_from_browser_description: &'static str,
+  pub behavior_cookies_from_browser_name: &'static str,
   pub behavior_offline_dir_description: &'static str,
   pub behavior_offline_dir_name: &'static str,
   pub behavior_playback_engine_name: &'static str,
@@ -420,6 +422,10 @@ impl SettingsStrings {
       "behavior.credential_command" => (
         self.behavior_credential_command_name,
         self.behavior_credential_command_description,
+      ),
+      "behavior.cookies_from_browser" => (
+        self.behavior_cookies_from_browser_name,
+        self.behavior_cookies_from_browser_description,
       ),
       "behavior.offline_dir" => (
         self.behavior_offline_dir_name,
