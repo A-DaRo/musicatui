@@ -328,6 +328,27 @@ impl App {
         value: SettingValue::Number(self.user_config.behavior.status_message_ttl_percent as i64),
       },
       SettingItem {
+        id: "behavior.web_open".to_string(),
+        name: strings.behavior_web_open_name.to_string(),
+        description: strings.behavior_web_open_description.to_string(),
+        value: SettingValue::Cycle(
+          self.user_config.behavior.web_open.name().to_string(),
+          crate::core::user_config::WebOpen::options(),
+        ),
+      },
+      SettingItem {
+        id: "behavior.web_open_profile".to_string(),
+        name: strings.behavior_web_open_profile_name.to_string(),
+        description: strings.behavior_web_open_profile_description.to_string(),
+        value: SettingValue::String(self.user_config.behavior.web_open_profile.clone()),
+      },
+      SettingItem {
+        id: "behavior.web_open_browser".to_string(),
+        name: strings.behavior_web_open_browser_name.to_string(),
+        description: strings.behavior_web_open_browser_description.to_string(),
+        value: SettingValue::String(self.user_config.behavior.web_open_browser.clone()),
+      },
+      SettingItem {
         id: "behavior.web_open_command".to_string(),
         name: strings.behavior_web_open_command_name.to_string(),
         description: strings.behavior_web_open_command_description.to_string(),

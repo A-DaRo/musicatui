@@ -366,6 +366,10 @@ const GUI_SETTINGS: &[(&str, &str)] = &[
   ("behavior.soloist_api_key", "streaming"),
   #[cfg(feature = "soloist")]
   ("behavior.soloist_audio_quality", "streaming"),
+  ("behavior.web_open", "integrations"),
+  ("behavior.web_open_profile", "integrations"),
+  ("behavior.web_open_browser", "integrations"),
+  ("behavior.web_open_command", "integrations"),
   #[cfg(feature = "discord-rpc")]
   ("behavior.enable_discord_rpc", "integrations"),
   ("behavior.enable_global_song_count", "integrations"),
@@ -393,6 +397,8 @@ const PAGE_LOCKED_SETTINGS: &[&str] = &[
   "behavior.soloist_path",
   "behavior.credential_command",
   "behavior.cookies_from_browser",
+  "behavior.web_open_browser",
+  "behavior.web_open_command",
 ];
 
 /// Applies an action from the page; a setting only when it is a page row and not a locked one.

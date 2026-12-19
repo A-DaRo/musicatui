@@ -46,6 +46,7 @@ fn track(site: &str, name: &str) -> TrackInfo {
 /// A config whose web pages open with `true`, so `o` never starts a browser.
 fn config() -> UserConfig {
   let mut config = UserConfig::new();
+  config.behavior.web_open = crate::core::user_config::WebOpen::Custom;
   config.behavior.web_open_command = "true".to_string();
   config.behavior.volume_follows_system = false;
   config
