@@ -380,6 +380,7 @@ const GUI_SETTINGS: &[(&str, &str)] = &[
   ("behavior.local_music_path", "sources"),
   ("behavior.ytdlp_path", "sources"),
   ("behavior.credential_command", "sources"),
+  ("behavior.cookies_from_browser", "sources"),
   ("behavior.offline_dir", "sources"),
   ("behavior.qobuz_quality", "sources"),
   ("behavior.disable_auto_update", "updates"),
@@ -391,6 +392,7 @@ const PAGE_LOCKED_SETTINGS: &[&str] = &[
   "behavior.ytdlp_path",
   "behavior.soloist_path",
   "behavior.credential_command",
+  "behavior.cookies_from_browser",
 ];
 
 /// Applies an action from the page; a setting only when it is a page row and not a locked one.

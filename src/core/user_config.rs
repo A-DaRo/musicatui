@@ -894,6 +894,8 @@ pub struct BehaviorConfigString {
   pub ytdlp_path: Option<String>,
   /// The helper that supplies sign-ins, split on whitespace; an empty value turns it off.
   pub credential_command: Option<String>,
+  /// The browser yt-dlp reads sign-ins from, as `--cookies-from-browser` takes it; empty turns it off.
+  pub cookies_from_browser: Option<String>,
   pub offline_dir: Option<String>,
   pub playback_engine: Option<PlaybackEngine>,
   pub soloist_path: Option<String>,
@@ -1129,6 +1131,9 @@ pub struct BehaviorConfig {
   /// service name. The default `webtoken get` reads the login keyring. Empty turns it off.
   /// Read once at launch.
   pub credential_command: String,
+  /// The browser whose cookies supply the YouTube, SoundCloud and Bandcamp sign-ins, read through
+  /// yt-dlp: a name such as `firefox` or `firefox:<profile>`. Empty turns it off. Read once at launch.
+  pub cookies_from_browser: String,
   /// Folder that keeps the offline copies of playlists. A leading `~` is the home directory.
   pub offline_dir: String,
   /// What plays behind the Native Streaming device; a change in Settings switches at once.
@@ -1639,6 +1644,7 @@ impl UserConfig {
         subsonic_password: None,
         ytdlp_path: None,
         credential_command: "webtoken get".to_string(),
+        cookies_from_browser: String::new(),
         offline_dir: crate::core::cross_playlists::offline::DEFAULT_OFFLINE_DIR.to_string(),
         playback_engine: PlaybackEngine::Librespot,
         soloist_path: None,
@@ -2337,6 +2343,10 @@ impl UserConfig {
     if let Some(credential_command) = behavior_config.credential_command {
       self.behavior.credential_command = credential_command.trim().to_string();
     }
+    // Empty is a value here too (it turns the browser source off), so it is kept.
+    if let Some(cookies_from_browser) = behavior_config.cookies_from_browser {
+      self.behavior.cookies_from_browser = cookies_from_browser.trim().to_string();
+    }
     if let Some(offline_dir) = trim_to_none(behavior_config.offline_dir) {
       self.behavior.offline_dir = offline_dir;
     }
@@ -2885,6 +2895,7 @@ impl UserConfig {
       subsonic_password: self.behavior.subsonic_password.clone(),
       ytdlp_path: self.behavior.ytdlp_path.clone(),
       credential_command: Some(self.behavior.credential_command.clone()),
+      cookies_from_browser: Some(self.behavior.cookies_from_browser.clone()),
       offline_dir: Some(self.behavior.offline_dir.clone()),
       playback_engine: Some(self.behavior.playback_engine),
       soloist_path: self.behavior.soloist_path.clone(),
@@ -3831,6 +3842,20 @@ mod tests {
       UserConfig::new().behavior.credential_command,
       crate::infra::credentials::DEFAULT_CREDENTIAL_COMMAND
     );
+  }
+
+  #[test]
+  fn the_cookies_from_browser_setting_is_trimmed_and_empty_stays_off() {
+    use super::{BehaviorConfigString, UserConfig};
+    let mut user_config = UserConfig::new();
+    assert_eq!(user_config.behavior.cookies_from_browser, "");
+    let config: BehaviorConfigString =
+      serde_yaml::from_str("cookies_from_browser: ' firefox:work '").unwrap();
+    user_config.load_behaviorconfig(config).unwrap();
+    assert_eq!(user_config.behavior.cookies_from_browser, "firefox:work");
+    let config: BehaviorConfigString = serde_yaml::from_str("cookies_from_browser: ''").unwrap();
+    user_config.load_behaviorconfig(config).unwrap();
+    assert_eq!(user_config.behavior.cookies_from_browser, "");
   }
 
   #[test]

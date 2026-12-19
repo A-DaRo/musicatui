@@ -5,6 +5,8 @@ pub const EN: SettingsStrings = SettingsStrings {
   behavior_ytdlp_path_name: "yt-dlp Path",
   behavior_credential_command_description: "The helper that supplies YouTube, SoundCloud and Bandcamp sign-ins; the service name is its last argument. Default is webtoken get; empty turns it off. Applies at the next launch.",
   behavior_credential_command_name: "Sign-in Helper",
+  behavior_cookies_from_browser_description: "The browser yt-dlp reads YouTube, SoundCloud and Bandcamp sign-ins from, such as firefox or firefox:profile; empty turns it off. Applies at the next launch.",
+  behavior_cookies_from_browser_name: "Browser Sign-in",
   behavior_offline_dir_description: "Folder for offline copies of playlists; a leading ~ is your home folder",
   behavior_offline_dir_name: "Offline Folder",
   behavior_playback_engine_name: "Playback Engine",

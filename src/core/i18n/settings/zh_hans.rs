@@ -7,6 +7,8 @@ pub const ZH_HANS: SettingsStrings = SettingsStrings {
   behavior_ytdlp_path_name: "yt-dlp 路径",
   behavior_credential_command_description: "为 YouTube、SoundCloud 和 Bandcamp 提供登录的程序；服务名是它的最后一个参数。默认 webtoken get；留空则关闭。下次启动时生效。",
   behavior_credential_command_name: "登录助手",
+  behavior_cookies_from_browser_description: "yt-dlp 读取 YouTube、SoundCloud 和 Bandcamp 登录信息的浏览器，如 firefox 或 firefox:配置名；留空则关闭。下次启动时生效。",
+  behavior_cookies_from_browser_name: "浏览器登录",
   behavior_offline_dir_description: "播放列表离线副本的文件夹；开头的 ~ 表示主目录",
   behavior_offline_dir_name: "离线文件夹",
   behavior_local_music_path_description: "本地文件读取的文件夹",

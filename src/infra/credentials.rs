@@ -15,6 +15,15 @@
 //! The file is removed when the UI exits. A SoundCloud token stays in memory. A cookie
 //! file named by the environment is the wrapper's own file, so it is never removed here.
 //!
+//! When neither the environment nor the helper supplies a credential, and
+//! `behavior.cookies_from_browser` names a browser, the sign-in comes from that browser's
+//! cookies. yt-dlp reads the browser once per load (a refresh reads it again) and writes its
+//! cookie jar to a temporary file in the cookie directory. The YouTube and Bandcamp lines
+//! become those services' cookie files, the SoundCloud `oauth_token` cookie becomes its token,
+//! and the jar is removed as soon as it is read. An empty setting leaves the browser alone.
+//! The order per service is the environment, then the helper, then the browser, then signed
+//! out.
+//!
 //! When a request is refused with HTTP 401 or 403, or yt-dlp reports a sign-in failure,
 //! [`CredentialSource::with_refresh`] reads the helper again and retries once. If the
 //! retry is refused too, the service is marked signed out: its calls run in public mode
@@ -41,6 +50,21 @@ pub const DEFAULT_CREDENTIAL_COMMAND: &str = "webtoken get";
 /// [`configure`] at boot; unset means the default.
 static CONFIGURED_COMMAND: OnceLock<String> = OnceLock::new();
 
+/// The browser and the yt-dlp program that [`shared`] reads sign-ins through. Set by
+/// [`configure_browser`] at boot; unset means the browser source is off.
+static CONFIGURED_BROWSER: OnceLock<(String, PathBuf)> = OnceLock::new();
+
+/// The yt-dlp program used when `behavior.ytdlp_path` is not set.
+pub const DEFAULT_YTDLP: &str = "yt-dlp";
+
+/// A public video that yt-dlp is pointed at while it reads the browser's cookies. yt-dlp
+/// loads the browser cookies only when it has a URL to work on, and it writes the cookie jar
+/// when the run ends. Nothing is downloaded.
+const BROWSER_EXPORT_URL: &str = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
+
+/// The start of a Netscape cookie line for an HttpOnly cookie; the rest is the domain.
+const HTTP_ONLY_PREFIX: &str = "#HttpOnly_";
+
 /// Splits a helper command on whitespace into its program and leading arguments. Blank
 /// text gives `None`, which turns the helper off.
 pub fn parse_command(line: &str) -> Option<(PathBuf, Vec<String>)> {
@@ -54,6 +78,13 @@ pub fn parse_command(line: &str) -> Option<(PathBuf, Vec<String>)> {
 /// changes nothing until the next launch.
 pub fn configure(command: &str) {
   let _ = CONFIGURED_COMMAND.set(command.to_string());
+}
+
+/// Sets the browser that [`shared`] reads sign-ins from, as yt-dlp's `--cookies-from-browser`
+/// takes it, and the yt-dlp program to run. A blank browser leaves the source off. Call once at
+/// boot, with [`configure`].
+pub fn configure_browser(browser: &str, ytdlp: &str) {
+  let _ = CONFIGURED_BROWSER.set((browser.trim().to_string(), PathBuf::from(ytdlp)));
 }
 
 /// Yt-dlp and HTTP messages that mean the request was refused for want of a valid sign-in.
@@ -212,13 +243,30 @@ struct Slot {
   owned_file: Option<PathBuf>,
 }
 
+/// What one yt-dlp run found in the browser: the YouTube and Bandcamp cookie files' text and
+/// the SoundCloud token. A site with no credential in the browser is `None`.
+#[derive(Clone, Default)]
+struct BrowserExport {
+  youtube: Option<String>,
+  bandcamp: Option<String>,
+  soundcloud_token: Option<String>,
+}
+
 /// The sign-in state of the process: one credential per service, shared by every call.
 pub struct CredentialSource {
   /// The helper's program and its leading arguments; `None` turns the helper off.
   command: Option<(PathBuf, Vec<String>)>,
+  /// The browser yt-dlp reads, as `--cookies-from-browser` takes it; `None` turns the
+  /// browser source off.
+  browser: Option<String>,
+  /// The yt-dlp program that reads the browser.
+  ytdlp: PathBuf,
   cookie_dir: PathBuf,
   env: EnvCredentials,
   slots: Mutex<[Slot; 3]>,
+  /// The browser export of this load, read on first need and kept for the other services.
+  /// `None` until it is read; a refresh clears it.
+  export: Mutex<Option<BrowserExport>>,
 }
 
 /// The process-wide source the YouTube, SoundCloud and Bandcamp calls share.
@@ -238,11 +286,15 @@ pub fn shared() -> Arc<CredentialSource> {
         let line = CONFIGURED_COMMAND
           .get()
           .map_or(DEFAULT_CREDENTIAL_COMMAND, String::as_str);
-        Arc::new(CredentialSource::new(
+        let source = CredentialSource::new(
           parse_command(line),
           default_cookie_dir(),
           EnvCredentials::from_process_env(),
-        ))
+        );
+        Arc::new(match CONFIGURED_BROWSER.get() {
+          Some((browser, ytdlp)) => source.with_browser(browser, ytdlp.clone()),
+          None => source,
+        })
       }
     })
     .clone()
@@ -271,10 +323,22 @@ impl CredentialSource {
   ) -> Self {
     CredentialSource {
       command,
+      browser: None,
+      ytdlp: PathBuf::from(DEFAULT_YTDLP),
       cookie_dir,
       env,
       slots: Mutex::new(Default::default()),
+      export: Mutex::new(None),
     }
+  }
+
+  /// Sets the browser that the source reads sign-ins from, and the yt-dlp program that reads
+  /// it. A blank browser leaves the source off.
+  pub fn with_browser(mut self, browser: &str, ytdlp: PathBuf) -> Self {
+    let browser = browser.trim();
+    self.browser = (!browser.is_empty()).then(|| browser.to_string());
+    self.ytdlp = ytdlp;
+    self
   }
 
   /// A source whose credentials are already known and whose `webtoken` does not exist, so a
@@ -333,11 +397,13 @@ impl CredentialSource {
     self.lock()[service.index()].credential.is_some()
   }
 
-  /// Reads `service`'s credential from the helper again and replaces the old one: the
-  /// cookie file is rewritten, the token value is swapped. Returns whether the helper
-  /// gave a credential. The environment is not consulted here.
+  /// Reads `service`'s credential again, from the helper or else from the browser, and
+  /// replaces the old one: the cookie file is rewritten, the token value is swapped. Returns
+  /// whether either gave a credential. The environment is not consulted here.
   pub fn refresh(&self, service: Service) -> bool {
-    let fetched = self.read_helper(service);
+    let fetched = self
+      .read_helper(service)
+      .or_else(|| self.reread_browser(service));
     let signed_in = fetched.is_some();
     self.store(service, fetched);
     signed_in
@@ -361,7 +427,7 @@ impl CredentialSource {
       return Err(error);
     }
     log::info!(
-      "{}: sign-in refused, reading the keyring again",
+      "{}: sign-in refused, reading the sign-in again",
       service.name()
     );
     if !self.refresh(service) {
@@ -405,7 +471,8 @@ impl CredentialSource {
         credential,
         owned: false,
       })
-      .or_else(|| self.read_helper(service));
+      .or_else(|| self.read_helper(service))
+      .or_else(|| self.read_browser(service));
     // Another thread may have loaded the service meanwhile; its answer stands.
     if !self.lock()[service.index()].loaded {
       self.store(service, fetched);
@@ -454,6 +521,117 @@ impl CredentialSource {
     }
   }
 
+  /// Reads `service` from the browser's export. The export is read through yt-dlp the first
+  /// time it is needed. YouTube and Bandcamp give a cookie file, SoundCloud the token. No
+  /// browser configured, or no credential for the service, means no credential.
+  fn read_browser(&self, service: Service) -> Option<Fetched> {
+    self.browser.as_ref()?;
+    let export = self.browser_export();
+    let text = match service {
+      Service::SoundCloud => {
+        return export.soundcloud_token.map(|token| Fetched {
+          credential: Credential::Token(Secret::new(token)),
+          owned: false,
+        });
+      }
+      Service::YouTube => export.youtube?,
+      Service::Bandcamp => export.bandcamp?,
+    };
+    match write_cookie_file(&self.cookie_dir, service, &text) {
+      Ok(path) => Some(Fetched {
+        credential: Credential::CookieFile(path),
+        owned: true,
+      }),
+      Err(error) => {
+        log::warn!(
+          "{}: cannot write the cookie file: {error:#}",
+          service.name()
+        );
+        None
+      }
+    }
+  }
+
+  /// Reads the browser again, for a refresh: the export this load kept is dropped first.
+  fn reread_browser(&self, service: Service) -> Option<Fetched> {
+    *self.export.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    self.read_browser(service)
+  }
+
+  /// The browser export of this load. The lock is held across the yt-dlp run, so two
+  /// services loading at once run it once.
+  fn browser_export(&self) -> BrowserExport {
+    let mut cached = self.export.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(export) = cached.as_ref() {
+      return export.clone();
+    }
+    let export = self.run_browser_export();
+    *cached = Some(export.clone());
+    export
+  }
+
+  /// Runs yt-dlp once with the browser's cookies, which it writes to a temporary jar in the
+  /// cookie directory, then splits the jar and removes it. The run's output is discarded. Only
+  /// counts are logged, never a cookie or a token.
+  ///
+  /// The invocation is `yt-dlp --ignore-config --cookies-from-browser <browser> --cookies <jar>
+  /// --skip-download --no-warnings --quiet <URL>`. Without a URL yt-dlp exits before it builds
+  /// the cookie jar, so the browser's cookies are never loaded; with a public video it loads
+  /// them, and the jar is written at exit, nothing is downloaded.
+  fn run_browser_export(&self) -> BrowserExport {
+    let Some(browser) = self.browser.as_deref() else {
+      return BrowserExport::default();
+    };
+    if ensure_private_dir(&self.cookie_dir).is_err() {
+      return BrowserExport::default();
+    }
+    let jar = self
+      .cookie_dir
+      .join(format!(".browser-export.{}.txt", std::process::id()));
+    let _ = fs::remove_file(&jar);
+    // A failed run may still have written a jar, so the jar is read whatever the status.
+    let _ = run_retrying_busy(|| {
+      Command::new(&self.ytdlp)
+        .args([
+          "--ignore-config",
+          "--cookies-from-browser",
+          browser,
+          "--cookies",
+        ])
+        .arg(&jar)
+        .args([
+          "--skip-download",
+          "--no-warnings",
+          "--quiet",
+          BROWSER_EXPORT_URL,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    });
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      let _ = fs::set_permissions(&jar, fs::Permissions::from_mode(0o600));
+    }
+    let export = fs::read_to_string(&jar)
+      .map(|text| split_browser_export(&text))
+      .unwrap_or_default();
+    let _ = fs::remove_file(&jar);
+    log::info!(
+      "browser sign-in read: {} YouTube cookies, {} Bandcamp cookies, SoundCloud token {}",
+      cookie_lines(&export.youtube),
+      cookie_lines(&export.bandcamp),
+      if export.soundcloud_token.is_some() {
+        "found"
+      } else {
+        "not found"
+      }
+    );
+    export
+  }
+
   /// Puts `fetched` in the slot for `service`, replacing the old credential. A cookie
   /// file this process wrote and no longer needs is removed. `None` marks the service
   /// signed out.
@@ -476,6 +654,70 @@ impl CredentialSource {
     slot.owned_file = new_owned;
     slot.credential = fetched.map(|fetched| fetched.credential);
   }
+}
+
+/// Splits a browser export, a Netscape cookie jar as yt-dlp writes it, into the three
+/// credentials. YouTube takes the lines of youtube.com and google.com, Bandcamp the lines of
+/// bandcamp.com, and SoundCloud the value of its `oauth_token` cookie. Comment and blank lines
+/// are skipped; an HttpOnly line keeps its prefix in the cookie file, which yt-dlp reads.
+fn split_browser_export(text: &str) -> BrowserExport {
+  let mut youtube = Vec::new();
+  let mut bandcamp = Vec::new();
+  let mut soundcloud_token = None;
+  for line in text.lines() {
+    let entry = line.strip_prefix(HTTP_ONLY_PREFIX).unwrap_or(line);
+    if line.trim().is_empty() || (entry == line && line.starts_with('#')) {
+      continue;
+    }
+    let fields: Vec<&str> = entry.split('\t').collect();
+    if fields.len() < 7 {
+      continue;
+    }
+    let domain = fields[0];
+    if domain_is(domain, "youtube.com") || domain_is(domain, "google.com") {
+      youtube.push(line);
+    } else if domain_is(domain, "bandcamp.com") {
+      bandcamp.push(line);
+    } else if domain_is(domain, "soundcloud.com")
+      && fields[5] == "oauth_token"
+      && soundcloud_token.is_none()
+      && !fields[6].trim().is_empty()
+    {
+      soundcloud_token = Some(fields[6].trim().to_string());
+    }
+  }
+  BrowserExport {
+    youtube: cookie_file_text(&youtube),
+    bandcamp: cookie_file_text(&bandcamp),
+    soundcloud_token,
+  }
+}
+
+/// Whether a cookie's domain is `site` or a subdomain of it. The leading dot that Netscape
+/// files put on domain cookies is ignored, and a look-alike such as `notyoutube.com` is not
+/// a match.
+fn domain_is(domain: &str, site: &str) -> bool {
+  let domain = domain.trim_start_matches('.');
+  domain == site
+    || domain
+      .strip_suffix(site)
+      .is_some_and(|rest| rest.ends_with('.'))
+}
+
+/// A Netscape cookie file holding `lines`, with its header. `None` when there are no lines.
+fn cookie_file_text(lines: &[&str]) -> Option<String> {
+  if lines.is_empty() {
+    return None;
+  }
+  Some(format!(
+    "# Netscape HTTP Cookie File\n{}\n",
+    lines.join("\n")
+  ))
+}
+
+/// How many cookie lines a cookie file text holds, not counting its header.
+fn cookie_lines(text: &Option<String>) -> usize {
+  text.as_ref().map_or(0, |text| text.lines().count() - 1)
 }
 
 /// Runs `spawn`, trying again a few times when the program is "text file busy" (ETXTBSY): a
@@ -894,5 +1136,180 @@ mod tests {
     );
     source.remove_owned_files();
     assert!(wrapper_file.exists());
+  }
+
+  /// A browser export as yt-dlp writes it, with made-up values: YouTube and Google lines, an
+  /// HttpOnly Google line, a comment, a blank line, a Bandcamp line, a SoundCloud token and a
+  /// line for a site that is not one of the three.
+  const BROWSER_JAR: &str = "# Netscape HTTP Cookie File\n\
+    .youtube.com\tTRUE\t/\tTRUE\t0\tSID\tfake-value\n\
+    #HttpOnly_.google.com\tTRUE\t/\tTRUE\t0\tLOGIN\tfake-value\n\
+    # a comment line\n\
+    \n\
+    .bandcamp.com\tTRUE\t/\tTRUE\t0\tsession\tfake-value\n\
+    .soundcloud.com\tTRUE\t/\tTRUE\t0\toauth_token\tfake-browser-tok\n\
+    .example.org\tTRUE\t/\tTRUE\t0\tother\tfake-value\n";
+
+  /// The yt-dlp stand-in: it appends its arguments to `args.txt` in `dir`, one run per line,
+  /// and copies `jar.txt` from `dir` to the path after `--cookies`.
+  fn ytdlp_stand_in(dir: &Path) -> PathBuf {
+    let body = format!(
+      "echo \"$@\" >> '{d}/args.txt'\n\
+       out=''\n\
+       while [ $# -gt 0 ]; do\n\
+       if [ \"$1\" = '--cookies' ]; then out=\"$2\"; fi\n\
+       shift\n\
+       done\n\
+       cp '{d}/jar.txt' \"$out\"",
+      d = dir.display()
+    );
+    script(dir, "yt-dlp", &body)
+  }
+
+  fn browser_source(
+    dir: &Path,
+    command: Option<(PathBuf, Vec<String>)>,
+    env: EnvCredentials,
+    browser: &str,
+  ) -> CredentialSource {
+    CredentialSource::new(command, dir.join("cookies"), env)
+      .with_browser(browser, ytdlp_stand_in(dir))
+  }
+
+  /// How many times the yt-dlp stand-in ran in `dir`.
+  fn ytdlp_runs(dir: &Path) -> usize {
+    fs::read_to_string(dir.join("args.txt")).map_or(0, |text| text.lines().count())
+  }
+
+  #[test]
+  fn the_export_keeps_the_youtube_and_google_lines_under_a_netscape_header() {
+    let export = split_browser_export(BROWSER_JAR);
+    assert_eq!(
+      export.youtube.as_deref(),
+      Some(
+        "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tfake-value\n\
+         #HttpOnly_.google.com\tTRUE\t/\tTRUE\t0\tLOGIN\tfake-value\n"
+      )
+    );
+  }
+
+  #[test]
+  fn the_export_keeps_the_bandcamp_lines_for_bandcamp_only() {
+    let export = split_browser_export(BROWSER_JAR);
+    assert_eq!(
+      export.bandcamp.as_deref(),
+      Some("# Netscape HTTP Cookie File\n.bandcamp.com\tTRUE\t/\tTRUE\t0\tsession\tfake-value\n")
+    );
+  }
+
+  #[test]
+  fn the_soundcloud_oauth_token_cookie_is_the_soundcloud_token() {
+    let export = split_browser_export(BROWSER_JAR);
+    assert_eq!(export.soundcloud_token.as_deref(), Some("fake-browser-tok"));
+  }
+
+  #[test]
+  fn a_site_with_no_cookie_in_the_export_gives_none() {
+    let export = split_browser_export(
+      "# Netscape HTTP Cookie File\n.example.org\tTRUE\t/\tTRUE\t0\tother\tfake-value\n",
+    );
+    assert!(export.youtube.is_none());
+    assert!(export.bandcamp.is_none());
+    assert!(export.soundcloud_token.is_none());
+  }
+
+  #[test]
+  fn a_look_alike_domain_or_another_cookie_name_is_not_a_credential() {
+    let export = split_browser_export(
+      "notyoutube.com\tTRUE\t/\tTRUE\t0\tSID\tfake-value\n\
+       fakebandcamp.com\tTRUE\t/\tTRUE\t0\tsession\tfake-value\n\
+       .soundcloud.com\tTRUE\t/\tTRUE\t0\tsession_id\tfake-value\n\
+       .soundcloud.com\tTRUE\t/\tTRUE\t0\toauth_token\t\n",
+    );
+    assert!(export.youtube.is_none());
+    assert!(export.bandcamp.is_none());
+    assert!(export.soundcloud_token.is_none());
+  }
+
+  #[test]
+  fn comment_and_blank_lines_are_skipped_and_an_httponly_line_is_read() {
+    let export = split_browser_export(
+      "# a comment\n\n#HttpOnly_.bandcamp.com\tTRUE\t/\tTRUE\t0\tsession\tfake-value\n",
+    );
+    assert_eq!(
+      export.bandcamp.as_deref(),
+      Some("# Netscape HTTP Cookie File\n#HttpOnly_.bandcamp.com\tTRUE\t/\tTRUE\t0\tsession\tfake-value\n")
+    );
+    assert!(export.youtube.is_none());
+  }
+
+  #[test]
+  fn the_environment_then_the_helper_then_the_browser_supplies_each_service() {
+    let _serial = SERIAL.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("jar.txt"), BROWSER_JAR).unwrap();
+    let helper = script(
+      dir.path(),
+      "helper",
+      "case \"$1\" in\n  soundcloud) echo helper-tok ;;\n  *) exit 1 ;;\nesac",
+    );
+    let wrapper_file = dir.path().join("wrapper.txt");
+    let env = EnvCredentials::default().with(Service::YouTube, wrapper_file.to_str().unwrap());
+    let source = browser_source(dir.path(), Some((helper, Vec::new())), env, "firefox:work");
+    let snapshot = source.snapshot();
+    assert_eq!(snapshot.youtube_cookies, Some(wrapper_file));
+    assert_eq!(snapshot.soundcloud_token.unwrap().expose(), "helper-tok");
+    let bandcamp = snapshot.bandcamp_cookies.unwrap();
+    assert_eq!(
+      fs::read_to_string(&bandcamp).unwrap(),
+      "# Netscape HTTP Cookie File\n.bandcamp.com\tTRUE\t/\tTRUE\t0\tsession\tfake-value\n"
+    );
+    // Only Bandcamp needed the browser, and the browser was asked once.
+    assert_eq!(ytdlp_runs(dir.path()), 1);
+    let args = fs::read_to_string(dir.path().join("args.txt")).unwrap();
+    assert!(
+      args.contains("--cookies-from-browser firefox:work"),
+      "{args}"
+    );
+    assert!(args.contains("--skip-download"), "{args}");
+    // The temporary jar is gone once it is read.
+    let leftover = fs::read_dir(dir.path().join("cookies"))
+      .unwrap()
+      .filter_map(|entry| entry.ok())
+      .any(|entry| {
+        entry
+          .file_name()
+          .to_string_lossy()
+          .starts_with(".browser-export")
+      });
+    assert!(!leftover);
+  }
+
+  #[test]
+  fn the_browser_is_asked_once_for_all_three_services_and_again_on_refresh() {
+    let _serial = SERIAL.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("jar.txt"), BROWSER_JAR).unwrap();
+    let source = browser_source(dir.path(), None, EnvCredentials::default(), "chromium");
+    let snapshot = source.snapshot();
+    assert!(snapshot.youtube_cookies.is_some());
+    assert!(snapshot.soundcloud_token.is_some());
+    assert!(snapshot.bandcamp_cookies.is_some());
+    assert_eq!(ytdlp_runs(dir.path()), 1);
+    assert!(source.refresh(Service::Bandcamp));
+    assert_eq!(ytdlp_runs(dir.path()), 2);
+  }
+
+  #[test]
+  fn a_blank_browser_setting_never_runs_yt_dlp() {
+    let _serial = SERIAL.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("jar.txt"), BROWSER_JAR).unwrap();
+    let source = browser_source(dir.path(), None, EnvCredentials::default(), "  ");
+    let snapshot = source.snapshot();
+    assert!(snapshot.youtube_cookies.is_none());
+    assert!(snapshot.soundcloud_token.is_none());
+    assert!(snapshot.bandcamp_cookies.is_none());
+    assert_eq!(ytdlp_runs(dir.path()), 0);
   }
 }

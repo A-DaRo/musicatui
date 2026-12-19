@@ -458,6 +458,13 @@ impl App {
             self.user_config.behavior.credential_command = v.trim().to_string();
           }
         }
+        #[cfg(feature = "youtube")]
+        "behavior.cookies_from_browser" => {
+          // Empty is a value here: it turns the browser source off.
+          if let SettingValue::String(v) = &setting.value {
+            self.user_config.behavior.cookies_from_browser = v.trim().to_string();
+          }
+        }
         "behavior.offline_dir" => {
           if let SettingValue::String(v) = &setting.value {
             if let Some(dir) = trimmed(v) {
