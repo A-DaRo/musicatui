@@ -632,42 +632,6 @@ mod tests {
       .unwrap_or_else(|| panic!("expected a {id} setting"))
   }
 
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn audio_cache_limit_edit_rejects_invalid_sizes_and_keeps_the_previous_value() {
-    let mut app = App::default_connected();
-    open_settings(&mut app);
-    let index = setting_index(&app, "behavior.streaming_audio_cache_limit");
-    app.view.settings_selected_index = index;
-
-    handler(Key::Enter, &mut app);
-    app.view.settings_edit_buffer = "1G".to_string();
-    handler(Key::Enter, &mut app);
-    assert_eq!(
-      app.settings_items[index].value,
-      SettingValue::String("1G".to_string())
-    );
-    app.apply_settings_changes();
-    assert_eq!(app.user_config.behavior.streaming_audio_cache_limit, "1G");
-
-    handler(Key::Enter, &mut app);
-    app.view.settings_edit_buffer = "abc".to_string();
-    handler(Key::Enter, &mut app);
-
-    assert_eq!(app.get_current_route().id, RouteId::Error);
-    assert_eq!(
-      app.api_error(),
-      app.strings().settings.invalid_audio_cache_limit
-    );
-    assert_eq!(
-      app.settings_items[index].value,
-      SettingValue::String("1G".to_string())
-    );
-    assert_eq!(app.user_config.behavior.streaming_audio_cache_limit, "1G");
-    assert!(app.view.settings_edit_mode);
-    assert_eq!(app.view.settings_edit_buffer, "abc");
-  }
-
   fn first_bool_setting_index(app: &App) -> usize {
     app
       .settings_items

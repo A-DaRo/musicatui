@@ -545,24 +545,6 @@ mod tests {
   }
 
   #[test]
-  fn a_spotify_only_key_row_carries_a_hint_without_a_session() {
-    let mut app = filtered_app("", false);
-    app.view.settings_category = SettingsCategory::Keybindings;
-    app.load_settings_for_category();
-    app.view.settings_selected_index = app
-      .settings_items
-      .iter()
-      .position(|item| item.id == "keys.like_track")
-      .expect("the like row");
-    let rendered = rendered(&app);
-    assert!(
-      rendered.contains("Like Track: [F]  (needs Spotify)"),
-      "{rendered}"
-    );
-    assert!(!rendered.contains("Back: [q]  ("), "{rendered}");
-  }
-
-  #[test]
   fn the_controls_line_names_the_configured_back_key() {
     let app = filtered_app("", false);
     let default_rendered = rendered(&app);

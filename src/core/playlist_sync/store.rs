@@ -190,7 +190,7 @@ mod tests {
     Link {
       id: "abc123".to_string(),
       master: Endpoint {
-        source: Source::Spotify,
+        source: Source::SoundCloud,
         playlist_uri: "spotify:playlist:1".to_string(),
         name: "Road Trip".to_string(),
       },
@@ -292,8 +292,8 @@ links:
   #[test]
   fn link_appends_a_mirror_to_the_existing_master_or_opens_a_new_link() {
     let mut file = PlaylistSyncFile::default();
-    let master = endpoint(Source::Spotify, "spotify:playlist:1");
-    let other = endpoint(Source::Spotify, "spotify:playlist:2");
+    let master = endpoint(Source::SoundCloud, "spotify:playlist:1");
+    let other = endpoint(Source::SoundCloud, "spotify:playlist:2");
     let qobuz = endpoint(Source::YouTube, "youtube:playlist:9");
     let subsonic = endpoint(Source::SoundCloud, "soundcloud:playlist:7");
 
@@ -315,7 +315,7 @@ links:
   #[test]
   fn registering_the_same_mirror_again_keeps_its_existing_cache() {
     let mut file = PlaylistSyncFile::default();
-    let master = endpoint(Source::Spotify, "spotify:playlist:1");
+    let master = endpoint(Source::SoundCloud, "spotify:playlist:1");
     let mirror = endpoint(Source::YouTube, "youtube:playlist:9");
     let id = file.link(master.clone(), mirror.clone());
     file.links[0].mirrors[0].record_match("master-track", "mirror-track");

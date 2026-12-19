@@ -14,8 +14,6 @@ mod logging;
 mod pump;
 #[cfg(feature = "tui")]
 mod startup;
-#[cfg(any(feature = "streaming", test))]
-mod streaming;
 
 use crate::core::migrations::apply_legacy_state_file_migrations;
 use anyhow::{anyhow, Result};
@@ -39,12 +37,6 @@ impl crate::core::onboarding::Onboarding for HeadlessOnboarding {
     println!("{text}");
   }
 
-  fn progress(&self, text: &str) {
-    use std::io::Write;
-    print!("{text}");
-    let _ = io::stdout().flush();
-  }
-
   fn prompt_line(&self, prompt: &str) -> Result<String> {
     use std::io::Write;
     print!("{prompt}");
@@ -52,16 +44,6 @@ impl crate::core::onboarding::Onboarding for HeadlessOnboarding {
     let mut input = String::new();
     io::stdin().read_line(&mut input)?;
     Ok(input)
-  }
-
-  fn pick_sources(
-    &self,
-    _options: &[crate::core::source::Source],
-  ) -> Result<Option<Vec<crate::core::source::Source>>> {
-    // Only a UI launch runs the first-run picker, and headless builds return
-    // before boot in that case; fall through to the Spotify wizard if this is
-    // ever reached anyway.
-    Ok(None)
   }
 }
 

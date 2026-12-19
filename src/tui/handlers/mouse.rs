@@ -1200,32 +1200,6 @@ mod tests {
   }
 
   #[test]
-  fn scroll_over_playlists_changes_selection() {
-    let mut app = App::default();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    with_playlist_items(&mut app);
-    app.view.selected_playlist_index = Some(0);
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let x = areas.playlists.x + 1;
-    let y = areas.playlists.y + 1;
-
-    handler(mouse_event(MouseEventKind::ScrollDown, x, y), &mut app);
-    assert_eq!(app.view.selected_playlist_index, Some(1));
-
-    handler(mouse_event(MouseEventKind::ScrollUp, x, y), &mut app);
-    assert_eq!(app.view.selected_playlist_index, Some(0));
-
-    let current_route = app.get_current_route();
-    assert_eq!(current_route.active_block, ActiveBlock::MyPlaylists);
-    assert_eq!(current_route.hovered_block, ActiveBlock::MyPlaylists);
-  }
-
-  #[test]
   fn leaving_the_playbar_from_a_sidebar_uses_the_adjacent_panel() {
     for (position, origin, away, expected) in [
       (
@@ -1693,56 +1667,6 @@ mod tests {
 
     assert!(!app.view.settings_unsaved_prompt_visible);
     assert_ne!(app.get_current_route().active_block, ActiveBlock::Settings);
-  }
-
-  #[test]
-  fn click_in_playlist_selects_row() {
-    let mut app = App::default();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    with_playlist_items(&mut app);
-    app.view.selected_playlist_index = Some(0);
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let x = areas.playlists.x + 1;
-    let y = areas.playlists.y + 2;
-
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), x, y),
-      &mut app,
-    );
-
-    assert_eq!(app.view.selected_playlist_index, Some(1));
-    let current_route = app.get_current_route();
-    assert_eq!(current_route.active_block, ActiveBlock::MyPlaylists);
-  }
-
-  #[test]
-  fn click_reaches_last_playlist_row() {
-    // Rows: [+ Add Playlist, P0, P1, P2]. The last playlist (row 3) is only
-    // reachable because the click count includes every rendered row.
-    let mut app = App::default();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    with_playlist_items(&mut app);
-    app.view.selected_playlist_index = Some(0);
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let x = areas.playlists.x + 1;
-    let y = areas.playlists.y + 4; // title border + row index 3
-
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), x, y),
-      &mut app,
-    );
-
-    assert_eq!(app.view.selected_playlist_index, Some(3));
   }
 
   #[test]

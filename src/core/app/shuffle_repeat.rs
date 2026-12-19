@@ -145,27 +145,6 @@ impl App {
       // Native streaming: the network handler reorders the client-side shuffle
       // session and reloads it (building one mid-playback when it can); it
       // falls back to Spirc shuffle for contexts the session doesn't cover.
-      #[cfg(feature = "streaming")]
-      if self.is_native_streaming_active_for_playback() && self.streaming_player.is_some() {
-        // Remember the desired state for a seamless-recovery replay, then let
-        // the network handler reorder/reload the client-side session.
-        self.set_native_recovery_shuffle(new_shuffle_state);
-        self.dispatch(IoEvent::ToggleNativeShuffleSession(new_shuffle_state));
-
-        // Update UI state immediately
-        if let Some(ctx) = &mut self.current_playback_context {
-          ctx.shuffle_state = new_shuffle_state;
-        }
-        self.runtime_state.shuffle_enabled = new_shuffle_state;
-        self.schedule_state_save(PersistedRuntimeState::shuffle_enabled(new_shuffle_state));
-
-        // Notify MPRIS clients of the change
-        #[cfg(all(feature = "mpris", target_os = "linux"))]
-        if let Some(ref mpris) = self.mpris_manager {
-          mpris.set_shuffle(new_shuffle_state);
-        }
-        return;
-      }
 
       // Fallback to API-based shuffle for external devices
       self.dispatch_spotify_fallback(IoEvent::Shuffle(new_shuffle_state));
@@ -209,32 +188,6 @@ impl App {
       };
 
       // Use native streaming player for instant control (bypasses event channel latency)
-      #[cfg(feature = "streaming")]
-      if self.is_native_streaming_active_for_playback() {
-        if let Some(player) = self.streaming_player.clone() {
-          // Try to set repeat on the native player (pass current state, not next)
-          let _ = player.set_repeat(current_repeat_state);
-          self.set_native_recovery_repeat(next_repeat_state);
-
-          // Update UI state immediately
-          if let Some(ctx) = &mut self.current_playback_context {
-            ctx.repeat_state = next_repeat_state;
-          }
-
-          // Notify MPRIS clients of the change
-          #[cfg(all(feature = "mpris", target_os = "linux"))]
-          if let Some(ref mpris) = self.mpris_manager {
-            use crate::infra::mpris::LoopStatusEvent;
-            let loop_status = match next_repeat_state {
-              RepeatState::Off => LoopStatusEvent::None,
-              RepeatState::Context => LoopStatusEvent::Playlist,
-              RepeatState::Track => LoopStatusEvent::Track,
-            };
-            mpris.set_loop_status(loop_status);
-          }
-          return;
-        }
-      }
 
       // Fallback to API-based repeat for external devices
       self.dispatch_spotify_fallback(IoEvent::Repeat(next_repeat_state));

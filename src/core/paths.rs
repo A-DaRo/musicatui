@@ -9,10 +9,10 @@ use std::{
 
 const APP_DIR: &str = "spotatui";
 const FALLBACK_CONFIG_DIR: [&str; 1] = [".config"];
-#[cfg(any(feature = "spotify-session", test))]
+#[cfg(test)]
 const FALLBACK_CACHE_DIR: [&str; 1] = [".cache"];
 const FALLBACK_STATE_DIR: [&str; 2] = [".local", "state"];
-#[cfg(any(feature = "spotify-session", test))]
+#[cfg(test)]
 const XDG_CACHE_HOME_ENV: &str = "XDG_CACHE_HOME";
 const XDG_CONFIG_HOME_ENV: &str = "XDG_CONFIG_HOME";
 const XDG_STATE_HOME_ENV: &str = "XDG_STATE_HOME";
@@ -68,7 +68,7 @@ pub(crate) fn app_config_dir() -> Option<PathBuf> {
 /// Uses `$XDG_CACHE_HOME/spotatui` when XDG_CACHE_HOME is set to an absolute
 /// path, otherwise falls back to `$HOME/.cache/spotatui`.
 /// Unit tests always use a process-private temporary directory instead.
-#[cfg(any(feature = "spotify-session", test))]
+#[cfg(test)]
 pub(crate) fn app_cache_dir() -> Option<PathBuf> {
   app_dir(XDG_CACHE_HOME_ENV, &FALLBACK_CACHE_DIR)
 }

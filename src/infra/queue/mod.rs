@@ -566,12 +566,6 @@ pub struct DecodedQueuePlayback {
 pub enum QueueNowPlaying {
   #[cfg(feature = "audio-decode-queue")]
   Decoded(DecodedQueuePlayback),
-  /// A Spotify track playing via native streaming (`player.load`, no Spirc
-  /// context).
-  #[cfg(feature = "streaming")]
-  Spotify {
-    track: crate::core::plugin_api::TrackInfo,
-  },
 }
 
 #[cfg(test)]

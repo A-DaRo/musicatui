@@ -27,7 +27,6 @@ pub enum ArtistBlock {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum DialogContext {
-  PlaylistWindow,
   PlaylistSearch,
   AddTrackToPlaylistPicker,
   RemoveTrackFromPlaylistConfirm,
@@ -284,15 +283,8 @@ impl App {
       .iter()
       .position(|s| *s == self.active_source)
       .unwrap_or(0);
-    self.view.source_device_focus = if self.active_source == Source::Spotify {
-      SourceFocus::Devices
-    } else {
-      SourceFocus::Source
-    };
+    self.view.source_device_focus = SourceFocus::Source;
     self.push_navigation_stack(RouteId::SelectedDevice, ActiveBlock::SelectDevice);
-    if self.active_source == Source::Spotify {
-      self.dispatch(IoEvent::GetDevices);
-    }
   }
 
   /// Switch the active browse source and mirror + persist the choice so the
@@ -307,12 +299,6 @@ impl App {
     }
     self.active_source = source;
     self.runtime_state.active_source = source;
-    // The Spotify scope reaches disk when the login succeeds (see
-    // `persist_active_source`), so a cancelled login never forces a browser at
-    // the next boot.
-    if source == Source::Spotify && !self.spotify_connected {
-      return;
-    }
     self.persist_active_source();
   }
 
@@ -335,16 +321,9 @@ impl App {
   pub(crate) fn load_source_sidebar(&mut self, source: Source) {
     let event = match source {
       Source::YouTube => IoEvent::GetYouTubePlaylists,
-      Source::Spotify | Source::Bandcamp | Source::SoundCloud => return,
+      Source::Bandcamp | Source::SoundCloud => return,
     };
     self.dispatch(event);
-  }
-
-  /// Starts the in-app Spotify login when there is no Spotify session.
-  pub(crate) fn begin_spotify_login_if_needed(&mut self) {
-    if !self.spotify_connected {
-      self.dispatch(IoEvent::BeginSpotifyLogin);
-    }
   }
 
   // The navigation_stack actually only controls the large block to the right of `library` and
@@ -583,91 +562,6 @@ mod tests {
   use super::*;
   use crate::core::app::test_support::*;
 
-  /// A Spotify session whose cached context names a track with an artist id.
-  #[cfg(feature = "streaming")]
-  fn app_with_suspended_context() -> (App, std::sync::mpsc::Receiver<IoEvent>) {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    let mut track = full_track("0000000000000000000001", "Suspended");
-    track.artists[0].id = Some(
-      rspotify::model::idtypes::ArtistId::from_id("0OdUWJ0sBjDrqHygGUXeCF")
-        .unwrap()
-        .into_static(),
-    );
-    app.current_playback_context = Some(playing_track_context(track));
-    (app, rx)
-  }
-
-  #[cfg(feature = "streaming")]
-  fn queue_spotify_track(app: &mut App, track: TrackInfo) {
-    app.queue_now = Some(crate::infra::queue::QueueNowPlaying::Spotify { track });
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn jump_to_album_opens_the_queued_tracks_album_not_the_suspended_one() {
-    let (mut app, rx) = app_with_suspended_context();
-    let mut track = queue_track(Some("spotify:track:queued"), "Queued");
-    track.album_id = Some("queuedalbum".to_string());
-    queue_spotify_track(&mut app, track);
-
-    app.jump_to_album();
-
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetAlbum(id)) if id == "queuedalbum"));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn jump_to_album_reports_a_queued_track_without_an_album_id() {
-    let (mut app, rx) = app_with_suspended_context();
-    queue_spotify_track(&mut app, queue_track(None, "Queued"));
-
-    app.jump_to_album();
-
-    assert!(rx.try_recv().is_err());
-    assert_eq!(
-      app.status_message(),
-      Some("The queued track has no album ID")
-    );
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn jump_to_artist_album_opens_the_queued_tracks_artist() {
-    let (mut app, rx) = app_with_suspended_context();
-    let mut track = queue_track(Some("spotify:track:queued"), "Queued");
-    track.artist_refs = vec![crate::core::plugin_api::ArtistRef {
-      id: Some("queuedartist".to_string()),
-      name: "Queued Artist".to_string(),
-    }];
-    queue_spotify_track(&mut app, track);
-
-    app.jump_to_artist_album();
-
-    assert!(matches!(
-      rx.try_recv(),
-      Ok(IoEvent::GetArtist(id, name, _)) if id == "queuedartist" && name == "Queued Artist"
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn jump_to_context_refuses_the_queue_slot() {
-    let (mut app, rx) = app_with_suspended_context();
-    queue_spotify_track(
-      &mut app,
-      queue_track(Some("spotify:track:queued"), "Queued"),
-    );
-
-    app.jump_to_context();
-
-    assert!(rx.try_recv().is_err());
-    assert_eq!(
-      app.status_message(),
-      Some("The queue slot has no play context")
-    );
-  }
-
   #[test]
   fn jump_to_album_reports_nothing_playing_without_a_session() {
     let (mut app, rx) = session_free_app();
@@ -676,19 +570,6 @@ mod tests {
 
     assert!(rx.try_recv().is_err());
     assert_eq!(app.status_message(), Some(NOTHING_PLAYING_STATUS));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn jump_to_album_looks_the_album_up_from_a_queued_track_without_an_album_id() {
-    let (mut app, rx) = app_with_suspended_context();
-    let mut track = queue_track(Some("spotify:track:queued"), "Queued");
-    track.id = Some("queuedtrack".to_string());
-    queue_spotify_track(&mut app, track);
-
-    app.jump_to_album();
-
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetAlbumForTrack(id)) if id == "queuedtrack"));
   }
 
   #[test]
@@ -764,34 +645,6 @@ mod tests {
     assert_eq!(route_rev(&app), rev + 1);
   }
 
-  #[cfg(feature = "spotify-session")]
-  #[test]
-  fn switching_the_browse_source_bumps_the_source_revision_once() {
-    let mut app = make_app_simple();
-    let dir = tempfile::tempdir().unwrap();
-    app.state_path = Some(dir.path().join("state.yml"));
-    let rev = app.display_revisions().get(DisplayDomain::Source);
-
-    app.set_active_source(Source::Local);
-    assert_eq!(app.display_revisions().get(DisplayDomain::Source), rev + 1);
-    app.set_active_source(Source::Local);
-    assert_eq!(app.display_revisions().get(DisplayDomain::Source), rev + 1);
-  }
-
-  #[cfg(feature = "spotify-session")]
-  #[test]
-  fn switching_the_browse_source_clears_the_previous_sources_search_results() {
-    let mut app = make_app_simple();
-    let dir = tempfile::tempdir().unwrap();
-    app.state_path = Some(dir.path().join("state.yml"));
-    app.set_search_results(SearchResult {
-      query: Some("kygo".into()),
-      ..Default::default()
-    });
-    app.set_active_source(Source::Local);
-    assert!(app.search_results().query.is_none());
-  }
-
   #[test]
   fn switching_the_browse_source_clears_stale_search_results() {
     use crate::core::pagination::Paged;
@@ -820,7 +673,7 @@ mod tests {
     );
 
     // Switching to another source clears stale results from the old source.
-    app.set_active_source(Source::Spotify);
+    app.set_active_source(Source::SoundCloud);
     assert!(app.search_results().playlists.is_none());
     assert!(app.search_results().query.is_none());
   }

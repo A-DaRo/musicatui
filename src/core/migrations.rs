@@ -762,7 +762,7 @@ behavior:
 
   #[test]
   fn changed_streaming_settings_move_from_client_yml_to_the_config() {
-    let default_streaming = cfg!(feature = "streaming");
+    let default_streaming = false;
     let (dir, result, behavior, _) = client_migration(
       &format!(
         "client_id: abc\nstreaming_device_name: 'Desk: #1'\nstreaming_bitrate: 160\nstreaming_audio_cache: true\nenable_streaming: {default_streaming}\n"

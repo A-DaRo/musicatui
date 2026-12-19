@@ -4,8 +4,6 @@
 use crate::core::app::App;
 use crate::core::app::{DiscoverPlaylist, DiscoverShelf, UserInfo};
 use crate::core::plugin_api::PlaylistInfo;
-#[cfg(feature = "streaming")]
-use crate::core::plugin_api::TrackInfo;
 use chrono::Duration;
 use rspotify::model::{
   idtypes::{PlaylistId, UserId},
@@ -52,28 +50,6 @@ pub fn in_isolated_process(test_name: &str, config_home: &str) -> bool {
     String::from_utf8_lossy(&output.stderr)
   );
   false
-}
-
-/// A queue-slot [`TrackInfo`] with only its `uri` and `name` set.
-#[cfg(feature = "streaming")]
-pub fn queued_track(uri: &str, name: &str) -> TrackInfo {
-  TrackInfo {
-    generated_name: None,
-    uri: Some(uri.to_string()),
-    name: name.to_string(),
-    artists: vec!["Artist".to_string()],
-    album: "Album".to_string(),
-    duration_ms: 180_000,
-    id: None,
-    album_id: None,
-    artist_refs: Vec::new(),
-    is_playable: true,
-    is_local: false,
-    track_number: 1,
-    explicit: false,
-    image_url: None,
-    release_date: None,
-  }
 }
 
 /// Domain [`UserInfo`] for tests. `display_name` mirrors `private_user`.
@@ -299,10 +275,6 @@ impl crate::core::onboarding::Onboarding for ScriptedOnboarding {
     self.shown.lock().unwrap().push(text.to_string());
   }
 
-  fn progress(&self, text: &str) {
-    self.shown.lock().unwrap().push(text.to_string());
-  }
-
   fn prompt_masked(&self, prompt: &str) -> anyhow::Result<String> {
     self.masked_prompts.lock().unwrap().push(prompt.to_string());
     self.prompt_line(prompt)
@@ -316,12 +288,5 @@ impl crate::core::onboarding::Onboarding for ScriptedOnboarding {
       .unwrap()
       .pop_front()
       .ok_or_else(|| anyhow::anyhow!("script ran out of answers for prompt {prompt:?}"))
-  }
-
-  fn pick_sources(
-    &self,
-    _options: &[crate::core::source::Source],
-  ) -> anyhow::Result<Option<Vec<crate::core::source::Source>>> {
-    Ok(None)
   }
 }

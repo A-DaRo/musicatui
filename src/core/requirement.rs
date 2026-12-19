@@ -31,12 +31,8 @@ pub enum Requirement {
   None,
   /// A Spotify session, whatever the browse scope.
   SpotifySession,
-  /// The active source must have the capability; under Spotify a session too.
+  /// The active source must have the capability.
   Capability(Capability),
-  /// The browse scope must be this source; for Spotify, with a session.
-  Source(Source),
-  /// Only the browse scope, with no login needed for local library state.
-  BrowseSource(Source),
   /// Met when any one is met; unmet, it reports the first one.
   AnyOf(&'static [Requirement]),
 }
@@ -47,8 +43,6 @@ pub enum Availability {
   NeedsSpotify,
   /// The active source cannot do it.
   NotForSource(Source),
-  /// Only this source does it.
-  OnlyForSource(Source),
 }
 
 impl Availability {
@@ -65,11 +59,6 @@ impl Availability {
         strings
           .help
           .not_for_source(strings.sidebar.source_label(source)),
-      ),
-      Availability::OnlyForSource(source) => Some(
-        strings
-          .help
-          .only_for_source(strings.sidebar.source_label(source)),
       ),
     }
   }
@@ -93,26 +82,8 @@ pub fn availability(
     Requirement::Capability(capability) => {
       if !capability.supported_by(source) {
         Availability::NotForSource(source)
-      } else if source == Source::Spotify {
-        session(spotify_connected)
       } else {
         Availability::Available
-      }
-    }
-    Requirement::Source(required) => {
-      if source != required {
-        Availability::OnlyForSource(required)
-      } else if required == Source::Spotify {
-        session(spotify_connected)
-      } else {
-        Availability::Available
-      }
-    }
-    Requirement::BrowseSource(required) => {
-      if source == required {
-        Availability::Available
-      } else {
-        Availability::OnlyForSource(required)
       }
     }
     Requirement::AnyOf(options) => options
@@ -131,23 +102,6 @@ pub fn availability(
 #[cfg(test)]
 mod tests {
   use super::*;
-
-  #[test]
-  fn local_library_state_needs_the_browse_source_without_a_session() {
-    for source in Source::ALL {
-      for connected in [false, true] {
-        assert_eq!(
-          availability(
-            Requirement::BrowseSource(Source::Spotify),
-            source,
-            connected
-          )
-          .is_available(),
-          source == Source::Spotify,
-        );
-      }
-    }
-  }
 
   #[test]
   fn no_requirement_is_always_available() {
@@ -171,16 +125,8 @@ mod tests {
   }
 
   #[test]
-  fn a_capability_needs_the_source_and_under_spotify_a_session() {
+  fn a_capability_needs_the_source_to_have_it() {
     let like = Requirement::Capability(Capability::Like);
-    assert_eq!(
-      availability(like, Source::Spotify, true),
-      Availability::Available
-    );
-    assert_eq!(
-      availability(like, Source::Spotify, false),
-      Availability::NeedsSpotify
-    );
     assert_eq!(
       availability(like, Source::Bandcamp, true),
       Availability::NotForSource(Source::Bandcamp)
@@ -193,16 +139,8 @@ mod tests {
   }
 
   #[test]
-  fn playlist_sync_needs_a_session_on_spotify_and_a_capable_source_elsewhere() {
+  fn playlist_sync_needs_a_capable_source() {
     let sync = Requirement::Capability(Capability::PlaylistSync);
-    assert_eq!(
-      availability(sync, Source::Spotify, false),
-      Availability::NeedsSpotify
-    );
-    assert_eq!(
-      availability(sync, Source::Spotify, true),
-      Availability::Available
-    );
     assert_eq!(
       availability(sync, Source::YouTube, false),
       Availability::Available
@@ -214,47 +152,21 @@ mod tests {
   }
 
   #[test]
-  fn a_source_requirement_is_the_scope_and_for_spotify_the_session_too() {
-    let youtube = Requirement::Source(Source::YouTube);
-    assert_eq!(
-      availability(youtube, Source::YouTube, false),
-      Availability::Available
-    );
-    assert_eq!(
-      availability(youtube, Source::Spotify, true),
-      Availability::OnlyForSource(Source::YouTube)
-    );
-    let spotify = Requirement::Source(Source::Spotify);
-    assert_eq!(
-      availability(spotify, Source::Spotify, true),
-      Availability::Available
-    );
-    assert_eq!(
-      availability(spotify, Source::Spotify, false),
-      Availability::NeedsSpotify
-    );
-    assert_eq!(
-      availability(spotify, Source::Bandcamp, true),
-      Availability::OnlyForSource(Source::Spotify)
-    );
-  }
-
-  #[test]
   fn any_of_is_met_by_one_option_and_reports_the_first_otherwise() {
-    let like_or_youtube = Requirement::AnyOf(&[
+    let search_or_like = Requirement::AnyOf(&[
       Requirement::Capability(Capability::Like),
-      Requirement::Source(Source::YouTube),
+      Requirement::Capability(Capability::Search),
     ]);
     assert_eq!(
-      availability(like_or_youtube, Source::YouTube, false),
+      availability(search_or_like, Source::YouTube, false),
       Availability::Available
     );
+    let like_or_sync = Requirement::AnyOf(&[
+      Requirement::Capability(Capability::Like),
+      Requirement::Capability(Capability::PlaylistSync),
+    ]);
     assert_eq!(
-      availability(like_or_youtube, Source::Spotify, true),
-      Availability::Available
-    );
-    assert_eq!(
-      availability(like_or_youtube, Source::Bandcamp, true),
+      availability(like_or_sync, Source::Bandcamp, true),
       Availability::NotForSource(Source::Bandcamp)
     );
   }
@@ -276,12 +188,6 @@ mod tests {
         .localized_hint(&crate::core::i18n::EN)
         .as_deref(),
       Some("not for Bandcamp")
-    );
-    assert_eq!(
-      Availability::OnlyForSource(Source::YouTube)
-        .localized_hint(&crate::core::i18n::EN)
-        .as_deref(),
-      Some("YouTube only")
     );
   }
 }

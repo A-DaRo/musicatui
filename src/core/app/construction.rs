@@ -103,8 +103,6 @@ impl Default for App {
       queue_suspended: None,
       #[cfg(feature = "queue")]
       queue_now: None,
-      #[cfg(feature = "streaming")]
-      spotify_queue_guard_reloads: 0,
       #[cfg(feature = "queue")]
       queue_slot_desired_playing: true,
       playlist_offset: 0,
@@ -136,10 +134,6 @@ impl Default for App {
       song_progress_ms: 0,
       last_tick_at: Instant::now(),
       seek_ms: None,
-      #[cfg(feature = "streaming")]
-      last_native_seek: None,
-      #[cfg(feature = "streaming")]
-      pending_native_seek: None,
       last_api_seek: None,
       pending_api_seek: None,
       last_source_seek: None,
@@ -177,23 +171,11 @@ impl Default for App {
       native_device_id: None,
       pending_play_file: None,
       native_is_playing: None,
-      #[cfg(feature = "streaming")]
-      native_clock: None,
       native_playback_origin: None,
-      #[cfg(feature = "streaming")]
-      native_spotify_shuffle: None,
-      #[cfg(feature = "streaming")]
-      native_shuffle_generation: 0,
       #[cfg(not(any(target_os = "android", target_os = "ios")))]
       keepawake: Default::default(),
       last_device_activation: None,
       native_activation_pending: false,
-      #[cfg(feature = "streaming")]
-      native_handed_off: false,
-      #[cfg(feature = "streaming")]
-      native_unavailable_halt: false,
-      #[cfg(feature = "streaming")]
-      native_handoff_resume_tried: false,
       // Sort menu defaults
       playlist_sort: SortState::new(),
       album_sort: SortState::new(),
@@ -229,8 +211,6 @@ impl Default for App {
       state_save_error_reported: false,
       pending_volume: None,
       last_dispatched_volume: None,
-      #[cfg(feature = "streaming")]
-      streaming_player: None,
       decoded_repeat: RepeatMode::Off,
       decoded_shuffle: false,
       #[cfg(feature = "youtube")]
@@ -241,26 +221,6 @@ impl Default for App {
       youtube_search_generation: 0,
       #[cfg(any(test, feature = "audio-decode"))]
       decoded_sink_claim: None,
-      #[cfg(feature = "streaming")]
-      streaming_recovery_tx: None,
-      #[cfg(feature = "streaming")]
-      pending_start_playback: None,
-      #[cfg(feature = "streaming")]
-      native_backend_pending: false,
-      #[cfg(feature = "streaming")]
-      native_recovery_generation: 0,
-      #[cfg(feature = "streaming")]
-      native_rebuild_started_at: None,
-      #[cfg(feature = "streaming")]
-      native_parked: false,
-      #[cfg(feature = "streaming")]
-      native_load_watchdog: None,
-      #[cfg(feature = "streaming")]
-      native_playback_recovery: None,
-      #[cfg(feature = "streaming")]
-      native_restore_pending: None,
-      #[cfg(feature = "streaming")]
-      native_playback_generation: 0,
       #[cfg(all(feature = "mpris", target_os = "linux"))]
       mpris_manager: None,
       #[cfg(feature = "art-decode")]
@@ -321,13 +281,6 @@ impl App {
     self
   }
 
-  /// This app with sidebar playlist row `index` highlighted, for tests.
-  #[cfg(test)]
-  pub(crate) fn with_sidebar_playlist(mut self, index: usize) -> App {
-    self.view.selected_playlist_index = Some(index);
-    self
-  }
-
   /// This app with a Spotify playback context, for tests.
   #[cfg(all(test, feature = "tui"))]
   pub(crate) fn with_playback(mut self, context: CurrentPlaybackContext) -> App {
@@ -348,12 +301,6 @@ impl App {
   pub(crate) fn with_song_progress(mut self, progress_ms: u128) -> App {
     self.song_progress_ms = progress_ms;
     self
-  }
-
-  /// Mark the native backend parked with no player, for tests.
-  #[cfg(all(test, feature = "streaming"))]
-  pub(crate) fn seed_native_parked(&mut self) {
-    self.native_parked = true;
   }
 
   /// `spotify_session` is `Some` when the test has a Spotify login; the time

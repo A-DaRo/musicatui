@@ -6,17 +6,9 @@ use crate::tui::event::Key;
 
 pub fn handler(key: Key, app: &mut App) {
   match key {
+    // Only the source list takes focus; there are no devices to move to.
     Key::Tab => {
-      // Devices are Spotify Connect only, so keep focus pinned to the Source
-      // list when Local is active (the Devices panel is dimmed).
-      app.view.source_device_focus = if app.active_source != Source::Spotify {
-        SourceFocus::Source
-      } else {
-        match app.view.source_device_focus {
-          SourceFocus::Source => SourceFocus::Devices,
-          SourceFocus::Devices => SourceFocus::Source,
-        }
-      };
+      app.view.source_device_focus = SourceFocus::Source;
     }
     k if common_key_events::down_event(k, &app.user_config.keys) => {
       match app.view.source_device_focus {
@@ -87,8 +79,7 @@ pub fn handler(key: Key, app: &mut App) {
 /// This is browse-scope only: it never starts or stops playback.
 fn select_source(app: &mut App) {
   let source = Source::picker_sources()[app.view.source_list_index];
-  // Picking Spotify again without a session retries the login.
-  if app.active_source != source || (source == Source::Spotify && !app.spotify_connected) {
+  if app.active_source != source {
     app.apply(Action::SelectSource(source));
     // Reset the sidebar playlist cursor to the top of the new source's list.
     app.view.selected_playlist_index = Some(0);

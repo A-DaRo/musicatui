@@ -1,8 +1,6 @@
 use super::Network;
 use crate::core::app::{Announcement, AnnouncementLevel, App, LyricsStatus};
 use chrono::{DateTime, Utc};
-#[cfg(feature = "spotify-session")]
-use reqwest::Method;
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::env;
@@ -92,24 +90,6 @@ async fn spotify_lyrics(
   spotify_id: Option<&str>,
   duration: f64,
 ) -> Option<(Vec<(u128, String)>, bool)> {
-  #[cfg(feature = "spotify-session")]
-  if let Some(id) = spotify_id {
-    let path = format!("tracks/{id}/lyrics");
-    // The funnel already logs a failed request.
-    let value = super::requests::spotify_api_request_json_for(Method::GET, &path, &[], None).await;
-    match value
-      .ok()
-      .and_then(crate::infra::spotify::lyrics::parse_lyrics)
-    {
-      Some(lyrics) if lyrics.synced => return Some((lyrics.lines, true)),
-      Some(lyrics) => {
-        let text: Vec<String> = lyrics.lines.into_iter().map(|(_, line)| line).collect();
-        return Some((synthesize_plain_lyrics(&text.join("\n"), duration), false));
-      }
-      None => log::debug!("No Spotify lyrics for {id}; trying LRCLIB"),
-    }
-  }
-  #[cfg(not(feature = "spotify-session"))]
   let _ = (spotify_id, duration);
   None
 }

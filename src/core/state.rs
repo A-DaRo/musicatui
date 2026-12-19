@@ -333,7 +333,7 @@ impl PersistedRuntimeState {
     }
   }
 
-  #[cfg_attr(not(feature = "spotify-session"), allow(dead_code))]
+  #[allow(dead_code)]
   pub fn spotify_device_id(device_id: &str) -> Self {
     Self {
       spotify_device_id: sanitized_device_id(Some(device_id)),
@@ -866,7 +866,7 @@ mod tests {
       let path = dir.path().join("state.yml");
       let initial = PersistedRuntimeState {
         first_run_complete: Some(complete),
-        active_source: Some(Source::Spotify),
+        active_source: Some(Source::YouTube),
         ..Default::default()
       };
       assert!(!initial.is_empty());

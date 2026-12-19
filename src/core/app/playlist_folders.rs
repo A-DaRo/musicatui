@@ -91,8 +91,7 @@ impl App {
   /// Whether the community-playlist pin should be shown as row 0 of the Spotify
   /// playlists sidebar.
   pub fn community_pin_visible(&self) -> bool {
-    self.active_source == Source::Spotify
-      && self.user_config.behavior.pin_community_playlist
+    self.user_config.behavior.pin_community_playlist
       && self.current_playlist_folder_id == 0
       && !self.follows_community_playlist()
   }
@@ -148,8 +147,7 @@ impl App {
       .iter()
       .filter(|item| self.is_playlist_item_visible_in_current_folder(item))
       .collect();
-    let at_spotify_root =
-      self.active_source == Source::Spotify && self.current_playlist_folder_id == 0;
+    let at_spotify_root = self.current_playlist_folder_id == 0;
     let pinned: Vec<_> = if at_spotify_root {
       present_pins(self.pinned_playlist_uris(), |uri| {
         self.playlist_folder_items.iter().any(|item| {
@@ -366,11 +364,9 @@ impl App {
   }
 
   fn clamp_playlist_pin_cursor(&mut self) {
-    if self.active_source == Source::Spotify {
-      if let Some(index) = self.view.selected_playlist_index {
-        // Add Playlist is row zero, so the item count is the last valid row.
-        self.view.selected_playlist_index = Some(index.min(self.get_playlist_display_count()));
-      }
+    if let Some(index) = self.view.selected_playlist_index {
+      // Add Playlist is row zero, so the item count is the last valid row.
+      self.view.selected_playlist_index = Some(index.min(self.get_playlist_display_count()));
     }
   }
 
@@ -440,9 +436,6 @@ impl App {
   }
 
   fn selected_sidebar_item(&self) -> Option<PlaylistFolderItem> {
-    if self.active_source != Source::Spotify {
-      return None;
-    }
     self
       .view
       .selected_playlist_index
@@ -576,49 +569,6 @@ mod tests {
         assert_eq!(&names[3..], tail);
       }
     }
-  }
-
-  #[test]
-  fn a_playlist_pinned_inside_a_folder_is_lifted_and_stays_in_its_folder() {
-    let mut app = sidebar_app();
-    app.runtime_state.pinned_playlists = vec![
-      app.all_playlists[5].uri.clone(),
-      app.all_playlists[0].uri.clone(),
-      "spotify:playlist:gone".into(),
-      app.all_playlists[0].uri.clone(),
-    ];
-    assert_eq!(
-      sidebar_names(&app),
-      [
-        "pin",
-        "inner alpha",
-        "Zulu",
-        "Folder",
-        "beta",
-        "Alpha",
-        "ALPHA"
-      ]
-    );
-    app.view.selected_playlist_index = Some(2);
-    assert_eq!(app.get_selected_playlist_id().as_deref(), Some("p5"));
-    app.open_playlist_folder(1);
-    assert_eq!(
-      sidebar_names(&app),
-      ["← Back", "Inner Zulu", "Nested", "inner alpha"]
-    );
-    assert_eq!(
-      sidebar_names(&app)
-        .iter()
-        .filter(|name| *name == "inner alpha")
-        .count(),
-      1
-    );
-    app.active_source = Source::YouTube;
-    app.open_playlist_folder(0);
-    assert_eq!(
-      sidebar_names(&app),
-      ["Zulu", "Folder", "beta", "Alpha", "ALPHA"]
-    );
   }
 
   #[test]
@@ -1189,15 +1139,6 @@ mod tests {
       false,
     )];
     assert!(app.follows_community_playlist());
-    assert!(!app.community_pin_visible());
-  }
-
-  #[test]
-  fn community_pin_hidden_under_non_spotify_source() {
-    let app = App {
-      active_source: Source::YouTube,
-      ..Default::default()
-    };
     assert!(!app.community_pin_visible());
   }
 

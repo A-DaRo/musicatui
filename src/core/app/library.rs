@@ -3,28 +3,8 @@ use super::*;
 /// Every sidebar row with what it needs; `App::library_rows` is the filtered list.
 pub(crate) fn library_row_requirements() -> &'static [(LibraryTarget, Requirement)] {
   &[
-    (
-      LibraryTarget::Discover,
-      Requirement::Source(Source::Spotify),
-    ),
-    (
-      LibraryTarget::RecentlyPlayed,
-      Requirement::Source(Source::Spotify),
-    ),
-    // Friends is Spotify friend activity: without a session the row is hidden.
-    (LibraryTarget::Friends, Requirement::SpotifySession),
     (LibraryTarget::Stats, Requirement::None),
     (LibraryTarget::PlaylistSync, Requirement::None),
-    (
-      LibraryTarget::LikedSongs,
-      Requirement::Source(Source::Spotify),
-    ),
-    (LibraryTarget::Albums, Requirement::Source(Source::Spotify)),
-    (LibraryTarget::Artists, Requirement::Source(Source::Spotify)),
-    (
-      LibraryTarget::Podcasts,
-      Requirement::Source(Source::Spotify),
-    ),
   ]
 }
 
@@ -547,12 +527,6 @@ impl App {
         self.dispatch(IoEvent::GetCurrentUserSavedShows(None));
         self.push_navigation_stack(RouteId::Podcasts, ActiveBlock::Podcasts);
       }
-      // The row cannot be selected in builds without `local-files`, so the
-      // arm is a no-op there.
-      LibraryTarget::LocalFiles => {}
-      // The row cannot be selected in builds without `ai-dj`, so the arm is
-      // a no-op there.
-      LibraryTarget::AiDj => {}
     }
   }
 
@@ -1079,99 +1053,6 @@ mod tests {
     );
   }
 
-  #[cfg(feature = "streaming")]
-  mod queued_spotify_like {
-    use super::*;
-    use crate::infra::queue::QueueNowPlaying;
-    use std::sync::mpsc::Receiver;
-
-    /// An app whose cached playback context still names the suspended context's
-    /// last Spotify track — the regression target: Like must never save it
-    /// while the queue slot owns playback.
-    #[allow(deprecated)]
-    fn app_with_stale_context() -> (App, Receiver<IoEvent>) {
-      let (tx, rx) = channel();
-      let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-      app.current_playback_context = Some(CurrentPlaybackContext {
-        device: Device {
-          id: Some("native-device".to_string()),
-          is_active: true,
-          is_private_session: false,
-          is_restricted: false,
-          name: "spotatui".to_string(),
-          _type: DeviceType::Computer,
-          volume_percent: Some(50),
-        },
-        repeat_state: RepeatState::Off,
-        shuffle_state: false,
-        context: None,
-        timestamp: Utc::now(),
-        progress: None,
-        is_playing: true,
-        item: Some(PlayableItem::Track(FullTrack {
-          album: SimplifiedAlbum::default(),
-          artists: vec![SimplifiedArtist::default()],
-          available_markets: Vec::new(),
-          disc_number: 1,
-          duration: chrono::Duration::milliseconds(180_000),
-          explicit: false,
-          external_ids: Default::default(),
-          external_urls: Default::default(),
-          href: None,
-          id: Some(
-            TrackId::from_id("0000000000000000000009")
-              .unwrap()
-              .into_static(),
-          ),
-          is_local: false,
-          is_playable: Some(true),
-          linked_from: None,
-          restrictions: None,
-          name: "Cached".to_string(),
-          popularity: 50,
-          preview_url: None,
-          track_number: 1,
-          r#type: rspotify::model::Type::Track,
-        })),
-        currently_playing_type: CurrentlyPlayingType::Track,
-        actions: Actions::default(),
-      });
-      (app, rx)
-    }
-
-    #[test]
-    fn like_saves_the_queued_spotify_track_not_the_cached_context_item() {
-      let (mut app, rx) = app_with_stale_context();
-      app.queue_now = Some(QueueNowPlaying::Spotify {
-        track: queue_track(Some("spotify:track:queued"), "Queued"),
-      });
-
-      app.toggle_save_current_item();
-
-      assert!(
-        matches!(rx.try_recv(), Ok(IoEvent::ToggleSaveTrack(uri)) if uri == "spotify:track:queued"),
-        "expected the queue slot's own track to be liked"
-      );
-      assert!(app.status_message.is_none());
-    }
-
-    #[test]
-    fn like_for_uri_less_queued_track_never_falls_back_to_cached_context() {
-      let (mut app, rx) = app_with_stale_context();
-      app.queue_now = Some(QueueNowPlaying::Spotify {
-        track: queue_track(None, "Queued"),
-      });
-
-      app.toggle_save_current_item();
-
-      assert!(rx.try_recv().is_err(), "nothing may be dispatched");
-      assert_eq!(
-        app.status_message.as_deref(),
-        Some("The current playback source cannot be liked")
-      );
-    }
-  }
-
   #[test]
   fn playlist_sort_dispatches_for_current_playlist_table_id() {
     let (tx, rx) = channel();
@@ -1186,7 +1067,6 @@ mod tests {
       .unwrap()
       .into_static();
     app.all_playlists = vec![sidebar_playlist];
-    app.view.active_playlist_index = Some(0);
     app.track_table.context = Some(TrackTableContext::PlaylistSearch);
     app.playlist_track_table_id = Some(search_playlist_id.clone());
 

@@ -227,7 +227,6 @@ pub const ZH_HANT: OnboardingStrings = OnboardingStrings {
 impl OnboardingStrings {
   pub fn source_note(&self, source: Source) -> &'static str {
     match source {
-      Source::Spotify => self.note_spotify,
       Source::YouTube => self.note_youtube,
       // Both run through yt-dlp, the same binary the YouTube note names.
       Source::Bandcamp | Source::SoundCloud => self.note_youtube,

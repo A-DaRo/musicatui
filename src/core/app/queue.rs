@@ -46,15 +46,6 @@ impl App {
       self.set_status_message(self.strings().status.app.music_cannot_queue, 3);
       return false;
     }
-    // A Spotify track controlled on an external device has no native sink to
-    // play through, so fall back to the Spotify Web-API queue.
-    if matches!(
-      crate::core::queue::queue_item_source(&uri),
-      crate::core::queue::QueueItemSource::Spotify
-    ) && self.spotify_external_device_active()
-    {
-      return self.try_dispatch(IoEvent::AddItemToQueue(uri));
-    }
     let name = track.display_name(self.strings()).to_owned();
     self.native_queue.push(track);
     info!(
@@ -62,13 +53,6 @@ impl App {
       self.native_queue.len()
     );
     self.set_status_message(self.strings().status.app.queued(&name), 3);
-    // Keep the Spotify mirror queue ([`Self::queue`]) current while a native
-    // Spotify context is playing: it is the snapshot source for the resume
-    // target when this newly-queued item later suspends the context.
-    #[cfg(feature = "streaming")]
-    if self.is_native_streaming_active_for_playback() && !self.queue_owns_playback() {
-      self.dispatch(IoEvent::GetQueue);
-    }
     true
   }
 
@@ -105,10 +89,6 @@ impl App {
       self.suspend_active_decoded_context_mid_track();
       // No decoded context recorded a suspension: a native-Spotify context may be
       // playing instead — suspend it so the queue hands back to it on drain.
-      #[cfg(feature = "streaming")]
-      if self.queue_suspended.is_none() {
-        self.suspend_native_spotify_context_mid_track();
-      }
     }
     self.dispatch(IoEvent::AdvanceNativeQueue);
   }
@@ -185,40 +165,9 @@ impl App {
   /// `active_decoded_player`, transport routing) — otherwise a space-bar toggle
   /// or media key would resume the suspended player on top of librespot.
   pub(crate) fn queue_now_is_spotify(&self) -> bool {
-    #[cfg(feature = "streaming")]
-    {
-      matches!(
-        self.queue_now.as_ref(),
-        Some(QueueNowPlaying::Spotify { .. })
-      )
-    }
-    #[cfg(not(feature = "streaming"))]
     {
       false
     }
-  }
-
-  /// What a Spotify Connect handoff (or local stop) does to the native queue
-  /// today: the published Spotify slot goes, so it cannot ghost-own the
-  /// playbar and transport (#437).
-  #[cfg(feature = "streaming")]
-  pub(crate) fn forget_queue_slot_after_handoff(&mut self) {
-    if self.queue_now_is_spotify() {
-      self.queue_now = None;
-      self.spotify_queue_guard_reloads = 0;
-      // The queue episode ends with the slot: a context left suspended under it
-      // would read as "between two queue items" and re-pause whatever plays next.
-      self.queue_suspended = None;
-      self.queue_slot_desired_playing = true;
-    }
-  }
-
-  /// Whether a librespot `Playing` event is stray and must be re-paused: a
-  /// decoded owner holds the sink, or a context is suspended under the queue
-  /// with no Spotify slot (meant for the window between two queue items).
-  #[cfg(feature = "streaming")]
-  pub(crate) fn librespot_playing_is_stray(&self) -> bool {
-    !self.native_should_drive() || (!self.queue_now_is_spotify() && self.queue_suspended.is_some())
   }
 
   /// The queue slot's player when it is playing a *decoded* queued track (local /
@@ -230,8 +179,6 @@ impl App {
   pub fn queue_now_decoded_player(&self) -> Option<&Arc<crate::infra::audio::LocalPlayer>> {
     match self.queue_now.as_ref()? {
       QueueNowPlaying::Decoded(d) => Some(&d.player),
-      #[cfg(feature = "streaming")]
-      QueueNowPlaying::Spotify { .. } => None,
     }
   }
 
@@ -254,8 +201,6 @@ impl App {
       match self.queue_now.as_ref()? {
         #[cfg(feature = "audio-decode-queue")]
         QueueNowPlaying::Decoded(d) => Some(&d.track),
-        #[cfg(feature = "streaming")]
-        QueueNowPlaying::Spotify { track } => Some(track),
       }
     }
     #[cfg(not(feature = "queue"))]
@@ -273,88 +218,6 @@ impl App {
       track.display_name(self.strings()),
       track.artists.join(", ")
     ))
-  }
-
-  /// Handle a native-streaming `EndOfTrack` while the native queue is in play.
-  ///
-  /// Returns `true` when the queue took over (an `AdvanceNativeQueue` was
-  /// dispatched, so the caller must **not** fall back to
-  /// `EnsurePlaybackContinues`), `false` to let the normal continue-playback path
-  /// run. Four cases:
-  ///
-  /// - **A queued Spotify track just ended** (`queue_now_is_spotify`): clear the
-  ///   slot *now* — before the advance is processed — so the Spirc self-advance
-  ///   guard can't see the stale slot on the next `TrackChanged` and reissue the
-  ///   finished track over the next item's download window. Pause librespot
-  ///   (Spirc may already be loading its own next track) and advance the queue.
-  /// - **A stray librespot `EndOfTrack` while a decoded queued track owns the
-  ///   sink** (`queue_owns_playback` without a Spotify slot): consume it without
-  ///   touching the queue — advancing would skip the audible decoded track, and
-  ///   `EnsurePlaybackContinues` would resume Spotify over it.
-  /// - **A stray librespot `EndOfTrack` while a decoded source owns the sink**:
-  ///   consume it the same way, with no queue slot in play.
-  /// - **A context track ended with items waiting** (queue idle, non-empty):
-  ///   snapshot the Spotify context for resume, `pause()` the streaming player to
-  ///   preempt Spirc's own auto-advance, then advance the queue.
-  #[cfg(feature = "streaming")]
-  pub(crate) fn handle_native_spotify_track_end(&mut self) -> bool {
-    if self.queue_now_is_spotify() {
-      self.queue_now = None;
-      self.spotify_queue_guard_reloads = 0;
-      self.pause_native_playback();
-      self.song_progress_ms = 0;
-      self.dispatch(IoEvent::AdvanceNativeQueue);
-      return true;
-    }
-    if self.queue_owns_playback() || !self.native_should_drive() {
-      return true;
-    }
-    if !self.native_queue.is_empty() {
-      self.suspend_native_spotify_context_for_queue(crate::infra::queue::SuspendCause::AutoAdvance);
-      // Preempt Spirc: after a direct `player.load`, Spirc may try to advance to
-      // the next context track on its own. Pausing first stops that before the
-      // queue slot takes the sink.
-      self.pause_native_playback();
-      self.song_progress_ms = 0;
-      self.dispatch(IoEvent::AdvanceNativeQueue);
-      return true;
-    }
-    false
-  }
-
-  /// Spirc self-advance guard for the native-Spotify queue slot.
-  ///
-  /// A queued Spotify track plays via a direct `player.load` (no Spirc context),
-  /// so Spirc may try to advance to the next context track on its own when the
-  /// queued track ends. Given the base62 id of the track librespot just switched
-  /// to, this returns `Some(uri)` to reissue the queued track (Spirc fought
-  /// back), or `None` to leave playback alone. Bounded by
-  /// [`Self::spotify_queue_guard_reloads`] so a genuinely-gone track can't wedge
-  /// a reload loop; the budget resets whenever the queued track is confirmed
-  /// playing. See Risk #1 in the plan — the mitigation is pending a live
-  /// experiment and cannot be verified without a real Spotify session.
-  #[cfg(feature = "streaming")]
-  pub(crate) fn spotify_queue_guard_reload_uri(
-    &mut self,
-    playing_base62_id: &str,
-  ) -> Option<String> {
-    let queued_uri = match self.queue_now.as_ref()? {
-      #[cfg(feature = "audio-decode-queue")]
-      QueueNowPlaying::Decoded(_) => return None,
-      QueueNowPlaying::Spotify { track } => track.uri.clone(),
-    }?;
-    let queued_id = base62_id_of(&queued_uri);
-    if queued_id == playing_base62_id {
-      // The queued track is (re)confirmed playing: clear the retry budget.
-      self.spotify_queue_guard_reloads = 0;
-      return None;
-    }
-    const MAX_RELOADS: u8 = 2;
-    if self.spotify_queue_guard_reloads >= MAX_RELOADS {
-      return None;
-    }
-    self.spotify_queue_guard_reloads += 1;
-    Some(queued_uri)
   }
 }
 
@@ -392,204 +255,5 @@ mod tests {
     app.add_track_to_native_queue(queue_track(Some("spotify:track:abc"), "Spotify Song"));
     assert_eq!(app.native_queue.len(), 1);
     assert!(rx.try_recv().is_err());
-  }
-
-  #[test]
-  fn add_track_to_native_queue_spotify_external_device_dispatches_web_api() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    // A Spotify context with no native streaming device reads as external.
-    app.current_playback_context = Some(make_external_context());
-    app.add_track_to_native_queue(queue_track(Some("spotify:track:abc"), "Spotify Song"));
-    // Routed to the Web-API queue; nothing pushed to the native queue.
-    assert!(app.native_queue.is_empty());
-    match rx.recv().unwrap() {
-      IoEvent::AddItemToQueue(uri) => assert_eq!(uri, "spotify:track:abc"),
-      _ => panic!("expected AddItemToQueue dispatch"),
-    }
-  }
-
-  /// The Spirc self-advance guard compares bare ids: the queued track's own
-  /// `TrackChanged` (normalized at the event boundary) reads as confirmation,
-  /// not as Spirc fighting back. (Comparing against the full URI reissued every
-  /// queued track up to the retry budget, restarting it from position 0.)
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn queue_guard_confirms_queued_track_from_normalized_event_id() {
-    use crate::infra::queue::QueueNowPlaying;
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.queue_now = Some(QueueNowPlaying::Spotify {
-      track: queue_track(Some("spotify:track:queued"), "Queued"),
-    });
-
-    let playing_uri = "spotify:track:queued".to_string();
-    assert_eq!(
-      app.spotify_queue_guard_reload_uri(base62_id_of(&playing_uri)),
-      None,
-      "the queued track's own TrackChanged must not trigger a reload"
-    );
-  }
-
-  /// When the queued Spotify track ends, the slot must be cleared *before* the
-  /// advance is dispatched — a stale slot lets the Spirc self-advance guard
-  /// reissue the finished track over the next item's download window (heard as
-  /// "the Spotify song keeps playing while the YouTube track downloads").
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn spotify_slot_end_clears_slot_before_advancing() {
-    use crate::infra::queue::QueueNowPlaying;
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.queue_now = Some(QueueNowPlaying::Spotify {
-      track: queue_track(Some("spotify:track:queued"), "Queued"),
-    });
-    app.spotify_queue_guard_reloads = 1;
-
-    assert!(app.handle_native_spotify_track_end());
-
-    assert!(!app.queue_owns_playback(), "the ended slot is cleared");
-    assert_eq!(app.spotify_queue_guard_reloads, 0);
-    assert!(
-      app
-        .spotify_queue_guard_reload_uri("some-other-track-id")
-        .is_none(),
-      "an empty slot must never reissue the finished track"
-    );
-    assert!(matches!(rx.recv().unwrap(), IoEvent::AdvanceNativeQueue));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn a_decoded_owner_survives_a_stray_end_of_track() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app
-      .native_queue
-      .push(queue_track(Some("spotify:track:next"), "Next"));
-    app.claim_decoded_sink(Source::Qobuz);
-
-    assert!(app.handle_native_spotify_track_end());
-
-    assert!(app.queue_suspended.is_none());
-    assert!(rx.try_recv().is_err());
-  }
-
-  /// #708: hand playback to a phone while a queued Spotify track plays over a
-  /// suspended playlist, then pick spotatui again. The transfer's Playing
-  /// event must not be re-paused.
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn playback_handed_back_after_a_handoff_mid_queue_is_not_re_paused() {
-    use crate::core::queue::SuspendedContext;
-    use crate::infra::queue::QueueNowPlaying;
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.queue_suspended = Some(SuspendedContext::Spotify {
-      context_uri: Some("spotify:playlist:ctx".to_string()),
-      resume_track_uri: Some("spotify:track:ctx".to_string()),
-    });
-    app.queue_now = Some(QueueNowPlaying::Spotify {
-      track: queue_track(Some("spotify:track:queued"), "Queued"),
-    });
-    assert!(
-      !app.librespot_playing_is_stray(),
-      "the queued track itself plays"
-    );
-
-    app.forget_queue_slot_after_handoff();
-
-    assert!(
-      !app.librespot_playing_is_stray(),
-      "the transferred track would be re-paused on every Playing event"
-    );
-  }
-
-  #[cfg(feature = "streaming")]
-  fn app_with_native_play_intent() -> App {
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.record_native_playback_request(
-      None,
-      Some(vec!["spotify:track:ctx".to_string()]),
-      Some(0),
-      true,
-      false,
-      RepeatState::Off,
-    );
-    app
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn a_finished_spotify_queue_slot_clears_the_native_play_intent() {
-    use crate::infra::queue::QueueNowPlaying;
-    let mut app = app_with_native_play_intent();
-    app.queue_now = Some(QueueNowPlaying::Spotify {
-      track: queue_track(Some("spotify:track:queued"), "Queued"),
-    });
-
-    assert!(app.handle_native_spotify_track_end());
-
-    assert!(
-      !app
-        .native_playback_recovery
-        .as_ref()
-        .unwrap()
-        .desired_playing
-    );
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn a_context_end_with_items_waiting_clears_the_native_play_intent() {
-    let mut app = app_with_native_play_intent();
-    app
-      .native_queue
-      .push(queue_track(Some("spotify:track:next"), "Next"));
-
-    assert!(app.handle_native_spotify_track_end());
-
-    assert!(app.queue_suspended.is_some());
-    assert!(
-      !app
-        .native_playback_recovery
-        .as_ref()
-        .unwrap()
-        .desired_playing
-    );
-  }
-
-  /// The Spirc self-advance guard reissues the queued track only when Spirc has
-  /// switched away from it, and only within its bounded retry budget.
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn spotify_queue_guard_reissues_only_on_mismatch_and_within_budget() {
-    use crate::infra::queue::QueueNowPlaying;
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.queue_now = Some(QueueNowPlaying::Spotify {
-      track: queue_track(Some("spotify:track:queued"), "Queued"),
-    });
-
-    // Same track (base62 id): no reissue, budget stays clear.
-    assert_eq!(app.spotify_queue_guard_reload_uri("queued"), None);
-    assert_eq!(app.spotify_queue_guard_reloads, 0);
-
-    // Spirc switched away: reissue our track, up to the cap, then stop.
-    assert_eq!(
-      app.spotify_queue_guard_reload_uri("other").as_deref(),
-      Some("spotify:track:queued")
-    );
-    assert_eq!(
-      app.spotify_queue_guard_reload_uri("other").as_deref(),
-      Some("spotify:track:queued")
-    );
-    assert_eq!(app.spotify_queue_guard_reload_uri("other"), None);
-    assert_eq!(app.spotify_queue_guard_reloads, 2);
-
-    // The queued track being confirmed playing again resets the budget.
-    assert_eq!(app.spotify_queue_guard_reload_uri("queued"), None);
-    assert_eq!(app.spotify_queue_guard_reloads, 0);
   }
 }

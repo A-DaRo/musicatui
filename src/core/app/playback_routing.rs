@@ -3,10 +3,6 @@ use super::*;
 #[cfg(test)]
 pub(crate) const NOTHING_PLAYING_STATUS: &str = "Nothing is playing";
 
-/// The status for a Spotify gesture the parked native backend cannot serve.
-#[cfg(all(test, feature = "streaming"))]
-const SPOTIFY_PARKED_STATUS: &str = "Press play to resume Spotify";
-
 /// The status shown when a Spotify-bound request finds no session.
 #[cfg(test)]
 pub(crate) const SPOTIFY_NOT_CONNECTED_STATUS: &str =
@@ -20,7 +16,7 @@ pub enum PlaybackOwner {
   /// A decoded source's sink (YouTube, Bandcamp, SoundCloud).
   Decoded,
   /// librespot as the active Connect device.
-  #[cfg_attr(not(feature = "streaming"), allow(dead_code))]
+  #[allow(dead_code)]
   NativeSpotify,
   /// A Spotify session with no local player: an external device or idle.
   Spotify,
@@ -195,10 +191,6 @@ impl App {
     if self.active_decoded_source() {
       return PlaybackOwner::Decoded;
     }
-    #[cfg(feature = "streaming")]
-    if self.is_native_streaming_active_for_playback() {
-      return PlaybackOwner::NativeSpotify;
-    }
     if self.spotify_connected {
       return PlaybackOwner::Spotify;
     }
@@ -255,59 +247,20 @@ impl App {
       self.set_status_message(self.strings().status.app.nothing_playing, 4);
       return;
     }
-    #[cfg(feature = "streaming")]
-    if self.native_parked_here() {
-      let bare_resume = matches!(event, IoEvent::StartPlayback(None, None, None));
-      if !bare_resume || self.native_backend_pending {
-        if bare_resume {
-          self.park_start_playback(None, None, None, None);
-        }
-        self.refuse_parked_gesture();
-      } else if self.native_playback_recovery.is_none() {
-        self.set_status_message(self.strings().status.app.nothing_playing, 4);
-      } else {
-        // The rebuild restores the snapshot, which now asks to play.
-        self.set_native_playback_intent(true);
-        self.reacquire_parked_backend();
-      }
-      return;
-    }
     self.dispatch(event);
   }
 
   /// Answer a Spotify gesture the parked native backend cannot serve.
   pub(crate) fn refuse_parked_gesture(&mut self) {
-    #[cfg(feature = "streaming")]
-    if self.native_backend_pending {
-      self.set_status_message(self.strings().status.app.native_reconnecting, 5);
-      return;
-    }
     self.set_status_message(self.strings().status.app.spotify_parked, 4);
   }
 
   /// Whether the cached Spotify playback belongs to the parked native backend,
   /// whoever owns the sink now.
   pub(crate) fn native_parked_owns_context(&self) -> bool {
-    #[cfg(feature = "streaming")]
-    {
-      self.native_backend_parked()
-        && match self.current_playback_context.as_ref() {
-          Some(ctx) => ctx.device.id.is_some() && ctx.device.id == self.native_device_id,
-          None => self.native_playback_recovery.is_some(),
-        }
-    }
-    #[cfg(not(feature = "streaming"))]
     {
       false
     }
-  }
-
-  /// Whether another Spotify Connect device plays the cached playback.
-  #[cfg(feature = "streaming")]
-  pub(crate) fn spotify_playing_elsewhere(&self) -> bool {
-    self.current_playback_context.as_ref().is_some_and(|ctx| {
-      ctx.is_playing && ctx.device.id.is_some() && ctx.device.id != self.native_device_id
-    })
   }
 
   /// Time left in the playing cached track, unless its track-end poll already ran.
@@ -340,38 +293,15 @@ impl App {
     self.track_end_polled_for = self.current_playback_context.as_ref().map(|c| c.timestamp);
   }
 
-  /// Device id of the cached playback, playing or paused.
-  #[cfg(feature = "streaming")]
-  pub(crate) fn cached_playback_device_id(&self) -> Option<&str> {
-    self
-      .current_playback_context
-      .as_ref()
-      .and_then(|ctx| ctx.device.id.as_deref())
-  }
-
   /// An idle poll invalidates the remote device and track. Local playback and
   /// recovery can outlast an idle Spotify Connect response.
   pub(crate) fn clear_idle_spotify_playback(&mut self) {
-    #[cfg(feature = "streaming")]
-    if !self.native_handed_off() {
-      let cached_device = self.cached_playback_device_id();
-      let cached_local =
-        cached_device.is_some() && cached_device == self.native_device_id.as_deref();
-      if cached_local || self.is_native_streaming_active_for_playback() {
-        return;
-      }
-    }
     self.current_playback_context = None;
     self.spotify_context_name = None;
   }
 
   /// Whether Spotify transport would land on the parked native backend.
   pub(crate) fn native_parked_here(&self) -> bool {
-    #[cfg(feature = "streaming")]
-    {
-      self.native_parked_owns_context() && self.playback_owner() == PlaybackOwner::Spotify
-    }
-    #[cfg(not(feature = "streaming"))]
     {
       false
     }
@@ -392,58 +322,6 @@ impl App {
     }
   }
 
-  /// Check if native streaming is the active playback device
-  /// Returns true while the player is connected or reconnecting and it is the
-  /// currently active device.
-  #[cfg(feature = "streaming")]
-  pub(super) fn is_native_streaming_active_for_playback(&self) -> bool {
-    // Keep routing controls to the native backend during its bounded in-place
-    // reconnect; StreamingPlayer queues Spirc-dependent commands in that window.
-    let player_available = self
-      .streaming_player
-      .as_ref()
-      .is_some_and(|p| p.is_available());
-
-    if !player_available {
-      return false;
-    }
-
-    // Get native device name from player
-    let native_device_name = self
-      .streaming_player
-      .as_ref()
-      .map(|p| p.device_name().to_lowercase());
-
-    // If no context yet (e.g., at startup), use the app state flag which is
-    // set when the native streaming device is activated/selected.
-    let Some(ref ctx) = self.current_playback_context else {
-      return self.is_streaming_active;
-    };
-
-    // First, check if the current playback device matches the native streaming device ID
-    if let (Some(current_id), Some(native_id)) =
-      (ctx.device.id.as_ref(), self.native_device_id.as_ref())
-    {
-      if current_id == native_id {
-        return true;
-      }
-    }
-
-    // Fallback: strict name match (case-insensitive), but only while we have
-    // fresh native activity or a recent explicit activation. After a recovery,
-    // Spotify can keep returning the old "spotatui" device while the new native
-    // player is connected but stopped/not active.
-    if let Some(native_name) = native_device_name.as_ref() {
-      let current_device_name = ctx.device.name.to_lowercase();
-      if current_device_name == native_name.as_str() && self.has_fresh_native_activity() {
-        return true;
-      }
-    }
-
-    // No match - not the active device
-    false
-  }
-
   /// Whether Spotify playback is happening on an *external* Connect device
   /// (i.e. a Spotify context exists and it is not our own native streaming
   /// device). When true, `z` on a Spotify track keeps today's Web-API
@@ -451,14 +329,6 @@ impl App {
   /// build without native streaming, any Spotify context is external by
   /// definition.
   pub fn spotify_external_device_active(&self) -> bool {
-    #[cfg(feature = "streaming")]
-    {
-      // Soloist keeps its own queue: a queued Spotify track goes to it, never to librespot.
-      (self.current_playback_context.is_some() || self.soloist_engine_installed())
-        && !self.is_native_streaming_active_for_playback()
-        && !self.native_parked_owns_context()
-    }
-    #[cfg(not(feature = "streaming"))]
     {
       self.current_playback_context.is_some()
     }
@@ -759,8 +629,6 @@ mod tests {
     let strings = &crate::core::i18n::EN.status.app;
     assert_eq!(NOTHING_PLAYING_STATUS, strings.nothing_playing);
     assert_eq!(SPOTIFY_NOT_CONNECTED_STATUS, strings.spotify_not_connected);
-    #[cfg(feature = "streaming")]
-    assert_eq!(SPOTIFY_PARKED_STATUS, strings.spotify_parked);
   }
 
   #[test]
@@ -866,177 +734,6 @@ mod tests {
       ),
       None
     );
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn an_empty_poll_after_a_handoff_forgets_the_phone_that_left() {
-    let mut app = App {
-      current_playback_context: Some(make_external_context()),
-      ..Default::default()
-    };
-    app.mark_native_handed_off();
-
-    app.clear_idle_spotify_playback();
-
-    assert_eq!(app.cached_playback_device_id(), None);
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn an_empty_poll_keeps_the_parked_native_context() {
-    let (mut app, _rx, _recovery_rx) = parked_native_app();
-
-    app.clear_idle_spotify_playback();
-
-    assert_eq!(app.cached_playback_device_id(), Some("spotatui"));
-    assert!(app.native_parked_owns_context());
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn a_bare_resume_rebuilds_the_parked_backend_only_while_its_device_holds_the_playback() {
-    let (mut app, rx, mut recovery_rx) = parked_native_app();
-    app.toggle_playback();
-    assert!(rx.try_recv().is_err());
-    assert!(recovery_rx
-      .try_recv()
-      .is_ok_and(|request| request.reacquire));
-    assert!(app
-      .native_playback_recovery
-      .as_ref()
-      .is_some_and(|snapshot| snapshot.desired_playing));
-    app.toggle_playback();
-    assert!(recovery_rx.try_recv().is_err());
-
-    // A phone holds the playback: the Web API route of today.
-    let (mut app, rx, mut recovery_rx) = parked_native_app();
-    app.current_playback_context = Some(make_external_context());
-    app.is_streaming_active = false;
-    app.toggle_playback();
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::PausePlayback)));
-    assert!(recovery_rx.try_recv().is_err());
-
-    // Nothing is known to resume: no rebuild.
-    let (mut app, rx, mut recovery_rx) = parked_native_app();
-    app.current_playback_context = None;
-    app.native_playback_recovery = None;
-    app.is_streaming_active = false;
-    app.toggle_playback();
-    assert!(matches!(
-      rx.try_recv(),
-      Ok(IoEvent::StartPlayback(None, None, None))
-    ));
-    assert!(recovery_rx.try_recv().is_err());
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn a_bare_resume_during_the_rebuild_keeps_an_explicit_parked_start() {
-    let (mut app, rx, mut recovery_rx) = parked_native_app();
-    app.native_backend_pending = true;
-    app.park_start_playback(
-      Some("spotify:playlist:explicit".to_string()),
-      None,
-      None,
-      None,
-    );
-
-    app.toggle_playback();
-
-    assert_eq!(
-      app
-        .pending_start_playback
-        .as_ref()
-        .and_then(|pending| pending.context_uri.as_deref()),
-      Some("spotify:playlist:explicit")
-    );
-    assert!(recovery_rx.try_recv().is_err());
-    assert!(rx.try_recv().is_err());
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn a_play_press_during_the_rebuild_asks_the_restore_to_play() {
-    let (mut app, rx, mut recovery_rx) = parked_native_app();
-    app.native_backend_pending = true;
-
-    app.toggle_playback();
-
-    assert!(app
-      .native_playback_recovery
-      .as_ref()
-      .is_some_and(|snapshot| snapshot.desired_playing));
-    // Cleanup requeues only for a parked start, so the resume must be parked.
-    assert!(app.pending_start_playback.is_some());
-    assert!(recovery_rx.try_recv().is_err());
-    assert!(rx.try_recv().is_err());
-    assert_eq!(app.status_message(), Some("Reconnecting native streaming…"));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn a_queue_add_is_refused_while_the_parked_device_held_the_playback() {
-    let (mut app, rx, _recovery_rx) = parked_native_app();
-    app.claim_decoded_sink(Source::YouTube);
-
-    let _ = app.apply(crate::core::action::Action::AddToQueue(
-      "spotify:track:x".to_string(),
-    ));
-
-    assert!(rx.try_recv().is_err());
-    assert_eq!(app.status_message(), Some(SPOTIFY_PARKED_STATUS));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn only_a_playing_foreign_device_is_playing_elsewhere() {
-    let (mut app, _rx, _recovery_rx) = parked_native_app();
-    assert!(!app.spotify_playing_elsewhere());
-
-    app.current_playback_context = Some(make_external_context());
-    assert!(app.spotify_playing_elsewhere());
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn queueing_a_spotify_track_over_the_parked_device_uses_the_native_queue() {
-    let (mut app, rx, _recovery_rx) = parked_native_app();
-
-    app.add_track_to_native_queue(queue_track(Some("spotify:track:x"), "X"));
-
-    assert_eq!(app.native_queue.len(), 1);
-    assert!(rx.try_recv().is_err());
-    app.current_playback_context = Some(make_external_context());
-    assert!(app.spotify_external_device_active());
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn spotify_queue_slot_shadows_decoded_activity_checks() {
-    use crate::infra::queue::QueueNowPlaying;
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.queue_now = Some(QueueNowPlaying::Spotify {
-      track: queue_track(Some("spotify:track:queued"), "Queued"),
-    });
-
-    assert!(!app.active_decoded_source());
-    assert!(app.active_source_position_ms().is_none());
-    assert_eq!(app.playback_owner(), PlaybackOwner::Queue);
-  }
-
-  #[cfg(all(feature = "streaming", feature = "audio-decode"))]
-  #[test]
-  fn spotify_queue_slot_shadows_decoded_player_lookup() {
-    use crate::infra::queue::QueueNowPlaying;
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.queue_now = Some(QueueNowPlaying::Spotify {
-      track: queue_track(Some("spotify:track:queued"), "Queued"),
-    });
-
-    assert!(app.active_decoded_player().is_none());
   }
 
   #[test]
@@ -1281,35 +978,11 @@ mod tests {
     assert_eq!(app.playback_owner(), PlaybackOwner::Spotify);
   }
 
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn a_spotify_queue_slot_shadows_the_claim() {
-    use crate::infra::queue::QueueNowPlaying;
-    let mut app = make_app_simple();
-    app.claim_decoded_sink(Source::YouTube);
-    app.queue_now = Some(QueueNowPlaying::Spotify {
-      track: queue_track(Some("spotify:track:queued"), "Queued"),
-    });
-
-    assert!(!app.active_decoded_source());
-    assert_eq!(app.playback_owner(), PlaybackOwner::Queue);
-  }
-
   #[test]
   fn a_decoded_owner_drives_neither_native_predicate() {
     let mut app = make_app_simple();
     assert!(app.native_should_drive());
     assert!(app.native_context_should_drive());
-
-    #[cfg(feature = "streaming")]
-    {
-      app.queue_now = Some(crate::infra::queue::QueueNowPlaying::Spotify {
-        track: queue_track(Some("spotify:track:queued"), "Queued"),
-      });
-      assert!(app.native_should_drive(), "librespot plays the slot");
-      assert!(!app.native_context_should_drive());
-      app.queue_now = None;
-    }
 
     app.claim_decoded_sink(Source::SoundCloud);
     assert!(!app.native_should_drive());

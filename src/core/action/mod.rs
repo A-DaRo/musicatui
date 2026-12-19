@@ -578,16 +578,12 @@ pub enum LibraryTarget {
   Albums,
   Artists,
   Podcasts,
-  /// Row only present under `local-files`; a no-op without it.
-  LocalFiles,
-  /// Row only present under `ai-dj`; a no-op without it.
-  AiDj,
 }
 
 impl LibraryTarget {
   /// Every target, in the order of `library_row_requirements()`.
   #[cfg(test)]
-  pub const ALL: [LibraryTarget; 11] = [
+  pub const ALL: [LibraryTarget; 9] = [
     LibraryTarget::Discover,
     LibraryTarget::RecentlyPlayed,
     LibraryTarget::Friends,
@@ -597,8 +593,6 @@ impl LibraryTarget {
     LibraryTarget::Albums,
     LibraryTarget::Artists,
     LibraryTarget::Podcasts,
-    LibraryTarget::LocalFiles,
-    LibraryTarget::AiDj,
   ];
 
   /// The sidebar label in the selected language.
@@ -615,8 +609,6 @@ impl LibraryTarget {
       LibraryTarget::Albums => sidebar.albums,
       LibraryTarget::Artists => sidebar.artists,
       LibraryTarget::Podcasts => sidebar.podcasts,
-      LibraryTarget::LocalFiles => sidebar.local_files,
-      LibraryTarget::AiDj => sidebar.ai_dj,
     }
   }
 }

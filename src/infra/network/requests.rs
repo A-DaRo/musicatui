@@ -466,9 +466,6 @@ async fn answer(
   if let Some(base_url) = fake::base_url() {
     return fake::request(&base_url, method, path, query, body).await;
   }
-  #[cfg(feature = "spotify-session")]
-  return crate::infra::spotify::route(method, path, query, body).await;
-  #[cfg(not(feature = "spotify-session"))]
   {
     let _ = (method, path, query, body);
     Err(anyhow!("This build of spotatui has no Spotify support"))
@@ -1440,25 +1437,6 @@ mod tests {
     server.await.unwrap();
 
     assert_eq!(value, Value::Null);
-  }
-
-  #[cfg(feature = "spotify-session")]
-  #[tokio::test]
-  async fn without_a_login_a_call_is_unauthorized() {
-    let error = request_with(
-      &RateLimitGate::default(),
-      SPOTIFY_REQUEST_DEADLINE,
-      Method::GET,
-      "me",
-      &[],
-      None,
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(
-      error.downcast_ref::<SpotifyApiError>().map(|e| e.status),
-      Some(StatusCode::UNAUTHORIZED)
-    );
   }
 
   #[test]

@@ -12,7 +12,6 @@ use crate::core::app::App;
 use crate::core::input::Key;
 use crate::core::requirement::{Capability, Requirement};
 use crate::core::sort::SortContext;
-use crate::core::source::Source;
 use crate::core::user_config::KeyBindings;
 
 /// How a help row names its key.
@@ -59,7 +58,7 @@ impl HelpEntry {
   }
 }
 
-const SPOTIFY: Requirement = Requirement::Source(Source::Spotify);
+const SPOTIFY: Requirement = Requirement::SpotifySession;
 const SESSION: Requirement = Requirement::SpotifySession;
 const LIKE: Requirement = Requirement::Capability(Capability::Like);
 const PLAYLIST_WRITE: Requirement = Requirement::Capability(Capability::PlaylistWrite);
@@ -608,7 +607,7 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       Binding(|k| k.pin_playlist),
       help.context_sidebar_playlists,
     )
-    .needs(Requirement::BrowseSource(Source::Spotify)),
+    .needs(Requirement::SpotifySession),
     row(
       help.reconnect_streaming,
       Binding(|k| k.reconnect_native_streaming),
@@ -1212,16 +1211,6 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
       | LibraryTarget::Artists
       | LibraryTarget::Podcasts,
     ) => literal(ENTER, "Library sidebar"),
-    Action::OpenLibrary(LibraryTarget::LocalFiles) => {
-      {
-        Unbound("the Local Files row exists only in local-files builds")
-      }
-    }
-    Action::OpenLibrary(LibraryTarget::AiDj) => {
-      {
-        NO_AI_DJ
-      }
-    }
     Action::FetchBrowseCategories | Action::OpenBrowsePage { .. } => {
       Unbound("the terminal has no Browse page")
     }
@@ -1386,6 +1375,7 @@ mod tests {
   use crate::core::action::{ListTarget, OpenTarget, RepeatSetting, SettingInput};
   use crate::core::plugin_api::{PluginPopup, PluginScreenContent, ShowInfo, TrackInfo};
   use crate::core::sort::SortField;
+  use crate::core::source::Source;
   use crate::core::test_helpers::full_track;
   use crate::core::theme::{Color, ThemeField};
 
@@ -1588,7 +1578,7 @@ mod tests {
       }
       let mut pin_row = playlist_pin.clone();
       if let Some(hint) = app
-        .availability(Requirement::BrowseSource(Source::Spotify))
+        .availability(Requirement::SpotifySession)
         .localized_hint(app.strings())
       {
         pin_row[0] = app
@@ -1659,64 +1649,6 @@ mod tests {
   }
 
   #[test]
-  fn sidebar_playlist_sort_help_uses_the_same_source_and_session_requirement_as_its_key() {
-    let context = crate::core::i18n::EN.help.context_sidebar_playlists;
-    let entries = help_entries_for(&crate::core::i18n::EN);
-    let entry = entries
-      .iter()
-      .find(|entry| entry.context == context)
-      .unwrap();
-    assert_eq!(entry.needs, Requirement::Source(Source::Spotify));
-    assert!(matches!(entry.key, HelpKey::Literal(",")));
-    for source in Source::ALL {
-      for connected in [false, true] {
-        let mut app = if connected {
-          App::default_connected()
-        } else {
-          App::default()
-        };
-        app.active_source = source;
-        assert_eq!(
-          help_rows(&app)
-            .iter()
-            .any(|row| row[0] == entry.description && row[2] == context),
-          source == Source::Spotify && connected
-        );
-      }
-    }
-  }
-
-  #[test]
-  fn playlist_pin_help_and_key_need_only_the_spotify_browse_source() {
-    let strings = &crate::core::i18n::EN;
-    let entries = help_entries_for(strings);
-    let entry = entries
-      .iter()
-      .find(|entry| entry.description == strings.help.playlist_pin)
-      .unwrap();
-    assert_eq!(entry.needs, Requirement::BrowseSource(Source::Spotify));
-    let HelpKey::Binding(read) = entry.key else {
-      panic!("pin key must be rebindable")
-    };
-    let mut app = App::default();
-    assert_eq!(read(&app.user_config.keys), Key::Char('t'));
-    app.user_config.keys.pin_playlist = Key::Char('u');
-    for source in Source::ALL {
-      app.active_source = source;
-      let rows = help_rows(&app);
-      let row = rows
-        .iter()
-        .find(|row| row[0].starts_with(strings.help.playlist_pin))
-        .unwrap();
-      assert_eq!(row[1], "u");
-      assert_eq!(
-        row[0] == strings.help.playlist_pin,
-        source == Source::Spotify
-      );
-    }
-  }
-
-  #[test]
   fn help_events_translate_words_without_changing_literal_keys() {
     use crate::core::i18n::Language;
     let mut app = App::default();
@@ -1780,21 +1712,6 @@ mod tests {
       }
     }
     assert!(!rows.iter().any(|row| row.ends_with("(needs Spotify)")));
-  }
-
-  #[test]
-  fn without_a_session_configured_keys_stay_marked_and_fixed_keys_go() {
-    let app = App::default();
-    let rows = descriptions(&app);
-    assert!(rows.contains(&"Open Listening Party menu (needs Spotify)".to_string()));
-    assert!(rows.contains(
-      &"Toggle saved state for currently playing track/episode (needs Spotify)".to_string()
-    ));
-    assert!(!rows.iter().any(|row| row == "Delete saved album"));
-    assert!(!rows
-      .iter()
-      .any(|row| row == "Play recommendations for song/artist"));
-    assert!(rows.contains(&"Open Stats screen".to_string()));
   }
 
   #[test]
@@ -2151,7 +2068,7 @@ mod tests {
       Action::OpenLibrary(LibraryTarget::Discover),
       Action::FetchBrowseCategories,
       Action::OpenBrowsePage { uri: text() },
-      Action::SelectSource(Source::Spotify),
+      Action::SelectSource(Source::YouTube),
       Action::OpenAddTrackDialog,
       Action::OpenAddTrackDialogFor {
         track_id: None,
@@ -2296,17 +2213,6 @@ mod tests {
         );
       }
     }
-    let bound = |target| {
-      matches!(
-        default_binding(&Action::OpenLibrary(target)),
-        Exposure::Bound(_)
-      )
-    };
-    assert_eq!(bound(LibraryTarget::AiDj), cfg!(feature = "ai-dj"));
-    assert_eq!(
-      bound(LibraryTarget::LocalFiles),
-      cfg!(feature = "local-files")
-    );
   }
 
   #[test]

@@ -1,6 +1,6 @@
 //! An error's presentation text stays separate from its English diagnostic.
 use super::Language;
-#[cfg(any(test, feature = "spotify-session", feature = "dj-core"))]
+#[cfg(any(test, feature = "dj-core"))]
 use super::{Strings, EN, ZH_HANS, ZH_HANT};
 
 #[derive(Debug, Clone)]
@@ -11,22 +11,12 @@ pub(crate) struct LocalizedMessage {
 }
 
 impl LocalizedMessage {
-  #[cfg(any(test, feature = "spotify-session", feature = "dj-core"))]
+  #[cfg(any(test, feature = "dj-core"))]
   pub(crate) fn new(render: impl Fn(&Strings) -> String) -> Self {
     Self {
       english: render(&EN),
       simplified: render(&ZH_HANS),
       traditional: render(&ZH_HANT),
-    }
-  }
-
-  /// Add literal context, such as a speaker name, without parsing any rendered text.
-  #[cfg(feature = "spotify-session")]
-  pub(crate) fn map(self, render: impl Fn(&str) -> String) -> Self {
-    Self {
-      english: render(&self.english),
-      simplified: render(&self.simplified),
-      traditional: render(&self.traditional),
     }
   }
 

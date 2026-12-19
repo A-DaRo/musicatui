@@ -534,28 +534,6 @@ mod tests {
       .is_some());
   }
 
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn choosing_the_playing_track_sets_its_copy_and_keeps_an_unlisted_one_in_the_inbox() {
-    use crate::infra::queue::QueueNowPlaying;
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = app_in(&dir);
-    write_cross(vec![("Late", vec![])]);
-    let mut playing = result("Airglow", "soundcloud:lone/airglow");
-    playing.artists = vec!["Lone".to_string()];
-    app.queue_now = Some(QueueNowPlaying::Spotify { track: playing });
-    let track = result("Airglow", "youtube:abc123def45");
-    link_from_overlay(&mut app, &track, "▶ Playing now");
-    assert_eq!(
-      cross_copy("Inbox", 0, Site::SoundCloud).as_deref(),
-      Some("soundcloud:lone/airglow")
-    );
-    assert_eq!(
-      cross_copy("Inbox", 0, Site::YouTube).as_deref(),
-      Some("youtube:abc123def45")
-    );
-  }
-
   #[test]
   fn pairing_two_unlisted_results_makes_one_inbox_entry_with_both_copies() {
     let dir = tempfile::tempdir().unwrap();

@@ -876,7 +876,7 @@ fn extract_track_info(app: &App) -> (Option<String>, Option<String>) {
 /// Gated to every build that can render one: the decoded sources plus the
 /// native queue slot (`streaming` covers a queued Spotify track), and the
 /// Music app while it owns playback.
-#[cfg(any(feature = "streaming", feature = "audio-decode"))]
+#[cfg(feature = "audio-decode")]
 struct LocalPlaybarView {
   /// Source name shown in the playbar title, e.g. `"Local"` or `"Subsonic"`.
   source_label: &'static str,
@@ -925,7 +925,7 @@ fn draw_youtube_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
   render_local_playbar(f, app, layout_chunk, &view);
 }
 
-#[cfg(any(feature = "streaming", feature = "audio-decode"))]
+#[cfg(feature = "audio-decode")]
 fn render_local_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect, view: &LocalPlaybarView) {
   let playbar_areas = playbar_layout_areas(app, layout_chunk);
 
@@ -1157,24 +1157,6 @@ pub fn draw_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
   }
   // A queued Spotify track plays through librespot: progress and play-state
   // come from the native event stream, metadata from the queue slot.
-  #[cfg(feature = "streaming")]
-  if let Some(crate::infra::queue::QueueNowPlaying::Spotify { track }) = app.queue_now.as_ref() {
-    let view = LocalPlaybarView {
-      source_label: "Spotify",
-      name: track.display_name(app.strings()).to_owned(),
-      artists: track.artists.join(", "),
-      is_playing: app.native_is_playing.unwrap_or(true),
-      position_ms: app.song_progress_ms,
-      duration_ms: track.duration_ms,
-      volume_percent: app.runtime_state.volume_percent,
-      queue_position: None,
-      live: false,
-      show_modes: false,
-      quality: None,
-    };
-    render_local_playbar(f, app, layout_chunk, &view);
-    return;
-  }
 
   // Local-file playback owns the session and has no Spotify context to render
   // from, so it takes a dedicated path.
@@ -1646,7 +1628,7 @@ pub fn draw_device_list(f: &mut Frame<'_>, app: &App) {
   // --- Devices panel (Spotify Connect only) ---
   // Dimmed under any non-Spotify source (Local, Subsonic): device transfer is a
   // Spotify Connect feature.
-  let non_spotify_active = app.active_source != Source::Spotify;
+  let non_spotify_active = true;
   let devices_focused = app.view.source_device_focus == SourceFocus::Devices && !non_spotify_active;
   let devices_color = if devices_focused {
     app.user_config.theme.active
@@ -2058,30 +2040,6 @@ mod tests {
       .flat_map(|y| (0..w).map(move |x| (x, y)))
       .filter_map(|(x, y)| buffer.cell((x, y)).map(|c| c.symbol().to_string()))
       .collect()
-  }
-
-  #[cfg(feature = "spotify-session")]
-  #[test]
-  fn source_picker_lists_both_sources_and_marks_active() {
-    let app = App::default(); // Spotify is the default active source
-    let content = render_picker(&app, 60, 28);
-    assert!(
-      content.contains("Spotify"),
-      "Spotify source row should render: {content}"
-    );
-    assert!(
-      content.contains("Local Files"),
-      "Local Files source row should render: {content}"
-    );
-    assert!(
-      content.contains("(active)"),
-      "the active source should be marked: {content}"
-    );
-    // Spotify active: the Devices panel is the normal, non-dimmed title.
-    assert!(
-      !content.contains("Spotify only"),
-      "devices title should be plain when Spotify is active: {content}"
-    );
   }
 
   #[test]

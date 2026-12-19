@@ -20,14 +20,10 @@ pub mod mpris;
 pub mod network;
 #[cfg(feature = "youtube")]
 pub mod offline;
-#[cfg(feature = "streaming")]
-pub mod player;
 pub mod playlist_sync;
 pub mod queue;
 #[cfg(feature = "scripting")]
 pub mod scripting;
-#[cfg(feature = "spotify-session")]
-pub mod spotify;
 #[cfg(feature = "youtube")]
 pub mod youtube;
 

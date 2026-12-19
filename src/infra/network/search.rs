@@ -314,48 +314,6 @@ mod tests {
   }
 
   #[tokio::test]
-  async fn stale_queued_spotify_search_skips_http_after_source_switch() {
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-      let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-      let base_url = format!("http://{}/v1/", listener.local_addr().unwrap());
-      let seen = Arc::new(std::sync::Mutex::new(0usize));
-      let count = seen.clone();
-      let server = tokio::spawn(async move {
-        while let Ok((mut stream, _)) = listener.accept().await {
-          *count.lock().unwrap() += 1;
-          stream
-            .write_all(b"HTTP/1.1 500 Internal Server Error\r\nconnection: close\r\n\r\n")
-            .await
-            .unwrap();
-        }
-      });
-
-      let (tx, _rx) = std::sync::mpsc::channel();
-      let mut app = App::new(tx, UserConfig::new(), Some(std::time::SystemTime::now()));
-      let state_dir = tempfile::tempdir().unwrap();
-      app.state_path = Some(state_dir.path().join("state.yml"));
-      let stale_rev = app.source_revision();
-      app.set_active_source(crate::core::source::Source::YouTube);
-      let app = Arc::new(Mutex::new(app));
-      let (spotify, _fake) = fake_spotify_login(base_url);
-      let mut network = Network::new(Some(spotify), &app);
-
-      network
-        .get_search_results("queen".to_string(), None, stale_rev)
-        .await;
-      server.abort();
-
-      assert_eq!(
-        *seen.lock().unwrap(),
-        0,
-        "superseded queued search should not send HTTP requests"
-      );
-    })
-    .await
-    .expect("stale queued search test timed out");
-  }
-
-  #[tokio::test]
   async fn handle_search_error_if_current_drops_stale_error() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut app = App::new(tx, UserConfig::new(), Some(std::time::SystemTime::now()));

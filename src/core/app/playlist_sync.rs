@@ -71,11 +71,10 @@ impl App {
       .unwrap_or_default();
     Source::ALL
       .into_iter()
-      .filter(|source| *source != master.source && source.supports_playlist_sync())
+      .filter(|source| *source != master.source)
       .filter(|source| !mirrored.contains(source))
       .filter(|source| crate::infra::playlist_sync::missing_sync_feature(*source).is_none())
       .filter(|source| match source {
-        Source::Spotify => self.spotify_connected,
         Source::YouTube => true,
         Source::Bandcamp | Source::SoundCloud => false,
       })
@@ -171,7 +170,7 @@ mod tests {
   fn link(id: &str, uri: &str) -> Link {
     Link {
       id: id.to_string(),
-      master: endpoint(Source::Spotify, uri),
+      master: endpoint(Source::SoundCloud, uri),
       mirrors: Vec::new(),
     }
   }
@@ -203,23 +202,6 @@ mod tests {
     app.finish_playlist_sync(report.clone());
 
     assert_eq!(app.playlist_sync_last_report(), Some(&report));
-  }
-
-  #[test]
-  fn the_picker_offers_every_other_reachable_source() {
-    let mut app = make_app_simple();
-    app.spotify_connected = true;
-    app.pending_playlist_sync_master = Some(endpoint(Source::YouTube, "youtube:playlist:9"));
-
-    let sources = app.playlist_sync_picker_sources();
-
-    assert!(
-      !sources.contains(&Source::YouTube),
-      "the master's own source is not offered"
-    );
-    assert!(!sources.contains(&Source::Bandcamp));
-    assert!(!sources.contains(&Source::SoundCloud));
-    assert!(sources.contains(&Source::Spotify));
   }
 
   #[test]

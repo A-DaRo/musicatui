@@ -17,7 +17,7 @@ pub mod utils;
 #[cfg(test)]
 use crate::core::app::SPOTIFY_NOT_CONNECTED_STATUS;
 use crate::core::app::{App, PlaybackOwner};
-use crate::core::auth::{SpotifyLogin, LOGIN_TIMEOUT};
+use crate::core::auth::SpotifyLogin;
 use crate::core::plugin_api::{ShowInfo, TrackInfo};
 use crate::core::source::Source;
 use anyhow::anyhow;
@@ -61,19 +61,6 @@ pub enum IoEvent {
   GetCurrentSavedTracks(Option<u32>),
   /// Context URI (album/artist/playlist), specific playable URIs, start offset.
   StartPlayback(Option<String>, Option<Vec<String>>, Option<usize>),
-  /// A parked start being replayed, carrying the whole request so every path
-  /// keeps its press time, credited rebuild time and retry budget.
-  #[cfg(feature = "streaming")]
-  ReplayStartPlayback(crate::core::app::StartPlaybackRequest),
-  /// Restore a generation-guarded native playback snapshot after rebuilding
-  /// the librespot backend. This is a direct Spirc load and does not use the Web API.
-  /// The bool yields to external playback on arrival (reselect/reacquire).
-  #[cfg(feature = "streaming")]
-  RestoreNativePlayback(u64, bool),
-  /// Replay the published native Spotify queue slot after recovery. Routed by
-  /// the native queue before the Spotify network handler.
-  #[cfg(feature = "streaming")]
-  ReplayPublishedSpotifyQueueSlot,
   UpdateSearchLimits(u32, u32),
   Seek(u32),
   NextTrack,
@@ -243,18 +230,18 @@ pub enum IoEvent {
   /// Toggle the native-Spotify client-side shuffle session on/off: reorder the
   /// app-owned track list and reload it into Spirc (building a session
   /// mid-playback when possible; falls back to Spirc shuffle otherwise).
-  #[cfg_attr(not(feature = "streaming"), allow(dead_code))]
+  #[allow(dead_code)]
   ToggleNativeShuffleSession(bool),
   /// Re-randomize the shuffle session for a fresh repeat-all lap (dispatched
   /// when the last track wraps back to the first).
-  #[cfg_attr(not(feature = "streaming"), allow(dead_code))]
+  #[allow(dead_code)]
   ReshuffleNativeShuffleLap,
   /// Resume the suspended shuffle session at the given index once the native
   /// queue drains (`None` = session exhausted, finish instead). The `u64` is the
   /// session generation the resume was snapshotted from; the handler applies the
   /// index only while the live session still matches, so a session replaced
   /// mid-drain cannot inherit a stale index.
-  #[cfg_attr(not(feature = "streaming"), allow(dead_code))]
+  #[allow(dead_code)]
   ResumeNativeShuffleSession(Option<usize>, u64),
   FetchAnnouncements,
   /// Title, artists, duration in seconds, and the base62 id of a Spotify track.
@@ -359,16 +346,6 @@ pub enum IoEvent {
   LinkPlaylist(crate::core::playlist_sync::Endpoint, Source),
   /// Forget one playlist-sync link by id; the mirror playlists stay.
   RemovePlaylistSyncLink(String),
-  /// Start an in-app Spotify login: show the pairing code, open the browser and
-  /// wait for the approval off the pump. Runs without a Spotify session
-  /// (bypasses the auth gate).
-  BeginSpotifyLogin,
-  /// The in-app login finished and the session is live. Bypasses the auth gate.
-  #[cfg_attr(not(feature = "spotify-session"), allow(dead_code))]
-  CompleteSpotifyLogin,
-  /// The in-app login failed or timed out, with the reason to show.
-  #[cfg_attr(not(feature = "spotify-session"), allow(dead_code))]
-  CancelSpotifyLogin(String),
   /// Fetch and decode the current track's cover art (album-art URL, source
   /// thumbnail, or a local file's embedded picture). Dispatched by the shared
   /// track-change detector; handled off the `App` lock so the render loop never
@@ -400,18 +377,6 @@ pub enum IoEvent {
   DjIndexLibrary,
 }
 
-#[derive(Clone)]
-struct SpotifyPairingPrompt {
-  url: String,
-  code: String,
-}
-
-impl SpotifyPairingPrompt {
-  fn render(&self, strings: &crate::core::i18n::Strings) -> String {
-    strings.status.infra.spotify_pair(&self.url, &self.code)
-  }
-}
-
 pub struct Network {
   /// The cached Spotify login, or `None` when spotatui runs without one (a
   /// free source, or a build without Spotify). Spotify-bound `IoEvent`s stop
@@ -421,12 +386,8 @@ pub struct Network {
   pub large_search_limit: u32,
   pub small_search_limit: u32,
   pub app: Arc<Mutex<App>>,
-  #[cfg(feature = "streaming")]
-  native_idle_recovery: playback::NativeIdleRecoveryState,
   pub party_connection: Option<sync::PartyConnection>,
   pub party_incoming_rx: Option<tokio::sync::mpsc::UnboundedReceiver<sync::SyncMessage>>,
-  /// The pairing prompt of an in-app login that waits for the approval in the browser.
-  login_prompt: Option<SpotifyPairingPrompt>,
   /// How many playback polls in a row came back 401. A lone 401 is noise; only
   /// a sustained run means the session is broken and deserves the error route.
   /// Reset by every poll the API answers.
@@ -476,11 +437,8 @@ impl Network {
       large_search_limit: 50,
       small_search_limit: search::SPOTIFY_SEARCH_LIMIT,
       app: Arc::clone(app),
-      #[cfg(feature = "streaming")]
-      native_idle_recovery: playback::NativeIdleRecoveryState::default(),
       party_connection: None,
       party_incoming_rx: None,
-      login_prompt: None,
       consecutive_playback_auth_failures: 0,
       artist_cache: Default::default(),
       album_cache: Default::default(),
@@ -509,13 +467,6 @@ impl Network {
     if matches!(io_event, IoEvent::FetchCoverArt(_)) {
       return true;
     }
-    #[cfg(feature = "streaming")]
-    if matches!(
-      io_event,
-      IoEvent::RestoreNativePlayback(..) | IoEvent::ReplayPublishedSpotifyQueueSlot
-    ) {
-      return true;
-    }
     // Bypasses the gate but NOT onto the service lane: the handler needs the real
     // Spotify client, and answers an unauthenticated caller itself so whichever
     // front door asked — an MCP client or the in-TUI DJ — gets a diagnosable
@@ -528,10 +479,7 @@ impl Network {
     // makes from inside it do, and those go back through `DjToolCall` above.
     matches!(
       io_event,
-      IoEvent::BeginSpotifyLogin
-        | IoEvent::CompleteSpotifyLogin
-        | IoEvent::CancelSpotifyLogin(_)
-        | IoEvent::FetchAnnouncements
+      IoEvent::FetchAnnouncements
         | IoEvent::GetLyrics(..)
         | IoEvent::UpdateSearchLimits(..)
         | IoEvent::GetFriendCode
@@ -623,10 +571,6 @@ impl Network {
   /// transport event goes here too.
   pub fn event_is_transport(io_event: &IoEvent) -> bool {
     // A replay is gated here on the body, so the arm compiles without `streaming`.
-    #[cfg(feature = "streaming")]
-    if matches!(io_event, IoEvent::ReplayStartPlayback(..)) {
-      return true;
-    }
     #[cfg(feature = "audio-decode-queue")]
     if matches!(io_event, IoEvent::DecodedFollowup(..)) {
       return true;
@@ -778,24 +722,6 @@ impl Network {
         let uris = uris.map(|v| ids::playable_ids(&v));
         self.start_playback(context, uris, offset, None).await;
       }
-      #[cfg(feature = "streaming")]
-      IoEvent::ReplayStartPlayback(request) => {
-        let context = request
-          .context_uri
-          .as_deref()
-          .and_then(ids::play_context_id);
-        let uris = request.uris.as_ref().map(|v| ids::playable_ids(v));
-        let offset = request.offset;
-        self
-          .start_playback(context, uris, offset, Some(request))
-          .await;
-      }
-      #[cfg(feature = "streaming")]
-      IoEvent::RestoreNativePlayback(generation, yield_to_external_playback) => {
-        self
-          .restore_native_playback(generation, yield_to_external_playback)
-          .await;
-      }
       IoEvent::UpdateSearchLimits(large_search_limit, small_search_limit) => {
         self.large_search_limit = large_search_limit;
         self.small_search_limit = small_search_limit;
@@ -924,13 +850,6 @@ impl Network {
           .transfert_playback_to_device(device_id, persist_device_id)
           .await;
       }
-      #[cfg(feature = "streaming")]
-      IoEvent::AutoSelectStreamingDevice(device_name, persist_device_id, yield_to_external) => {
-        self
-          .auto_select_streaming_device(device_name, persist_device_id, yield_to_external)
-          .await;
-      }
-      #[cfg(not(feature = "streaming"))]
       IoEvent::AutoSelectStreamingDevice(..) => {} // No-op without native streaming
       IoEvent::GetAlbumForTrack(track_id) => {
         if let Some(id) = ids::track_id(&track_id) {
@@ -999,8 +918,6 @@ impl Network {
       | IoEvent::ResolveTrackArt { .. } => {}
       #[cfg(feature = "queue-download")]
       IoEvent::AdvanceNativeQueueAfterFetchFailure(_) => {}
-      #[cfg(feature = "streaming")]
-      IoEvent::ReplayPublishedSpotifyQueueSlot => {}
       // Consumed by a per-source router when a decoded source owns playback; only
       // lands here otherwise (e.g. Spotify is playing). No Spotify work to do.
       IoEvent::ReplayCurrentTrack => {}
@@ -1011,22 +928,7 @@ impl Network {
           .resume_spotify_context(context_uri, resume_track_uri)
           .await;
       }
-      #[cfg(feature = "streaming")]
-      IoEvent::ToggleNativeShuffleSession(on) => {
-        self.toggle_native_shuffle_session(on).await;
-      }
-      #[cfg(feature = "streaming")]
-      IoEvent::ReshuffleNativeShuffleLap => {
-        self.reshuffle_native_shuffle_lap().await;
-      }
-      #[cfg(feature = "streaming")]
-      IoEvent::ResumeNativeShuffleSession(resume_index, generation) => {
-        self
-          .resume_native_shuffle_session(resume_index, generation)
-          .await;
-      }
       // Only constructed under `streaming`; inert otherwise.
-      #[cfg(not(feature = "streaming"))]
       IoEvent::ToggleNativeShuffleSession(_)
       | IoEvent::ReshuffleNativeShuffleLap
       | IoEvent::ResumeNativeShuffleSession(_, _) => {}
@@ -1112,15 +1014,6 @@ impl Network {
       IoEvent::GenerateRecap(period) => {
         self.generate_recap(period).await;
       }
-      IoEvent::BeginSpotifyLogin => {
-        self.begin_spotify_login().await;
-      }
-      IoEvent::CompleteSpotifyLogin => {
-        self.complete_spotify_login().await;
-      }
-      IoEvent::CancelSpotifyLogin(reason) => {
-        self.cancel_spotify_login(reason).await;
-      }
       // YouTube search/playlist events are handled by infra::youtube::dispatch
       // before reaching the network; they only arrive here when the feature is
       // off.
@@ -1137,19 +1030,10 @@ impl Network {
       | IoEvent::AddTrackToYouTubePlaylist(..)
       | IoEvent::RemoveTrackFromYouTubePlaylist(..) => {}
       IoEvent::RunPlaylistSync { retry_unmatched } => {
-        crate::infra::playlist_sync::spawn_run(
-          self.spotify,
-          Arc::clone(&self.app),
-          retry_unmatched,
-        );
+        crate::infra::playlist_sync::spawn_run(Arc::clone(&self.app), retry_unmatched);
       }
       IoEvent::LinkPlaylist(master, mirror) => {
-        crate::infra::playlist_sync::spawn_link(
-          self.spotify,
-          Arc::clone(&self.app),
-          master,
-          mirror,
-        );
+        crate::infra::playlist_sync::spawn_link(Arc::clone(&self.app), master, mirror);
       }
       IoEvent::RemovePlaylistSyncLink(id) => {
         crate::infra::playlist_sync::spawn_remove_link(Arc::clone(&self.app), id);
@@ -1358,137 +1242,6 @@ impl Network {
     self.app.lock().await.set_status_message(message, ttl_secs);
   }
 
-  /// Starts the in-app login: the pairing code goes in the status line, the
-  /// browser opens, and a task waits for the approval off the pump.
-  async fn begin_spotify_login(&mut self) {
-    if self.spotify.is_some() {
-      return;
-    }
-    // A repeat ask shows the waiting login's code again instead of replacing it.
-    if let Some(prompt) = self.login_prompt.clone() {
-      self
-        .show_status_message(prompt.render(self.strings().await), LOGIN_TIMEOUT.as_secs())
-        .await;
-      return;
-    }
-    #[cfg(feature = "spotify-session")]
-    {
-      use crate::infra::spotify::{credentials, session};
-      let pending = match credentials::begin_login().await {
-        Ok(pending) => pending,
-        Err(e) => {
-          self
-            .show_status_message(
-              self
-                .strings()
-                .await
-                .status
-                .infra
-                .spotify_login_failed(&e.to_string()),
-              8,
-            )
-            .await;
-          return;
-        }
-      };
-      let Some(io_tx) = self.app.lock().await.io_tx_clone() else {
-        return;
-      };
-      log::info!("[login] pairing URL: {}", pending.url());
-      if let Err(e) = open::that_detached(pending.url()) {
-        log::warn!("[login] failed to open browser automatically: {e}");
-      }
-      let prompt = SpotifyPairingPrompt {
-        url: pending.url().to_string(),
-        code: pending.code().to_string(),
-      };
-      self
-        .show_status_message(prompt.render(self.strings().await), LOGIN_TIMEOUT.as_secs())
-        .await;
-      self.login_prompt = Some(prompt);
-      let login_app = Arc::clone(&self.app);
-      tokio::spawn(async move {
-        let finished = async {
-          let credentials = pending.finish().await?;
-          session::log_in(credentials)
-            .await
-            .map_err(|reason| anyhow::anyhow!(reason.message()))
-        };
-        let outcome = tokio::time::timeout(LOGIN_TIMEOUT, finished).await;
-        let strings = crate::infra::app_strings(&login_app).await;
-        let event = match outcome {
-          Ok(Ok(())) => IoEvent::CompleteSpotifyLogin,
-          Ok(Err(e)) => {
-            IoEvent::CancelSpotifyLogin(strings.status.infra.spotify_login_failed(&e.to_string()))
-          }
-          Err(_) => {
-            IoEvent::CancelSpotifyLogin(strings.status.infra.spotify_login_timeout.to_string())
-          }
-        };
-        let _ = io_tx.send(event);
-      });
-    }
-    #[cfg(not(feature = "spotify-session"))]
-    self
-      .show_status_message(
-        self
-          .strings()
-          .await
-          .status
-          .infra
-          .spotify_not_compiled
-          .to_string(),
-        6,
-      )
-      .await;
-  }
-
-  /// Finishes the in-app login: the session is live, so Spotify data loads now.
-  async fn complete_spotify_login(&mut self) {
-    self.login_prompt = None;
-    #[cfg(any(test, feature = "spotify-session"))]
-    {
-      self.spotify = Some(SpotifyLogin::new());
-    }
-    {
-      let mut app = self.app.lock().await;
-      app.spotify_connected = true;
-      // Spotify-only settings rows show now.
-      app.bump_display(crate::core::app::DisplayDomain::Settings);
-      // `LikedSongs.available` reads the flag; a page must learn it can fetch now.
-      app.bump_display(crate::core::app::DisplayDomain::LikedSongs);
-      app.bump_display(crate::core::app::DisplayDomain::Party);
-      if app.active_source == crate::core::source::Source::Spotify {
-        app.persist_active_source();
-      }
-      app.dispatch(IoEvent::GetUser);
-      app.dispatch(IoEvent::GetPlaylists);
-      app.dispatch(IoEvent::GetCurrentPlayback);
-      // An open Discover skipped its fetch without a session.
-      if app.get_current_route().id == crate::core::app::RouteId::Discover {
-        app.fetch_discover();
-      }
-    }
-    self
-      .show_status_message(
-        self
-          .strings()
-          .await
-          .status
-          .infra
-          .spotify_connected
-          .to_string(),
-        10,
-      )
-      .await;
-  }
-
-  /// Clears a failed in-app login so the user can try again.
-  async fn cancel_spotify_login(&mut self, reason: String) {
-    if self.login_prompt.take().is_some() {
-      self.show_status_message(reason, 8).await;
-    }
-  }
   async fn start_party(&mut self, control_mode: sync::ControlMode) {
     // The event bypasses the auth gate, so the handler carries the requirement
     // itself: the relay drives Spotify playback, and opening the socket first
@@ -1980,32 +1733,6 @@ mod tests {
     }
   }
 
-  #[tokio::test]
-  async fn a_repeated_login_preserves_the_translated_pairing_prompt_and_literal_code() {
-    use crate::core::i18n::Language;
-    for language in [Language::ZhHans, Language::ZhHant] {
-      let app = app_without_a_session();
-      app.lock().await.user_config.behavior.language = language;
-      app.lock().await.refresh_language();
-      let prompt = app
-        .lock()
-        .await
-        .strings()
-        .status
-        .infra
-        .spotify_pair("https://spotify.com/pair", "A{url}B");
-      let mut network = Network::new(None, &app);
-      network.login_prompt = Some(SpotifyPairingPrompt {
-        url: "https://spotify.com/pair".into(),
-        code: "A{url}B".into(),
-      });
-      network
-        .handle_network_event(IoEvent::BeginSpotifyLogin)
-        .await;
-      assert_eq!(app.lock().await.status_message(), Some(prompt.as_str()));
-      assert!(prompt.contains("A{url}B"));
-    }
-  }
   use super::*;
   use crate::core::app::App;
   use crate::core::user_config::UserConfig;
@@ -2044,20 +1771,6 @@ mod tests {
     // a brain call left on the serial pump blocks every other event for minutes.
   }
 
-  /// The queue router normally consumes this event first. If that invariant is
-  /// ever broken, its network fallback is still a no-op and must not trigger a
-  /// token refresh or login prompt before being discarded.
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn queue_slot_replay_fallback_bypasses_auth_but_stays_serial() {
-    let event = IoEvent::ReplayPublishedSpotifyQueueSlot;
-    assert!(Network::event_bypasses_spotify_auth(&event));
-    assert!(
-      !Network::runs_on_service_lane(&event),
-      "the queue router owns replay ordering on the serial event pump"
-    );
-  }
-
   /// The static lane policy keeps catalogue calls on the Spotify lane and
   /// lets the handler report missing auth. The pump checks for YouTube fallback
   /// using the live session before applying this policy.
@@ -2088,24 +1801,6 @@ mod tests {
     );
   }
 
-  /// The crawl and the tool calls share one ordered lane, and nothing on it is
-  /// a transport: the lane runs out of order with the pump.
-  #[cfg(feature = "mcp-server")]
-  #[test]
-  fn the_spotify_lane_carries_the_crawl_and_no_transport() {
-    assert!(Network::runs_on_spotify_lane(&IoEvent::DjIndexLibrary));
-    assert!(!Network::runs_on_service_lane(&IoEvent::DjIndexLibrary));
-    assert!(!Network::event_is_transport(&IoEvent::DjIndexLibrary));
-    for event in [
-      IoEvent::NextTrack,
-      IoEvent::Seek(0),
-      IoEvent::CompleteSpotifyLogin,
-      IoEvent::UpdateSearchLimits(1, 1),
-    ] {
-      assert!(!Network::runs_on_spotify_lane(&event));
-    }
-  }
-
   /// The queue router consumes these events on the serial pump before the
   /// Spotify handler sees them.
   #[test]
@@ -2120,32 +1815,6 @@ mod tests {
       assert!(!Network::runs_on_spotify_lane(&event));
       assert!(!Network::event_bypasses_spotify_auth(&event));
       assert!(!Network::event_is_transport(&event));
-    }
-  }
-
-  #[test]
-  fn the_playlist_sync_events_bypass_auth_and_are_neither_service_lane_nor_transport() {
-    let master = crate::core::playlist_sync::Endpoint {
-      source: Source::Spotify,
-      playlist_uri: "spotify:playlist:1".to_string(),
-      name: "Road Trip".to_string(),
-    };
-    for event in [
-      IoEvent::RunPlaylistSync {
-        retry_unmatched: true,
-      },
-      IoEvent::LinkPlaylist(master, Source::SoundCloud),
-      IoEvent::RemovePlaylistSyncLink("aaa".to_string()),
-    ] {
-      assert!(Network::event_bypasses_spotify_auth(&event));
-      assert!(
-        !Network::runs_on_service_lane(&event),
-        "the service lane builds its `Network` with no Spotify client to hand the run"
-      );
-      assert!(
-        !Network::event_is_transport(&event),
-        "a sync drives no sink, so it is never deferred or replayed"
-      );
     }
   }
 
@@ -2206,100 +1875,6 @@ mod tests {
     );
   }
 
-  #[tokio::test]
-  async fn a_finished_login_connects_and_loads_spotify() {
-    let (app, io_rx) = app_with_a_session_and_channel();
-    app.lock().await.spotify_connected = false;
-    let mut network = Network::new(None, &app);
-    network.login_prompt = Some(SpotifyPairingPrompt {
-      url: "https://spotify.com/pair".into(),
-      code: "ABCD".into(),
-    });
-
-    network
-      .handle_network_event(IoEvent::CompleteSpotifyLogin)
-      .await;
-
-    assert!(network.spotify.is_some());
-    assert!(network.login_prompt.is_none());
-    assert!(app.lock().await.spotify_connected);
-    let loaded: Vec<IoEvent> = io_rx.try_iter().collect();
-    assert!(loaded.iter().any(|event| matches!(event, IoEvent::GetUser)));
-    assert!(loaded
-      .iter()
-      .any(|event| matches!(event, IoEvent::GetPlaylists)));
-    assert!(!loaded
-      .iter()
-      .any(|event| matches!(event, IoEvent::GetMadeForYou)));
-  }
-
-  #[tokio::test]
-  async fn a_finished_login_loads_the_open_discover_page() {
-    let (app, io_rx) = app_with_a_session_and_channel();
-    {
-      let mut app = app.lock().await;
-      app.spotify_connected = false;
-      app.push_navigation_stack(
-        crate::core::app::RouteId::Discover,
-        crate::core::app::ActiveBlock::Discover,
-      );
-    }
-    Network::new(None, &app)
-      .handle_network_event(IoEvent::CompleteSpotifyLogin)
-      .await;
-
-    assert!(io_rx
-      .try_iter()
-      .any(|event| matches!(event, IoEvent::GetMadeForYou)));
-    assert!(app.lock().await.discover_loading());
-  }
-
-  #[tokio::test]
-  async fn a_failed_login_shows_its_reason_once() {
-    let app = app_without_a_session();
-    let mut network = Network::new(None, &app);
-    network.login_prompt = Some(SpotifyPairingPrompt {
-      url: "https://spotify.com/pair".into(),
-      code: "ABCD".into(),
-    });
-
-    network
-      .handle_network_event(IoEvent::CancelSpotifyLogin(
-        "Spotify login timed out".to_string(),
-      ))
-      .await;
-    assert!(network.login_prompt.is_none());
-    assert_eq!(
-      app.lock().await.status_message(),
-      Some("Spotify login timed out")
-    );
-
-    app.lock().await.set_status_message("other", 5);
-    network
-      .handle_network_event(IoEvent::CancelSpotifyLogin("late".to_string()))
-      .await;
-    assert_eq!(app.lock().await.status_message(), Some("other"));
-    assert!(network.spotify.is_none());
-  }
-
-  #[tokio::test]
-  async fn a_second_login_while_one_waits_shows_its_code_again() {
-    let app = app_without_a_session();
-    let mut network = Network::new(None, &app);
-    let prompt = "Log in to Spotify: open https://spotify.com/pair and confirm the code ABCD";
-    network.login_prompt = Some(SpotifyPairingPrompt {
-      url: "https://spotify.com/pair".into(),
-      code: "ABCD".into(),
-    });
-    app.lock().await.set_status_message("other", 5);
-
-    network
-      .handle_network_event(IoEvent::BeginSpotifyLogin)
-      .await;
-
-    assert_eq!(app.lock().await.status_message(), Some(prompt));
-    assert!(network.spotify.is_none());
-  }
   #[tokio::test]
   async fn auth_gate_clears_pending_playlist_open() {
     let (io_tx, _io_rx) = std::sync::mpsc::channel();
@@ -2571,31 +2146,6 @@ mod tests {
   }
 
   #[tokio::test]
-  async fn a_waiting_pairing_code_uses_the_language_selected_after_login_started() {
-    use crate::core::i18n::Language;
-    let app = app_without_a_session();
-    let mut network = Network::new(None, &app);
-    network.login_prompt = Some(SpotifyPairingPrompt {
-      url: "https://spotify.com/pair?literal={code}".into(),
-      code: "A{url}B".into(),
-    });
-    for language in [Language::En, Language::ZhHans, Language::ZhHant] {
-      let expected = {
-        let mut app = app.lock().await;
-        app.user_config.behavior.language = language;
-        app.refresh_language();
-        app
-          .strings()
-          .status
-          .infra
-          .spotify_pair("https://spotify.com/pair?literal={code}", "A{url}B")
-      };
-      network.begin_spotify_login().await;
-      assert_eq!(app.lock().await.status_message(), Some(expected.as_str()));
-    }
-  }
-
-  #[tokio::test]
   async fn a_rate_limit_window_holds_spotify_bound_events_back_in_order() {
     let (app, io_rx) = app_with_a_session_and_channel();
     let mut network = rate_limited_pump_network(&app).await;
@@ -2613,60 +2163,6 @@ mod tests {
     assert!(app
       .status_message()
       .is_some_and(|m| m.contains("rate limit")));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[tokio::test]
-  async fn a_held_back_transport_event_is_dropped_when_the_sink_changed_hands() {
-    let (app, io_rx) = app_with_a_session_and_channel();
-    let mut network = rate_limited_pump_network(&app).await;
-
-    network
-      .handle_network_event(IoEvent::StartPlayback(
-        Some("spotify:album:parked".to_string()),
-        None,
-        None,
-      ))
-      .await;
-    network.handle_network_event(IoEvent::Seek(5_000)).await;
-    network
-      .handle_network_event(IoEvent::ToggleSaveTrack("t".to_string()))
-      .await;
-    app.lock().await.queue_now = Some(crate::infra::queue::QueueNowPlaying::Spotify {
-      track: crate::core::test_helpers::queued_track("spotify:track:queued", "Queued"),
-    });
-    network.flush_deferred().await;
-
-    assert!(matches!(io_rx.try_recv(), Ok(IoEvent::ToggleSaveTrack(_))));
-    assert!(io_rx.try_recv().is_err());
-    assert!(!app.lock().await.is_loading);
-  }
-
-  #[cfg(feature = "streaming")]
-  #[tokio::test]
-  async fn a_dropped_volume_change_releases_the_volume_latches() {
-    let (app, io_rx) = app_with_a_session_and_channel();
-    let mut network = rate_limited_pump_network(&app).await;
-    {
-      let mut app = app.lock().await;
-      app.pending_volume = Some(50);
-      app.last_dispatched_volume = Some(50);
-      app.is_volume_change_in_flight = true;
-    }
-
-    network
-      .handle_network_event(IoEvent::ChangeVolume(50))
-      .await;
-    app.lock().await.queue_now = Some(crate::infra::queue::QueueNowPlaying::Spotify {
-      track: crate::core::test_helpers::queued_track("spotify:track:queued", "Queued"),
-    });
-    network.flush_deferred().await;
-
-    assert!(io_rx.try_recv().is_err());
-    let app = app.lock().await;
-    assert!(!app.is_volume_change_in_flight);
-    assert!(app.pending_volume.is_none());
-    assert!(app.last_dispatched_volume.is_none());
   }
 
   #[test]
@@ -2950,24 +2446,6 @@ mod tests {
 
     assert!(matches!(rx.try_recv(), Ok(IoEvent::PausePlayback)));
     assert!(matches!(rx.try_recv(), Ok(IoEvent::SyncPlayback)));
-    assert!(rx.try_recv().is_err());
-  }
-
-  #[cfg(feature = "streaming")]
-  #[tokio::test]
-  async fn the_relay_yields_to_the_native_queue_slot() {
-    let (app, rx) = app_with_a_session();
-    app.lock().await.queue_now = Some(crate::infra::queue::QueueNowPlaying::Spotify {
-      track: crate::core::test_helpers::queued_track("spotify:track:queued", "Queued"),
-    });
-    let mut network = party_network(&app, sync::PartyRole::Guest).await;
-
-    relay(&mut network, host_state()).await;
-    assert!(rx.try_recv().is_err());
-
-    app.lock().await.party_session_mut().unwrap().role = sync::PartyRole::Host;
-    share_control(&app).await;
-    relay(&mut network, guest_pause()).await;
     assert!(rx.try_recv().is_err());
   }
 

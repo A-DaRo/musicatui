@@ -14,15 +14,10 @@ pub struct SpotifyLogin(());
 impl SpotifyLogin {
   /// The cached login, if there is one.
   pub fn cached() -> Option<Self> {
-    #[cfg(feature = "spotify-session")]
-    return crate::infra::spotify::credentials::streaming_credentials_are_cached()
-      .unwrap_or(false)
-      .then_some(Self(()));
-    #[cfg(not(feature = "spotify-session"))]
     None
   }
 
-  #[cfg(any(test, feature = "spotify-session"))]
+  #[cfg(test)]
   pub(crate) fn new() -> Self {
     Self(())
   }
@@ -33,27 +28,6 @@ impl SpotifyLogin {
 pub async fn log_in_to_spotify(
   onboarding: &dyn crate::core::onboarding::Onboarding,
 ) -> Result<SpotifyLogin> {
-  #[cfg(feature = "spotify-session")]
-  {
-    use crate::infra::spotify::{credentials, session};
-    let pending = credentials::begin_login().await?;
-    onboarding.info(
-      &onboarding
-        .strings()
-        .onboarding
-        .spotify_login(pending.url(), pending.code()),
-    );
-    if let Err(e) = open::that_detached(pending.url()) {
-      log::warn!("could not open the browser: {e}");
-    }
-    let credentials = pending.finish().await?;
-    session::log_in(credentials)
-      .await
-      .map_err(|reason| anyhow!(reason.message()))?;
-    onboarding.info(onboarding.strings().onboarding.spotify_logged_in);
-    Ok(SpotifyLogin(()))
-  }
-  #[cfg(not(feature = "spotify-session"))]
   {
     let _ = onboarding;
     Err(anyhow!("This build of spotatui has no Spotify support"))
@@ -61,10 +35,7 @@ pub async fn log_in_to_spotify(
 }
 
 /// Forgets the cached Spotify login.
-pub async fn forget_spotify_login() {
-  #[cfg(feature = "spotify-session")]
-  crate::infra::spotify::session::forget().await;
-}
+pub async fn forget_spotify_login() {}
 /// Atomically replace `path` with `contents`, written privately (0o600 on Unix).
 ///
 /// The bytes go to a process-unique temporary sibling of the resolved target
@@ -167,12 +138,10 @@ mod tests {
 
   #[test]
   fn a_test_build_has_no_cached_login() {
-    #[cfg(not(feature = "spotify-session"))]
     assert_eq!(SpotifyLogin::cached(), None);
     assert_eq!(SpotifyLogin::new(), SpotifyLogin::new());
   }
 
-  #[cfg(not(feature = "spotify-session"))]
   #[tokio::test]
   async fn a_build_without_spotify_cannot_log_in() {
     let onboarding = crate::core::test_helpers::ScriptedOnboarding::with_answers(&[]);

@@ -171,79 +171,6 @@ impl App {
     // event within the window means the session is a zombie (passes
     // `is_connected`, drops Spirc commands) — force recovery; the parked
     // request replays once the new session is up.
-    #[cfg(feature = "streaming")]
-    {
-      const NATIVE_LOAD_WATCHDOG: Duration = Duration::from_secs(5);
-      let restore_attempts = self
-        .native_restore_pending
-        .as_ref()
-        .and_then(|attempt| {
-          self
-            .native_playback_recovery
-            .as_ref()
-            .filter(|snapshot| snapshot.generation == attempt.generation)
-        })
-        .map_or(0, |snapshot| snapshot.recovery_attempts.saturating_sub(1));
-      let watchdog_window = NATIVE_LOAD_WATCHDOG.saturating_mul(
-        u32::from(
-          self
-            .pending_start_playback
-            .as_ref()
-            .map_or(restore_attempts, |pending| pending.recovery_attempts),
-        ) + 1,
-      );
-      let native_reconnecting = self
-        .streaming_player
-        .as_ref()
-        .is_some_and(|player| player.is_recovering());
-      if native_reconnecting {
-        // A command accepted during the bounded fast-reconnect window is
-        // intentionally deferred by StreamingPlayer. Start its response window
-        // after the replacement Spirc exists, not while it is still connecting.
-        if let Some(watchdog) = self.native_load_watchdog.as_mut() {
-          *watchdog = Instant::now();
-        }
-      } else if self
-        .native_load_watchdog
-        .is_some_and(|armed| armed.elapsed() >= watchdog_window)
-      {
-        self.native_load_watchdog = None;
-        const MAX_RECOVERY_ATTEMPTS: u8 = 2;
-        if self.native_should_drive() {
-          if let Some(pending) = self.pending_start_playback.as_mut() {
-            if pending.recovery_attempts >= MAX_RECOVERY_ATTEMPTS {
-              self.pending_start_playback = None;
-              self.set_status_message(self.strings().status.app.native_no_response, 8);
-            } else {
-              pending.recovery_attempts += 1;
-              log::warn!(
-                "no player event within {}s of native load; forcing recovery attempt {}",
-                NATIVE_LOAD_WATCHDOG.as_secs(),
-                pending.recovery_attempts
-              );
-              self.force_native_streaming_recovery(true);
-            }
-          } else if let Some(attempt) = self.native_restore_pending.clone() {
-            let recovery_attempts = self
-              .native_playback_recovery
-              .as_ref()
-              .filter(|snapshot| snapshot.generation == attempt.generation)
-              .map_or(0, |snapshot| snapshot.recovery_attempts);
-            if recovery_attempts >= MAX_RECOVERY_ATTEMPTS {
-              self.native_restore_pending = None;
-              self.set_status_message(self.strings().status.app.native_restore_failed, 8);
-            } else {
-              log::warn!(
-                "native restore generation {} produced no matching player event; forcing recovery attempt {}",
-                attempt.generation,
-                recovery_attempts + 1
-              );
-              self.force_native_streaming_recovery(true);
-            }
-          }
-        }
-      }
-    }
 
     self.poll_current_playback();
     #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(unused_variables))]
@@ -604,22 +531,6 @@ mod tests {
       "{}",
       app.song_progress_ms
     );
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn a_decoded_owner_does_not_spend_a_native_load_watchdog_attempt() {
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
-    app.park_start_playback(Some("spotify:playlist:p".to_string()), None, None, None);
-    app.native_load_watchdog = Some(Instant::now() - Duration::from_secs(60));
-    app.claim_decoded_sink(Source::YouTube);
-
-    app.update_on_tick(Duration::from_millis(500));
-
-    let pending = app.pending_start_playback.as_ref().expect("still parked");
-    assert_eq!(pending.recovery_attempts, 0);
-    assert!(app.native_load_watchdog.is_none());
   }
 
   #[test]

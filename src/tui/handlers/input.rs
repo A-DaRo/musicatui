@@ -666,6 +666,7 @@ mod tests {
     assert!(rx.try_recv().is_err());
   }
 
+  #[cfg(feature = "youtube")]
   #[test]
   fn search_enter_on_search_route_moves_focus_to_results() {
     #[cfg_attr(feature = "youtube", allow(unused_variables))]

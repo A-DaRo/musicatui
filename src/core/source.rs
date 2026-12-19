@@ -44,7 +44,6 @@ use serde::{Deserialize, Serialize};
 #[serde(from = "String")]
 pub enum Source {
   #[default]
-  Spotify,
   YouTube,
   /// Bandcamp tracks through yt-dlp (feature `youtube`). Search only: no
   /// library, no playlists, no browse screen yet.
@@ -63,21 +62,12 @@ impl From<String> for Source {
 
 impl Source {
   /// Every source, in display order. Add new sources here.
-  pub const ALL: [Source; 4] = [
-    Source::Spotify,
-    Source::YouTube,
-    Source::Bandcamp,
-    Source::SoundCloud,
-  ];
+  pub const ALL: [Source; 3] = [Source::YouTube, Source::Bandcamp, Source::SoundCloud];
 
-  /// The sources the `d` picker offers. A build without Spotify offers the
-  /// rest; Bandcamp and SoundCloud are search-only and have no browse screen.
+  /// The sources the `d` picker offers; Bandcamp and SoundCloud are search-only
+  /// and have no browse screen.
   pub fn picker_sources() -> &'static [Source] {
-    if cfg!(feature = "spotify-session") {
-      &[Source::Spotify, Source::YouTube]
-    } else {
-      &[Source::YouTube]
-    }
+    &[Source::YouTube]
   }
 
   /// Stable English name for CLI output, logs and protocol tokens.
@@ -97,7 +87,6 @@ impl Source {
   /// display name changes.
   pub fn to_config_str(self) -> &'static str {
     match self {
-      Source::Spotify => "Spotify",
       Source::YouTube => "YouTube",
       Source::Bandcamp => "Bandcamp",
       Source::SoundCloud => "SoundCloud",
@@ -105,14 +94,14 @@ impl Source {
   }
 
   /// Parse the config-file token back to a `Source`.
-  /// Unknown strings fall back to `Spotify` so old or hand-edited configs
+  /// Unknown strings fall back to `YouTube` so old or hand-edited configs
   /// never break startup.
   pub fn from_config_str(s: &str) -> Self {
     match s {
       "YouTube" => Source::YouTube,
       "Bandcamp" => Source::Bandcamp,
       "SoundCloud" => Source::SoundCloud,
-      _ => Source::Spotify,
+      _ => Source::YouTube,
     }
   }
 
@@ -120,32 +109,24 @@ impl Source {
   pub fn supports_search(&self) -> bool {
     matches!(
       self,
-      Source::Spotify | Source::YouTube | Source::Bandcamp | Source::SoundCloud
+      Source::YouTube | Source::Bandcamp | Source::SoundCloud
     )
   }
 
-  /// Whether this source exposes a saved library — liked songs, saved albums,
-  /// followed artists (implements [`LibraryProvider`]).
-  pub fn supports_library(&self) -> bool {
-    matches!(self, Source::Spotify)
-  }
-
-  /// Whether this source can mutate playlists: Spotify through the Web API,
-  /// YouTube through its local playlist file.
-  pub fn supports_playlist_write(&self) -> bool {
-    matches!(self, Source::Spotify | Source::YouTube)
-  }
-
-  /// Whether this source supports liking / saving the currently-playing track
-  /// (requires a [`LibraryProvider`] that can accept writes). Currently
-  /// equivalent to [`supports_library`](Self::supports_library).
+  /// Whether this source can mutate playlists: YouTube, through its local
+  /// playlist file.
+  /// Whether this source supports liking the playing track. No source here does.
   pub fn supports_like(&self) -> bool {
-    matches!(self, Source::Spotify)
+    false
   }
 
   /// Whether playlists of this source can take part in a cross-source mirror.
   pub fn supports_playlist_sync(&self) -> bool {
-    matches!(self, Source::Spotify | Source::YouTube)
+    matches!(self, Source::YouTube)
+  }
+
+  pub fn supports_playlist_write(&self) -> bool {
+    matches!(self, Source::YouTube)
   }
 }
 
@@ -199,16 +180,14 @@ mod tests {
   }
 
   #[test]
-  fn spotify_supports_all_capabilities() {
-    assert!(Source::Spotify.supports_search());
-    assert!(Source::Spotify.supports_library());
-    assert!(Source::Spotify.supports_playlist_write());
-    assert!(Source::Spotify.supports_like());
+  fn youtube_supports_search_and_playlist_writes() {
+    assert!(Source::YouTube.supports_search());
+    assert!(Source::YouTube.supports_playlist_write());
+    assert!(!Source::YouTube.supports_like());
   }
 
   #[test]
-  fn playlist_sync_is_on_for_the_two_writable_sources() {
-    assert!(Source::Spotify.supports_playlist_sync());
+  fn playlist_sync_is_on_for_the_writable_source() {
     assert!(Source::YouTube.supports_playlist_sync());
     assert!(!Source::Bandcamp.supports_playlist_sync());
   }

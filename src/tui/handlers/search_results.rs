@@ -733,59 +733,11 @@ mod tests {
     app::{ActiveBlock, RouteId, TrackTableContext, View},
     pagination::Paged,
     plugin_api::TrackInfo,
-    test_helpers::{full_track, playlist_info, user_info},
+    test_helpers::{full_track, playlist_info},
     user_config::UserConfig,
   };
   use crate::infra::network::IoEvent;
   use std::{sync::mpsc::channel, time::SystemTime};
-
-  #[test]
-  fn pressing_w_on_search_song_opens_add_to_playlist_picker() {
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    *app.user_mut() = Some(user_info("spotatui-owner"));
-    *app.playlists_mut() = Some(Paged {
-      total: 1,
-      ..Default::default()
-    });
-    *app.all_playlists_mut() = vec![playlist_info(
-      "37i9dQZF1DXcBWIGoYBM5M",
-      "Owned Playlist",
-      "spotatui-owner",
-      false,
-    )];
-    app.set_search_results(crate::core::app::SearchResult {
-      tracks: Some(Paged {
-        items: vec![TrackInfo::from(&full_track(
-          "0000000000000000000001",
-          "Search Track",
-        ))],
-        offset: 0,
-        limit: 1,
-        total: 1,
-        next: None,
-        previous: None,
-      }),
-      ..Default::default()
-    });
-    app.view.search_selected_block = SearchResultBlock::SongSearch;
-    app.view.search_selected_tracks_index = Some(0);
-    app.push_navigation_stack(RouteId::Search, ActiveBlock::SearchResultBlock);
-
-    handler(Key::Char('w'), &mut app);
-
-    assert_eq!(
-      app
-        .pending_playlist_track_add
-        .as_ref()
-        .map(|pending| pending.track_name.as_str()),
-      Some("Search Track")
-    );
-    assert_eq!(
-      app.get_current_route().active_block,
-      ActiveBlock::Dialog(DialogContext::AddTrackToPlaylistPicker)
-    );
-  }
 
   /// Issue #348 regression: `s` on a highlighted search-result track must
   /// toggle its saved/liked state, matching the track-table binding shown in

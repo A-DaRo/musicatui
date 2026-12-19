@@ -169,10 +169,9 @@ fn draw_help_bar(f: &mut Frame<'_>, app: &App, area: Rect) {
 mod tests {
   use super::*;
   use crate::core::app::RouteId;
-  use crate::core::playlist_sync::{Endpoint, Mirror, Unmatched};
+  use crate::core::playlist_sync::Endpoint;
   use crate::core::source::Source;
   use ratatui::{backend::TestBackend, Terminal};
-  use std::collections::BTreeMap;
 
   fn rendered(app: &App, area: Rect) -> String {
     let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
@@ -182,53 +181,6 @@ mod tests {
       .flat_map(|y| (0..area.width).map(move |x| (x, y)))
       .filter_map(|(x, y)| buffer.cell((x, y)).map(|c| c.symbol().to_string()))
       .collect()
-  }
-
-  fn endpoint(source: Source, name: &str) -> Endpoint {
-    Endpoint {
-      source,
-      playlist_uri: format!("{}:playlist:9", source.to_config_str()),
-      name: name.to_string(),
-    }
-  }
-
-  #[test]
-  fn the_sync_screen_lists_links_and_their_mirrors() {
-    let mut app = App::default_connected();
-    let mut matches = BTreeMap::new();
-    matches.insert("master-1".to_string(), "mirror-1".to_string());
-    app.set_playlist_sync_links(vec![Link {
-      id: "aaaaaaaaaaaa".to_string(),
-      master: endpoint(Source::Spotify, "Road Trip"),
-      mirrors: vec![Mirror {
-        endpoint: endpoint(Source::SoundCloud, "Road Trip"),
-        matches,
-        pending_matches: BTreeMap::new(),
-        unmatched: vec![Unmatched {
-          master_key: "master-2".to_string(),
-          title: "Rare Take".to_string(),
-          artist: "Nobody".to_string(),
-          reason: UnmatchReason::NoCandidate,
-        }],
-        last_run: Some("2026-09-17T10:00:00Z".to_string()),
-      }],
-    }]);
-    app.push_navigation_stack(RouteId::PlaylistSync, ActiveBlock::PlaylistSync);
-
-    let content = rendered(&app, Rect::new(0, 0, 100, 20));
-
-    assert!(
-      content.contains("Road Trip [Spotify] -> SoundCloud"),
-      "link row missing: {content}"
-    );
-    assert!(
-      content.contains("SoundCloud: 1 matched, 1 unmatched, last run 2026-09-17T10:00:00Z"),
-      "mirror detail missing: {content}"
-    );
-    assert!(
-      content.contains("Rare Take - Nobody: no match"),
-      "unmatched detail missing: {content}"
-    );
   }
 
   #[test]

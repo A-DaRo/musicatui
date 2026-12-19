@@ -185,11 +185,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_SOURCE_中"]
     );
     check!(
-      "help.only_for_source",
-      strings.help.only_for_source("SENTINEL_SOURCE_中"),
-      ["SENTINEL_SOURCE_中"]
-    );
-    check!(
       "help.unavailable_description",
       strings
         .help

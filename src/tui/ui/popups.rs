@@ -247,28 +247,6 @@ mod help_menu_tests {
   }
 
   #[test]
-  fn help_model_is_rebuilt_when_the_source_or_the_session_changes() {
-    let mut app = App::default_connected();
-    ensure_help_menu_model(&mut app);
-    let connected = app.view.help_menu_model.as_ref().unwrap().rows.len();
-
-    app.active_source = crate::core::source::Source::YouTube;
-    ensure_help_menu_model(&mut app);
-    let local = app.view.help_menu_model.as_ref().unwrap().rows.len();
-    assert!(
-      local < connected,
-      "{local} rows under Local, {connected} connected"
-    );
-    assert_eq!(app.view.help_docs_size as usize, local);
-
-    app.active_source = crate::core::source::Source::Spotify;
-    app.spotify_connected = false;
-    ensure_help_menu_model(&mut app);
-    let free = app.view.help_menu_model.as_ref().unwrap().rows.len();
-    assert!(free < connected, "{free} rows without a session");
-  }
-
-  #[test]
   fn help_menu_renders_only_filtered_rows_and_live_prompt() {
     let mut app = App::default();
     app.view.help_filter = "volume".to_string();
@@ -403,17 +381,10 @@ fn context_preview_lines(app: &App, max: usize) -> Vec<String> {
   if let Some(ctx) = app.queue_suspended.as_ref() {
     use crate::core::queue::SuspendedContext;
     return match ctx {
-      #[cfg(feature = "streaming")]
-      SuspendedContext::Spotify { .. } => spotify_mirror(max),
       // A client-side shuffle session resumes a flat track list; the Web-API
       // mirror is the best available metadata for its upcoming rows. An exhausted
       // session (`resume_index` is `None`) plays nothing on resume, so it shows no
       // preview rows.
-      #[cfg(feature = "streaming")]
-      SuspendedContext::SpotifyShuffled { resume_index, .. } => match resume_index {
-        Some(_) => spotify_mirror(max),
-        None => Vec::new(),
-      },
       #[cfg(feature = "youtube")]
       SuspendedContext::YouTube { resume_index, .. } => {
         match (resume_index, app.youtube_playback.as_ref()) {
@@ -876,9 +847,7 @@ pub fn draw_dialog(f: &mut Frame<'_>, app: &App) {
     DialogContext::RemoveCrossEntryConfirm => draw_remove_cross_entry_dialog(f, app),
     DialogContext::ClearPlayQueueConfirm => draw_clear_play_queue_dialog(f, app),
     DialogContext::SavePlayQueueConfirm => draw_save_play_queue_dialog(f, app),
-    DialogContext::PlaylistWindow
-    | DialogContext::PlaylistSearch
-    | DialogContext::YouTubePlaylistWindow => {
+    DialogContext::PlaylistSearch | DialogContext::YouTubePlaylistWindow => {
       if let Some(playlist) = app.view.dialog.as_ref() {
         let text = vec![
           Line::from(Span::raw(app.strings().popups.delete_playlist_question)),
@@ -2121,63 +2090,12 @@ mod plugin_popup_tests {
 }
 
 #[cfg(test)]
-mod playlist_sync_picker_tests {
-  use super::*;
-  use crate::core::action::Action;
-  use crate::core::plugin_api::PlaylistInfo;
-  use crate::core::source::Source;
-  use ratatui::{backend::TestBackend, Terminal};
-
-  #[test]
-  fn the_mirror_picker_lists_the_offered_sources() {
-    let mut app = App::default_connected().under_source(Source::YouTube);
-    app.youtube_playlists_mut().push(PlaylistInfo {
-      generated_name: None,
-      uri: "youtube:playlist:9".to_string(),
-      name: "Mine".to_string(),
-      owner: "youtube".to_string(),
-      track_count: 3,
-      id: Some("9".to_string()),
-      owner_id: None,
-      collaborative: false,
-      public: None,
-      image_url: None,
-    });
-    app.view.selected_playlist_index = Some(0);
-    app.apply(Action::OpenPlaylistSyncPicker);
-
-    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-    terminal.draw(|f| draw_dialog(f, &app)).unwrap();
-    let buffer = terminal.backend().buffer();
-    let content: String = (0..24)
-      .flat_map(|y| (0..80).map(move |x| (x, y)))
-      .filter_map(|(x, y)| buffer.cell((x, y)).map(|c| c.symbol().to_string()))
-      .collect();
-
-    assert!(
-      content.contains("Mirror Playlist"),
-      "picker title missing: {content}"
-    );
-    assert!(
-      content.contains("Mirror \"Mine\" onto:"),
-      "picker header missing: {content}"
-    );
-    assert!(
-      content.contains("Spotify"),
-      "the connected session should be offered: {content}"
-    );
-    assert!(
-      !content.contains("YouTube"),
-      "the master's own source must not be offered: {content}"
-    );
-  }
-}
+mod playlist_sync_picker_tests {}
 
 #[cfg(test)]
 mod playlist_picker_localization_tests {
   use super::*;
-  use crate::core::app::{PlaylistFolder, PlaylistFolderItem};
-  use crate::core::i18n::Language;
+
   use ratatui::{backend::TestBackend, Terminal};
 
   #[test]
@@ -2206,62 +2124,5 @@ mod playlist_picker_localization_tests {
     let text = render(&app);
     assert!(text.contains("Search: zzz"), "{text}");
     assert!(text.contains("No playlists match \"zzz\""), "{text}");
-  }
-
-  #[test]
-  fn the_playlist_picker_relabels_generated_folders_and_back_rows_without_renaming_user_folders() {
-    let mut app = App::default();
-    for back in [false, true] {
-      app.view.playlist_picker_folder_id = if back { 2 } else { 0 };
-      *app.playlist_folder_items_mut() = [true, false]
-        .into_iter()
-        .map(|generated_name| {
-          PlaylistFolderItem::Folder(PlaylistFolder {
-            name: if back {
-              "← Unnamed Folder"
-            } else {
-              "Unnamed Folder"
-            }
-            .into(),
-            generated_name,
-            current_id: if back { 2 } else { 0 },
-            target_id: 1,
-          })
-        })
-        .collect();
-      for language in [Language::En, Language::ZhHans, Language::ZhHant] {
-        app.user_config.behavior.language = language;
-        app.refresh_language();
-        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
-        terminal
-          .draw(|frame| draw_add_track_to_playlist_picker_dialog(frame, &app))
-          .unwrap();
-        use unicode_width::UnicodeWidthStr;
-        let buffer = terminal.backend().buffer();
-        let mut text = String::new();
-        for y in 0..buffer.area.height {
-          let mut x = 0;
-          while x < buffer.area.width {
-            let symbol = buffer[(x, y)].symbol();
-            text.push_str(symbol);
-            x += symbol.width().max(1) as u16;
-          }
-          text.push('\n');
-        }
-        let prefix = if back {
-          "← ".to_string()
-        } else {
-          format!("{} ", super::super::util::FOLDER_ICON)
-        };
-        assert!(
-          text.contains(&format!(
-            "{prefix}{}",
-            app.strings().status.infra.unnamed_folder
-          )),
-          "{text}"
-        );
-        assert!(text.contains(&format!("{prefix}Unnamed Folder")), "{text}");
-      }
-    }
   }
 }

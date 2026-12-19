@@ -1,10 +1,7 @@
 //! Cross-source playlist sync: opening a client per endpoint and running the
-//! engine's plan against it. Compiled unconditionally; the Spotify arm is always
-//! present and the other three follow their source's feature, so a slim build
-//! reduces to Spotify-to-Spotify links.
+//! engine's plan against it. Compiled unconditionally; the YouTube arm follows its source's feature.
 
 mod run;
-mod spotify;
 #[cfg(feature = "youtube")]
 mod youtube;
 
@@ -14,21 +11,19 @@ use anyhow::{anyhow, Result};
 use tokio::sync::Mutex;
 
 use crate::core::app::App;
-use crate::core::auth::SpotifyLogin;
 use crate::core::playlist_sync::{Endpoint, SyncReason, SyncReport, SyncTrack};
 use crate::core::source::Source;
 use crate::infra::network::IoEvent;
 
 /// Everything a run needs from boot in order to open clients.
 pub struct SyncContext {
-  spotify: Option<SpotifyLogin>,
   app: Arc<Mutex<App>>,
 }
 
 impl SyncContext {
   /// The boot pieces a run opens its clients from.
-  pub fn new(spotify: Option<SpotifyLogin>, app: Arc<Mutex<App>>) -> Self {
-    SyncContext { spotify, app }
+  pub fn new(app: Arc<Mutex<App>>) -> Self {
+    SyncContext { app }
   }
 
   /// The `App` handle the run writes its status messages through.
@@ -101,62 +96,69 @@ impl SyncClients for SyncContext {
 
 /// The one client type a run uses; the three optional arms follow their source's feature.
 pub(crate) enum SourceClient {
-  Spotify(Box<spotify::SpotifyClient>),
   #[cfg(feature = "youtube")]
   YouTube(youtube::YouTubeSyncClient),
 }
 
+#[cfg_attr(not(feature = "youtube"), allow(unused_variables))]
 impl SyncClient for SourceClient {
   async fn find_playlist(&self, name: &str) -> Result<Option<String>> {
     match self {
-      SourceClient::Spotify(client) => client.find_playlist(name).await,
       #[cfg(feature = "youtube")]
       SourceClient::YouTube(client) => client.find_playlist(name).await,
+      #[cfg(not(feature = "youtube"))]
+      _ => match *self {},
     }
   }
 
   async fn create_playlist(&self, name: &str) -> Result<String> {
     match self {
-      SourceClient::Spotify(client) => client.create_playlist(name).await,
       #[cfg(feature = "youtube")]
       SourceClient::YouTube(client) => client.create_playlist(name).await,
+      #[cfg(not(feature = "youtube"))]
+      _ => match *self {},
     }
   }
 
   async fn read_playlist(&self, playlist_uri: &str) -> Result<PlaylistRead> {
     match self {
-      SourceClient::Spotify(client) => client.read_playlist(playlist_uri).await,
       #[cfg(feature = "youtube")]
       SourceClient::YouTube(client) => client.read_playlist(playlist_uri).await,
+      #[cfg(not(feature = "youtube"))]
+      _ => match *self {},
     }
   }
 
   async fn resolve(&self, target: &SyncTrack) -> Result<Option<SyncTrack>> {
     match self {
-      SourceClient::Spotify(client) => client.resolve(target).await,
       #[cfg(feature = "youtube")]
       SourceClient::YouTube(client) => client.resolve(target).await,
+      #[cfg(not(feature = "youtube"))]
+      _ => match *self {},
     }
   }
 
   async fn add(&self, playlist_uri: &str, tracks: &[SyncTrack]) -> Result<()> {
     match self {
-      SourceClient::Spotify(client) => client.add(playlist_uri, tracks).await,
       #[cfg(feature = "youtube")]
       SourceClient::YouTube(client) => client.add(playlist_uri, tracks).await,
+      #[cfg(not(feature = "youtube"))]
+      _ => match *self {},
     }
   }
 
   async fn remove(&self, playlist_uri: &str, keys: &[String]) -> Result<()> {
     match self {
-      SourceClient::Spotify(client) => client.remove(playlist_uri, keys).await,
       #[cfg(feature = "youtube")]
       SourceClient::YouTube(client) => client.remove(playlist_uri, keys).await,
+      #[cfg(not(feature = "youtube"))]
+      _ => match *self {},
     }
   }
 }
 
 /// Whether two playlist names are the same, trimmed and ignoring case.
+#[cfg(feature = "youtube")]
 pub(crate) fn same_name(left: &str, right: &str) -> bool {
   left.trim().eq_ignore_ascii_case(right.trim())
 }
@@ -179,17 +181,13 @@ pub(crate) fn missing_sync_feature(source: Source) -> Option<&'static str> {
     Source::YouTube | Source::Bandcamp | Source::SoundCloud => {
       (!cfg!(feature = "youtube")).then_some("youtube")
     }
-    Source::Spotify => None,
   }
 }
 
 /// A client for one endpoint, or why it cannot be opened now.
+#[cfg_attr(not(feature = "youtube"), allow(unused_variables))]
 pub(crate) async fn for_source(endpoint: &Endpoint, ctx: &SyncContext) -> Result<SourceClient> {
   match endpoint.source {
-    Source::Spotify => ctx
-      .spotify
-      .map(|_| SourceClient::Spotify(Box::new(spotify::SpotifyClient)))
-      .ok_or_else(|| anyhow!(SyncReason::SpotifyNotConnected)),
     #[cfg(feature = "youtube")]
     Source::YouTube => Ok(SourceClient::YouTube(youtube::YouTubeSyncClient::new(
       crate::infra::youtube::dispatch::build_source(&ctx.app).await,
@@ -287,15 +285,14 @@ pub async fn run_guarded(
 }
 
 /// Start a run on a detached task, for the `IoEvent` handler.
-pub fn spawn_run(spotify: Option<SpotifyLogin>, app: Arc<Mutex<App>>, retry_unmatched: bool) {
-  let ctx = SyncContext::new(spotify, app);
+pub fn spawn_run(app: Arc<Mutex<App>>, retry_unmatched: bool) {
+  let ctx = SyncContext::new(app);
   tokio::spawn(run_guarded(ctx, None, false, retry_unmatched));
 }
 
 /// Refresh the sidebar list of `source` after a playlist was created there.
 fn refresh_playlists_event(source: Source) -> Option<IoEvent> {
   match source {
-    Source::Spotify => Some(IoEvent::GetPlaylists),
     // The YouTube client reloads the sidebar itself after every write.
     Source::YouTube | Source::Bandcamp | Source::SoundCloud => None,
   }
@@ -352,13 +349,8 @@ pub async fn link_guarded(ctx: SyncContext, master: Endpoint, mirror: Source) {
 }
 
 /// Start [`link_guarded`] on a detached task, for the `IoEvent` handler.
-pub fn spawn_link(
-  spotify: Option<SpotifyLogin>,
-  app: Arc<Mutex<App>>,
-  master: Endpoint,
-  mirror: Source,
-) {
-  let ctx = SyncContext::new(spotify, app);
+pub fn spawn_link(app: Arc<Mutex<App>>, master: Endpoint, mirror: Source) {
+  let ctx = SyncContext::new(app);
   tokio::spawn(link_guarded(ctx, master, mirror));
 }
 

@@ -64,7 +64,6 @@ pub struct ViewState {
   /// The play queue screen's row under the highlight: user rows first, then the algo buffer.
   pub play_queue_cursor: usize,
   pub selected_playlist_index: Option<usize>,
-  pub active_playlist_index: Option<usize>,
   pub saved_album_tracks_index: usize,
   pub album_list_index: usize,
   pub artists_list_index: usize,

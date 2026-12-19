@@ -145,7 +145,7 @@ async fn run_sync(boot: Boot, matches: &ArgMatches) -> Result<()> {
   // Held (unread) for the length of the command; see the field doc on `Boot`.
   let _sync_io_rx = boot.sync_io_rx;
   let args = cli::sync_args(matches);
-  let ctx = crate::infra::playlist_sync::SyncContext::new(boot.spotify, Arc::clone(&app));
+  let ctx = crate::infra::playlist_sync::SyncContext::new(Arc::clone(&app));
   let run = crate::infra::playlist_sync::run_guarded(ctx, args.link, args.dry_run, true);
   let report = tokio::spawn(run)
     .await

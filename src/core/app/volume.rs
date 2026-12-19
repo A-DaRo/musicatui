@@ -143,29 +143,6 @@ impl App {
         return;
       }
       // Use native streaming player for instant control (bypasses event channel latency)
-      #[cfg(feature = "streaming")]
-      if self.is_native_streaming_active_for_playback() {
-        if let Some(ref player) = self.streaming_player {
-          player.set_volume(next_volume);
-
-          // Update UI state immediately
-          if let Some(ctx) = &mut self.current_playback_context {
-            ctx.device.volume_percent = Some(next_volume.into());
-          }
-          self.runtime_state.volume_percent = next_volume;
-          self.schedule_state_save(PersistedRuntimeState::volume_percent(next_volume));
-          self.pending_volume = Some(next_volume);
-
-          // Notify MPRIS clients of the change (VolumeChanged is never emitted by
-          // librespot for local mixer changes, so this is the only way the
-          // Volume D-Bus property stays in sync)
-          #[cfg(all(feature = "mpris", target_os = "linux"))]
-          if let Some(ref mpris) = self.mpris_manager {
-            mpris.set_volume(next_volume);
-          }
-          return;
-        }
-      }
 
       self.queue_api_volume(next_volume);
     }
@@ -199,29 +176,6 @@ impl App {
         return;
       }
       // Use native streaming player for instant control (bypasses event channel latency)
-      #[cfg(feature = "streaming")]
-      if self.is_native_streaming_active_for_playback() {
-        if let Some(ref player) = self.streaming_player {
-          player.set_volume(next_volume);
-
-          // Update UI state immediately
-          if let Some(ctx) = &mut self.current_playback_context {
-            ctx.device.volume_percent = Some(next_volume.into());
-          }
-          self.runtime_state.volume_percent = next_volume;
-          self.schedule_state_save(PersistedRuntimeState::volume_percent(next_volume));
-          self.pending_volume = Some(next_volume);
-
-          // Notify MPRIS clients of the change (VolumeChanged is never emitted by
-          // librespot for local mixer changes, so this is the only way the
-          // Volume D-Bus property stays in sync)
-          #[cfg(all(feature = "mpris", target_os = "linux"))]
-          if let Some(ref mpris) = self.mpris_manager {
-            mpris.set_volume(next_volume);
-          }
-          return;
-        }
-      }
 
       self.queue_api_volume(next_volume);
     }
@@ -260,29 +214,6 @@ impl App {
         return;
       }
       // Use native streaming player for instant control (bypasses event channel latency)
-      #[cfg(feature = "streaming")]
-      if self.is_native_streaming_active_for_playback() {
-        if let Some(ref player) = self.streaming_player {
-          player.set_volume(next_volume_u8);
-
-          // Update UI state immediately
-          if let Some(ctx) = &mut self.current_playback_context {
-            ctx.device.volume_percent = Some(next_volume_u8.into());
-          }
-          self.runtime_state.volume_percent = next_volume_u8;
-          self.schedule_state_save(PersistedRuntimeState::volume_percent(next_volume_u8));
-          self.pending_volume = Some(next_volume_u8);
-
-          // Notify MPRIS clients of the change (VolumeChanged is never emitted by
-          // librespot for local mixer changes, so this is the only way the
-          // Volume D-Bus property stays in sync)
-          #[cfg(all(feature = "mpris", target_os = "linux"))]
-          if let Some(ref mpris) = self.mpris_manager {
-            mpris.set_volume(next_volume_u8);
-          }
-          return;
-        }
-      }
 
       self.queue_api_volume(next_volume_u8);
     }
@@ -292,20 +223,6 @@ impl App {
 #[cfg(test)]
 mod tests {
   use crate::core::app::test_support::*;
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn a_volume_change_on_the_parked_device_sends_no_web_api_volume() {
-    let (mut app, rx, _recovery_rx) = parked_native_app();
-
-    app.increase_volume();
-
-    assert!(rx.try_recv().is_err());
-    assert!(app.pending_volume.is_none());
-    app.native_backend_pending = true;
-    app.increase_volume();
-    assert_eq!(app.status_message(), Some("Reconnecting native streaming…"));
-  }
 
   // Regression for transport-4: with no Spotify device volume and no pending
   // volume (the state while a decoded source plays, and the whole slim build),

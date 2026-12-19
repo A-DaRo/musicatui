@@ -1428,7 +1428,6 @@ fn card_badge(
 fn listen_source(record: &ListenRecord) -> Option<Source> {
   let (scheme, _) = record.item_uri.as_deref()?.split_once(':')?;
   Some(match scheme {
-    "spotify" => Source::Spotify,
     "youtube" => Source::YouTube,
     "bandcamp" => Source::Bandcamp,
     "soundcloud" => Source::SoundCloud,
@@ -4350,7 +4349,7 @@ mod tests {
   #[test]
   fn the_card_names_the_three_services_with_the_most_listens() {
     let mut listens: Vec<ListenRecord> = (0..300)
-      .map(|_| record_from(Some("spotify:track:a")))
+      .map(|_| record_from(Some("bandcamp:track:a")))
       .collect();
     listens.extend((0..96).map(|_| record_from(Some("soundcloud:track:1"))));
     listens.extend((0..2).map(|_| record_from(Some("youtube:video:x"))));
@@ -4360,7 +4359,7 @@ mod tests {
 
     assert_eq!(
       source_shares(&listens, &crate::core::i18n::EN),
-      "Spotify 75% · SoundCloud 24% · YouTube <1%"
+      "Bandcamp 75% · SoundCloud 24% · YouTube <1%"
     );
   }
 
@@ -4388,11 +4387,11 @@ mod tests {
 
   #[test]
   fn the_share_card_has_the_sources_and_the_site_in_the_page_and_on_the_canvas() {
-    let listens = [record_at(3, 60_000, true)];
+    let listens = [record_from(Some("youtube:video:x"))];
     let html = render_history_recap_html(RecapPeriod::Year, &listens, RecapPeriod::All, &listens);
 
-    assert!(html.contains(r#"<span id="card-sources" class="stat-value">Spotify 100%</span>"#));
-    assert!(html.contains(r#"sources: "Spotify 100%""#));
+    assert!(html.contains(r#"<span id="card-sources" class="stat-value">YouTube 100%</span>"#));
+    assert!(html.contains(r#"sources: "YouTube 100%""#));
     assert!(html.contains("54, 'Sources', card.sources);"));
     assert!(html.contains(r#"<span id="card-period" class="period-badge">2026</span>"#));
     assert!(html.contains(r#"period: "2026", track:"#));

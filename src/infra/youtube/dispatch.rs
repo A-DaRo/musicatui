@@ -251,17 +251,6 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       teardown_youtube(app).await;
       false
     }
-    #[cfg(feature = "streaming")]
-    IoEvent::ReplayStartPlayback(request) => {
-      // A dead replay (expired, or its request cancelled or superseded in
-      // flight) must not stop the YouTube session; the network handler applies
-      // the same rule.
-      if app.lock().await.retire_expired_replay(request) {
-        return true;
-      }
-      teardown_youtube(app).await;
-      false
-    }
     IoEvent::PausePlayback => set_paused(app, true).await,
     IoEvent::Seek(position_ms) => match player(app).await {
       Some(p) => {
@@ -934,8 +923,6 @@ async fn set_paused(app: &Arc<Mutex<App>>, paused: bool) -> bool {
 async fn release_other_backends(app: &Arc<Mutex<App>>) {
   // Take the sink from native Spotify so no rebuild resumes it under this
   // source.
-  #[cfg(feature = "streaming")]
-  app.lock().await.release_native_for_decoded();
   let players = app
     .lock()
     .await
@@ -2053,13 +2040,13 @@ mod tests {
     app
       .lock()
       .await
-      .set_active_source(crate::core::source::Source::Spotify);
+      .set_active_source(crate::core::source::Source::SoundCloud);
     let _ = finish_tx.send(());
     // The switch aborts the search, so the task may end cancelled.
     let _ = task.await;
 
     let guard = app.lock().await;
-    assert_eq!(guard.active_source, crate::core::source::Source::Spotify);
+    assert_eq!(guard.active_source, crate::core::source::Source::SoundCloud);
     assert!(guard.search_results().tracks.is_none());
     assert!(guard.search_results().query.is_none());
   }
@@ -2077,7 +2064,7 @@ mod tests {
       guard.set_active_source(Source::YouTube);
       let generation = guard.begin_youtube_search();
       let rev = guard.source_revision();
-      guard.set_active_source(Source::Spotify);
+      guard.set_active_source(Source::SoundCloud);
       *app.lock().await = guard;
       (generation, rev)
     };
@@ -2085,7 +2072,7 @@ mod tests {
     let event = IoEvent::GetYouTubeSearchResults("Kygo".to_string(), stale_rev, generation);
     assert!(route_youtube_event(&app, &event).await);
     let guard = app.lock().await;
-    assert_eq!(guard.active_source, Source::Spotify);
+    assert_eq!(guard.active_source, Source::SoundCloud);
     assert!(
       !guard.is_source_search_running(),
       "a search queued before the source switch must not start"
@@ -2225,7 +2212,7 @@ mod tests {
 
     assert!(handled);
     assert!(app.lock().await.is_source_search_running());
-    app.lock().await.set_active_source(Source::Spotify);
+    app.lock().await.set_active_source(Source::SoundCloud);
   }
 
   #[tokio::test]
@@ -2278,7 +2265,7 @@ mod tests {
     .await
     .expect("the newest search starts");
 
-    app.lock().await.set_active_source(Source::Spotify);
+    app.lock().await.set_active_source(Source::SoundCloud);
 
     assert!(!app.lock().await.is_source_search_running());
     tokio::time::timeout(Duration::from_secs(5), dropped_rx)

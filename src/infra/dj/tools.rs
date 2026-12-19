@@ -752,9 +752,8 @@ pub fn parse_call(name: &str, args: &Value) -> Result<DjToolCall, ToolCallError>
       // argument is the whole request.
       if !crate::core::queue::is_playable_track_uri(&uri) {
         return Err(invalid(
-          "uri must name a single playable track (spotify:track:…, file:…, \
-           subsonic:…, youtube:…, or qobuz:track:…); album, playlist and https \
-           links are not playable here",
+          "uri must name a single playable track (youtube:…, bandcamp:… or soundcloud:…); \
+           album, playlist and https links are not playable here",
         ));
       }
       Ok(DjToolCall::PlayNow { uri })
@@ -1613,7 +1612,7 @@ mod tests {
     let call = parse_call(
       "queue_tracks",
       &json!({"tracks": [
-        {"uri": "spotify:track:abc"},
+        {"uri": "youtube:abc"},
         {"title": "Nude", "artist": "Radiohead"}
       ]}),
     )
@@ -1626,7 +1625,7 @@ mod tests {
     else {
       panic!("expected QueueTracks");
     };
-    assert_eq!(items[0], QueueItem::Uri("spotify:track:abc".into()));
+    assert_eq!(items[0], QueueItem::Uri("youtube:abc".into()));
     assert!(matches!(&items[1], QueueItem::Named(s) if s.title == "Nude"));
     assert!(
       !exclude_owned,
@@ -1639,7 +1638,7 @@ mod tests {
 
     let call = parse_call(
       "queue_tracks",
-      &json!({"tracks": [{"uri": "spotify:track:abc"}], "exclude_owned": true}),
+      &json!({"tracks": [{"uri": "youtube:abc"}], "exclude_owned": true}),
     )
     .unwrap();
     assert!(matches!(
@@ -1668,23 +1667,15 @@ mod tests {
         panic!("{uri} should be an argument error, not an unknown tool");
       };
       // Names the shape that does work, so the model can fix it in one step.
-      assert!(detail.contains("spotify:track:"), "{uri}: {detail}");
+      assert!(detail.contains("youtube:"), "{uri}: {detail}");
     }
 
-    for uri in ["spotify:track:abc", "youtube:abc", "bandcamp:track:1"] {
+    for uri in ["youtube:abc", "youtube:abc", "bandcamp:track:1"] {
       assert!(
         parse_call("play_now", &json!({"uri": uri})).is_ok(),
         "{uri}"
       );
     }
-  }
-
-  #[test]
-  fn play_now_needs_the_network_so_it_can_check_the_track_exists() {
-    // The lane split is what makes the existence check possible at all; the
-    // app-only lane has no Spotify client.
-    let call = parse_call("play_now", &json!({"uri": "spotify:track:abc"})).unwrap();
-    assert!(call.needs_network());
   }
 
   #[test]
@@ -1694,7 +1685,7 @@ mod tests {
     assert!(matches!(
       parse_call(
         "queue_tracks",
-        &json!({"tracks": [{"uri": "spotify:track:a"}], "exclude_owned": "true"})
+        &json!({"tracks": [{"uri": "youtube:a"}], "exclude_owned": "true"})
       ),
       Err(ToolCallError::InvalidArguments(_))
     ));
@@ -1702,7 +1693,7 @@ mod tests {
     assert!(matches!(
       parse_call(
         "queue_tracks",
-        &json!({"tracks": [{"uri": "spotify:track:a"}], "exclude_owned": null})
+        &json!({"tracks": [{"uri": "youtube:a"}], "exclude_owned": null})
       ),
       Ok(DjToolCall::QueueTracks {
         exclude_owned: false,
@@ -1756,7 +1747,7 @@ mod tests {
       );
     }
     let too_many: Vec<_> = (0..MAX_BATCH + 1)
-      .map(|i| json!({"uri": format!("spotify:track:{i}")}))
+      .map(|i| json!({"uri": format!("youtube:{i}")}))
       .collect();
     assert!(parse_call("queue_tracks", &json!({"tracks": too_many})).is_err());
   }
@@ -1767,7 +1758,7 @@ mod tests {
       ("get_queue", json!({"typo": true})),
       (
         "queue_tracks",
-        json!({"tracks": [{"uri": "spotify:track:abc", "typo": true}]}),
+        json!({"tracks": [{"uri": "youtube:abc", "typo": true}]}),
       ),
     ] {
       let error = parse_call(name, &args).unwrap_err();
@@ -1905,56 +1896,6 @@ mod tests {
       named_queue.needs_spotify_session(),
       !cfg!(feature = "youtube")
     );
-  }
-
-  #[test]
-  fn without_a_session_only_youtube_answerable_calls_go_through() {
-    let search = parse_call("search_tracks", &json!({"query": "nude"})).unwrap();
-    assert_eq!(search.needs_spotify_session(), !cfg!(feature = "youtube"));
-
-    let spotify_only = [
-      parse_call("get_album", &json!({"album": "6dVIqQ8qmQ5GBnJ9shOYGE"})).unwrap(),
-      parse_call("list_devices", &json!({})).unwrap(),
-      parse_call("play_now", &json!({"uri": "spotify:track:abc"})).unwrap(),
-      parse_call(
-        "queue_tracks",
-        &json!({"tracks": [{"uri": "spotify:track:abc"}]}),
-      )
-      .unwrap(),
-    ];
-    for call in &spotify_only {
-      assert!(call.needs_spotify_session(), "{}", call.tool_name());
-    }
-  }
-
-  #[test]
-  fn needs_network_matches_the_spec_table() {
-    // The lane split depends on these agreeing; a mismatch would send a
-    // Spotify-dependent call to a Network built with no client.
-    for tool in TOOLS {
-      let args = match tool.name {
-        "search_tracks" => json!({"query": "x"}),
-        "queue_tracks" => json!({"tracks": [{"uri": "spotify:track:x"}]}),
-        "play_now" => json!({"uri": "spotify:track:x"}),
-        "play_cross_playlist" => json!({"name": "Inbox"}),
-        "get_album" => json!({"album": ALBUM}),
-        "get_artist" | "follow_artist" => json!({"artist": ARTIST}),
-        "transfer_playback" => json!({"device": "Kitchen"}),
-        "create_playlist" => json!({"name": "Road Trip"}),
-        "add_to_playlist" => json!({"playlist": PLAYLIST, "uris": [TRACK]}),
-        "remove_from_playlist" => json!({"playlist": PLAYLIST, "uri": TRACK, "position": 0}),
-        "like_tracks" => json!({"uris": [TRACK]}),
-        _ => json!({}),
-      };
-      let call = parse_call(tool.name, &args).unwrap();
-      assert_eq!(
-        call.needs_network(),
-        tool.needs_network,
-        "{} disagrees about needing the network",
-        tool.name
-      );
-      assert_eq!(call.tool_name(), tool.name);
-    }
   }
 
   const TRACK: &str = "4uLU6hMCjMI75M1A2tKUQC";

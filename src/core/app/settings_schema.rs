@@ -125,7 +125,7 @@ pub(crate) fn setting_requirement(id: &str) -> Requirement {
     | "keys.copy_album_url" => Requirement::SpotifySession,
     "keys.like_track" => Requirement::Capability(Capability::Like),
     "keys.search" => Requirement::Capability(Capability::Search),
-    "keys.pin_playlist" => Requirement::BrowseSource(Source::Spotify),
+    "keys.pin_playlist" => Requirement::SpotifySession,
     _ => Requirement::None,
   }
 }
@@ -398,65 +398,6 @@ impl App {
           .behavior_volume_follows_system_description
           .to_string(),
         value: SettingValue::Bool(self.user_config.behavior.volume_follows_system),
-      },
-      #[cfg(feature = "streaming")]
-      SettingItem {
-        id: "behavior.enable_streaming".to_string(),
-        name: strings.behavior_enable_streaming_name.to_string(),
-        description: strings.behavior_enable_streaming_description.to_string(),
-        value: SettingValue::Bool(self.user_config.behavior.enable_streaming),
-      },
-      #[cfg(feature = "streaming")]
-      SettingItem {
-        id: "behavior.streaming_device_name".to_string(),
-        name: strings.behavior_streaming_device_name_name.to_string(),
-        description: strings
-          .behavior_streaming_device_name_description
-          .to_string(),
-        value: SettingValue::String(self.user_config.behavior.streaming_device_name.clone()),
-      },
-      #[cfg(feature = "streaming")]
-      SettingItem {
-        id: "behavior.streaming_bitrate".to_string(),
-        name: strings.behavior_streaming_bitrate_name.to_string(),
-        description: strings.behavior_streaming_bitrate_description.to_string(),
-        value: SettingValue::Cycle(
-          self.user_config.behavior.streaming_bitrate.to_string(),
-          crate::core::user_config::STREAMING_BITRATES,
-        ),
-      },
-      #[cfg(feature = "streaming")]
-      SettingItem {
-        id: "behavior.streaming_audio_cache".to_string(),
-        name: strings.behavior_streaming_audio_cache_name.to_string(),
-        description: strings
-          .behavior_streaming_audio_cache_description
-          .to_string(),
-        value: SettingValue::Bool(self.user_config.behavior.streaming_audio_cache),
-      },
-      #[cfg(feature = "streaming")]
-      SettingItem {
-        id: "behavior.streaming_audio_cache_limit".to_string(),
-        name: strings
-          .behavior_streaming_audio_cache_limit_name
-          .to_string(),
-        description: strings
-          .behavior_streaming_audio_cache_limit_description
-          .to_string(),
-        value: SettingValue::String(
-          self
-            .user_config
-            .behavior
-            .streaming_audio_cache_limit
-            .clone(),
-        ),
-      },
-      #[cfg(feature = "streaming")]
-      SettingItem {
-        id: "behavior.streaming_autoplay".to_string(),
-        name: strings.behavior_streaming_autoplay_name.to_string(),
-        description: strings.behavior_streaming_autoplay_description.to_string(),
-        value: SettingValue::Bool(self.user_config.behavior.streaming_autoplay),
       },
       #[cfg(feature = "youtube")]
       SettingItem {
@@ -1466,27 +1407,6 @@ mod tests {
     assert_eq!(setting_requirement("keys.jump_to_end"), Requirement::None);
     app.spotify_connected = true;
     assert!(app.availability(requirement).is_available());
-  }
-
-  #[test]
-  fn the_playlist_pin_key_row_stays_visible_and_only_needs_spotify_browse_scope() {
-    let mut app = keybinding_rows_with_f5_help_and_home_search();
-    assert_eq!(
-      key_row(&app, "keys.pin_playlist"),
-      SettingValue::Key("t".into())
-    );
-    let requirement = setting_requirement("keys.pin_playlist");
-    assert_eq!(requirement, Requirement::BrowseSource(Source::Spotify));
-    assert!(!app.spotify_connected);
-
-    for source in Source::ALL {
-      app.active_source = source;
-      assert!(offered(&app, "keys.pin_playlist"));
-      assert_eq!(
-        app.availability(requirement).is_available(),
-        source == Source::Spotify
-      );
-    }
   }
 
   #[test]

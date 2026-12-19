@@ -65,16 +65,9 @@ impl Clipboard {
     match *self {}
   }
 }
-#[cfg(any(test, feature = "streaming"))]
+#[cfg(test)]
 use chrono::Utc;
 use log::info;
-#[cfg(feature = "streaming")]
-use rspotify::model::{
-  context::Actions,
-  device::Device,
-  enums::{CurrentlyPlayingType, RepeatState},
-  DeviceType,
-};
 
 use crate::infra::queue::RepeatMode;
 
@@ -171,10 +164,6 @@ pub use lyrics::*;
 pub use models::*;
 pub use multi_search::*;
 pub use native_backend::*;
-#[cfg(feature = "streaming")]
-pub use native_recovery::*;
-#[cfg(feature = "streaming")]
-pub(crate) use native_shuffle::*;
 pub use offline::*;
 pub use playback_routing::*;
 pub use player_view::*;
@@ -277,13 +266,6 @@ pub struct App {
   /// [`Self::queue_owns_playback`] accessor.
   #[cfg(feature = "queue")]
   pub queue_now: Option<crate::infra::queue::QueueNowPlaying>,
-  /// Bounded retry guard for the native-Spotify queue slot. When a queued
-  /// Spotify track is playing via a direct `player.load` (no Spirc context) and
-  /// Spirc self-advances to a different track, the player-event handler reissues
-  /// the queued track and increments this. Reset to 0 each time a new Spotify
-  /// queue slot is published; capped so a genuinely-gone track can't loop.
-  #[cfg(feature = "streaming")]
-  pub spotify_queue_guard_reloads: u8,
   /// Whether the queue slot should be playing. Set on a Spotify slot's publish
   /// and on a user skip, flipped by the slot's pause/resume transport arms,
   /// cleared by a device removal; read by the paths that stage the next
@@ -381,12 +363,6 @@ pub struct App {
   /// that stops ticking shows a loud error instead of a frozen playbar.
   last_tick_at: Instant,
   pub seek_ms: Option<u128>,
-  /// Last time a native seek was actually sent to the player (for throttling)
-  #[cfg(feature = "streaming")]
-  pub last_native_seek: Option<Instant>,
-  /// Pending seek position to send to player (throttled to avoid overwhelming librespot)
-  #[cfg(feature = "streaming")]
-  pending_native_seek: Option<u32>,
   /// Last time an API seek was sent (for throttling external device control)
   last_api_seek: Option<Instant>,
   /// Pending seek position for API (throttled to avoid overwhelming Spotify API)
@@ -506,20 +482,9 @@ pub struct App {
   /// Native playback state - updated by player events, used when streaming is active
   /// This is more reliable than current_playback_context.is_playing during native streaming
   pub native_is_playing: Option<bool>,
-  /// librespot's last reported position, which the tick moves on between reports.
-  #[cfg(feature = "streaming")]
-  native_clock: Option<NativeClock>,
   /// Tracks whether the current native playback was started from a Spotify context
   /// or from a raw URI-list/native-only route.
   pub native_playback_origin: Option<NativePlaybackOrigin>,
-  /// The app-owned native-Spotify shuffle session, when client-side shuffle
-  /// owns the current native playback (see [`NativeSpotifyShuffleSession`]).
-  #[cfg(feature = "streaming")]
-  pub native_spotify_shuffle: Option<NativeSpotifyShuffleSession>,
-  /// Monotonic generation for [`Self::native_spotify_shuffle`]; bumped on every
-  /// session create/clear so stale background fetches are discarded.
-  #[cfg(feature = "streaming")]
-  native_shuffle_generation: u64,
   /// Prevent idle/sleep during playback
   #[cfg(not(any(target_os = "android", target_os = "ios")))]
   keepawake: keep_awake::KeepAwake,
@@ -529,15 +494,6 @@ pub struct App {
   /// Whether a native device activation is still in progress
   #[allow(dead_code)]
   pub native_activation_pending: bool,
-  /// Another device took playback over; the idle poll must not reclaim it (#693)
-  #[cfg(feature = "streaming")]
-  native_handed_off: bool,
-  /// The unavailable-track guard stopped librespot; only a new load plays again
-  #[cfg(feature = "streaming")]
-  native_unavailable_halt: bool,
-  /// A bare resume already tried to pull the handed-off playback back
-  #[cfg(feature = "streaming")]
-  native_handoff_resume_tried: bool,
   /// Spotify's Made For You page; `None` until the first fetch lands.
   discover_shelves: Option<Vec<DiscoverShelf>>,
   discover_loading: bool,
@@ -646,9 +602,6 @@ pub struct App {
   /// the status bar into error mode, where `set_status_message` refuses to
   /// overwrite it and every ordinary message is dropped for the rest of the run.
   state_save_error_reported: bool,
-  /// Reference to the native streaming player for direct control (bypasses event channel)
-  #[cfg(feature = "streaming")]
-  pub streaming_player: Option<Arc<crate::infra::player::StreamingPlayer>>,
   /// Player-global repeat mode for the decoded (non-Spotify) sources
   /// (Local / Subsonic / YouTube). Decoded sources have no Spotify
   /// `current_playback_context`, so their repeat lives here instead of in
@@ -678,48 +631,6 @@ pub struct App {
   /// is `None` for a source the user asked for.
   #[cfg(any(test, feature = "audio-decode"))]
   decoded_sink_claim: Option<Source>,
-  /// Sender used to recover native streaming when a stale/disconnected player is detected.
-  #[cfg(feature = "streaming")]
-  pub streaming_recovery_tx:
-    Option<tokio::sync::mpsc::UnboundedSender<crate::infra::player::StreamingRecoveryRequest>>,
-  /// A StartPlayback request parked while no usable backend exists (native
-  /// session recovering, or startup init still materializing one). Replayed
-  /// once the backend is ready so the user's press isn't silently dropped.
-  #[cfg(feature = "streaming")]
-  pub pending_start_playback: Option<StartPlaybackRequest>,
-  /// True while a native backend may materialize soon (recovery in flight, or
-  /// the deferred startup init still running). While set, a playback request
-  /// that finds no active device parks itself for replay instead of routing
-  /// to the full-screen error.
-  #[cfg(feature = "streaming")]
-  pub native_backend_pending: bool,
-  /// librespot was shut down for another source; the next Spotify start
-  /// rebuilds it.
-  #[cfg(feature = "streaming")]
-  native_parked: bool,
-  /// Armed when a native load is issued; a Playing/TrackChanged event disarms
-  /// it. If it fires, the session is a zombie (passes `is_connected` but
-  /// silently drops Spirc commands) and recovery is forced.
-  #[cfg(feature = "streaming")]
-  pub native_load_watchdog: Option<Instant>,
-  /// Durable native playback intent, independent of the current librespot
-  /// Session/Spirc instance. Used to restore the exact track or in-flight
-  /// transition after a transport-level recovery.
-  #[cfg(feature = "streaming")]
-  pub native_playback_recovery: Option<NativePlaybackRecoverySnapshot>,
-  /// A restore command has been issued for this generation and is waiting for
-  /// a matching Playing/Paused event from the replacement player.
-  #[cfg(feature = "streaming")]
-  pub native_restore_pending: Option<NativePlaybackRestoreAttempt>,
-  /// Identity of the currently requested native backend rebuild; see
-  /// `native_recovery_generation()` and `begin_native_recovery()`.
-  #[cfg(feature = "streaming")]
-  native_recovery_generation: u64,
-  #[cfg(feature = "streaming")]
-  native_rebuild_started_at: Option<Instant>,
-  /// Identity of the restore snapshot a native start/restore was issued for.
-  #[cfg(feature = "streaming")]
-  native_playback_generation: u64,
   /// Reference to MPRIS manager for emitting Seeked signals after native seeks
   #[cfg(all(feature = "mpris", target_os = "linux"))]
   pub mpris_manager: Option<Arc<crate::infra::mpris::MprisManager>>,
@@ -826,9 +737,5 @@ impl App {
     self.io_tx = None;
     // App-side rebuild requests stop here; the install check refuses any
     // build that a player handler still starts.
-    #[cfg(feature = "streaming")]
-    {
-      self.streaming_recovery_tx = None;
-    }
   }
 }

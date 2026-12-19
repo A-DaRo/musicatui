@@ -680,12 +680,7 @@ fn draw_search_body(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
     };
 
     if playlists.is_empty() {
-      // The warning explains Spotify search results, so only a Spotify scope shows it.
-      let warning_text = if app.active_source == crate::core::source::Source::Spotify {
-        app.strings().screens.spotify_playlist_warning
-      } else {
-        ""
-      };
+      let warning_text = "";
       let warning_paragraph = Paragraph::new(warning_text)
         .wrap(Wrap { trim: true })
         .style(Style::default().fg(app.user_config.theme.hint.into()))
@@ -861,62 +856,6 @@ mod tests {
       .flat_map(|y| (0..area.width).map(move |x| (x, y)))
       .filter_map(|(x, y)| buffer.cell((x, y)).map(|c| c.symbol().to_string()))
       .collect()
-  }
-
-  /// The Spotify layout is untouched for the default source.
-  #[test]
-  fn spotify_results_still_render_five_blocks() {
-    let app = App::default();
-    let content = rendered(&app, Rect::new(0, 0, 90, 30));
-    for spotify_panel in ["Songs", "Artists", "Albums", "Playlists", "Podcasts"] {
-      assert!(
-        content.contains(spotify_panel),
-        "{spotify_panel} panel should render under Spotify: {content}"
-      );
-    }
-  }
-
-  #[test]
-  fn search_album_types_translate_without_changing_album_titles() {
-    use crate::core::i18n::Language;
-    use crate::core::plugin_api::AlbumInfo;
-    use unicode_width::UnicodeWidthStr;
-    let mut app = App::default();
-    app.set_search_results(crate::core::app::SearchResult {
-      albums: Some(crate::core::pagination::Paged {
-        items: vec![AlbumInfo {
-          name: "single {title}".into(),
-          album_type: Some("single".into()),
-          ..Default::default()
-        }],
-        total: 1,
-        ..Default::default()
-      }),
-      ..Default::default()
-    });
-    for language in [Language::En, Language::ZhHans, Language::ZhHant] {
-      app.user_config.behavior.language = language;
-      app.refresh_language();
-      let mut terminal = Terminal::new(TestBackend::new(180, 40)).unwrap();
-      terminal
-        .draw(|frame| draw_search_results(frame, &app, frame.area()))
-        .unwrap();
-      let buffer = terminal.backend().buffer();
-      let mut text = String::new();
-      for y in 0..40 {
-        let mut x = 0;
-        while x < 180 {
-          let symbol = buffer[(x, y)].symbol();
-          text.push_str(symbol);
-          x += symbol.width().max(1) as u16;
-        }
-      }
-      assert!(text.contains("single {title}"), "{text}");
-      assert!(
-        text.contains(&format!("({})", app.strings().screens.album_type_single)),
-        "{text}"
-      );
-    }
   }
 }
 

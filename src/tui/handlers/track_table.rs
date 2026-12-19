@@ -380,36 +380,6 @@ mod tests {
     }
   }
 
-  /// A Spotify playback context on some non-native device. In a slim (no
-  /// streaming) build, any Spotify context reads as an external device.
-  #[allow(deprecated)]
-  fn external_spotify_context() -> rspotify::model::context::CurrentPlaybackContext {
-    use rspotify::model::{
-      context::{Actions, CurrentPlaybackContext},
-      CurrentlyPlayingType, Device, DeviceType, RepeatState,
-    };
-    CurrentPlaybackContext {
-      device: Device {
-        id: Some("external-device".to_string()),
-        is_active: true,
-        is_private_session: false,
-        is_restricted: false,
-        name: "Phone".to_string(),
-        _type: DeviceType::Smartphone,
-        volume_percent: Some(50),
-      },
-      repeat_state: RepeatState::Off,
-      shuffle_state: false,
-      context: None,
-      timestamp: Utc::now(),
-      progress: None,
-      is_playing: true,
-      item: None,
-      currently_playing_type: CurrentlyPlayingType::Track,
-      actions: Actions::default(),
-    }
-  }
-
   fn playlist_item(position: u32, id: &str, name: &str) -> (u32, PlayableInfo) {
     (
       position,
@@ -551,37 +521,6 @@ mod tests {
       Some("spotify:track:0000000000000000000004")
     );
     assert!(rx.try_recv().is_err());
-  }
-
-  #[test]
-  fn saved_tracks_queue_on_external_device_dispatches_web_api_add() {
-    let (mut app, rx) = app_with_saved_tracks();
-    let page = saved_tracks_page(
-      0,
-      &["0000000000000000000001", "0000000000000000000002"],
-      false,
-    );
-    app
-      .library_mut()
-      .saved_tracks
-      .upsert_page_by_offset(page.clone());
-    app.library_mut().saved_tracks.index = 0;
-    app.view.track_table_index = 1;
-    app.track_table.tracks = page.items.to_vec();
-    // Simulate controlling an external Spotify Connect device: any Spotify
-    // context with no native streaming device counts as external in the slim
-    // build, so `z` keeps today's Web-API queue behavior.
-    app.current_playback_context = Some(external_spotify_context());
-
-    on_queue(&mut app);
-
-    match rx.recv().unwrap() {
-      IoEvent::AddItemToQueue(uri) => {
-        assert_eq!(uri, "spotify:track:0000000000000000000002");
-      }
-      other => panic!("unexpected event: {:?}", event_name(&other)),
-    }
-    assert!(app.native_queue.is_empty());
   }
 
   #[test]

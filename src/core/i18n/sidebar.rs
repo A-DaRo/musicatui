@@ -142,7 +142,6 @@ impl SidebarStrings {
   pub fn source_label(&self, source: crate::core::source::Source) -> &'static str {
     use crate::core::source::Source;
     match source {
-      Source::Spotify => self.spotify,
       Source::YouTube => self.youtube,
       Source::Bandcamp => self.bandcamp,
       Source::SoundCloud => self.soundcloud,

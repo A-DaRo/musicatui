@@ -123,8 +123,6 @@ macro_rules! feature_list {
 // fails when a feature is added to `Cargo.toml` without a line here.
 feature_list![
   "tui",
-  "spotify-session",
-  "streaming",
   "audio-viz",
   "audio-viz-cpal",
   "cover-art",
@@ -139,14 +137,6 @@ feature_list![
   "audio-decode-queue",
   "queue",
   "queue-download",
-  "alsa-backend",
-  "pulseaudio-backend",
-  "rodio-backend",
-  "portaudio-backend",
-  "jackaudio-backend",
-  "rodiojack-backend",
-  "sdl-backend",
-  "gstreamer-backend",
 ];
 
 /// The always-on startup line written once at the top of every log, so a bug
@@ -363,7 +353,7 @@ mod tests {
   #[test]
   fn every_cargo_feature_is_in_the_startup_header() {
     // The header list is hand-kept, and it fell behind once: release builds
-    // carried `soloist` while the header left it out (#949).
+    // carried a feature the header left out.
     // Scanned rather than parsed: the crate has no TOML parser, and adding one
     // for a test would change `Cargo.lock`. Lines are trimmed first so an
     // indented key still counts; continuation lines of a multi-line array start
@@ -379,7 +369,7 @@ mod tests {
       .filter_map(|line| line.split_once('=').map(|(name, _)| name.trim()))
       .filter(|name| !matches!(*name, "default" | "all-sources"))
       .collect();
-    assert!(declared.contains(&"soloist"), "parsed {declared:?}");
+    assert!(declared.contains(&"youtube"), "parsed {declared:?}");
 
     let missing: Vec<&str> = declared
       .iter()

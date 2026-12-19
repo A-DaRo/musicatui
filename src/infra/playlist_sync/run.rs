@@ -737,7 +737,7 @@ mod tests {
   fn link_at(id: &str, name: &str, master_uri: &str, mirrors: Vec<Mirror>) -> Link {
     Link {
       id: id.to_string(),
-      master: endpoint(Source::Spotify, master_uri, name),
+      master: endpoint(Source::SoundCloud, master_uri, name),
       mirrors,
     }
   }
@@ -1694,7 +1694,7 @@ mod tests {
       &clients,
       &app,
       &path,
-      endpoint(Source::Spotify, "spotify:playlist:1", "Road Trip"),
+      endpoint(Source::SoundCloud, "spotify:playlist:1", "Road Trip"),
       Source::YouTube,
     )
     .await
@@ -1731,7 +1731,7 @@ mod tests {
       &clients,
       &app,
       &path,
-      endpoint(Source::Spotify, "spotify:playlist:1", "Road Trip"),
+      endpoint(Source::SoundCloud, "spotify:playlist:1", "Road Trip"),
       Source::YouTube,
     )
     .await
@@ -1752,7 +1752,7 @@ mod tests {
     let (app, _rx) = test_app();
     let path = seeded_store(&dir, Vec::new());
     let clients = fake_clients(vec![("", FakeClient::default())]);
-    let master = endpoint(Source::Spotify, "spotify:playlist:1", "Road Trip");
+    let master = endpoint(Source::SoundCloud, "spotify:playlist:1", "Road Trip");
 
     let (first, _) = link_mirror(&clients, &app, &path, master.clone(), Source::YouTube)
       .await

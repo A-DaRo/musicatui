@@ -259,14 +259,6 @@ impl Driver {
   /// run inside a Tokio runtime: session persistence goes through
   /// `tokio::task::spawn_blocking`, which panics without one.
   pub fn tick(&mut self, app: &mut App, elapsed: Duration, env: TickEnv) {
-    #[cfg(feature = "streaming")]
-    if let Some(player) = app.streaming_player.clone() {
-      if let Some(error) = player.take_audio_backend_error(app.strings()) {
-        app.pause_native_playback();
-        app.set_status_message(error, 15);
-      }
-    }
-
     #[cfg(all(feature = "mpris", target_os = "linux"))]
     {
       let current_is_streaming_active = app.is_streaming_active;
@@ -287,8 +279,6 @@ impl Driver {
     }
     app.apply_system_volume();
 
-    #[cfg(feature = "streaming")]
-    app.flush_pending_native_seek();
     app.flush_pending_api_seek();
     app.flush_pending_source_seek();
     app.flush_pending_volume();
@@ -779,14 +769,7 @@ impl Driver {
     self.session_was_present = has_session;
 
     // Only the native position below reads the flag.
-    #[cfg(not(feature = "streaming"))]
     let _ = source_owns_playback;
-    #[cfg(feature = "streaming")]
-    if !source_owns_playback && app.is_streaming_active {
-      if let Some(position_ms) = app.native_position_ms(env.now) {
-        app.song_progress_ms = position_ms as u128;
-      }
-    }
     app.note_analysis_clock(playing, env.now);
     if app.pitch_view_shows() {
       app.step_pitch_levels(env.now, elapsed);

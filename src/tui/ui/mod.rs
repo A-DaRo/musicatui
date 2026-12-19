@@ -181,7 +181,6 @@ mod tests {
   use crate::core::pane::Pane;
   use ratatui::{backend::TestBackend, buffer::Buffer, Terminal};
   /// Every text cell of a rendered frame, one row per line.
-  #[cfg(not(feature = "spotify-session"))]
   fn frame_text(buffer: &Buffer) -> String {
     let area = buffer.area;
     (0..area.height)
@@ -192,7 +191,6 @@ mod tests {
 
   /// A build without Spotify opens on the Home screen at 120x40, with no
   /// Spotify, Welcome or DJ text anywhere on the screen.
-  #[cfg(not(feature = "spotify-session"))]
   #[test]
   fn a_build_without_spotify_opens_on_home_without_removed_screens() {
     let (width, height) = (120, 40);

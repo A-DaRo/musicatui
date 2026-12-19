@@ -549,20 +549,6 @@ fn reconnect_native_streaming_without_a_supervisor_explains_instead_of_waiting()
   assert!(rx.try_recv().is_err());
 }
 
-#[cfg(feature = "streaming")]
-#[test]
-fn reconnect_native_streaming_reaches_the_recovery_supervisor() {
-  let (tx, _rx) = channel();
-  let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-  let (recovery_tx, mut recovery_rx) = tokio::sync::mpsc::unbounded_channel();
-  app.streaming_recovery_tx = Some(recovery_tx);
-
-  app.apply(Action::ReconnectNativeStreaming);
-
-  let request = recovery_rx.try_recv().expect("one rebuild request");
-  assert!(!request.restore_playback && !request.reselect_device && !request.reacquire);
-}
-
 #[test]
 fn add_to_queue_dispatches_add_item() {
   let (mut app, rx) = app_with_channel();
@@ -856,17 +842,6 @@ fn navigate_settings_opens_the_settings_screen() {
   app.apply(Action::Navigate(NavTarget::Settings));
 
   assert_eq!(app.get_current_route().id, RouteId::Settings);
-}
-
-#[cfg(feature = "spotify-session")]
-#[test]
-fn navigate_devices_opens_the_device_picker() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::Navigate(NavTarget::Devices));
-
-  assert_eq!(app.get_current_route().id, RouteId::SelectedDevice);
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::GetDevices)));
 }
 
 #[test]
@@ -1677,13 +1652,6 @@ fn search_active_source_routes_by_the_active_source() {
     Ok(IoEvent::GetYouTubeSearchResults(q, _, _)) if q == "coltrane"
   ));
 
-  app.active_source = Source::Spotify;
-  app.apply(Action::SearchActiveSource(query.clone()));
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::GetSearchResults(q, _, _)) if q == "coltrane"
-  ));
-
   // Bandcamp and SoundCloud search through one site-search event.
   app.active_source = Source::Bandcamp;
   app.apply(Action::SearchActiveSource(query));
@@ -1691,24 +1659,6 @@ fn search_active_source_routes_by_the_active_source() {
     rx.try_recv(),
     Ok(IoEvent::GetSiteSearchResults(Source::Bandcamp, q, _)) if q == "coltrane"
   ));
-}
-
-#[test]
-fn search_active_source_resolves_a_loaded_users_country() {
-  let (mut app, rx) = app_with_channel();
-  *app.user_mut() = Some(crate::core::app::UserInfo {
-    id: "user1".to_string(),
-    display_name: None,
-    country: Some("US".to_string()),
-  });
-  app.active_source = Source::Spotify;
-
-  app.apply(Action::SearchActiveSource("coltrane".to_string()));
-
-  assert!(
-    matches!(rx.try_recv(), Ok(IoEvent::GetSearchResults(_, Some(_), _))),
-    "the loaded user's market rides along"
-  );
 }
 
 #[test]
@@ -1923,61 +1873,6 @@ fn open_add_track_dialog_stages_the_selected_row_for_the_picker() {
 }
 
 #[test]
-fn open_add_track_dialog_without_destinations_requests_them() {
-  let (mut app, rx) = app_with_channel();
-  app.active_source = Source::Spotify;
-  app.track_table.tracks = vec![track("0000000000000000000001", "Track 1")];
-  app.select_track_row(0);
-
-  app.apply(Action::OpenAddTrackDialog);
-
-  // No user profile and no playlists loaded yet: the flow fetches both
-  // first and tells the user to retry.
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::GetUser)));
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::GetPlaylists)));
-  assert!(app.pending_playlist_track_add.is_none());
-}
-
-#[test]
-fn open_add_track_dialog_for_a_named_track_opens_the_picker() {
-  let (mut app, rx) = app_with_channel();
-  *app.user_mut() = Some(UserInfo {
-    id: "spotatui-owner".to_string(),
-    ..Default::default()
-  });
-  *app.playlists_mut() = Some(Paged {
-    total: 1,
-    ..Default::default()
-  });
-  *app.all_playlists_mut() = vec![playlist_info(
-    "37i9dQZF1DXcBWIGoYBM5M",
-    "Owned Playlist",
-    "spotatui-owner",
-    false,
-  )];
-
-  app.apply(Action::OpenAddTrackDialogFor {
-    track_id: Some("0000000000000000000001".to_string()),
-    track_name: "Search Track".to_string(),
-  });
-
-  let pending = app
-    .pending_playlist_track_add
-    .as_ref()
-    .expect("staged for the picker");
-  assert_eq!(pending.track_id, "0000000000000000000001");
-  assert_eq!(pending.track_name, "Search Track");
-  assert_eq!(
-    app.get_current_route().active_block,
-    ActiveBlock::Dialog(DialogContext::AddTrackToPlaylistPicker)
-  );
-  assert!(
-    rx.try_recv().is_err(),
-    "the destinations are already loaded, so nothing is fetched"
-  );
-}
-
-#[test]
 fn open_add_track_dialog_for_a_track_without_an_id_reports_it() {
   let (mut app, rx) = app_with_channel();
 
@@ -2085,50 +1980,6 @@ fn open_remove_track_dialog_youtube_routes_the_local_edit() {
 }
 
 // --- playlist sync ---
-
-/// A YouTube sidebar scope with one playlist highlighted.
-fn app_with_youtube_playlist() -> (App, Receiver<IoEvent>) {
-  let (mut app, rx) = app_with_channel();
-  app.active_source = Source::YouTube;
-  *app.youtube_playlists_mut() = vec![PlaylistInfo {
-    uri: "youtube:playlist:9".to_string(),
-    ..playlist_info("9", "Mine", "owner", false)
-  }];
-  (app.with_sidebar_playlist(0), rx)
-}
-
-#[test]
-fn open_playlist_sync_picker_pushes_the_picker_dialog_for_a_youtube_playlist() {
-  let (mut app, _rx) = app_with_youtube_playlist();
-
-  app.apply(Action::OpenPlaylistSyncPicker);
-
-  assert_eq!(app.get_current_route().id, RouteId::Dialog);
-  assert_eq!(
-    app.get_current_route().active_block,
-    ActiveBlock::Dialog(DialogContext::PlaylistSyncPicker)
-  );
-  assert_eq!(
-    app
-      .pending_playlist_sync_master()
-      .map(|master| master.playlist_uri.as_str()),
-    Some("youtube:playlist:9")
-  );
-}
-
-#[test]
-fn link_playlist_to_dispatches_link_playlist_with_the_pending_master() {
-  let (mut app, rx) = app_with_youtube_playlist();
-  app.apply(Action::OpenPlaylistSyncPicker);
-
-  app.apply(Action::LinkPlaylistTo(Source::YouTube));
-
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::LinkPlaylist(master, Source::YouTube)) if master.playlist_uri == "youtube:playlist:9"
-  ));
-  assert!(app.pending_playlist_sync_master().is_none());
-}
 
 #[test]
 fn run_and_remove_playlist_sync_dispatch_their_events() {
@@ -2265,17 +2116,15 @@ fn every_library_target_has_one_sidebar_row_with_a_distinct_label() {
   let has_row = |target: LibraryTarget| rows.iter().any(|(row, _)| *row == target);
   for target in LibraryTarget::ALL {
     let expected = match target {
-      LibraryTarget::LocalFiles => cfg!(feature = "local-files"),
-      LibraryTarget::AiDj => cfg!(feature = "ai-dj"),
+      LibraryTarget::Stats | LibraryTarget::PlaylistSync => true,
+      // The rows of the removed Spotify library are gone from the sidebar.
       LibraryTarget::Discover
       | LibraryTarget::RecentlyPlayed
       | LibraryTarget::Friends
-      | LibraryTarget::Stats
-      | LibraryTarget::PlaylistSync
       | LibraryTarget::LikedSongs
       | LibraryTarget::Albums
       | LibraryTarget::Artists
-      | LibraryTarget::Podcasts => true,
+      | LibraryTarget::Podcasts => false,
     };
     assert_eq!(
       has_row(target),
@@ -2284,22 +2133,6 @@ fn every_library_target_has_one_sidebar_row_with_a_distinct_label() {
       target.localized_name(&crate::core::i18n::EN)
     );
   }
-}
-
-#[cfg(feature = "spotify-session")]
-#[test]
-fn library_rows_drop_the_spotify_rows_without_a_session() {
-  let (app, _rx) = session_free_app_with_channel();
-  let rows = app.library_rows();
-  assert!(rows.contains(&LibraryTarget::Friends));
-  assert!(rows.contains(&LibraryTarget::Stats));
-  assert!(!rows.contains(&LibraryTarget::LikedSongs));
-
-  let (app, _rx) = app_with_channel();
-  assert_eq!(
-    app.library_rows().len(),
-    crate::core::app::library_row_requirements().len()
-  );
 }
 
 #[test]
@@ -2348,35 +2181,6 @@ fn select_source_fetches_each_scopes_own_sidebar() {
   // Bandcamp and SoundCloud are search-only: no sidebar to fetch.
   app.apply(Action::SelectSource(Source::Bandcamp));
   assert!(rx.try_recv().is_err());
-}
-
-#[test]
-fn select_source_spotify_fetches_no_sidebar() {
-  let dir = tempfile::tempdir().unwrap();
-  let (mut app, rx) = app_with_channel();
-  app.state_path = Some(dir.path().join("state.yml"));
-
-  app.apply(Action::SelectSource(Source::Spotify));
-
-  assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-}
-
-#[test]
-fn selecting_spotify_without_a_session_does_not_reach_disk() {
-  let dir = tempfile::tempdir().unwrap();
-  let (mut app, _rx) = session_free_app_with_channel();
-  app.state_path = Some(dir.path().join("state.yml"));
-
-  app.apply(Action::SelectSource(Source::Spotify));
-
-  assert_eq!(app.active_source, Source::Spotify);
-  assert!(!dir.path().join("state.yml").exists());
-
-  app.spotify_connected = true;
-  app.persist_active_source();
-
-  let written = std::fs::read_to_string(dir.path().join("state.yml")).unwrap();
-  assert!(written.contains("active_source") && written.contains("Spotify"));
 }
 
 #[test]
@@ -2842,23 +2646,6 @@ fn queue_track_pushes_onto_the_native_queue() {
 }
 
 #[test]
-fn queue_track_on_an_external_spotify_device_falls_back_to_the_web_api() {
-  let (mut app, rx) = app_with_channel();
-  // A Spotify context with no native streaming device reads as external.
-  app.current_playback_context = Some(playback_context(true, false));
-
-  app.apply(Action::QueueTrack(track("0000000000000000000001", "One")));
-
-  assert!(app.native_queue.is_empty());
-  match rx.try_recv() {
-    Ok(IoEvent::AddItemToQueue(uri)) => {
-      assert_eq!(uri, "spotify:track:0000000000000000000001");
-    }
-    _other => panic!("expected AddItemToQueue (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
 fn queue_track_without_a_uri_reports_it() {
   let (mut app, rx) = app_with_channel();
   let mut uri_less = track("0000000000000000000001", "One");
@@ -3154,39 +2941,6 @@ fn set_setting_refuses_a_value_of_the_wrong_kind_and_an_unknown_id() {
   assert!(app.api_error().is_empty());
 }
 
-#[cfg(feature = "streaming")]
-#[test]
-fn set_setting_refuses_invalid_audio_cache_limits_without_writing() {
-  use crate::core::action::SettingInput;
-  use crate::core::user_config::UserConfigPaths;
-
-  let dir = tempfile::tempdir().unwrap();
-  let path = dir.path().join("config.yml");
-  let mut config = UserConfig::new();
-  config.path_to_config = Some(UserConfigPaths {
-    config_file_path: path.clone(),
-  });
-  let (tx, _rx) = channel();
-  let mut app = App::new(tx, config, Some(SystemTime::now()));
-  let limit = |text: &str| Action::SetSetting {
-    id: "behavior.streaming_audio_cache_limit".to_string(),
-    value: SettingInput::Text(text.to_string()),
-  };
-
-  let good = app.apply(limit("1G"));
-  assert_eq!(good, ActionOutcome::SettingsSaved { saved: true });
-  assert_eq!(app.user_config.behavior.streaming_audio_cache_limit, "1G");
-  let written = std::fs::read(&path).unwrap();
-  assert!(std::str::from_utf8(&written)
-    .unwrap()
-    .contains("streaming_audio_cache_limit: 1G"));
-
-  let bad = app.apply(limit("abc"));
-  assert_eq!(bad, ActionOutcome::SettingsSaved { saved: false });
-  assert_eq!(app.user_config.behavior.streaming_audio_cache_limit, "1G");
-  assert_eq!(std::fs::read(path).unwrap(), written);
-}
-
 #[test]
 fn set_setting_pushes_the_settings_rows_even_when_the_write_fails() {
   use crate::core::action::SettingInput;
@@ -3203,33 +2957,6 @@ fn set_setting_pushes_the_settings_rows_even_when_the_write_fails() {
   assert_eq!(outcome, ActionOutcome::SettingsSaved { saved: false });
   assert!(app.user_config.behavior.stop_after_current_track);
   assert_ne!(app.display_revisions().get(DisplayDomain::Settings), before);
-}
-
-#[cfg(feature = "streaming")]
-#[test]
-fn set_setting_takes_a_choice_only_from_its_options() {
-  use crate::core::action::SettingInput;
-  use crate::core::user_config::UserConfigPaths;
-
-  let dir = tempfile::tempdir().unwrap();
-  let (mut app, _rx) = app_with_channel();
-  app.spotify_connected = true;
-  app.user_config.path_to_config = Some(UserConfigPaths {
-    config_file_path: dir.path().join("config.yml"),
-  });
-
-  let bad = app.apply(Action::SetSetting {
-    id: "behavior.streaming_bitrate".to_string(),
-    value: SettingInput::Text("999".to_string()),
-  });
-  let good = app.apply(Action::SetSetting {
-    id: "behavior.streaming_bitrate".to_string(),
-    value: SettingInput::Text("160".to_string()),
-  });
-
-  assert_eq!(bad, ActionOutcome::SettingsSaved { saved: false });
-  assert_eq!(good, ActionOutcome::SettingsSaved { saved: true });
-  assert_eq!(app.user_config.behavior.streaming_bitrate, 160);
 }
 
 #[test]

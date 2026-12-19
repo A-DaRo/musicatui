@@ -143,9 +143,6 @@ impl Network {
     if turn.is_some_and(|turn| !turn.is_current(&app)) {
       return None;
     }
-    use crate::core::queue::{source_available, QueueItemSource};
-    let spotify_playable =
-      source_available(QueueItemSource::Spotify) || app.spotify_external_device_active();
     // Compare against the live queue under the commit lock. MCP callers can
     // intentionally request repeats, so only DJ turns build this set.
     let mut seen = turn.map(|_| {
@@ -163,10 +160,6 @@ impl Network {
       let Some(uri) = &track.uri else {
         return false;
       };
-      if !spotify_playable && uri.starts_with("spotify:track:") {
-        report.unavailable.push(track_label(track));
-        return false;
-      }
       if seen.as_mut().is_some_and(|seen| !seen.insert(uri.clone())) {
         report.duplicates.push(track_label(track));
         return false;

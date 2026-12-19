@@ -268,22 +268,4 @@ mod tests {
     assert_eq!(app.get_current_route().id, RouteId::CreatePlaylist);
     assert!(rx.try_recv().is_err(), "expected nothing dispatched");
   }
-
-  #[test]
-  fn enter_on_a_named_form_advances_before_creating_anything() {
-    let (mut app, rx) = app_on_the_create_form();
-    handler(Key::Char('M'), &mut app);
-
-    handler(Key::Enter, &mut app);
-
-    assert_eq!(
-      app.view.create_playlist_stage,
-      CreatePlaylistStage::AddTracks
-    );
-    assert_eq!(
-      app.view.create_playlist_focus,
-      CreatePlaylistFocus::SearchInput
-    );
-    assert!(rx.try_recv().is_err(), "expected nothing dispatched");
-  }
 }

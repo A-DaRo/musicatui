@@ -1202,7 +1202,7 @@ impl UserConfig {
         keepawake_enabled: true,
         enable_media_keys: true,
         volume_follows_system: cfg!(target_os = "linux"),
-        enable_streaming: cfg!(feature = "streaming"),
+        enable_streaming: false,
         streaming_device_name: default_device_name(),
         streaming_bitrate: STREAMING_BITRATE_DEFAULT,
         streaming_audio_cache: false,
@@ -3774,13 +3774,13 @@ library_height_percent: 101
   }
 
   #[test]
-  fn active_source_unknown_string_falls_back_to_spotify() {
+  fn active_source_unknown_string_falls_back_to_youtube() {
     use crate::core::source::Source;
 
-    // Unknown/garbage strings must not panic and fall back to Spotify
-    assert_eq!(Source::from_config_str("Tidal"), Source::Spotify);
-    assert_eq!(Source::from_config_str(""), Source::Spotify);
-    assert_eq!(Source::from_config_str("local"), Source::Spotify); // case-sensitive
+    // Unknown/garbage strings must not panic and fall back to YouTube
+    assert_eq!(Source::from_config_str("Tidal"), Source::YouTube);
+    assert_eq!(Source::from_config_str(""), Source::YouTube);
+    assert_eq!(Source::from_config_str("local"), Source::YouTube); // case-sensitive
   }
 
   #[test]
@@ -3789,8 +3789,8 @@ library_height_percent: 101
 
     // Round-trip: to_config_str → from_config_str must be identity for both variants
     assert_eq!(
-      Source::from_config_str(Source::Spotify.to_config_str()),
-      Source::Spotify
+      Source::from_config_str(Source::YouTube.to_config_str()),
+      Source::YouTube
     );
     assert_eq!(
       Source::from_config_str(Source::YouTube.to_config_str()),

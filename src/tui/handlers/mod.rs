@@ -544,7 +544,7 @@ pub(super) fn open_global_search(app: &mut App) -> bool {
       app.set_status_message(app.strings().status.app.search_needs_spotify, 4);
       false
     }
-    Availability::NotForSource(_) | Availability::OnlyForSource(_) => {
+    Availability::NotForSource(_) => {
       app.set_status_message(
         app
           .strings()
@@ -928,84 +928,12 @@ mod tests {
     idtypes::PlaylistId,
     CurrentlyPlayingType, Device, PlayableItem,
   };
-  #[cfg(feature = "spotify-session")]
-  use rspotify::prelude::Id;
   use std::{
     sync::mpsc::{channel, TryRecvError},
     time::SystemTime,
   };
 
   // --- Sort menu shortcut routing (issue #660) ---
-
-  #[cfg(feature = "spotify-session")]
-  #[test]
-  fn sidebar_playlist_sort_key_menu_and_shortcuts_use_three_fixed_orders() {
-    // macOS must let comma reach sorting rather than its settings fallback.
-    let mut user_config = crate::core::user_config::UserConfig::new();
-    user_config.keys.open_settings = Key::Ctrl(',');
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, user_config, Some(SystemTime::now()));
-    app.set_current_route_state(
-      Some(ActiveBlock::MyPlaylists),
-      Some(ActiveBlock::MyPlaylists),
-    );
-    for (key, field) in [
-      ('r', SortField::RecentlyPlayed),
-      ('n', SortField::Name),
-      ('N', SortField::Name),
-      ('d', SortField::Default),
-    ] {
-      handle_app(Key::Char(','), &mut app);
-      assert_eq!(app.get_current_route().active_block, ActiveBlock::SortMenu);
-      assert_eq!(app.view.sort_context, Some(SortContext::SidebarPlaylists));
-      handle_app(Key::Char(key), &mut app);
-      assert!(!app.view.sort_menu_visible);
-      assert_eq!(
-        app.get_current_route().active_block,
-        ActiveBlock::MyPlaylists
-      );
-      assert_eq!(app.sort_state(SortContext::SidebarPlaylists).field, field);
-      assert_eq!(
-        app.sort_state(SortContext::SidebarPlaylists).order,
-        SortOrder::Ascending
-      );
-    }
-    handle_app(Key::Char(','), &mut app);
-    app.view.sort_menu_selected = 1;
-    handle_app(Key::Enter, &mut app);
-    assert_eq!(
-      app.sort_state(SortContext::SidebarPlaylists).field,
-      SortField::RecentlyPlayed
-    );
-    handle_app(Key::Char(','), &mut app);
-    assert_eq!(app.view.sort_menu_selected, 1);
-    handle_app(Key::Esc, &mut app);
-    assert_eq!(
-      app.get_current_route().active_block,
-      ActiveBlock::MyPlaylists
-    );
-  }
-
-  #[test]
-  fn sidebar_playlist_sort_menu_requires_the_spotify_source_and_session() {
-    for (source, connected) in [
-      (Source::Spotify, false),
-      (Source::YouTube, false),
-      (Source::YouTube, true),
-    ] {
-      let mut user_config = crate::core::user_config::UserConfig::new();
-      user_config.keys.open_settings = Key::Alt(',');
-      let (tx, _rx) = channel();
-      let mut app =
-        App::new(tx, user_config, connected.then_some(SystemTime::now())).under_source(source);
-      app.set_current_route_state(
-        Some(ActiveBlock::MyPlaylists),
-        Some(ActiveBlock::MyPlaylists),
-      );
-      handle_app(Key::Char(','), &mut app);
-      assert!(!app.view.sort_menu_visible);
-    }
-  }
 
   #[test]
   fn sort_menu_shortcut_letters_reach_the_menu_instead_of_global_bindings() {
@@ -1083,7 +1011,7 @@ mod tests {
     app.set_playlist_sync_links(vec![Link {
       id: "aaaaaaaaaaaa".to_string(),
       master: Endpoint {
-        source: crate::core::source::Source::Spotify,
+        source: crate::core::source::Source::SoundCloud,
         playlist_uri: "spotify:playlist:1".to_string(),
         name: "Road Trip".to_string(),
       },
@@ -1276,47 +1204,6 @@ mod tests {
 
     assert!(rx.try_recv().is_err());
     assert_eq!(app.status_message(), Some("Another source owns playback"));
-  }
-
-  #[cfg(feature = "spotify-session")]
-  #[test]
-  fn global_shift_f_likes_current_track_from_anywhere() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    let track = full_track("0000000000000000000001", "Track 1");
-    let expected_track_id = track.id.clone().unwrap();
-
-    app.current_playback_context = Some(CurrentPlaybackContext {
-      device: Device {
-        id: Some("device-1".to_string()),
-        is_active: true,
-        is_private_session: false,
-        is_restricted: false,
-        name: "Desk Speaker".to_string(),
-        _type: DeviceType::Computer,
-        volume_percent: Some(42),
-      },
-      repeat_state: RepeatState::Off,
-      shuffle_state: false,
-      context: None,
-      timestamp: Utc::now(),
-      progress: None,
-      is_playing: false,
-      item: Some(PlayableItem::Track(track)),
-      currently_playing_type: CurrentlyPlayingType::Track,
-      actions: Actions::default(),
-    });
-    app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
-
-    // Default like_track is Key::Char('F')
-    handle_app(Key::Char('F'), &mut app);
-
-    match rx.recv().unwrap() {
-      IoEvent::ToggleSaveTrack(track_id) => {
-        assert_eq!(track_id, expected_track_id.uri());
-      }
-      _ => panic!("unexpected event"),
-    }
   }
 
   #[test]
@@ -1587,23 +1474,6 @@ mod tests {
     );
   }
 
-  #[test]
-  fn like_track_does_not_show_hint_when_spotify_source() {
-    // No io_tx here so dispatch is a no-op; we just verify no status is set.
-    let mut app = App::default();
-    app.active_source = Source::Spotify;
-    app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
-
-    handle_app(app.user_config.keys.like_track, &mut app);
-
-    // No playback context, so toggle_like returns early with a different message
-    // (or nothing). The important thing is it's NOT the Local-gate message.
-    assert_ne!(
-      app.status_message(),
-      Some("Like isn't available for Local Files")
-    );
-  }
-
   fn spotify_track_context() -> CurrentPlaybackContext {
     CurrentPlaybackContext {
       device: Device {
@@ -1675,6 +1545,7 @@ mod tests {
     assert_eq!(app.status_message(), Some("Clipboard not available"));
   }
 
+  #[cfg(feature = "youtube")]
   /// Without the YouTube sources the only search is Spotify's, which needs its session. With them,
   /// the combined search (YouTube Music, SoundCloud, Bandcamp) needs none and the input opens.
   #[test]
@@ -1733,21 +1604,6 @@ mod tests {
       assert_eq!(app.get_current_route().id, RouteId::Party);
       assert!(app.status_message().is_none());
     }
-  }
-
-  #[test]
-  fn copy_song_url_proceeds_when_spotify_source() {
-    // No clipboard in default App, so copy_song_url exits early; but no Local gate message.
-    let mut app = App::default();
-    app.active_source = Source::Spotify;
-    app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
-
-    handle_app(app.user_config.keys.copy_song_url, &mut app);
-
-    assert_ne!(
-      app.status_message(),
-      Some("Copy URL isn't available for Local Files")
-    );
   }
 
   fn app_with_recap_prompt() -> App {

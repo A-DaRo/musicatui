@@ -21,39 +21,6 @@ use log::info;
 use std::{io::Write, panic, path::PathBuf, sync::Arc};
 use tokio::sync::Mutex;
 
-#[cfg(all(target_os = "linux", feature = "streaming"))]
-mod alsa_silence {
-  use std::os::raw::{c_char, c_int};
-
-  type SndLibErrorHandlerT =
-    Option<unsafe extern "C" fn(*const c_char, c_int, *const c_char, c_int, *const c_char)>;
-
-  extern "C" {
-    fn snd_lib_error_set_handler(handler: SndLibErrorHandlerT) -> c_int;
-  }
-
-  unsafe extern "C" fn silent_error_handler(
-    _file: *const c_char,
-    _line: c_int,
-    _function: *const c_char,
-    _err: c_int,
-    _fmt: *const c_char,
-  ) {
-  }
-
-  pub fn suppress_alsa_errors() {
-    unsafe {
-      snd_lib_error_set_handler(Some(silent_error_handler));
-    }
-  }
-}
-
-#[cfg(all(target_os = "linux", feature = "streaming"))]
-pub(super) fn init_audio_backend() {
-  alsa_silence::suppress_alsa_errors();
-}
-
-#[cfg(not(all(target_os = "linux", feature = "streaming")))]
 pub(super) fn init_audio_backend() {}
 
 pub(super) fn setup_logging(
@@ -268,7 +235,7 @@ pub(super) struct Boot {
   pub(super) user_config: UserConfig,
   pub(super) spotify: Option<SpotifyLogin>,
   /// Read after boot only by the frontend launch's streaming startup.
-  #[cfg_attr(not(all(feature = "tui", feature = "streaming")), allow(dead_code))]
+  #[allow(dead_code)]
   pub(super) runtime_state: RuntimeState,
   #[cfg_attr(not(feature = "tui"), allow(dead_code))]
   pub(super) restore_playback: Option<crate::core::persisted_playback::PersistedPlayback>,
@@ -301,8 +268,6 @@ pub(super) struct BootOptions {
 pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) -> Result<Boot> {
   // On Android librespot's TLS brings rustls' ring provider next to our aws-lc-rs one,
   // and rustls panics on the first connection unless the process has a default.
-  #[cfg(feature = "spotify-session")]
-  let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
   // Auto-update on launch: silently check, download, install, and restart.
   // Skip if a CLI subcommand is active or SPOTATUI_SKIP_UPDATE is set (prevents restart loops).
   let mut user_config = UserConfig::new();
@@ -457,12 +422,9 @@ pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) 
       validate_tick_rate_milliseconds(tick_rate, "Tick rate")?;
   }
 
-  // First-run source picker (interactive UI launch only): picking Spotify logs
-  // in below; picking only free sources starts without Spotify.
-  let mut picked_spotify = false;
-  // Without Spotify the picker would offer one source, so setup completes with
-  // it and the Welcome screen and the picker are skipped.
-  if first_run && options.subcommand.is_none() && !cfg!(feature = "spotify-session") {
+  // First launch has one source to start on, so setup completes at once and the
+  // Welcome screen is skipped.
+  if first_run && options.subcommand.is_none() {
     runtime_state.active_source = crate::core::first_run::compiled_in_sources()
       .first()
       .copied()
@@ -474,40 +436,13 @@ pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) 
       onboarding.as_ref(),
     )?;
   }
-  if first_run && options.subcommand.is_none() && cfg!(feature = "spotify-session") {
-    if options.reconfigure_auth {
-      // Asking to log in to Spotify already chooses a source, just like the
-      // picker completing setup before boot starts the Spotify login.
-      runtime_state.active_source = crate::core::source::Source::Spotify;
-      crate::core::first_run::complete_first_run(
-        &user_config,
-        &mut runtime_state,
-        state_path.as_deref(),
-        onboarding.as_ref(),
-      )?;
-    } else {
-      picked_spotify = crate::core::first_run::run_first_run_picker(
-        &mut user_config,
-        &mut runtime_state,
-        state_path.as_deref(),
-        onboarding.as_ref(),
-      )
-      .await?;
-    }
-  }
-
   let reconfigure_auth = options.reconfigure_auth;
   if reconfigure_auth {
     onboarding.info(onboarding.strings().status.runtime.forgetting_spotify_login);
     auth::forget_spotify_login().await;
   }
   // A build without Spotify support has nothing to log in to.
-  let picked_spotify = picked_spotify && cfg!(feature = "spotify-session");
-  let auth_mode = spotify_auth_mode(
-    options.subcommand.as_deref(),
-    reconfigure_auth,
-    picked_spotify,
-  );
+  let auth_mode = spotify_auth_mode(options.subcommand.as_deref(), reconfigure_auth, false);
 
   let (spotify, startup_notice) = spotify_login_with(
     auth_mode,
@@ -622,18 +557,6 @@ async fn spotify_login_with(
 
 /// A subcommand needs Spotify now: the cached login must connect.
 async fn live_spotify_session() -> Result<SpotifyLogin> {
-  #[cfg(feature = "spotify-session")]
-  {
-    use crate::infra::spotify::session::{self, Unavailable};
-    match session::current().await {
-      Ok(_) => Ok(SpotifyLogin::new()),
-      Err(Unavailable::NoLogin) => Err(anyhow::anyhow!(
-        "Spotify is not connected. Start `spotatui`, press `d` and pick Spotify to log in."
-      )),
-      Err(reason) => Err(anyhow::anyhow!(reason.message())),
-    }
-  }
-  #[cfg(not(feature = "spotify-session"))]
   Err(anyhow::anyhow!(
     "This build of spotatui has no Spotify support"
   ))
@@ -749,9 +672,8 @@ mod tests {
     });
   }
 
-  /// Without Spotify a first launch asks nothing: setup completes with the one
+  /// A first launch asks nothing: setup completes with the one
   /// source compiled in, and the picker and consent prompts never run.
-  #[cfg(not(feature = "spotify-session"))]
   #[test]
   fn a_first_launch_without_spotify_asks_nothing_and_completes_setup() {
     if !crate::core::test_helpers::in_isolated_process(
@@ -768,32 +690,12 @@ mod tests {
         .unwrap();
       assert!(booted.runtime_state.first_run_complete);
       assert_eq!(
-        Some(booted.runtime_state.active_source),
+        booted.runtime_state.active_source,
         crate::core::first_run::compiled_in_sources()
           .first()
           .copied()
+          .unwrap_or_default()
       );
-    });
-  }
-
-  #[cfg(feature = "spotify-session")]
-  #[test]
-  fn subcommands_keep_the_first_run_pending() {
-    if !crate::core::test_helpers::in_isolated_process(
-      "runtime::bootstrap::tests::subcommands_keep_the_first_run_pending",
-      "config",
-    ) {
-      return;
-    }
-
-    tokio::runtime::Runtime::new().unwrap().block_on(async {
-      let state_path = crate::core::state::default_state_path().unwrap();
-      for subcommand in ["sync", "playback", "list"] {
-        let onboarding = std::sync::Arc::new(ScriptedOnboarding::with_answers(&[]));
-        let result = super::boot(boot_options(Some(subcommand)), onboarding.clone()).await;
-        assert_eq!(result.is_ok(), subcommand == "sync");
-        assert!(crate::core::first_run::is_first_run(&state_path, None));
-      }
     });
   }
 
@@ -874,7 +776,6 @@ mod tests {
     );
   }
 
-  #[cfg(not(feature = "spotify-session"))]
   #[tokio::test]
   async fn a_failed_login_on_a_ui_launch_starts_without_spotify() {
     let onboarding = ScriptedOnboarding::with_answers(&[]);

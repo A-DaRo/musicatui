@@ -12,7 +12,6 @@
 //! trait is only the presentation boundary.
 
 use crate::core::i18n::{Language, Strings, EN};
-use crate::core::source::Source;
 use anyhow::Result;
 
 pub trait Onboarding: Send + Sync {
@@ -30,13 +29,6 @@ pub trait Onboarding: Send + Sync {
   /// the console). Multi-line text is passed whole.
   fn info(&self, text: &str);
 
-  /// Show the beginning of an in-progress line ("Testing connection... "),
-  /// completed by a later [`Self::info`] (a flushed `print!` on the console).
-  // Only the source-configuration flows emit progress fragments; builds
-  // without those sources have no caller.
-  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
-  fn progress(&self, text: &str);
-
   /// Show `prompt` verbatim (nothing appended) and read one line of input,
   /// returned exactly as read - trailing newline included, as
   /// [`std::io::BufRead::read_line`] produces it. Callers trim where they
@@ -48,9 +40,4 @@ pub trait Onboarding: Send + Sync {
   fn prompt_masked(&self, prompt: &str) -> Result<String> {
     self.prompt_line(prompt)
   }
-
-  /// First-run source picker over the compiled-in `options`. `None` means the
-  /// user cancelled or confirmed with nothing selected (the caller falls
-  /// through to the Spotify wizard, matching the historical default).
-  fn pick_sources(&self, options: &[Source]) -> Result<Option<Vec<Source>>>;
 }

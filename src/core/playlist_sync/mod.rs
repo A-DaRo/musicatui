@@ -355,7 +355,6 @@ pub enum LinkOutcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SyncReason {
   NoMirrors,
-  SpotifyNotConnected,
   SourceNotCompiled {
     source: Source,
     feature: &'static str,
@@ -373,7 +372,6 @@ impl SyncReason {
     let status = &strings.status.infra;
     match self {
       Self::NoMirrors => strings.screens.no_mirrors.to_string(),
-      Self::SpotifyNotConnected => status.sync_spotify_not_connected.to_string(),
       Self::SourceNotCompiled { source, feature } => {
         status.sync_source_not_compiled(strings.sidebar.source_label(*source), feature)
       }
@@ -543,7 +541,6 @@ mod tests {
     use crate::core::i18n::{EN, ZH_HANS, ZH_HANT};
     let reasons = [
       (SyncReason::NoMirrors, "no mirrors"),
-      (SyncReason::SpotifyNotConnected, "Spotify is not connected"),
       (
         SyncReason::SourceNotCompiled {
           source: Source::YouTube,
@@ -1043,7 +1040,7 @@ mod tests {
     let link = Link {
       id: "abcdef123456".to_string(),
       master: Endpoint {
-        source: Source::Spotify,
+        source: Source::SoundCloud,
         playlist_uri: "spotify:playlist:1".to_string(),
         name: "Été".to_string(),
       },
@@ -1107,7 +1104,7 @@ mod tests {
     let link = Link {
       id: "abc".to_string(),
       master: Endpoint {
-        source: Source::Spotify,
+        source: Source::SoundCloud,
         playlist_uri: "spotify:playlist:1".to_string(),
         name: "Mine".to_string(),
       },
@@ -1234,7 +1231,7 @@ mod tests {
     let link = Link {
       id: "abc123".to_string(),
       master: Endpoint {
-        source: Source::Spotify,
+        source: Source::SoundCloud,
         playlist_uri: "spotify:playlist:1".to_string(),
         name: " Road Trip ".to_string(),
       },
