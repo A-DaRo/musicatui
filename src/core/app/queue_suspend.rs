@@ -22,34 +22,6 @@ impl App {
     // repeat) but advances on a manual skip; Off clamps to `None` at the boundary.
     #[cfg_attr(not(feature = "audio-decode-queue"), allow(unused_variables))]
     let repeat = self.decoded_repeat;
-    #[cfg(feature = "local-files")]
-    #[allow(clippy::needless_return)]
-    if let Some(local) = self.local_playback.as_mut() {
-      let resume_index = crate::infra::queue::resume_index_after_queue(
-        local.index,
-        local.queue.len(),
-        repeat,
-        cause,
-      );
-      local.advancing = true;
-      self.queue_suspended = Some(crate::core::queue::SuspendedContext::Local {
-        resume_index,
-        resume_position_ms: 0,
-      });
-      return;
-    }
-    #[cfg(feature = "subsonic")]
-    #[allow(clippy::needless_return)]
-    if let Some(s) = self.subsonic_playback.as_mut() {
-      let resume_index =
-        crate::infra::queue::resume_index_after_queue(s.index, s.tracks.len(), repeat, cause);
-      s.advancing = true;
-      self.queue_suspended = Some(crate::core::queue::SuspendedContext::Subsonic {
-        resume_index,
-        resume_position_ms: 0,
-      });
-      return;
-    }
     // A second press before the queue starts keeps the first press's resume row.
     #[cfg(feature = "youtube")]
     if self.youtube_playback.is_some()
@@ -79,60 +51,12 @@ impl App {
       });
       return;
     }
-    #[cfg(feature = "qobuz")]
-    #[allow(clippy::needless_return)]
-    if let Some(s) = self.qobuz_playback.as_mut() {
-      let resume_index =
-        crate::infra::queue::resume_index_after_queue(s.index, s.tracks.len(), repeat, cause);
-      // The queue takes the sink: a download in flight must not commit onto it.
-      if let Some(fetch) = s.fetch.take() {
-        fetch.abort();
-      }
-      s.advancing = true;
-      self.queue_suspended = Some(crate::core::queue::SuspendedContext::Qobuz {
-        resume_index,
-        resume_position_ms: 0,
-      });
-      return;
-    }
-    #[cfg(feature = "internet-radio")]
-    #[allow(clippy::needless_return)]
-    if let Some(radio) = self.radio_playback.take() {
-      radio.player.stop();
-      self.queue_suspended = Some(crate::core::queue::SuspendedContext::Radio {
-        station: Box::new(radio.station),
-      });
-    }
   }
 
   /// Suspend the active decoded context with **mid-track** semantics (resume the
   /// *same* track at its live position) — the Enter-jump path. Radio has no
   /// seekable position, so it is stashed for reconnect like the skip path.
   pub(crate) fn suspend_active_decoded_context_mid_track(&mut self) {
-    #[cfg(feature = "local-files")]
-    #[allow(clippy::needless_return)]
-    if let Some(local) = self.local_playback.as_mut() {
-      let position_ms = local.player.position().as_millis() as u64;
-      let index = local.index;
-      local.advancing = true;
-      self.queue_suspended = Some(crate::core::queue::SuspendedContext::Local {
-        resume_index: Some(index),
-        resume_position_ms: position_ms,
-      });
-      return;
-    }
-    #[cfg(feature = "subsonic")]
-    #[allow(clippy::needless_return)]
-    if let Some(s) = self.subsonic_playback.as_mut() {
-      let position_ms = s.player.position().as_millis() as u64;
-      let index = s.index;
-      s.advancing = true;
-      self.queue_suspended = Some(crate::core::queue::SuspendedContext::Subsonic {
-        resume_index: Some(index),
-        resume_position_ms: position_ms,
-      });
-      return;
-    }
     // A second press before the queue starts keeps the first press's resume row.
     #[cfg(feature = "youtube")]
     if self.youtube_playback.is_some()
@@ -156,29 +80,6 @@ impl App {
         resume_position_ms: point.position_ms,
       });
       return;
-    }
-    #[cfg(feature = "qobuz")]
-    #[allow(clippy::needless_return)]
-    if let Some(s) = self.qobuz_playback.as_mut() {
-      let position_ms = s.player.position().as_millis() as u64;
-      let index = s.index;
-      // The queue takes the sink: a download in flight must not commit onto it.
-      if let Some(fetch) = s.fetch.take() {
-        fetch.abort();
-      }
-      s.advancing = true;
-      self.queue_suspended = Some(crate::core::queue::SuspendedContext::Qobuz {
-        resume_index: Some(index),
-        resume_position_ms: position_ms,
-      });
-      return;
-    }
-    #[cfg(feature = "internet-radio")]
-    if let Some(radio) = self.radio_playback.take() {
-      radio.player.stop();
-      self.queue_suspended = Some(crate::core::queue::SuspendedContext::Radio {
-        station: Box::new(radio.station),
-      });
     }
   }
 

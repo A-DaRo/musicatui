@@ -182,17 +182,13 @@ mod tests {
       Availability::NeedsSpotify
     );
     assert_eq!(
-      availability(like, Source::Qobuz, true),
-      Availability::NotForSource(Source::Qobuz)
+      availability(like, Source::Bandcamp, true),
+      Availability::NotForSource(Source::Bandcamp)
     );
     let search = Requirement::Capability(Capability::Search);
     assert_eq!(
-      availability(search, Source::Qobuz, false),
+      availability(search, Source::Bandcamp, false),
       Availability::Available
-    );
-    assert_eq!(
-      availability(search, Source::Local, true),
-      Availability::NotForSource(Source::Local)
     );
   }
 
@@ -208,25 +204,25 @@ mod tests {
       Availability::Available
     );
     assert_eq!(
-      availability(sync, Source::Qobuz, false),
+      availability(sync, Source::YouTube, false),
       Availability::Available
     );
     assert_eq!(
-      availability(sync, Source::Local, true),
-      Availability::NotForSource(Source::Local)
+      availability(sync, Source::Bandcamp, true),
+      Availability::NotForSource(Source::Bandcamp)
     );
   }
 
   #[test]
   fn a_source_requirement_is_the_scope_and_for_spotify_the_session_too() {
-    let radio = Requirement::Source(Source::Radio);
+    let youtube = Requirement::Source(Source::YouTube);
     assert_eq!(
-      availability(radio, Source::Radio, false),
+      availability(youtube, Source::YouTube, false),
       Availability::Available
     );
     assert_eq!(
-      availability(radio, Source::Spotify, true),
-      Availability::OnlyForSource(Source::Radio)
+      availability(youtube, Source::Spotify, true),
+      Availability::OnlyForSource(Source::YouTube)
     );
     let spotify = Requirement::Source(Source::Spotify);
     assert_eq!(
@@ -238,28 +234,28 @@ mod tests {
       Availability::NeedsSpotify
     );
     assert_eq!(
-      availability(spotify, Source::Local, true),
+      availability(spotify, Source::Bandcamp, true),
       Availability::OnlyForSource(Source::Spotify)
     );
   }
 
   #[test]
   fn any_of_is_met_by_one_option_and_reports_the_first_otherwise() {
-    let like_or_radio = Requirement::AnyOf(&[
+    let like_or_youtube = Requirement::AnyOf(&[
       Requirement::Capability(Capability::Like),
-      Requirement::Source(Source::Radio),
+      Requirement::Source(Source::YouTube),
     ]);
     assert_eq!(
-      availability(like_or_radio, Source::Radio, false),
+      availability(like_or_youtube, Source::YouTube, false),
       Availability::Available
     );
     assert_eq!(
-      availability(like_or_radio, Source::Spotify, true),
+      availability(like_or_youtube, Source::Spotify, true),
       Availability::Available
     );
     assert_eq!(
-      availability(like_or_radio, Source::Local, true),
-      Availability::NotForSource(Source::Local)
+      availability(like_or_youtube, Source::Bandcamp, true),
+      Availability::NotForSource(Source::Bandcamp)
     );
   }
 
@@ -276,16 +272,16 @@ mod tests {
       Some("needs Spotify")
     );
     assert_eq!(
-      Availability::NotForSource(Source::Local)
+      Availability::NotForSource(Source::Bandcamp)
         .localized_hint(&crate::core::i18n::EN)
         .as_deref(),
-      Some("not for Local Files")
+      Some("not for Bandcamp")
     );
     assert_eq!(
-      Availability::OnlyForSource(Source::Radio)
+      Availability::OnlyForSource(Source::YouTube)
         .localized_hint(&crate::core::i18n::EN)
         .as_deref(),
-      Some("Internet Radio only")
+      Some("YouTube only")
     );
   }
 }

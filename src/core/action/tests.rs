@@ -1670,32 +1670,11 @@ fn search_active_source_routes_by_the_active_source() {
   let (mut app, rx) = app_with_channel();
   let query = "coltrane".to_string();
 
-  app.active_source = Source::Subsonic;
-  app.apply(Action::SearchActiveSource(query.clone()));
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::GetSubsonicSearchResults(q, _)) if q == "coltrane"
-  ));
-
-  app.active_source = Source::Radio;
-  app.apply(Action::SearchActiveSource(query.clone()));
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::GetRadioSearchResults(q, _)) if q == "coltrane"
-  ));
-
   app.active_source = Source::YouTube;
   app.apply(Action::SearchActiveSource(query.clone()));
   assert!(matches!(
     rx.try_recv(),
     Ok(IoEvent::GetYouTubeSearchResults(q, _, _)) if q == "coltrane"
-  ));
-
-  app.active_source = Source::Qobuz;
-  app.apply(Action::SearchActiveSource(query.clone()));
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::GetQobuzSearchResults(q, _)) if q == "coltrane"
   ));
 
   app.active_source = Source::Spotify;
@@ -1705,13 +1684,12 @@ fn search_active_source_routes_by_the_active_source() {
     Ok(IoEvent::GetSearchResults(q, _, _)) if q == "coltrane"
   ));
 
-  // Local falls into the Spotify branch, matching the search input's
-  // if-chain, which has no Local branch.
-  app.active_source = Source::Local;
+  // Bandcamp and SoundCloud search through one site-search event.
+  app.active_source = Source::Bandcamp;
   app.apply(Action::SearchActiveSource(query));
   assert!(matches!(
     rx.try_recv(),
-    Ok(IoEvent::GetSearchResults(_, None, _))
+    Ok(IoEvent::GetSiteSearchResults(Source::Bandcamp, q, _)) if q == "coltrane"
   ));
 }
 
@@ -2108,20 +2086,20 @@ fn open_remove_track_dialog_youtube_routes_the_local_edit() {
 
 // --- playlist sync ---
 
-/// A Qobuz sidebar scope with one playlist highlighted.
-fn app_with_qobuz_playlist() -> (App, Receiver<IoEvent>) {
+/// A YouTube sidebar scope with one playlist highlighted.
+fn app_with_youtube_playlist() -> (App, Receiver<IoEvent>) {
   let (mut app, rx) = app_with_channel();
-  app.active_source = Source::Qobuz;
-  *app.qobuz_playlists_mut() = vec![PlaylistInfo {
-    uri: "qobuz:playlist:9".to_string(),
+  app.active_source = Source::YouTube;
+  *app.youtube_playlists_mut() = vec![PlaylistInfo {
+    uri: "youtube:playlist:9".to_string(),
     ..playlist_info("9", "Mine", "owner", false)
   }];
   (app.with_sidebar_playlist(0), rx)
 }
 
 #[test]
-fn open_playlist_sync_picker_pushes_the_picker_dialog_for_a_qobuz_playlist() {
-  let (mut app, _rx) = app_with_qobuz_playlist();
+fn open_playlist_sync_picker_pushes_the_picker_dialog_for_a_youtube_playlist() {
+  let (mut app, _rx) = app_with_youtube_playlist();
 
   app.apply(Action::OpenPlaylistSyncPicker);
 
@@ -2134,40 +2112,20 @@ fn open_playlist_sync_picker_pushes_the_picker_dialog_for_a_qobuz_playlist() {
     app
       .pending_playlist_sync_master()
       .map(|master| master.playlist_uri.as_str()),
-    Some("qobuz:playlist:9")
+    Some("youtube:playlist:9")
   );
 }
 
 #[test]
-fn open_playlist_sync_picker_refuses_a_local_playlist() {
-  let (mut app, _rx) = app_with_channel();
-  app.active_source = Source::Local;
-  *app.local_playlists_mut() = vec![PlaylistInfo {
-    uri: "file:///music/Jazz".to_string(),
-    ..playlist_info("jazz", "Jazz", "local", false)
-  }];
-  let mut app = app.with_sidebar_playlist(0);
-  let before = app.get_current_route().id.clone();
-
-  app.apply(Action::OpenPlaylistSyncPicker);
-
-  assert_eq!(app.get_current_route().id, before);
-  assert!(app.pending_playlist_sync_master().is_none());
-  assert!(app
-    .status_message()
-    .is_some_and(|text| text.contains("Highlight a playlist")));
-}
-
-#[test]
 fn link_playlist_to_dispatches_link_playlist_with_the_pending_master() {
-  let (mut app, rx) = app_with_qobuz_playlist();
+  let (mut app, rx) = app_with_youtube_playlist();
   app.apply(Action::OpenPlaylistSyncPicker);
 
   app.apply(Action::LinkPlaylistTo(Source::YouTube));
 
   assert!(matches!(
     rx.try_recv(),
-    Ok(IoEvent::LinkPlaylist(master, Source::YouTube)) if master.playlist_uri == "qobuz:playlist:9"
+    Ok(IoEvent::LinkPlaylist(master, Source::YouTube)) if master.playlist_uri == "youtube:playlist:9"
   ));
   assert!(app.pending_playlist_sync_master().is_none());
 }
@@ -2279,27 +2237,6 @@ fn open_library_rows_push_their_routes_and_fetch() {
   ));
 }
 
-#[cfg(all(test, feature = "local-files"))]
-#[test]
-fn open_library_local_files_pushes_the_browser_route() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::OpenLibrary(LibraryTarget::LocalFiles));
-
-  assert_eq!(app.get_current_route().id, RouteId::LocalBrowser);
-  assert!(rx.try_recv().is_err());
-}
-
-#[cfg(all(test, feature = "ai-dj"))]
-#[test]
-fn open_library_ai_dj_opens_the_screen_through_app() {
-  let (mut app, _rx) = app_with_channel();
-
-  app.apply(Action::OpenLibrary(LibraryTarget::AiDj));
-
-  assert_eq!(app.get_current_route().id, RouteId::AiDj);
-}
-
 #[test]
 fn open_library_liked_songs_resets_the_cache_and_fetches() {
   let (mut app, rx) = app_with_channel();
@@ -2370,7 +2307,7 @@ fn library_rows_drop_the_spotify_rows_under_a_free_scope() {
   let dir = tempfile::tempdir().unwrap();
   let (mut app, _rx) = app_with_channel();
   app.state_path = Some(dir.path().join("state.yml"));
-  app.apply(Action::SelectSource(Source::Local));
+  app.apply(Action::SelectSource(Source::YouTube));
   let rows = app.library_rows();
   assert!(!rows.contains(&LibraryTarget::Discover));
   assert!(rows.contains(&LibraryTarget::Stats));
@@ -2384,17 +2321,17 @@ fn select_source_flips_scope_mirrors_runtime_state_and_persists() {
   let (mut app, rx) = app_with_channel();
   app.state_path = Some(dir.path().join("state.yml"));
 
-  app.apply(Action::SelectSource(Source::Local));
+  app.apply(Action::SelectSource(Source::YouTube));
 
-  assert_eq!(app.active_source, Source::Local);
-  assert_eq!(app.runtime_state.active_source, Source::Local);
+  assert_eq!(app.active_source, Source::YouTube);
+  assert_eq!(app.runtime_state.active_source, Source::YouTube);
   let written = std::fs::read_to_string(dir.path().join("state.yml")).unwrap();
   assert!(
-    written.contains("active_source") && written.contains("Local"),
+    written.contains("active_source") && written.contains("YouTube"),
     "sparse patch persisted the choice"
   );
   assert!(
-    matches!(rx.try_recv(), Ok(IoEvent::GetLocalPlaylists)),
+    matches!(rx.try_recv(), Ok(IoEvent::GetYouTubePlaylists)),
     "the new scope's sidebar is fetched"
   );
 }
@@ -2405,17 +2342,12 @@ fn select_source_fetches_each_scopes_own_sidebar() {
   let (mut app, rx) = app_with_channel();
   app.state_path = Some(dir.path().join("state.yml"));
 
-  app.apply(Action::SelectSource(Source::Subsonic));
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::GetSubsonicPlaylists)));
-
-  app.apply(Action::SelectSource(Source::Radio));
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::GetRadioStations)));
-
   app.apply(Action::SelectSource(Source::YouTube));
   assert!(matches!(rx.try_recv(), Ok(IoEvent::GetYouTubePlaylists)));
 
-  app.apply(Action::SelectSource(Source::Qobuz));
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::GetQobuzPlaylists)));
+  // Bandcamp and SoundCloud are search-only: no sidebar to fetch.
+  app.apply(Action::SelectSource(Source::Bandcamp));
+  assert!(rx.try_recv().is_err());
 }
 
 #[test]
@@ -2453,10 +2385,10 @@ fn selecting_a_free_source_without_a_session_still_persists() {
   let (mut app, _rx) = session_free_app_with_channel();
   app.state_path = Some(dir.path().join("state.yml"));
 
-  app.apply(Action::SelectSource(Source::Local));
+  app.apply(Action::SelectSource(Source::YouTube));
 
   let written = std::fs::read_to_string(dir.path().join("state.yml")).unwrap();
-  assert!(written.contains("active_source") && written.contains("Local"));
+  assert!(written.contains("active_source") && written.contains("YouTube"));
 }
 
 // --- the now-playing item family ---
@@ -2637,81 +2569,6 @@ fn toggle_party_control_mode_without_a_session_dispatches_nothing() {
 
 // --- decoded-source playlists, sidebar folders and saved stations ---
 
-use crate::core::state::RadioStationConfig;
-
-fn radio_station_row(name: &str, url: &str) -> TrackInfo {
-  let mut station = track("0000000000000000000001", name);
-  station.uri = Some(format!("radio:{url}"));
-  station
-}
-
-#[test]
-fn open_source_playlist_local_clears_the_table_and_fetches() {
-  let (mut app, rx) = app_with_channel();
-  app.track_table.tracks = vec![track("0000000000000000000002", "Stale")];
-  app.select_track_row(1);
-  app.playlist_track_positions = Some(vec![7]);
-
-  app.apply(Action::Open(OpenTarget::SourcePlaylist(
-    "file:///music/Jazz".to_string(),
-  )));
-
-  assert!(app.track_table.tracks.is_empty());
-  assert_eq!(app.view.track_table_index, 0);
-  assert_eq!(
-    app.track_table.context,
-    Some(crate::core::app::TrackTableContext::LocalPlaylist)
-  );
-  assert_eq!(app.get_current_route().id, RouteId::TrackTable);
-  assert_eq!(
-    app.playlist_track_positions,
-    Some(vec![7]),
-    "a decoded source opens without the Spotify page reset"
-  );
-  match rx.try_recv() {
-    Ok(IoEvent::GetLocalTracks(uri, _)) => assert_eq!(uri, "file:///music/Jazz"),
-    _other => panic!("expected GetLocalTracks (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn open_source_playlist_qobuz_uses_the_qobuz_context() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::Open(OpenTarget::SourcePlaylist(
-    "qobuz:album:0060254730301".to_string(),
-  )));
-
-  assert_eq!(
-    app.track_table.context,
-    Some(crate::core::app::TrackTableContext::QobuzPlaylist)
-  );
-  assert_eq!(app.get_current_route().id, RouteId::TrackTable);
-  match rx.try_recv() {
-    Ok(IoEvent::GetQobuzTracks(uri, _)) => assert_eq!(uri, "qobuz:album:0060254730301"),
-    _other => panic!("expected GetQobuzTracks (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn open_source_playlist_subsonic_uses_the_subsonic_context() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::Open(OpenTarget::SourcePlaylist(
-    "subsonic:playlist:42".to_string(),
-  )));
-
-  assert_eq!(
-    app.track_table.context,
-    Some(crate::core::app::TrackTableContext::SubsonicPlaylist)
-  );
-  assert_eq!(app.get_current_route().id, RouteId::TrackTable);
-  match rx.try_recv() {
-    Ok(IoEvent::GetSubsonicTracks(uri, _)) => assert_eq!(uri, "subsonic:playlist:42"),
-    _other => panic!("expected GetSubsonicTracks (IoEvent is not Debug)"),
-  }
-}
-
 #[test]
 fn open_source_playlist_youtube_uses_the_youtube_context() {
   let (mut app, rx) = app_with_channel();
@@ -2791,182 +2648,6 @@ fn delete_playlist_dispatches_the_local_delete() {
     rx.try_recv(),
     Ok(IoEvent::DeleteYouTubePlaylist(uri)) if uri == "youtube:playlist:y1"
   ));
-}
-
-#[test]
-fn remove_radio_station_removes_the_saved_copy_and_reports_it() {
-  // Unseeded, the persist would write the developer's real state.yml.
-  let dir = tempfile::tempdir().unwrap();
-  let (mut app, _rx) = app_with_channel();
-  app.state_path = Some(dir.path().join("state.yml"));
-  app.runtime_state.radio_stations = vec![RadioStationConfig {
-    name: "Groove Salad".to_string(),
-    url: "https://ice1.somafm.com/groovesalad-128-mp3".to_string(),
-  }];
-  *app.radio_stations_mut() = vec![radio_station_row(
-    "Groove Salad",
-    "https://ice1.somafm.com/groovesalad-128-mp3",
-  )];
-  let before = app.display_revisions().get(DisplayDomain::Library);
-
-  app.apply(Action::RemoveRadioStation(
-    "radio:https://ice1.somafm.com/groovesalad-128-mp3".to_string(),
-  ));
-
-  assert!(app.runtime_state.radio_stations.is_empty());
-  assert!(app.radio_stations().is_empty(), "the sidebar row goes too");
-  assert!(app.display_revisions().get(DisplayDomain::Library) > before);
-  assert_eq!(
-    app.status_message(),
-    Some("Removed saved radio station: Groove Salad")
-  );
-}
-
-#[test]
-fn remove_radio_station_reports_a_config_owned_station_without_removing() {
-  let dir = tempfile::tempdir().unwrap();
-  let (mut app, _rx) = app_with_channel();
-  app.state_path = Some(dir.path().join("state.yml"));
-  app.user_config.behavior.radio_stations = vec![RadioStationConfig {
-    name: "Configured Groove".to_string(),
-    url: "https://ice1.somafm.com/groovesalad-128-mp3".to_string(),
-  }];
-  *app.radio_stations_mut() = vec![radio_station_row(
-    "Configured Groove",
-    "https://ice1.somafm.com/groovesalad-128-mp3",
-  )];
-  let before = app.display_revisions().get(DisplayDomain::Library);
-
-  app.apply(Action::RemoveRadioStation(
-    "radio:https://ice1.somafm.com/groovesalad-128-mp3".to_string(),
-  ));
-
-  assert_eq!(app.radio_stations().len(), 1);
-  assert_eq!(
-    app.status_message(),
-    Some("Radio station is configured in config.yml: Configured Groove")
-  );
-  assert_eq!(app.display_revisions().get(DisplayDomain::Library), before);
-}
-
-#[test]
-fn remove_radio_station_removes_only_the_saved_copy_of_a_configured_station() {
-  let dir = tempfile::tempdir().unwrap();
-  let (mut app, _rx) = app_with_channel();
-  app.state_path = Some(dir.path().join("state.yml"));
-  app.user_config.behavior.radio_stations = vec![RadioStationConfig {
-    name: "Configured Groove".to_string(),
-    url: "https://ice1.somafm.com/groovesalad-128-mp3".to_string(),
-  }];
-  app.runtime_state.radio_stations = vec![RadioStationConfig {
-    name: "Runtime Duplicate".to_string(),
-    url: "https://ice1.somafm.com/groovesalad-128-mp3".to_string(),
-  }];
-  *app.radio_stations_mut() = vec![radio_station_row(
-    "Configured Groove",
-    "https://ice1.somafm.com/groovesalad-128-mp3",
-  )];
-  let before = app.display_revisions().get(DisplayDomain::Library);
-
-  app.apply(Action::RemoveRadioStation(
-    "radio:https://ice1.somafm.com/groovesalad-128-mp3".to_string(),
-  ));
-
-  assert!(app.runtime_state.radio_stations.is_empty());
-  // Config still supplies the row, so the sidebar keeps it.
-  assert_eq!(app.radio_stations().len(), 1);
-  assert_eq!(
-    app.status_message(),
-    Some("Removed saved radio station: Runtime Duplicate")
-  );
-  assert_eq!(app.display_revisions().get(DisplayDomain::Library), before);
-}
-
-#[test]
-fn remove_radio_station_reports_an_unfavorited_station() {
-  let dir = tempfile::tempdir().unwrap();
-  let (mut app, _rx) = app_with_channel();
-  app.state_path = Some(dir.path().join("state.yml"));
-  *app.radio_stations_mut() = vec![radio_station_row(
-    "Groove Salad",
-    "https://ice1.somafm.com/groovesalad-128-mp3",
-  )];
-  let before = app.display_revisions().get(DisplayDomain::Library);
-
-  app.apply(Action::RemoveRadioStation(
-    "radio:https://ice1.somafm.com/groovesalad-128-mp3".to_string(),
-  ));
-
-  assert_eq!(app.radio_stations().len(), 1);
-  assert_eq!(
-    app.status_message(),
-    Some("Radio station is not favorited: Groove Salad")
-  );
-  assert_eq!(app.display_revisions().get(DisplayDomain::Library), before);
-}
-
-#[test]
-fn remove_radio_station_without_a_stream_url_reports_it() {
-  let dir = tempfile::tempdir().unwrap();
-  let (mut app, _rx) = app_with_channel();
-  app.state_path = Some(dir.path().join("state.yml"));
-  *app.radio_stations_mut() = vec![radio_station_row(
-    "Groove Salad",
-    "https://ice1.somafm.com/groovesalad-128-mp3",
-  )];
-  let before = app.display_revisions().get(DisplayDomain::Library);
-
-  app.apply(Action::RemoveRadioStation("not-a-radio-uri".to_string()));
-
-  assert_eq!(app.radio_stations().len(), 1);
-  assert_eq!(
-    app.status_message(),
-    Some("Radio station has no stream URL")
-  );
-  assert_eq!(app.display_revisions().get(DisplayDomain::Library), before);
-}
-
-#[test]
-fn favorite_radio_station_persists_it_and_lists_it_in_the_sidebar() {
-  // Unseeded, the persist would write the developer's real state.yml.
-  let dir = tempfile::tempdir().unwrap();
-  let (mut app, _rx) = app_with_channel();
-  app.state_path = Some(dir.path().join("state.yml"));
-
-  app.apply(Action::FavoriteRadioStation(radio_station_row(
-    "Groove Salad",
-    "https://ice1.somafm.com/groovesalad-128-mp3",
-  )));
-
-  assert_eq!(app.runtime_state.radio_stations.len(), 1);
-  assert_eq!(
-    app.runtime_state.radio_stations[0].url,
-    "https://ice1.somafm.com/groovesalad-128-mp3"
-  );
-  assert_eq!(app.radio_stations().len(), 1);
-  assert_eq!(
-    app.status_message(),
-    Some("Favorited radio station: Groove Salad")
-  );
-}
-
-#[test]
-fn favorite_radio_station_without_a_stream_url_reports_it() {
-  let (mut app, _rx) = app_with_channel();
-  let mut station = radio_station_row(
-    "Groove Salad",
-    "https://ice1.somafm.com/groovesalad-128-mp3",
-  );
-  station.uri = None;
-
-  app.apply(Action::FavoriteRadioStation(station));
-
-  assert!(app.runtime_state.radio_stations.is_empty());
-  assert!(app.radio_stations().is_empty(), "no sidebar row is added");
-  assert_eq!(
-    app.status_message(),
-    Some("Radio station has no stream URL")
-  );
 }
 
 // --- podcasts, episodes, the native queue and the Discover page ---
@@ -3187,20 +2868,6 @@ fn queue_track_without_a_uri_reports_it() {
 
   assert!(app.native_queue.is_empty());
   assert_eq!(app.status_message(), Some("Cannot queue: track has no URI"));
-  assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-}
-
-#[test]
-fn queue_track_rejects_a_radio_stream() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::QueueTrack(radio_station_row(
-    "Groove Salad",
-    "https://ice1.somafm.com/groovesalad-128-mp3",
-  )));
-
-  assert!(app.native_queue.is_empty());
-  assert_eq!(app.status_message(), Some("Radio stations can't be queued"));
   assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
 }
 
@@ -3565,72 +3232,6 @@ fn set_setting_takes_a_choice_only_from_its_options() {
   assert_eq!(app.user_config.behavior.streaming_bitrate, 160);
 }
 
-#[cfg(feature = "subsonic")]
-#[test]
-fn set_setting_saves_the_subsonic_password_and_shows_it_masked() {
-  use crate::core::action::SettingInput;
-  use crate::core::app::SettingValue;
-  use crate::core::user_config::UserConfigPaths;
-
-  let dir = tempfile::tempdir().unwrap();
-  let (mut app, _rx) = app_with_channel();
-  app.user_config.path_to_config = Some(UserConfigPaths {
-    config_file_path: dir.path().join("config.yml"),
-  });
-
-  let outcome = app.apply(Action::SetSetting {
-    id: "behavior.subsonic_password".to_string(),
-    value: SettingInput::Text(" hunter2 ".to_string()),
-  });
-
-  assert_eq!(outcome, ActionOutcome::SettingsSaved { saved: true });
-  assert_eq!(
-    app.user_config.behavior.subsonic_password.as_deref(),
-    Some("hunter2")
-  );
-  let row = app
-    .behavior_setting_items()
-    .into_iter()
-    .find(|item| item.id == "behavior.subsonic_password")
-    .unwrap();
-  assert!(matches!(row.value, SettingValue::Secret(_)));
-  assert_eq!(row.value.display(), "••••••••");
-  assert!(!format!("{row:?}").contains("hunter2"));
-}
-
-#[cfg(feature = "subsonic")]
-#[test]
-fn a_new_subsonic_server_reloads_the_subsonic_sidebar_only_while_it_is_shown() {
-  use crate::core::action::SettingInput;
-  use crate::core::source::Source;
-  use crate::core::user_config::UserConfigPaths;
-
-  let dir = tempfile::tempdir().unwrap();
-  let (mut app, rx) = app_with_channel();
-  app.user_config.path_to_config = Some(UserConfigPaths {
-    config_file_path: dir.path().join("config.yml"),
-  });
-  let server = |url: &str| Action::SetSetting {
-    id: "behavior.subsonic_url".to_string(),
-    value: SettingInput::Text(url.to_string()),
-  };
-  let reloads = |rx: &std::sync::mpsc::Receiver<IoEvent>| {
-    rx.try_iter()
-      .filter(|event| matches!(event, IoEvent::GetSubsonicPlaylists))
-      .count()
-  };
-
-  app.apply(server("http://one"));
-  assert_eq!(reloads(&rx), 0);
-
-  app.set_active_source(Source::Subsonic);
-  while rx.try_recv().is_ok() {}
-  app.apply(server("http://two"));
-  assert_eq!(reloads(&rx), 1);
-  app.apply(server("http://two"));
-  assert_eq!(reloads(&rx), 0);
-}
-
 #[test]
 fn cycle_visualizer_style_steps_the_configured_style() {
   let (mut app, _rx) = app_with_channel();
@@ -3831,203 +3432,6 @@ fn clear_queue_empties_the_native_queue_and_dispatches_nothing() {
 }
 
 // --- the DJ screen's own actions (no-ops without ai-dj) ---
-
-#[cfg(feature = "ai-dj")]
-mod dj_screen_actions {
-  use super::*;
-  use crate::infra::dj::{DjLine, DjSpeaker, TurnKind};
-
-  #[test]
-  fn ask_dj_starts_one_turn_and_bumps_the_generation_once() {
-    let (mut app, rx) = app_with_channel();
-    let before = app.dj.generation;
-
-    app.apply(Action::AskDj("  something chill  ".to_string()));
-
-    assert!(app.dj.thinking, "the turn is in flight");
-    assert_eq!(app.dj.generation, before + 1);
-    assert_eq!(app.dj.transcript.len(), 1);
-    assert_eq!(app.dj.transcript[0], DjLine::user("something chill"));
-    assert!(
-      !app.is_loading,
-      "a brain call must not pin the global spinner"
-    );
-    match rx.try_recv() {
-      Ok(IoEvent::AskDj(request)) => {
-        assert!(request.extra_instruction.is_none());
-        assert_eq!(request.generation, app.dj.generation);
-        assert!(!request.must_act);
-        assert_eq!(request.vibe_on_success.as_deref(), Some("something chill"));
-        assert_eq!(request.turn_seq, app.dj.turn_seq);
-      }
-      _other => panic!("expected AskDj (IoEvent is not Debug)"),
-    }
-  }
-
-  #[test]
-  fn ask_dj_while_a_turn_is_in_flight_is_refused_and_says_so() {
-    let (mut app, rx) = app_with_channel();
-    app.dj.begin_turn(TurnKind::Ask);
-    let generation = app.dj.generation;
-
-    // Whitespace on purpose: the busy message has to win over the blank check.
-    app.apply(Action::AskDj("   ".to_string()));
-
-    assert!(rx.try_recv().is_err(), "nothing may be dispatched");
-    assert_eq!(app.dj.generation, generation);
-    assert!(app.dj.transcript.is_empty());
-    assert_eq!(
-      app.status_message(),
-      Some("The DJ is still working on the last request")
-    );
-  }
-
-  #[test]
-  fn ask_dj_with_a_blank_prompt_dispatches_nothing() {
-    let (mut app, rx) = app_with_channel();
-
-    app.apply(Action::AskDj("   ".to_string()));
-
-    assert!(rx.try_recv().is_err());
-    assert!(!app.dj.thinking);
-    assert!(app.dj.transcript.is_empty());
-  }
-
-  #[test]
-  fn a_vibe_shift_asks_again_with_a_steer_that_must_act() {
-    let (mut app, rx) = app_with_channel();
-    let before = app.dj.generation;
-
-    app.apply(Action::DjVibeShift);
-
-    assert_eq!(app.dj.generation, before + 1);
-    assert!(app.dj.thinking);
-    assert!(!app.is_loading);
-    match rx.try_recv() {
-      Ok(IoEvent::AskDj(request)) => {
-        assert!(request
-          .extra_instruction
-          .as_deref()
-          .is_some_and(|steer| steer.contains("Change direction")));
-        assert!(request.must_act);
-        assert!(request.vibe_on_success.is_none());
-      }
-      _other => panic!("expected AskDj (IoEvent is not Debug)"),
-    }
-    let last = app.dj.transcript.last().unwrap();
-    assert!(last.text.contains("vibe"));
-    assert_eq!(last.speaker, DjSpeaker::System);
-  }
-
-  #[test]
-  fn a_vibe_shift_while_thinking_is_refused() {
-    let (mut app, rx) = app_with_channel();
-    app.dj.begin_turn(TurnKind::Ask);
-
-    app.apply(Action::DjVibeShift);
-
-    assert!(rx.try_recv().is_err());
-    assert_eq!(
-      app.status_message(),
-      Some("The DJ is already working on something")
-    );
-  }
-
-  #[test]
-  fn toggling_dj_auto_queue_on_with_a_short_queue_asks_for_a_refill() {
-    let (mut app, rx) = app_with_channel();
-
-    app.apply(Action::ToggleDjAutoQueue);
-
-    assert!(app.dj.auto_queue);
-    assert!(!app.is_loading);
-    match rx.try_recv() {
-      Ok(IoEvent::DjTopUp(generation, turn_seq)) => {
-        assert_eq!(generation, app.dj.generation);
-        assert_eq!(turn_seq, app.dj.turn_seq);
-      }
-      _other => panic!("expected DjTopUp (IoEvent is not Debug)"),
-    }
-  }
-
-  #[test]
-  fn toggling_dj_auto_queue_off_does_not_abandon_a_question_in_flight() {
-    let (mut app, rx) = app_with_channel();
-    app.apply(Action::AskDj("something warm".to_string()));
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::AskDj(_))));
-    let generation = app.dj.generation;
-    app.dj.auto_queue = true;
-
-    app.apply(Action::ToggleDjAutoQueue);
-
-    assert!(!app.dj.auto_queue);
-    assert!(app.dj.thinking, "the question is still being answered");
-    assert_eq!(app.dj.generation, generation);
-  }
-
-  #[test]
-  fn toggling_dj_auto_queue_off_still_abandons_a_refill() {
-    let (mut app, _rx) = app_with_channel();
-    app.dj.auto_queue = true;
-    app.dj.begin_turn(TurnKind::Refill);
-    app.dj.step = Some((2, 4));
-    let generation = app.dj.generation;
-
-    app.apply(Action::ToggleDjAutoQueue);
-
-    assert!(!app.dj.thinking, "nobody is waiting on a refill");
-    assert!(app.dj.step.is_none());
-    assert_ne!(app.dj.generation, generation);
-  }
-
-  #[test]
-  fn toggling_dj_fresh_only_starts_the_crawl_once() {
-    let (mut app, rx) = app_with_channel();
-    assert!(!app.dj.avoid_library);
-
-    app.apply(Action::ToggleDjFreshOnly);
-    assert!(app.dj.avoid_library);
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::DjIndexLibrary)));
-
-    // Off, then on again with the index already cached: no second crawl.
-    app.apply(Action::ToggleDjFreshOnly);
-    assert!(!app.dj.avoid_library);
-    app.dj.library = Some(crate::infra::dj::DjLibrary::default());
-    app.apply(Action::ToggleDjFreshOnly);
-    assert!(app.dj.avoid_library);
-    assert!(rx.try_recv().is_err());
-  }
-
-  #[test]
-  fn open_dj_setup_opens_the_screen_and_the_picker_without_stacking_routes() {
-    let (mut app, rx) = app_with_channel();
-
-    app.apply(Action::OpenDjSetup);
-
-    assert_eq!(app.get_current_route().id, RouteId::AiDj);
-    assert_eq!(app.get_current_route().active_block, ActiveBlock::AiDj);
-    assert!(app.dj.setup.is_some());
-    assert!(rx.try_recv().is_err(), "the filter is off, so no crawl");
-
-    app.apply(Action::OpenDjSetup);
-    app.pop_navigation_stack();
-    assert_ne!(app.get_current_route().id, RouteId::AiDj);
-  }
-
-  #[test]
-  fn open_dj_setup_warms_the_library_index_when_the_filter_is_on() {
-    let (mut app, rx) = app_with_channel();
-    app.apply(Action::OpenDjSetup);
-    assert!(rx.try_recv().is_err());
-    app.dj.avoid_library = true;
-
-    // Already on the DJ screen: the picker key still warms the index.
-    app.apply(Action::OpenDjSetup);
-
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::DjIndexLibrary)));
-    assert_eq!(app.get_current_route().id, RouteId::AiDj);
-  }
-}
 
 #[test]
 fn set_theme_bumps_the_theme_revision_only_when_a_color_changes() {

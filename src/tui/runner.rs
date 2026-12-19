@@ -56,8 +56,6 @@ fn opens_keys_page_on_ctrl_h(app: &App, active_block: ActiveBlock) -> bool {
     && app.save_overlay().is_none()
     && app.link_overlay().is_none()
     && app.plugin_popup.is_none()
-    && !app.soloist_offer_shows()
-    && app.soloist_pairing_device().is_none()
 }
 
 fn help_menu_captures_key_before_back(app: &App, key: Key) -> bool {
@@ -66,20 +64,6 @@ fn help_menu_captures_key_before_back(app: &App, key: Key) -> bool {
       || app.view.help_filter_editing
       || key == app.user_config.keys.search
       || (key == Key::Esc && !app.view.help_filter.is_empty()))
-}
-
-/// The DJ screen is a typing surface, exactly like `ActiveBlock::Input`, and the
-/// runner's back-key branch has to leave it alone for the same reason: the default
-/// back key is `q`, and both the prompt ("play me some Queen") and the picker's
-/// free-text model step ("qwen2.5-coder") need that character to be text. Without
-/// this the key never reaches `handle_app`, so the picker's "swallows everything"
-/// guarantee is void — the route pops out from under an open modal.
-///
-/// Leaving the screen still works: `ai_dj::handler` pops the stack on Esc once
-/// there is nothing left to abandon.
-#[cfg(feature = "ai-dj")]
-fn dj_captures_key_before_back(app: &App) -> bool {
-  app.get_current_route().active_block == ActiveBlock::AiDj
 }
 
 /// An open plugin popup or sort menu gets every key, the back key included.
@@ -125,10 +109,6 @@ fn key_reaches_handlers_before_back(app: &App, key: Key) -> bool {
     return true;
   }
   if modal_captures_key_before_back(app) {
-    return true;
-  }
-  #[cfg(feature = "ai-dj")]
-  if dj_captures_key_before_back(app) {
     return true;
   }
   if handlers::playlist_picker_captures_key(app, key) {
@@ -239,8 +219,6 @@ fn draw_frame(f: &mut ratatui::Frame<'_>, app: &mut App, active_block: ActiveBlo
     _ => ui::draw_main_layout(f, app),
   }
 
-  ui::draw_soloist_pairing(f, app);
-  ui::draw_soloist_offer(f, app);
   // Plugin popup overlays every screen.
   ui::draw_plugin_popup(f, app);
 
@@ -310,9 +288,6 @@ pub(crate) fn dispatch_key(key: Key, app: &mut App) -> bool {
       }
       _ => {}
     }
-  } else if app.soloist_offer_shows() || app.soloist_pairing_device().is_some() {
-    // A Soloist modal sits over every screen, an open input included.
-    handlers::handle_app(key, app);
   } else if current_active_block == ActiveBlock::Input {
     handlers::input_handler(key, app);
   } else if key_reaches_handlers_before_back(app, key) {
@@ -846,36 +821,6 @@ mod tests {
     ));
   }
 
-  /// The default back key is `q`, and the DJ's free-text model step exists so an
-  /// Ollama user can type `qwen2.5-coder`. If the runner claims the key first, the
-  /// first character of that name closes the screen instead.
-  #[cfg(feature = "ai-dj")]
-  #[test]
-  fn the_back_key_types_into_the_dj_picker_instead_of_closing_the_screen() {
-    use crate::infra::dj::setup::{DjSetup, DjSetupStep};
-
-    let mut app = app();
-    app.push_navigation_stack(RouteId::AiDj, ActiveBlock::AiDj);
-    let mut setup = DjSetup::new(&app.user_config.behavior);
-    setup.step = DjSetupStep::Custom;
-    setup.custom.clear();
-    app.dj.setup = Some(setup);
-
-    assert_eq!(
-      app.user_config.keys.back,
-      Key::Char('q'),
-      "the default this test is about"
-    );
-    assert!(!dispatch_key(app.user_config.keys.back, &mut app));
-
-    assert_eq!(app.dj.setup.as_ref().unwrap().custom, "q");
-    assert_eq!(
-      app.get_current_route().id,
-      RouteId::AiDj,
-      "and the picker is still open on the screen it belongs to"
-    );
-  }
-
   /// The other half of the same rule: exempting the DJ must not exempt everything
   /// else. `q` on an ordinary screen still goes back.
   #[test]
@@ -941,20 +886,6 @@ mod tests {
     app.push_navigation_stack(RouteId::ExitPrompt, ActiveBlock::ExitPrompt);
 
     assert!(dispatch_key(Key::Char('y'), &mut app));
-  }
-
-  #[cfg(feature = "soloist")]
-  #[test]
-  fn the_back_key_closes_a_soloist_modal_over_an_input_instead_of_the_screen() {
-    let mut app = app();
-    app.push_navigation_stack(RouteId::Search, ActiveBlock::Input);
-    app.soloist_notice(crate::infra::soloist::Notice::NotPaired);
-    assert!(app.soloist_pairing_device().is_some());
-
-    assert!(!dispatch_key(app.user_config.keys.back, &mut app));
-
-    assert_eq!(app.soloist_pairing_device(), None);
-    assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
   }
 
   #[test]

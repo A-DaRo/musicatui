@@ -356,10 +356,6 @@ pub enum LinkOutcome {
 pub enum SyncReason {
   NoMirrors,
   SpotifyNotConnected,
-  #[cfg(feature = "qobuz")]
-  QobuzNotLoggedIn,
-  #[cfg(feature = "subsonic")]
-  SubsonicNotConfigured,
   SourceNotCompiled {
     source: Source,
     feature: &'static str,
@@ -378,10 +374,6 @@ impl SyncReason {
     match self {
       Self::NoMirrors => strings.screens.no_mirrors.to_string(),
       Self::SpotifyNotConnected => status.sync_spotify_not_connected.to_string(),
-      #[cfg(feature = "qobuz")]
-      Self::QobuzNotLoggedIn => status.sync_qobuz_not_logged_in.to_string(),
-      #[cfg(feature = "subsonic")]
-      Self::SubsonicNotConfigured => status.sync_subsonic_not_configured.to_string(),
       Self::SourceNotCompiled { source, feature } => {
         status.sync_source_not_compiled(strings.sidebar.source_label(*source), feature)
       }
@@ -550,32 +542,25 @@ mod tests {
   fn structured_sync_reasons_keep_english_diagnostics_and_follow_the_display_table() {
     use crate::core::i18n::{EN, ZH_HANS, ZH_HANT};
     let reasons = [
-      #[cfg(feature = "qobuz")]
-      (SyncReason::QobuzNotLoggedIn, "Qobuz is not logged in"),
-      #[cfg(feature = "subsonic")]
-      (
-        SyncReason::SubsonicNotConfigured,
-        "No Subsonic server configured (set behavior.subsonic_url)",
-      ),
       (SyncReason::NoMirrors, "no mirrors"),
       (SyncReason::SpotifyNotConnected, "Spotify is not connected"),
       (
         SyncReason::SourceNotCompiled {
-          source: Source::Qobuz,
-          feature: "qobuz",
+          source: Source::YouTube,
+          feature: "youtube",
         },
-        "Qobuz is not compiled into this build (feature `qobuz`)",
+        "YouTube is not compiled into this build (feature `youtube`)",
       ),
       (
-        SyncReason::UnsupportedSource(Source::Local),
-        "Local Files playlists cannot be synced",
+        SyncReason::UnsupportedSource(Source::SoundCloud),
+        "SoundCloud playlists cannot be synced",
       ),
       (
         SyncReason::Unreachable {
-          source: Source::Radio,
+          source: Source::Bandcamp,
           error: "{source}: HTTP 503".into(),
         },
-        "Internet Radio unreachable: {source}: HTTP 503",
+        "Bandcamp unreachable: {source}: HTTP 503",
       ),
       (
         SyncReason::Raw("{source}: provider detail".into()),
@@ -612,20 +597,20 @@ mod tests {
     }
     for strings in [&EN, &ZH_HANS, &ZH_HANT] {
       assert_eq!(
-        SyncReason::UnsupportedSource(Source::Local).render(strings),
+        SyncReason::UnsupportedSource(Source::SoundCloud).render(strings),
         strings
           .status
           .infra
-          .sync_source_unsupported(strings.sidebar.source_label(Source::Local))
+          .sync_source_unsupported(strings.sidebar.source_label(Source::SoundCloud))
       );
       assert_eq!(
         SyncReason::Unreachable {
-          source: Source::Radio,
+          source: Source::Bandcamp,
           error: "{source}: HTTP 503".into()
         }
         .render(strings),
         strings.status.infra.sync_source_unreachable(
-          strings.sidebar.source_label(Source::Radio),
+          strings.sidebar.source_label(Source::Bandcamp),
           "{source}: HTTP 503"
         )
       );
@@ -1071,7 +1056,7 @@ mod tests {
 
   #[test]
   fn record_match_and_drop_stale_maintain_the_match_cache() {
-    let mut mirror = mirror_of(Source::Qobuz, "qobuz:playlist:1");
+    let mut mirror = mirror_of(Source::YouTube, "youtube:playlist:1");
     mirror.record_match("m1", "x1");
     mirror.record_match("m2", "x2");
     mirror.record_match("m1", "x9");
@@ -1083,7 +1068,7 @@ mod tests {
 
   #[test]
   fn finish_run_replaces_the_unmatched_list_and_stamps_the_run() {
-    let mut mirror = mirror_of(Source::Subsonic, "subsonic:playlist:7");
+    let mut mirror = mirror_of(Source::SoundCloud, "soundcloud:playlist:7");
     let missing = track("m1", "Creep", "Radiohead", 238_000);
 
     mirror.finish_run(
@@ -1104,13 +1089,13 @@ mod tests {
   fn unmatched_count_sums_every_mirror() {
     let missing = track("m1", "Creep", "Radiohead", 238_000);
 
-    let mut first = mirror_of(Source::Qobuz, "qobuz:playlist:1");
+    let mut first = mirror_of(Source::YouTube, "youtube:playlist:1");
     first.finish_run(
       vec![Unmatched::new(&missing, UnmatchReason::NotSyncable)],
       "2026-09-16T10:00:00Z".to_string(),
     );
 
-    let mut second = mirror_of(Source::Subsonic, "subsonic:playlist:7");
+    let mut second = mirror_of(Source::SoundCloud, "soundcloud:playlist:7");
     second.finish_run(
       vec![
         Unmatched::new(&missing, UnmatchReason::NoCandidate),

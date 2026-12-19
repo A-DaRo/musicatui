@@ -223,31 +223,12 @@ pub const ZH_HANT: OnboardingStrings = OnboardingStrings {
 // are compiled only when their source or the terminal frontend is enabled.
 // Each helper's callers sit behind an optional source or frontend, so only the
 // build with all of them (CI's all-sources leg) checks that none is dead.
-#[cfg_attr(
-  not(all(
-    feature = "tui",
-    feature = "streaming",
-    feature = "discord-rpc",
-    feature = "scripting",
-    feature = "mcp-server",
-    feature = "ai-dj",
-    feature = "local-files",
-    feature = "subsonic",
-    feature = "internet-radio",
-    feature = "youtube",
-    feature = "qobuz"
-  )),
-  allow(dead_code)
-)]
+#[allow(dead_code)]
 impl OnboardingStrings {
   pub fn source_note(&self, source: Source) -> &'static str {
     match source {
       Source::Spotify => self.note_spotify,
       Source::YouTube => self.note_youtube,
-      Source::Subsonic => self.note_subsonic,
-      Source::Radio | Source::Local => self.note_free,
-      Source::Qobuz => self.note_qobuz,
-      Source::AppleMusic => self.note_apple_music,
       // Both run through yt-dlp, the same binary the YouTube note names.
       Source::Bandcamp | Source::SoundCloud => self.note_youtube,
     }

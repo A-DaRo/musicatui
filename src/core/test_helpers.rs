@@ -4,10 +4,7 @@
 use crate::core::app::App;
 use crate::core::app::{DiscoverPlaylist, DiscoverShelf, UserInfo};
 use crate::core::plugin_api::PlaylistInfo;
-#[cfg(any(
-  feature = "streaming",
-  all(feature = "local-files", feature = "internet-radio")
-))]
+#[cfg(feature = "streaming")]
 use crate::core::plugin_api::TrackInfo;
 use chrono::Duration;
 use rspotify::model::{
@@ -58,10 +55,7 @@ pub fn in_isolated_process(test_name: &str, config_home: &str) -> bool {
 }
 
 /// A queue-slot [`TrackInfo`] with only its `uri` and `name` set.
-#[cfg(any(
-  feature = "streaming",
-  all(feature = "local-files", feature = "internet-radio")
-))]
+#[cfg(feature = "streaming")]
 pub fn queued_track(uri: &str, name: &str) -> TrackInfo {
   TrackInfo {
     generated_name: None,
@@ -282,7 +276,7 @@ pub struct ScriptedOnboarding {
   answers: std::sync::Mutex<std::collections::VecDeque<String>>,
   pub shown: std::sync::Mutex<Vec<String>>,
   /// Prompts read through `prompt_masked`, in order.
-  #[cfg_attr(not(feature = "subsonic"), allow(dead_code))]
+  #[allow(dead_code)]
   pub masked_prompts: std::sync::Mutex<Vec<String>>,
 }
 

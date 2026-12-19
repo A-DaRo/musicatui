@@ -252,7 +252,7 @@ mod help_menu_tests {
     ensure_help_menu_model(&mut app);
     let connected = app.view.help_menu_model.as_ref().unwrap().rows.len();
 
-    app.active_source = crate::core::source::Source::Local;
+    app.active_source = crate::core::source::Source::YouTube;
     ensure_help_menu_model(&mut app);
     let local = app.view.help_menu_model.as_ref().unwrap().rows.len();
     assert!(
@@ -382,22 +382,6 @@ fn context_preview_lines(app: &App, max: usize) -> Vec<String> {
 
   // Local queues are `file://` URIs only (no API metadata), so display the
   // file name stem for each upcoming track.
-  #[cfg(feature = "local-files")]
-  fn local_rows(uris: &[String], start: usize, max: usize) -> Vec<String> {
-    uris
-      .iter()
-      .skip(start)
-      .take(max)
-      .map(|u| {
-        let trimmed = u.trim_start_matches("file://");
-        std::path::Path::new(trimmed)
-          .file_stem()
-          .and_then(|s| s.to_str())
-          .map(|s| s.to_string())
-          .unwrap_or_else(|| u.clone())
-      })
-      .collect()
-  }
 
   // The Spotify Web-API mirror's upcoming list (native or external context).
   let spotify_mirror = |max: usize| -> Vec<String> {
@@ -415,7 +399,7 @@ fn context_preview_lines(app: &App, max: usize) -> Vec<String> {
   };
 
   // 1. A suspended context is authoritative: the queue is draining over it.
-  #[cfg(any(feature = "queue", feature = "internet-radio"))]
+  #[cfg(feature = "queue")]
   if let Some(ctx) = app.queue_suspended.as_ref() {
     use crate::core::queue::SuspendedContext;
     return match ctx {
@@ -430,27 +414,6 @@ fn context_preview_lines(app: &App, max: usize) -> Vec<String> {
         Some(_) => spotify_mirror(max),
         None => Vec::new(),
       },
-      #[cfg(feature = "local-files")]
-      SuspendedContext::Local { resume_index, .. } => {
-        match (resume_index, app.local_playback.as_ref()) {
-          (Some(i), Some(s)) => local_rows(&s.queue, *i, max),
-          _ => Vec::new(),
-        }
-      }
-      #[cfg(feature = "subsonic")]
-      SuspendedContext::Subsonic { resume_index, .. } => {
-        match (resume_index, app.subsonic_playback.as_ref()) {
-          (Some(i), Some(s)) => track_rows(&s.tracks, *i, max),
-          _ => Vec::new(),
-        }
-      }
-      #[cfg(feature = "qobuz")]
-      SuspendedContext::Qobuz { resume_index, .. } => {
-        match (resume_index, app.qobuz_playback.as_ref()) {
-          (Some(i), Some(s)) => track_rows(&s.tracks, *i, max),
-          _ => Vec::new(),
-        }
-      }
       #[cfg(feature = "youtube")]
       SuspendedContext::YouTube { resume_index, .. } => {
         match (resume_index, app.youtube_playback.as_ref()) {
@@ -458,33 +421,15 @@ fn context_preview_lines(app: &App, max: usize) -> Vec<String> {
           _ => Vec::new(),
         }
       }
-      #[cfg(feature = "internet-radio")]
-      SuspendedContext::Radio { station } => vec![app.strings().popups.resume(&station.name)],
     };
   }
 
   // 2. Queued items pending over a still-playing context: preview what resumes
   //    after them (the context's upcoming tracks, from the next index on).
   if !app.native_queue.is_empty() {
-    #[cfg(feature = "local-files")]
-    if let Some(s) = app.local_playback.as_ref() {
-      return local_rows(&s.queue, s.index + 1, max);
-    }
-    #[cfg(feature = "subsonic")]
-    if let Some(s) = app.subsonic_playback.as_ref() {
-      return track_rows(&s.tracks, s.index + 1, max);
-    }
-    #[cfg(feature = "qobuz")]
-    if let Some(s) = app.qobuz_playback.as_ref() {
-      return track_rows(&s.tracks, s.index + 1, max);
-    }
     #[cfg(feature = "youtube")]
     if let Some(s) = app.youtube_playback.as_ref() {
       return track_rows(&s.tracks, s.index + 1, max);
-    }
-    #[cfg(feature = "internet-radio")]
-    if let Some(s) = app.radio_playback.as_ref() {
-      return vec![app.strings().popups.resume(&s.station.name)];
     }
     return spotify_mirror(max);
   }
@@ -553,11 +498,7 @@ pub fn draw_queue_in(f: &mut Frame<'_>, app: &App, area: Rect) {
   } else {
     for track in &app.native_queue {
       let source = crate::core::queue::queue_item_source(track.uri.as_deref().unwrap_or(""));
-      let label = if source == crate::core::queue::QueueItemSource::LocalFile {
-        app.strings().popups.source_local
-      } else {
-        crate::core::queue::source_label(source)
-      };
+      let label = crate::core::queue::source_label(source);
       let line = format!(
         "{} - {}  [{}]",
         track.display_name(app.strings()),
@@ -1634,134 +1575,6 @@ mod recap_prompt_tests {
   }
 }
 
-/// The offer to set up Soloist, after librespot failed several tracks in a row.
-pub fn draw_soloist_offer(f: &mut Frame<'_>, app: &App) {
-  if !app.soloist_offer_shows() {
-    return;
-  }
-  let strings = &app.strings().popups;
-  let width = std::cmp::min(f.area().width.saturating_sub(4), 70);
-  let rect = f
-    .area()
-    .centered(Constraint::Length(width), Constraint::Length(13));
-  f.render_widget(Clear, rect);
-  let text = vec![
-    Line::from(strings.soloist_offer_body),
-    Line::from(""),
-    Line::from(strings.soloist_offer_step_download),
-    Line::from(strings.soloist_offer_step_key),
-    Line::from(strings.soloist_offer_step_engine),
-    Line::from(""),
-    Line::from(Span::styled(
-      strings.soloist_offer_controls,
-      Style::default().fg(app.user_config.theme.inactive.into()),
-    )),
-  ];
-  let paragraph = Paragraph::new(text)
-    .style(app.user_config.theme.base_style())
-    .wrap(Wrap { trim: false })
-    .block(
-      Block::default()
-        .borders(Borders::ALL)
-        .style(app.user_config.theme.base_style())
-        .border_style(Style::default().fg(app.user_config.theme.active.into()))
-        .title(strings.soloist_offer_title),
-    );
-  f.render_widget(paragraph, rect);
-}
-
-/// The Soloist pairing guide over every screen, until Soloist logs in or Esc closes it.
-pub fn draw_soloist_pairing(f: &mut Frame<'_>, app: &App) {
-  let Some(device) = app.soloist_pairing_device() else {
-    return;
-  };
-  let strings = &app.strings().popups;
-  let width = std::cmp::min(f.area().width.saturating_sub(4), 60);
-  let rect = f
-    .area()
-    .centered(Constraint::Length(width), Constraint::Length(9));
-  f.render_widget(Clear, rect);
-  let text = vec![
-    Line::from(strings.soloist_pair_open),
-    Line::from(strings.soloist_pair_pick(device)),
-    Line::from(""),
-    Line::from(Span::styled(
-      strings.soloist_pair_waiting,
-      Style::default().fg(app.user_config.theme.active.into()),
-    )),
-    Line::from(""),
-    Line::from(Span::styled(
-      strings.plugin_close_hint,
-      Style::default().fg(app.user_config.theme.inactive.into()),
-    )),
-  ];
-  let paragraph = Paragraph::new(text)
-    .style(app.user_config.theme.base_style())
-    .wrap(Wrap { trim: false })
-    .block(
-      Block::default()
-        .borders(Borders::ALL)
-        .style(app.user_config.theme.base_style())
-        .border_style(Style::default().fg(app.user_config.theme.active.into()))
-        .title(strings.soloist_pair_title),
-    );
-  f.render_widget(paragraph, rect);
-}
-
-#[cfg(all(test, feature = "soloist"))]
-mod soloist_pairing_tests {
-  use super::*;
-  use crate::tui::event::Key;
-  use ratatui::{backend::TestBackend, Terminal};
-
-  #[test]
-  fn the_pairing_guide_names_the_device_until_esc_closes_it() {
-    let mut app = App::default();
-    app.soloist_notice(crate::infra::soloist::Notice::NotPaired);
-    let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
-    terminal.draw(|f| draw_soloist_pairing(f, &app)).unwrap();
-    let content: String = terminal
-      .backend()
-      .buffer()
-      .content()
-      .iter()
-      .map(|cell| cell.symbol())
-      .collect();
-    let pick = app
-      .strings()
-      .popups
-      .soloist_pair_pick(&app.user_config.behavior.streaming_device_name);
-    assert!(content.contains(&pick), "{content}");
-
-    crate::tui::handlers::handle_app(Key::Esc, &mut app);
-    assert_eq!(app.soloist_pairing_device(), None);
-  }
-
-  #[test]
-  fn the_soloist_offer_lists_the_steps_until_esc_closes_it() {
-    let mut app = App::default();
-    app.offer_soloist_setup();
-    let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
-    terminal.draw(|f| draw_soloist_offer(f, &app)).unwrap();
-    let content: String = terminal
-      .backend()
-      .buffer()
-      .content()
-      .iter()
-      .map(|cell| cell.symbol())
-      .collect();
-    let strings = &app.strings().popups;
-    assert!(content.contains(strings.soloist_offer_title), "{content}");
-    assert!(
-      content.contains(strings.soloist_offer_step_key),
-      "{content}"
-    );
-
-    crate::tui::handlers::handle_app(Key::Esc, &mut app);
-    assert!(!app.soloist_offer_shows());
-  }
-}
-
 pub fn draw_community_pin_prompt(f: &mut Frame<'_>, app: &App) {
   let width = std::cmp::min(f.area().width.saturating_sub(4), 66);
   let height = 14;
@@ -2317,12 +2130,12 @@ mod playlist_sync_picker_tests {
 
   #[test]
   fn the_mirror_picker_lists_the_offered_sources() {
-    let mut app = App::default_connected().under_source(Source::Qobuz);
-    app.qobuz_playlists_mut().push(PlaylistInfo {
+    let mut app = App::default_connected().under_source(Source::YouTube);
+    app.youtube_playlists_mut().push(PlaylistInfo {
       generated_name: None,
-      uri: "qobuz:playlist:9".to_string(),
+      uri: "youtube:playlist:9".to_string(),
       name: "Mine".to_string(),
-      owner: "qobuz".to_string(),
+      owner: "youtube".to_string(),
       track_count: 3,
       id: Some("9".to_string()),
       owner_id: None,
@@ -2354,7 +2167,7 @@ mod playlist_sync_picker_tests {
       "the connected session should be offered: {content}"
     );
     assert!(
-      !content.contains("Qobuz"),
+      !content.contains("YouTube"),
       "the master's own source must not be offered: {content}"
     );
   }

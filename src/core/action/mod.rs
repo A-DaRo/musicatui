@@ -237,10 +237,6 @@ pub enum Action {
   /// instead of asking. The network layer only accepts a result while the
   /// live search buffer still equals the query.
   SearchFriendUsers(String),
-  /// Persist an internet-radio station and mirror it into the sidebar.
-  FavoriteRadioStation(TrackInfo),
-  /// Remove a saved station by `radio:` URI.
-  RemoveRadioStation(String),
   /// message, ttl_secs
   Notify(String, u64),
   /// Error message, ttl_secs. Always shown; blocks normal message
@@ -367,23 +363,12 @@ pub enum Action {
     id: String,
     value: SettingInput,
   },
-  /// Press the button of one settings row (Soloist Path: download from
-  /// Spotify). A row without a button changes nothing.
-  PressSettingButton {
-    id: String,
-  },
   /// Cycle the visualizer style and persist it.
   CycleVisualizerStyle,
   /// Answer the community-playlist pin prompt: keep the pin, or hide it and
   /// persist that. Either way the prompt never asks again.
   AnswerCommunityPinPrompt {
     keep: bool,
-  },
-  /// Close the Soloist pairing guide; pairing in Spotify still works after.
-  DismissSoloistPairing,
-  /// Answer the offer to set up Soloist: open Settings at the Playback Engine row, or close it.
-  AnswerSoloistOffer {
-    set_up: bool,
   },
   /// Open the monthly recap in the browser and close its popup.
   OpenRecap,
@@ -426,26 +411,26 @@ pub enum Action {
   SetDjVibe(Option<String>),
   /// The DJ screen's own keys; no-ops outside `ai-dj` builds. `AskDj` refuses
   /// a turn already in flight and bumps the DJ generation exactly once.
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   AskDj(String),
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   DjVibeShift,
   /// A toggle, not a setter: the body bumps the generation and may dispatch
   /// on every call.
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   ToggleDjAutoQueue,
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   ToggleDjFreshOnly,
   /// Opens the DJ screen first when it is not current; does not consult the
   /// configured flag.
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   OpenDjSetup,
   /// Close the DJ brain picker without changing the brain, and persist the
   /// "answered" marker so it does not reappear.
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   DismissDjSetup,
   /// Apply the finished DJ brain picker, close it, and persist the choice.
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   CommitDjSetup,
 }
 

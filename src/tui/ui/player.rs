@@ -402,25 +402,11 @@ fn cover_playbar_artist_area(
 /// hit-testing accepted only Play/Pause — which left inert Shuffle/Repeat
 /// buttons sitting on the local playbar, inviting a click that did nothing.
 fn playbar_supported_controls(app: &App) -> Vec<PlaybarControl> {
-  let controls = playbar_supported_controls_for(
+  playbar_supported_controls_for(
     app.queue_owns_playback(),
     non_spotify_source_playback_active(app),
     app.active_queueable_decoded_source(),
-  );
-  if !app.apple_music_owns_playback() {
-    return controls;
-  }
-  apple_music_controls(controls)
-}
-
-/// Music keeps Prev/Next: `App::next_track` and `previous_track` step through
-/// the list a track was started from. Shuffle and repeat stay Music's own.
-fn apple_music_controls(controls: Vec<PlaybarControl>) -> Vec<PlaybarControl> {
-  PLAYBAR_CONTROLS
-    .iter()
-    .copied()
-    .filter(|c| controls.contains(c) || matches!(c, PlaybarControl::Prev | PlaybarControl::Next))
-    .collect()
+  )
 }
 
 /// The pure core of [`playbar_supported_controls`], taking the three facts it
@@ -575,9 +561,7 @@ fn playbar_controls_available(app: &App) -> bool {
   }
 
   if app.current_playback_context.as_ref().is_some_and(|ctx| {
-    ctx.item.is_some()
-      || (app.is_streaming_active && app.native_device_id.is_some())
-      || app.soloist_is_target()
+    ctx.item.is_some() || (app.is_streaming_active && app.native_device_id.is_some())
   }) {
     return true;
   }
@@ -585,38 +569,19 @@ fn playbar_controls_available(app: &App) -> bool {
   non_spotify_source_playback_active(app)
 }
 
-/// True when a non-Spotify source (local/subsonic/radio/youtube) currently
-/// owns playback. Each source's playback field is gated behind its own
-/// feature flag, so every access here is guarded to match — this must
-/// compile in the slim build (no source features) as well as any single- or
-/// all-sources build.
+/// True when a non-Spotify source (YouTube) currently owns playback. The
+/// source's playback field is gated behind its feature flag, so the access
+/// here is guarded to match: this must compile in the slim build too.
 fn non_spotify_source_playback_active(app: &App) -> bool {
-  #[cfg(feature = "local-files")]
-  if app.local_playback.is_some() {
-    return true;
-  }
-
-  #[cfg(feature = "subsonic")]
-  if app.subsonic_playback.is_some() {
-    return true;
-  }
-
-  #[cfg(feature = "qobuz")]
-  if app.qobuz_playback.is_some() {
-    return true;
-  }
-
-  #[cfg(feature = "internet-radio")]
-  if app.radio_playback.is_some() {
-    return true;
-  }
-
   #[cfg(feature = "youtube")]
-  if app.youtube_playback.is_some() {
-    return true;
+  {
+    app.youtube_playback.is_some()
   }
-
-  app.apple_music_owns_playback()
+  #[cfg(not(feature = "youtube"))]
+  {
+    let _ = app;
+    false
+  }
 }
 
 pub(crate) fn playbar_control_at(
@@ -680,11 +645,7 @@ pub(crate) fn playbar_progress_line(app: &App, playbar_area: Rect) -> Option<Pla
 
   // Duration as shown on the playbar (native track info preferred). Mirrors
   // draw_playbar's `display_duration_ms`, so keep the two in sync (player.rs ~761).
-  let duration_ms = if app.apple_music_owns_playback() {
-    crate::infra::media_metadata::current_playback_snapshot(app)?
-      .metadata
-      .duration_ms
-  } else {
+  let duration_ms = {
     // The Spotify playbar renders no gauge without an item, even if native
     // metadata has arrived. Only Music's own playbar bypasses this guard.
     let item = app
@@ -779,34 +740,6 @@ fn draw_playbar_controls(f: &mut Frame<'_>, app: &App, controls_area: Rect) {
     ));
     f.render_widget(control, hitbox.rect);
   }
-}
-
-/// A badge on the free left part of the controls row, up to the first control.
-fn draw_playbar_badge(f: &mut Frame<'_>, app: &App, controls_area: Rect, badge: String) {
-  let first_control = playbar_control_hitboxes_in_area_localized(
-    controls_area,
-    &app.user_config.behavior,
-    &playbar_supported_controls(app),
-    &app.strings().screens,
-  )
-  .into_iter()
-  .map(|hitbox| hitbox.rect.x)
-  .min()
-  .unwrap_or_else(|| controls_area.right());
-  let width = first_control
-    .saturating_sub(controls_area.x)
-    .saturating_sub(1);
-  let badge_width = UnicodeWidthStr::width(badge.as_str()) as u16;
-  if width < badge_width || controls_area.height == 0 {
-    return;
-  }
-  let style = Style::default()
-    .fg(app.user_config.theme.playbar_text.into())
-    .add_modifier(app.user_config.behavior.emphasis(Modifier::DIM));
-  f.render_widget(
-    Paragraph::new(Span::styled(badge, style)),
-    Rect::new(controls_area.x, controls_area.y, width, 1),
-  );
 }
 
 #[cfg(feature = "cover-art")]
@@ -943,11 +876,7 @@ fn extract_track_info(app: &App) -> (Option<String>, Option<String>) {
 /// Gated to every build that can render one: the decoded sources plus the
 /// native queue slot (`streaming` covers a queued Spotify track), and the
 /// Music app while it owns playback.
-#[cfg(any(
-  feature = "streaming",
-  feature = "audio-decode",
-  feature = "apple-music"
-))]
+#[cfg(any(feature = "streaming", feature = "audio-decode"))]
 struct LocalPlaybarView {
   /// Source name shown in the playbar title, e.g. `"Local"` or `"Subsonic"`.
   source_label: &'static str,
@@ -970,87 +899,6 @@ struct LocalPlaybarView {
   show_modes: bool,
   /// The delivered audio format (Qobuz, e.g. `FLAC 24/96`), shown after the artists.
   quality: Option<String>,
-}
-
-/// Render the playbar for an active local-file playback session.
-///
-/// Local playback has no Spotify `current_playback_context`; it renders from its
-/// own [`App::local_playback`] state, reading progress and pause state **live**
-/// from the player so they never desync from what is actually playing.
-#[cfg(feature = "local-files")]
-fn draw_local_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
-  let Some(local) = app.local_playback.as_ref() else {
-    return;
-  };
-  let view = LocalPlaybarView {
-    source_label: app.strings().screens.local_source_short,
-    name: local.display_name(app.strings()).to_owned(),
-    artists: local.artists.clone(),
-    is_playing: !local.player.is_paused(),
-    position_ms: local.player.position().as_millis(),
-    duration_ms: local.duration_ms,
-    volume_percent: app.runtime_state.volume_percent,
-    // Only show the indicator for multi-track queues; a single file is noise.
-    queue_position: (local.queue.len() > 1).then(|| (local.index + 1, local.queue.len())),
-    live: false,
-    show_modes: true,
-    quality: None,
-  };
-  render_local_playbar(f, app, layout_chunk, &view);
-}
-
-/// Render the playbar for an active Subsonic playback session, reading
-/// progress/pause live from the player just like the local path.
-#[cfg(feature = "subsonic")]
-fn draw_subsonic_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
-  let Some(subsonic) = app.subsonic_playback.as_ref() else {
-    return;
-  };
-  let track = subsonic.current();
-  let view = LocalPlaybarView {
-    source_label: "Subsonic",
-    name: track.map(|t| t.name.clone()).unwrap_or_default(),
-    artists: track.map(|t| t.artists.join(", ")).unwrap_or_default(),
-    is_playing: !subsonic.player.is_paused(),
-    position_ms: subsonic.player.position().as_millis(),
-    duration_ms: track.map(|t| t.duration_ms).unwrap_or(0),
-    volume_percent: app.runtime_state.volume_percent,
-    queue_position: (subsonic.tracks.len() > 1)
-      .then(|| (subsonic.index + 1, subsonic.tracks.len())),
-    live: false,
-    show_modes: true,
-    quality: None,
-  };
-  render_local_playbar(f, app, layout_chunk, &view);
-}
-
-/// Render the playbar for an active Qobuz playback session; the download
-/// window (`advancing`) shows as a loading suffix, like the queue slot.
-#[cfg(feature = "qobuz")]
-fn draw_qobuz_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
-  let Some(qobuz) = app.qobuz_playback.as_ref() else {
-    return;
-  };
-  let track = qobuz.current();
-  let name = track.map(|t| t.name.clone()).unwrap_or_default();
-  let view = LocalPlaybarView {
-    source_label: "Qobuz",
-    name: if qobuz.advancing {
-      app.strings().screens.loading_track(&name)
-    } else {
-      name
-    },
-    artists: track.map(|t| t.artists.join(", ")).unwrap_or_default(),
-    is_playing: !qobuz.player.is_paused(),
-    position_ms: qobuz.player.position().as_millis(),
-    duration_ms: track.map(|t| t.duration_ms).unwrap_or(0),
-    volume_percent: app.runtime_state.volume_percent,
-    queue_position: (qobuz.tracks.len() > 1).then(|| (qobuz.index + 1, qobuz.tracks.len())),
-    live: false,
-    show_modes: true,
-    quality: qobuz.quality.map(|q| q.label()),
-  };
-  render_local_playbar(f, app, layout_chunk, &view);
 }
 
 /// Render the playbar for an active YouTube playback session, reading
@@ -1077,45 +925,7 @@ fn draw_youtube_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
   render_local_playbar(f, app, layout_chunk, &view);
 }
 
-/// Render the playbar for an active internet-radio session. The station name is
-/// the title line and the ICY now-playing text (when the stream sends it) the
-/// subtitle; elapsed time renders as a LIVE indicator since a stream is
-/// infinite.
-#[cfg(feature = "internet-radio")]
-fn draw_radio_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
-  let Some(radio) = app.radio_playback.as_ref() else {
-    return;
-  };
-  // Subtitle preference: live now-playing title, else genre tags from the
-  // directory row, else the station's country/codec/bitrate summary.
-  let artists = radio.now_playing_title().unwrap_or_else(|| {
-    if radio.station.artists.is_empty() {
-      radio.station.album.clone()
-    } else {
-      radio.station.artists.join(", ")
-    }
-  });
-  let view = LocalPlaybarView {
-    source_label: app.strings().screens.radio_source_short,
-    name: radio.station.name.clone(),
-    artists,
-    is_playing: !radio.player.is_paused(),
-    position_ms: radio.player.position().as_millis(),
-    duration_ms: 0,
-    volume_percent: app.runtime_state.volume_percent,
-    queue_position: None,
-    live: true,
-    show_modes: false,
-    quality: None,
-  };
-  render_local_playbar(f, app, layout_chunk, &view);
-}
-
-#[cfg(any(
-  feature = "streaming",
-  feature = "audio-decode",
-  feature = "apple-music"
-))]
+#[cfg(any(feature = "streaming", feature = "audio-decode"))]
 fn render_local_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect, view: &LocalPlaybarView) {
   let playbar_areas = playbar_layout_areas(app, layout_chunk);
 
@@ -1303,32 +1113,6 @@ fn render_local_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect, view: 
 
 pub fn draw_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
   // The Music app owns playback: show its track, not the paused Spotify one.
-  #[cfg(feature = "apple-music")]
-  if app.apple_music_owns_playback() {
-    let snapshot = crate::infra::media_metadata::current_playback_snapshot(app);
-    let view = LocalPlaybarView {
-      source_label: "Apple Music",
-      name: snapshot.as_ref().map_or_else(
-        || app.strings().screens.waiting_music.into(),
-        |s| s.metadata.title.clone(),
-      ),
-      artists: snapshot
-        .as_ref()
-        .map_or_else(String::new, |s| s.primary_artist()),
-      is_playing: snapshot.as_ref().is_some_and(|s| s.is_playing),
-      position_ms: snapshot.as_ref().map_or(0, |s| s.progress_ms),
-      duration_ms: snapshot
-        .as_ref()
-        .map_or(0, |s| u64::from(s.metadata.duration_ms)),
-      volume_percent: app.apple_music_volume(),
-      queue_position: None,
-      live: false,
-      show_modes: false,
-      quality: None,
-    };
-    render_local_playbar(f, app, layout_chunk, &view);
-    return;
-  }
   // The native queue slot owns playback: render the queued track, not the
   // suspended context (whose `*_playback` is still `Some`) and not the stale
   // Spotify context (still cached when a Spotify context was suspended).
@@ -1340,10 +1124,7 @@ pub fn draw_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
       .uri
       .as_deref()
       .map(crate::core::queue::queue_item_source)
-      .map(|source| match source {
-        crate::core::queue::QueueItemSource::LocalFile => app.strings().screens.local_source_short,
-        other => crate::core::queue::source_label(other),
-      })
+      .map(crate::core::queue::source_label)
       .unwrap_or(app.strings().screens.queue);
     // `advancing` spans the download/decode window (the slot is published
     // before the fetch), so surface it instead of a silent frozen bar.
@@ -1368,7 +1149,7 @@ pub fn draw_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
       // The native queue ignores the decoded shuffle/repeat modes (they belong
       // to the suspended source resumed once the queue drains), so hide them.
       show_modes: false,
-      #[cfg(any(feature = "queue-download", feature = "local-files"))]
+      #[cfg(feature = "queue-download")]
       quality: d.quality.clone(),
     };
     render_local_playbar(f, app, layout_chunk, &view);
@@ -1397,32 +1178,12 @@ pub fn draw_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
 
   // Local-file playback owns the session and has no Spotify context to render
   // from, so it takes a dedicated path.
-  #[cfg(feature = "local-files")]
-  if app.local_playback.is_some() {
-    draw_local_playbar(f, app, layout_chunk);
-    return;
-  }
 
   // Subsonic playback likewise renders from its own session state.
-  #[cfg(feature = "subsonic")]
-  if app.subsonic_playback.is_some() {
-    draw_subsonic_playbar(f, app, layout_chunk);
-    return;
-  }
 
   // Qobuz playback likewise renders from its own session state.
-  #[cfg(feature = "qobuz")]
-  if app.qobuz_playback.is_some() {
-    draw_qobuz_playbar(f, app, layout_chunk);
-    return;
-  }
 
   // Internet radio likewise renders from its own session state.
-  #[cfg(feature = "internet-radio")]
-  if app.radio_playback.is_some() {
-    draw_radio_playbar(f, app, layout_chunk);
-    return;
-  }
 
   // YouTube likewise renders from its own session state.
   #[cfg(feature = "youtube")]
@@ -1605,9 +1366,6 @@ pub fn draw_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
         );
       f.render_widget(artist, artist_area);
       draw_playbar_controls(f, app, playbar_areas.controls_area);
-      if let Some(quality) = app.soloist_quality_label() {
-        draw_playbar_badge(f, app, playbar_areas.controls_area, quality);
-      }
 
       let progress_ms = match app.seek_ms {
         Some(seek_ms) => seek_ms,
@@ -1691,8 +1449,7 @@ pub fn draw_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
       }
 
       drew_playbar = true;
-    } else if (app.is_streaming_active && app.native_device_id.is_some()) || app.soloist_is_target()
-    {
+    } else if app.is_streaming_active && app.native_device_id.is_some() {
       let shuffle_text = if current_playback_context.shuffle_state {
         app.strings().screens.on
       } else {
@@ -2044,27 +1801,6 @@ mod tests {
   }
 
   #[test]
-  fn apple_music_playbar_offers_previous_and_next_but_not_the_modes() {
-    let mut app = App::default();
-    app.claim_apple_music();
-    let controls = playbar_supported_controls(&app);
-    for expected in [
-      PlaybarControl::Prev,
-      PlaybarControl::PlayPause,
-      PlaybarControl::Next,
-    ] {
-      assert!(controls.contains(&expected), "{expected:?} missing");
-    }
-    for absent in [
-      PlaybarControl::Shuffle,
-      PlaybarControl::Repeat,
-      PlaybarControl::Like,
-    ] {
-      assert!(!controls.contains(&absent), "{absent:?} offered");
-    }
-  }
-
-  #[test]
   fn native_metadata_without_a_playback_item_has_no_seekable_line() {
     let mut app = idle_native_app();
     app.native_track_info = Some(crate::core::app::NativeTrackInfo {
@@ -2091,22 +1827,6 @@ mod tests {
   }
 
   #[test]
-  fn apple_music_owner_can_seek_without_a_spotify_playback_item() {
-    // A fresh app has no Spotify context to supply the item guard.
-    let mut app = App::default();
-    let generation = app.claim_apple_music();
-    app.accept_apple_music_snapshot(
-      generation,
-      crate::infra::apple_music::parse_snapshot(
-        r#"{"running":true,"playing":true,"track":{"id":"0123456789ABCDEF","name":"Music track","artist":"Artist","album":"Album","duration":100},"position":1,"volume":23}"#,
-      )
-      .unwrap(),
-    );
-    let line = playbar_progress_line(&app, Rect::new(0, 0, 160, 6)).unwrap();
-    assert_eq!(line.duration_ms, 100_000);
-  }
-
-  #[test]
   fn queueable_decoded_source_gets_transport_and_modes_but_not_like() {
     // Regression: Shuffle/Repeat were drawn but not clickable for local files,
     // because the row rendered every control while hit-testing kept only
@@ -2128,22 +1848,6 @@ mod tests {
     }
     // Liking needs a Spotify item id, which a decoded source has no way to supply.
     assert!(!controls.contains(&PlaybarControl::Like));
-  }
-
-  #[test]
-  fn radio_only_gets_the_controls_a_live_stream_can_honour() {
-    // Radio reports `queueable_decoded = false`: there is no finite track list to
-    // skip through or shuffle, so offering those buttons would invite a click
-    // that falls through to the wrong player.
-    let controls = playbar_supported_controls_for(false, true, false);
-    assert_eq!(
-      controls,
-      vec![
-        PlaybarControl::PlayPause,
-        PlaybarControl::VolumeDown,
-        PlaybarControl::VolumeUp,
-      ]
-    );
   }
 
   #[test]
@@ -2345,272 +2049,6 @@ mod tests {
     assert_eq!(zero_height.text_area, Rect::new(4, 5, 10, 0));
   }
 
-  /// Collect every rendered cell symbol in `area` into one string for substring
-  /// assertions.
-  #[cfg(any(feature = "local-files", feature = "qobuz"))]
-  fn rendered_text(app: &App, area: Rect, view: &LocalPlaybarView) -> String {
-    use ratatui::{backend::TestBackend, Terminal};
-
-    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
-    terminal
-      .draw(|f| render_local_playbar(f, app, area, view))
-      .unwrap();
-    let buffer = terminal.backend().buffer();
-    (0..area.height)
-      .flat_map(|y| (0..area.width).map(move |x| (x, y)))
-      .filter_map(|(x, y)| buffer.cell((x, y)).map(|c| c.symbol().to_string()))
-      .collect()
-  }
-
-  /// Regression guard for the "blank playbar / frozen progress" bugs: with a
-  /// live position the renderer must show the track name, the playing state, and
-  /// the elapsed/total time — none of which require an audio device to verify.
-  #[cfg(feature = "local-files")]
-  #[test]
-  fn local_playbar_renders_name_state_and_progress() {
-    let view = LocalPlaybarView {
-      source_label: "Local",
-      name: "My Local Song".to_string(),
-      artists: "Some Artist".to_string(),
-      is_playing: true,
-      position_ms: 60_000,  // 1:00
-      duration_ms: 311_811, // 5:11
-      volume_percent: 80,
-      queue_position: Some((3, 12)),
-      live: false,
-      show_modes: true,
-      quality: None,
-    };
-    let content = rendered_text(&App::default(), Rect::new(0, 0, 160, 6), &view);
-
-    assert!(
-      content.contains("My Local Song"),
-      "track name should render: {content}"
-    );
-    assert!(
-      content.contains("Shuffle:") && content.contains("Repeat:"),
-      "a queueable source should show the shuffle/repeat controls: {content}"
-    );
-    assert!(
-      content.contains("Playing"),
-      "should show Playing: {content}"
-    );
-    assert!(
-      content.contains("1:00"),
-      "elapsed should show 1:00 at a 60s position: {content}"
-    );
-    assert!(
-      content.contains("5:11"),
-      "total duration should show 5:11: {content}"
-    );
-    assert!(
-      content.contains("3/12"),
-      "queue position should render for a multi-track queue: {content}"
-    );
-  }
-
-  #[cfg(feature = "local-files")]
-  #[test]
-  fn local_playbar_shows_paused_state() {
-    let view = LocalPlaybarView {
-      source_label: "Local",
-      name: "Track".to_string(),
-      artists: "Artist".to_string(),
-      is_playing: false,
-      position_ms: 0,
-      duration_ms: 200_000,
-      volume_percent: 50,
-      queue_position: None,
-      live: false,
-      show_modes: true,
-      quality: None,
-    };
-    let content = rendered_text(&App::default(), Rect::new(0, 0, 160, 6), &view);
-    assert!(content.contains("Paused"), "should show Paused: {content}");
-    assert!(
-      !content.contains('/') || !content.contains("1/1"),
-      "a single-track session should not show a queue indicator: {content}"
-    );
-  }
-
-  /// `set_playbar` text has to survive on every source playbar. The local
-  /// renderer shares this path with Subsonic, Qobuz, radio, YouTube, the
-  /// queue, and Apple Music.
-  #[cfg(feature = "local-files")]
-  #[test]
-  fn local_playbar_shows_plugin_segments() {
-    let mut app = App::default();
-    app
-      .plugin_playbar_segments
-      .insert("clock".to_string(), "plugin-clock".to_string());
-    app.set_status_message("status", 10);
-    let view = LocalPlaybarView {
-      source_label: "Local",
-      name: "Track".to_string(),
-      artists: "Artist".to_string(),
-      is_playing: true,
-      position_ms: 0,
-      duration_ms: 200_000,
-      volume_percent: 50,
-      queue_position: None,
-      live: false,
-      show_modes: true,
-      quality: None,
-    };
-    let content = rendered_text(&app, Rect::new(0, 0, 160, 6), &view);
-
-    assert!(
-      content.find("status").unwrap() < content.find("plugin-clock").unwrap(),
-      "plugin playbar text should follow the status message: {content}"
-    );
-    assert!(
-      content.contains(" | plugin-clock"),
-      "plugin playbar text should follow the title: {content}"
-    );
-  }
-
-  #[cfg(any(feature = "local-files", feature = "qobuz"))]
-  #[test]
-  fn playbar_renders_delivered_quality_after_artists() {
-    let view = LocalPlaybarView {
-      source_label: "Qobuz",
-      name: "Track".to_string(),
-      artists: "Artist".to_string(),
-      is_playing: true,
-      position_ms: 0,
-      duration_ms: 200_000,
-      volume_percent: 50,
-      queue_position: None,
-      live: false,
-      show_modes: true,
-      quality: Some("FLAC 16/44.1".to_string()),
-    };
-    let content = rendered_text(&App::default(), Rect::new(0, 0, 160, 6), &view);
-    assert!(
-      content.contains("Artist \u{2022} FLAC 16/44.1"),
-      "the delivered format should follow the artists: {content}"
-    );
-
-    let no_artists = LocalPlaybarView {
-      artists: String::new(),
-      ..view
-    };
-    let content = rendered_text(&App::default(), Rect::new(0, 0, 160, 6), &no_artists);
-    assert!(
-      content.contains("FLAC 16/44.1") && !content.contains('\u{2022}'),
-      "no separator without artists: {content}"
-    );
-  }
-
-  #[test]
-  fn playbar_badge_fills_the_free_left_part_of_the_controls_row() {
-    let app = App::default();
-    let area = Rect::new(0, 0, 100, 1);
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 1)).unwrap();
-    terminal
-      .draw(|f| {
-        draw_playbar_controls(f, &app, area);
-        draw_playbar_badge(f, &app, area, "FLAC 44.1".to_string());
-      })
-      .unwrap();
-    let row: String = terminal
-      .backend()
-      .buffer()
-      .content()
-      .iter()
-      .map(|cell| cell.symbol())
-      .collect();
-    assert!(row.starts_with("FLAC 44.1"), "badge at the left: {row}");
-    assert!(
-      row.trim_end().len() > "FLAC 44.1".len(),
-      "controls kept: {row}"
-    );
-  }
-
-  #[test]
-  fn playbar_badge_hidden_when_it_does_not_fit_before_controls() {
-    let app = App::default();
-    let badge = "FLAC 44.1".to_string();
-    let badge_width = UnicodeWidthStr::width(badge.as_str()) as u16;
-
-    let full_area = Rect::new(0, 0, 200, 1);
-    let hitboxes = playbar_control_hitboxes_in_area_localized(
-      full_area,
-      &app.user_config.behavior,
-      &playbar_supported_controls(&app),
-      &app.strings().screens,
-    );
-    let min_x = hitboxes.iter().map(|h| h.rect.x).min().unwrap();
-    let max_x = hitboxes.iter().map(|h| h.rect.right()).max().unwrap();
-    let controls_width = max_x - min_x;
-
-    let partial_free_space: u16 = 4;
-    assert!(partial_free_space < badge_width);
-    let area_width = controls_width + 2 * partial_free_space;
-    let area = Rect::new(0, 0, area_width, 1);
-
-    let mut terminal =
-      ratatui::Terminal::new(ratatui::backend::TestBackend::new(area_width, 1)).unwrap();
-    terminal
-      .draw(|f| {
-        draw_playbar_controls(f, &app, area);
-        draw_playbar_badge(f, &app, area, badge);
-      })
-      .unwrap();
-
-    let buffer = terminal.backend().buffer();
-    for x in 0..partial_free_space {
-      assert_eq!(
-        buffer[(x, 0)].symbol(),
-        " ",
-        "cell at x={x} should be blank, badge should not partially render"
-      );
-    }
-  }
-
-  /// A live (radio) view must render the station, the ICY subtitle and a LIVE
-  /// elapsed label — and must not divide by the zero duration (which would show
-  /// a bogus `0:00/0:00` countdown instead).
-  #[cfg(feature = "local-files")]
-  #[test]
-  fn live_playbar_renders_live_label_instead_of_duration() {
-    let view = LocalPlaybarView {
-      source_label: "Radio",
-      name: "SomaFM Groove Salad".to_string(),
-      artists: "Boards of Canada - Olson".to_string(),
-      is_playing: true,
-      position_ms: 83_000, // 1:23 listening time
-      duration_ms: 0,      // the LIVE sentinel
-      volume_percent: 80,
-      queue_position: None,
-      live: true,
-      show_modes: false,
-      quality: None,
-    };
-    let content = rendered_text(&App::default(), Rect::new(0, 0, 160, 6), &view);
-
-    assert!(
-      content.contains("SomaFM Groove Salad"),
-      "station name should render: {content}"
-    );
-    assert!(
-      !content.contains("Shuffle:") && !content.contains("Repeat:"),
-      "radio has no queue, so the shuffle/repeat controls must stay hidden: {content}"
-    );
-    assert!(
-      content.contains("Boards of Canada - Olson"),
-      "ICY now-playing should render as the subtitle: {content}"
-    );
-    assert!(
-      content.contains("LIVE") && content.contains("1:23"),
-      "progress should render as LIVE with elapsed time: {content}"
-    );
-    assert!(
-      !content.contains("0:00"),
-      "a live stream must not render a zero duration countdown: {content}"
-    );
-  }
-
   fn render_picker(app: &App, w: u16, h: u16) -> String {
     use ratatui::{backend::TestBackend, Terminal};
     let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
@@ -2649,11 +2087,11 @@ mod tests {
   #[test]
   fn source_picker_devices_title_notes_spotify_only_under_local() {
     let mut app = App::default();
-    app.active_source = Source::Local;
+    app.active_source = Source::YouTube;
     let content = render_picker(&app, 60, 28);
     assert!(
       content.contains("Spotify only"),
-      "devices title should note Spotify-only when Local is active: {content}"
+      "devices title should note Spotify-only under another source: {content}"
     );
   }
 
@@ -2664,7 +2102,7 @@ mod tests {
     let app = App::default();
     let content = render_picker(&app, 40, 18);
     assert!(
-      content.contains("Spotify") && content.contains("Local Files"),
+      content.contains("Spotify") && content.contains("YouTube"),
       "both source rows should still render at 40x18: {content}"
     );
   }

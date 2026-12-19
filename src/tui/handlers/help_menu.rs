@@ -258,7 +258,7 @@ mod tests {
   #[test]
   fn search_key_starts_a_local_help_filter_and_captures_global_keys() {
     let mut app = App::default();
-    app.active_source = Source::Local;
+    app.active_source = Source::YouTube;
     handle_app(app.user_config.keys.help, &mut app);
 
     handle_app(app.user_config.keys.search, &mut app);

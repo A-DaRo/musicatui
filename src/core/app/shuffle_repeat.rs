@@ -15,31 +15,9 @@ impl App {
     // now would make that target identify a different track. Defer the reorder —
     // [`reconcile_decoded_shuffle`](Self::reconcile_decoded_shuffle), driven by
     // the runner tick, applies it once the advance commits.
-    #[cfg(feature = "local-files")]
-    #[allow(clippy::needless_return)]
-    if let Some(s) = self.local_playback.as_mut() {
-      if !s.advancing {
-        s.set_shuffle(on);
-      }
-      return;
-    }
-    #[cfg(feature = "subsonic")]
-    #[allow(clippy::needless_return)]
-    if let Some(s) = self.subsonic_playback.as_mut() {
-      if !s.advancing {
-        s.set_shuffle(on);
-      }
-      return;
-    }
     #[cfg(feature = "youtube")]
     #[allow(clippy::needless_return)]
     if let Some(s) = self.youtube_playback.as_mut() {
-      if !s.advancing {
-        s.set_shuffle(on);
-      }
-    }
-    #[cfg(feature = "qobuz")]
-    if let Some(s) = self.qobuz_playback.as_mut() {
       if !s.advancing {
         s.set_shuffle(on);
       }
@@ -59,31 +37,9 @@ impl App {
       return;
     }
     let on = self.decoded_shuffle;
-    #[cfg(feature = "local-files")]
-    #[allow(clippy::needless_return)]
-    if let Some(s) = self.local_playback.as_mut() {
-      if !s.advancing && s.shuffle_backup.is_some() != on {
-        s.set_shuffle(on);
-      }
-      return;
-    }
-    #[cfg(feature = "subsonic")]
-    #[allow(clippy::needless_return)]
-    if let Some(s) = self.subsonic_playback.as_mut() {
-      if !s.advancing && s.shuffle_backup.is_some() != on {
-        s.set_shuffle(on);
-      }
-      return;
-    }
     #[cfg(feature = "youtube")]
     #[allow(clippy::needless_return)]
     if let Some(s) = self.youtube_playback.as_mut() {
-      if !s.advancing && s.shuffle_backup.is_some() != on {
-        s.set_shuffle(on);
-      }
-    }
-    #[cfg(feature = "qobuz")]
-    if let Some(s) = self.qobuz_playback.as_mut() {
       if !s.advancing && s.shuffle_backup.is_some() != on {
         s.set_shuffle(on);
       }
@@ -173,10 +129,7 @@ impl App {
     // shuffle on the user's real Spotify device for a source they are not
     // listening to, invisibly: the playbar on screen is the decoded one, so
     // nothing would reflect the change.
-    if self.apple_music_owns_playback()
-      || self.active_decoded_source()
-      || self.queue_owns_playback()
-    {
+    if self.active_decoded_source() || self.queue_owns_playback() {
       self.set_status_message(self.strings().status.app.shuffle_unsupported, 2);
       return;
     }
@@ -237,10 +190,7 @@ impl App {
     // See `shuffle`: radio and the queue slot have no repeat of their own, and
     // falling through would cycle repeat on the user's real Spotify device with
     // nothing on screen to show for it.
-    if self.apple_music_owns_playback()
-      || self.active_decoded_source()
-      || self.queue_owns_playback()
-    {
+    if self.active_decoded_source() || self.queue_owns_playback() {
       self.set_status_message(self.strings().status.app.repeat_unsupported, 2);
       return;
     }

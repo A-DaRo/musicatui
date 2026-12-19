@@ -143,12 +143,7 @@ impl SidebarStrings {
     use crate::core::source::Source;
     match source {
       Source::Spotify => self.spotify,
-      Source::Local => self.local_files,
-      Source::Subsonic => self.subsonic,
-      Source::Radio => self.internet_radio,
       Source::YouTube => self.youtube,
-      Source::Qobuz => self.qobuz,
-      Source::AppleMusic => self.apple_music,
       Source::Bandcamp => self.bandcamp,
       Source::SoundCloud => self.soundcloud,
     }

@@ -3,7 +3,7 @@
 //! This is the machine-owned counterpart to `config.yml`. It holds values that
 //! change as the app runs, or data the app manages directly, so ordinary config
 //! edits do not churn every time volume, source, pane sizes, announcements, or
-//! radio stations or playlist pins change.
+//! playlist pins change.
 
 use crate::core::{
   limits::MAX_PLAYBAR_ROWS,
@@ -48,37 +48,6 @@ impl std::fmt::Display for StateLockBusy {
 
 impl std::error::Error for StateLockBusy {}
 
-/// One saved internet-radio station: a display name plus the direct stream URL.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct RadioStationConfig {
-  pub name: String,
-  pub url: String,
-}
-
-/// The Qobuz web-player constants, cached by bundle version (public values only).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct QobuzBundleCache {
-  pub bundle_version: String,
-  pub app_id: String,
-  pub app_secret: String,
-  pub oauth_key: String,
-}
-
-impl QobuzBundleCache {
-  fn is_complete(&self) -> bool {
-    !self.bundle_version.is_empty()
-      && !self.app_id.is_empty()
-      && !self.app_secret.is_empty()
-      && !self.oauth_key.is_empty()
-  }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RadioStationAddOutcome {
-  Added,
-  AlreadyExists,
-}
-
 /// Live runtime/app-managed state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuntimeState {
@@ -99,7 +68,6 @@ pub struct RuntimeState {
   pub pane_layout: PaneNode,
   /// Whether `V` last picked the Spotify pitch view rather than a style.
   pub pitch_view_chosen: bool,
-  pub radio_stations: Vec<RadioStationConfig>,
   /// Whether the one-time community-playlist-pin prompt has been shown.
   pub community_pin_prompt_shown: bool,
   /// The Spotify Connect device playback goes to by default.
@@ -123,7 +91,6 @@ impl Default for RuntimeState {
       library_height_percent: 30,
       pane_layout: PaneNode::default(),
       pitch_view_chosen: true,
-      radio_stations: Vec::new(),
       community_pin_prompt_shown: false,
       spotify_device_id: None,
     }
@@ -177,9 +144,6 @@ impl RuntimeState {
     if let Some(pitch_view_chosen) = state.pitch_view_chosen {
       self.pitch_view_chosen = pitch_view_chosen;
     }
-    if let Some(radio_stations) = &state.radio_stations {
-      self.radio_stations = sanitized_radio_stations(radio_stations);
-    }
     if let Some(community_pin_prompt_shown) = state.community_pin_prompt_shown {
       self.community_pin_prompt_shown = community_pin_prompt_shown;
     }
@@ -208,62 +172,9 @@ impl RuntimeState {
       library_height_percent: Some(self.library_height_percent.min(100)),
       pane_layout: self.pane_layout.sanitized(),
       pitch_view_chosen: Some(self.pitch_view_chosen),
-      radio_stations: Some(sanitized_radio_stations(&self.radio_stations)),
       community_pin_prompt_shown: Some(self.community_pin_prompt_shown),
-      qobuz_bundle_cache: None,
       spotify_device_id: sanitized_device_id(self.spotify_device_id.as_deref()),
     }
-  }
-
-  pub fn add_radio_station(
-    &mut self,
-    name: impl AsRef<str>,
-    url: impl AsRef<str>,
-  ) -> Result<RadioStationAddOutcome> {
-    let name = name.as_ref().trim();
-    let url = url.as_ref().trim();
-
-    if name.is_empty() {
-      return Err(anyhow!("Radio station name is empty"));
-    }
-    if url.is_empty() {
-      return Err(anyhow!("Radio station URL is empty"));
-    }
-
-    if self
-      .radio_stations
-      .iter()
-      .any(|station| station.url.trim() == url)
-    {
-      return Ok(RadioStationAddOutcome::AlreadyExists);
-    }
-
-    self.radio_stations.push(RadioStationConfig {
-      name: name.to_string(),
-      url: url.to_string(),
-    });
-
-    Ok(RadioStationAddOutcome::Added)
-  }
-
-  pub fn remove_radio_station_by_url(
-    &mut self,
-    url: impl AsRef<str>,
-  ) -> Result<Option<RadioStationConfig>> {
-    let url = url.as_ref().trim();
-    if url.is_empty() {
-      return Err(anyhow!("Radio station URL is empty"));
-    }
-
-    let Some(index) = self
-      .radio_stations
-      .iter()
-      .position(|station| station.url.trim() == url)
-    else {
-      return Ok(None);
-    };
-
-    Ok(Some(self.radio_stations.remove(index)))
   }
 
   pub fn mark_announcement_seen(&mut self, announcement_id: impl Into<String>) {
@@ -326,11 +237,7 @@ pub struct PersistedRuntimeState {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub pitch_view_chosen: Option<bool>,
   #[serde(skip_serializing_if = "Option::is_none")]
-  pub radio_stations: Option<Vec<RadioStationConfig>>,
-  #[serde(skip_serializing_if = "Option::is_none")]
   pub community_pin_prompt_shown: Option<bool>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub qobuz_bundle_cache: Option<QobuzBundleCache>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub spotify_device_id: Option<String>,
 }
@@ -419,24 +326,9 @@ impl PersistedRuntimeState {
     }
   }
 
-  pub fn radio_station(radio_station: RadioStationConfig) -> Self {
-    Self {
-      radio_stations: Some(vec![radio_station]),
-      ..Default::default()
-    }
-  }
-
   pub fn community_pin_prompt_shown(community_pin_prompt_shown: bool) -> Self {
     Self {
       community_pin_prompt_shown: Some(community_pin_prompt_shown),
-      ..Default::default()
-    }
-  }
-
-  #[cfg_attr(not(feature = "qobuz"), allow(dead_code))]
-  pub fn qobuz_bundle_cache(qobuz_bundle_cache: QobuzBundleCache) -> Self {
-    Self {
-      qobuz_bundle_cache: Some(qobuz_bundle_cache),
       ..Default::default()
     }
   }
@@ -468,9 +360,7 @@ impl PersistedRuntimeState {
       && self.library_height_percent.is_none()
       && self.pane_layout.is_none()
       && self.pitch_view_chosen.is_none()
-      && self.radio_stations.is_none()
       && self.community_pin_prompt_shown.is_none()
-      && self.qobuz_bundle_cache.is_none()
       && self.spotify_device_id.is_none()
   }
 }
@@ -655,20 +545,6 @@ pub fn save_removing_pinned_playlists(
   })
 }
 
-/// Remove a radio station without sending a stale full station list.
-pub fn save_removing_radio_station(path: &Path, url: &str) -> Result<()> {
-  update_state(path, true, |merged| {
-    if let Some(stations) = &mut merged.radio_stations {
-      let url = url.trim();
-      stations.retain(|station| station.url.trim() != url);
-      *stations = sanitized_radio_stations(stations);
-    } else {
-      merged.radio_stations = Some(Vec::new());
-    }
-    Ok(())
-  })
-}
-
 fn update_state(
   path: &Path,
   wait_for_lock: bool,
@@ -776,15 +652,7 @@ fn sanitized_persisted_state(state: &PersistedRuntimeState) -> PersistedRuntimeS
     library_height_percent: state.library_height_percent.map(|height| height.min(100)),
     pane_layout: state.pane_layout.as_ref().and_then(PaneNode::sanitized),
     pitch_view_chosen: state.pitch_view_chosen,
-    radio_stations: state
-      .radio_stations
-      .as_deref()
-      .map(sanitized_radio_stations),
     community_pin_prompt_shown: state.community_pin_prompt_shown,
-    qobuz_bundle_cache: state
-      .qobuz_bundle_cache
-      .clone()
-      .filter(QobuzBundleCache::is_complete),
     spotify_device_id: sanitized_device_id(state.spotify_device_id.as_deref()),
   }
 }
@@ -848,17 +716,8 @@ fn merge_state_patch(merged: &mut PersistedRuntimeState, patch: &PersistedRuntim
   if let Some(pitch_view_chosen) = patch.pitch_view_chosen {
     merged.pitch_view_chosen = Some(pitch_view_chosen);
   }
-  if let Some(radio_stations) = &patch.radio_stations {
-    merged.radio_stations = Some(merged_radio_stations(
-      merged.radio_stations.as_deref().unwrap_or(&[]),
-      radio_stations,
-    ));
-  }
   if let Some(community_pin_prompt_shown) = patch.community_pin_prompt_shown {
     merged.community_pin_prompt_shown = Some(community_pin_prompt_shown);
-  }
-  if let Some(qobuz_bundle_cache) = &patch.qobuz_bundle_cache {
-    merged.qobuz_bundle_cache = Some(qobuz_bundle_cache.clone());
   }
   if let Some(device_id) = sanitized_device_id(patch.spotify_device_id.as_deref()) {
     merged.spotify_device_id = Some(device_id);
@@ -969,50 +828,6 @@ fn merged_ids(existing: &[String], incoming: &[String]) -> Vec<String> {
     .collect()
 }
 
-pub(crate) fn sanitized_radio_stations(stations: &[RadioStationConfig]) -> Vec<RadioStationConfig> {
-  let mut seen_urls = std::collections::HashSet::new();
-
-  stations
-    .iter()
-    .filter_map(|station| {
-      let name = station.name.trim();
-      let url = station.url.trim();
-      if name.is_empty() || url.is_empty() {
-        return None;
-      }
-
-      let url = url.to_string();
-      if !seen_urls.insert(url.clone()) {
-        return None;
-      }
-
-      Some(RadioStationConfig {
-        name: name.to_string(),
-        url,
-      })
-    })
-    .collect()
-}
-
-pub(crate) fn merged_radio_stations(
-  existing: &[RadioStationConfig],
-  incoming: &[RadioStationConfig],
-) -> Vec<RadioStationConfig> {
-  let mut stations = sanitized_radio_stations(existing);
-  let mut seen_urls = stations
-    .iter()
-    .map(|station| station.url.clone())
-    .collect::<std::collections::HashSet<_>>();
-
-  for station in sanitized_radio_stations(incoming) {
-    if seen_urls.insert(station.url.clone()) {
-      stations.push(station);
-    }
-  }
-
-  stations
-}
-
 mod source_config {
   use super::Source;
   use serde::{Deserialize, Deserializer, Serializer};
@@ -1057,8 +872,11 @@ mod tests {
       assert!(!initial.is_empty());
       save(&path, &initial).unwrap();
       save(&path, &PersistedRuntimeState::volume_percent(42)).unwrap();
-      save(&path, &PersistedRuntimeState::active_source(Source::Local)).unwrap();
-      save_removing_radio_station(&path, "https://example.com/radio").unwrap();
+      save(
+        &path,
+        &PersistedRuntimeState::active_source(Source::YouTube),
+      )
+      .unwrap();
 
       let saved = load(&path).unwrap();
       assert_eq!(saved.first_run_complete, Some(complete));
@@ -1080,14 +898,14 @@ mod tests {
       &path,
       &PersistedRuntimeState {
         first_run_complete: Some(true),
-        ..PersistedRuntimeState::active_source(Source::Local)
+        ..PersistedRuntimeState::active_source(Source::YouTube)
       },
     )
     .unwrap();
     save_initial(&path, &initial).unwrap();
     let saved = load(&path).unwrap();
     assert_eq!(saved.first_run_complete, Some(true));
-    assert_eq!(saved.active_source, Some(Source::Local));
+    assert_eq!(saved.active_source, Some(Source::YouTube));
   }
 
   fn lyrics_beside_main() -> PaneNode {
@@ -1261,7 +1079,7 @@ mod tests {
       &path,
       &PersistedRuntimeState {
         volume_percent: Some(20),
-        active_source: Some(Source::Radio),
+        active_source: Some(Source::YouTube),
         ..Default::default()
       },
     )
@@ -1291,7 +1109,7 @@ mod tests {
       PersistedRuntimeState {
         volume_percent: Some(73),
         shuffle_enabled: Some(true),
-        active_source: Some(Source::Radio),
+        active_source: Some(Source::YouTube),
         playlist_sidebar_order: Some(SidebarPlaylistOrder::Name),
         ..Default::default()
       }
@@ -1315,7 +1133,7 @@ mod tests {
 
       for patch in [
         PersistedRuntimeState::volume_percent(42),
-        PersistedRuntimeState::active_source(Source::Radio),
+        PersistedRuntimeState::active_source(Source::YouTube),
         PersistedRuntimeState::shuffle_enabled(true),
       ] {
         runtime.apply_persisted(&patch);
@@ -1506,17 +1324,13 @@ mod tests {
       &path,
       &PersistedRuntimeState {
         volume_percent: Some(42),
-        active_source: Some(Source::Radio),
+        active_source: Some(Source::YouTube),
         shuffle_enabled: Some(true),
         pinned_playlists: Some(
           (0..99)
             .map(|id| format!("spotify:playlist:pin{id}"))
             .collect(),
         ),
-        radio_stations: Some(vec![RadioStationConfig {
-          name: "Alpha".to_string(),
-          url: "https://example.test/alpha".to_string(),
-        }]),
         ..Default::default()
       },
     )
@@ -1539,7 +1353,7 @@ mod tests {
       .push("spotify:playlist:pin100".to_string());
     let mut patch = PersistedRuntimeState::pinned_playlist(&stale_runtime.pinned_playlists[99]);
     patch.volume_percent = Some(11);
-    patch.active_source = Some(Source::Local);
+    patch.active_source = Some(Source::YouTube);
     let error = save(&path, &patch).unwrap_err();
 
     assert!(error.downcast_ref::<PlaylistPinLimitReached>().is_some());
@@ -1674,7 +1488,7 @@ mod tests {
     let path = dir.path().join("state.yml");
     let yaml = "volume_percent: 55\n\
       pinned_playlists: [spotify:playlist:first, spotify:playlist:second, spotify:playlist:third]\n\
-      radio_stations: [{name: Alpha, url: 'https://example.test/alpha'}]\n";
+      sidebar_width_percent: 33\n";
     std::fs::write(&path, yaml).unwrap();
 
     save_removing_pinned_playlist(&path, " spotify:playlist:second ").unwrap();
@@ -1853,6 +1667,20 @@ mod tests {
   }
 
   #[test]
+  fn state_naming_a_removed_source_still_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.yml");
+    std::fs::write(
+      &path,
+      "volume_percent: 55\nactive_source: Radio\nradio_stations: [{name: Alpha, url: 'https://example.test/alpha'}]\nqobuz_bundle_cache: {bundle_version: a, app_id: b, app_secret: c, oauth_key: d}\n",
+    )
+    .unwrap();
+    let loaded = load(&path).unwrap();
+    assert_eq!(loaded.volume_percent, Some(55));
+    assert_eq!(loaded.active_source, Some(Source::default()));
+  }
+
+  #[test]
   fn state_round_trips_all_runtime_attributes() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("spotatui").join("state.yml");
@@ -1860,7 +1688,7 @@ mod tests {
       first_run_complete: Some(true),
       volume_percent: Some(42),
       shuffle_enabled: Some(true),
-      active_source: Some(Source::Radio),
+      active_source: Some(Source::YouTube),
       playlist_sidebar_order: Some(SidebarPlaylistOrder::RecentlyPlayed),
       pinned_playlists: Some(vec!["spotify:playlist:first".to_string()]),
       playlist_pin_accounts: Some([("spotify:playlist:first".into(), "account-a".into())].into()),
@@ -1871,24 +1699,14 @@ mod tests {
       library_height_percent: Some(35),
       pane_layout: Some(lyrics_beside_main()),
       pitch_view_chosen: Some(false),
-      radio_stations: Some(vec![RadioStationConfig {
-        name: "Station".to_string(),
-        url: "https://example.test/stream".to_string(),
-      }]),
       community_pin_prompt_shown: Some(true),
-      qobuz_bundle_cache: Some(QobuzBundleCache {
-        bundle_version: "8.2.0-b034".to_string(),
-        app_id: "123456789".to_string(),
-        app_secret: "s".repeat(32),
-        oauth_key: "k".to_string(),
-      }),
       spotify_device_id: Some("device-a".to_string()),
     };
 
     save(&path, &state).unwrap();
 
     let yaml = std::fs::read_to_string(&path).unwrap();
-    assert!(yaml.contains("active_source: Radio"));
+    assert!(yaml.contains("active_source: YouTube"));
     assert_eq!(load(&path).unwrap(), state);
 
     #[cfg(unix)]
@@ -1975,25 +1793,6 @@ mod tests {
   }
 
   #[test]
-  fn incomplete_qobuz_bundle_cache_is_dropped_on_save() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-
-    save(
-      &path,
-      &PersistedRuntimeState::qobuz_bundle_cache(QobuzBundleCache {
-        bundle_version: "8.2.0-b034".to_string(),
-        app_id: String::new(),
-        app_secret: "s".to_string(),
-        oauth_key: "k".to_string(),
-      }),
-    )
-    .unwrap();
-
-    assert_eq!(load(&path).unwrap().qobuz_bundle_cache, None);
-  }
-
-  #[test]
   fn state_load_and_save_caps_playbar_height_rows() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("state.yml");
@@ -2030,12 +1829,8 @@ mod tests {
 
     let existing = PersistedRuntimeState {
       volume_percent: Some(20),
-      active_source: Some(Source::Radio),
+      active_source: Some(Source::YouTube),
       seen_announcement_ids: Some(vec!["first".to_string()]),
-      radio_stations: Some(vec![RadioStationConfig {
-        name: "Alpha".to_string(),
-        url: "https://example.test/alpha".to_string(),
-      }]),
       ..Default::default()
     };
     save(&path, &existing).unwrap();
@@ -2043,10 +1838,6 @@ mod tests {
     let patch = PersistedRuntimeState {
       shuffle_enabled: Some(true),
       seen_announcement_ids: Some(vec!["second".to_string()]),
-      radio_stations: Some(vec![RadioStationConfig {
-        name: "Beta".to_string(),
-        url: "https://example.test/beta".to_string(),
-      }]),
       ..Default::default()
     };
     save(&path, &patch).unwrap();
@@ -2056,18 +1847,8 @@ mod tests {
       PersistedRuntimeState {
         volume_percent: Some(20),
         shuffle_enabled: Some(true),
-        active_source: Some(Source::Radio),
+        active_source: Some(Source::YouTube),
         seen_announcement_ids: Some(vec!["first".to_string(), "second".to_string()]),
-        radio_stations: Some(vec![
-          RadioStationConfig {
-            name: "Alpha".to_string(),
-            url: "https://example.test/alpha".to_string(),
-          },
-          RadioStationConfig {
-            name: "Beta".to_string(),
-            url: "https://example.test/beta".to_string(),
-          },
-        ]),
         ..Default::default()
       }
     );
@@ -2168,48 +1949,9 @@ mod tests {
   }
 
   #[test]
-  fn radio_station_removal_preserves_other_runtime_state() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-
-    save(
-      &path,
-      &PersistedRuntimeState {
-        volume_percent: Some(55),
-        radio_stations: Some(vec![
-          RadioStationConfig {
-            name: "Alpha".to_string(),
-            url: "https://example.test/alpha".to_string(),
-          },
-          RadioStationConfig {
-            name: "Beta".to_string(),
-            url: "https://example.test/beta".to_string(),
-          },
-        ]),
-        ..Default::default()
-      },
-    )
-    .unwrap();
-
-    save_removing_radio_station(&path, " https://example.test/alpha ").unwrap();
-
-    assert_eq!(
-      load(&path).unwrap(),
-      PersistedRuntimeState {
-        volume_percent: Some(55),
-        radio_stations: Some(vec![RadioStationConfig {
-          name: "Beta".to_string(),
-          url: "https://example.test/beta".to_string(),
-        }]),
-        ..Default::default()
-      }
-    );
-  }
-
-  #[test]
   fn persisted_runtime_state_builds_sparse_patches() {
     let mut patch = PersistedRuntimeState::volume_percent(120);
-    patch.merge_patch(&PersistedRuntimeState::active_source(Source::Subsonic));
+    patch.merge_patch(&PersistedRuntimeState::active_source(Source::SoundCloud));
     patch.merge_patch(&PersistedRuntimeState::playbar_height_rows(
       MAX_PLAYBAR_ROWS + 10,
     ));
@@ -2218,7 +1960,7 @@ mod tests {
       patch,
       PersistedRuntimeState {
         volume_percent: Some(100),
-        active_source: Some(Source::Subsonic),
+        active_source: Some(Source::SoundCloud),
         playbar_height_rows: Some(MAX_PLAYBAR_ROWS),
         ..Default::default()
       }
@@ -2249,25 +1991,11 @@ mod tests {
   fn runtime_state_applies_and_sanitizes_persisted_values() {
     let state = PersistedRuntimeState {
       volume_percent: Some(150),
-      active_source: Some(Source::Subsonic),
+      active_source: Some(Source::SoundCloud),
       seen_announcement_ids: Some(vec![" seen ".to_string(), " ".to_string()]),
       sidebar_width_percent: Some(120),
       playbar_height_rows: Some(MAX_PLAYBAR_ROWS + 10),
       library_height_percent: Some(101),
-      radio_stations: Some(vec![
-        RadioStationConfig {
-          name: " Good ".to_string(),
-          url: " https://example.test ".to_string(),
-        },
-        RadioStationConfig {
-          name: "Duplicate".to_string(),
-          url: "https://example.test".to_string(),
-        },
-        RadioStationConfig {
-          name: "Broken".to_string(),
-          url: " ".to_string(),
-        },
-      ]),
       ..Default::default()
     };
 
@@ -2275,46 +2003,10 @@ mod tests {
     runtime.apply_persisted(&state);
 
     assert_eq!(runtime.volume_percent, 100);
-    assert_eq!(runtime.active_source, Source::Subsonic);
+    assert_eq!(runtime.active_source, Source::SoundCloud);
     assert_eq!(runtime.seen_announcement_ids, vec!["seen"]);
     assert_eq!(runtime.sidebar_width_percent, 100);
     assert_eq!(runtime.playbar_height_rows, MAX_PLAYBAR_ROWS);
     assert_eq!(runtime.library_height_percent, 100);
-    assert_eq!(
-      runtime.radio_stations,
-      vec![RadioStationConfig {
-        name: "Good".to_string(),
-        url: "https://example.test".to_string(),
-      }]
-    );
-  }
-
-  #[test]
-  fn radio_station_helpers_trim_dedupe_and_remove() {
-    let mut runtime = RuntimeState::default();
-
-    assert_eq!(
-      runtime
-        .add_radio_station(" Groove ", " https://example.test/stream ")
-        .unwrap(),
-      RadioStationAddOutcome::Added
-    );
-    assert_eq!(runtime.radio_stations[0].name, "Groove");
-    assert_eq!(runtime.radio_stations[0].url, "https://example.test/stream");
-    assert_eq!(
-      runtime
-        .add_radio_station("Duplicate", "https://example.test/stream")
-        .unwrap(),
-      RadioStationAddOutcome::AlreadyExists
-    );
-
-    let removed = runtime
-      .remove_radio_station_by_url(" https://example.test/stream ")
-      .unwrap();
-    assert_eq!(
-      removed.map(|station| station.name),
-      Some("Groove".to_string())
-    );
-    assert!(runtime.radio_stations.is_empty());
   }
 }

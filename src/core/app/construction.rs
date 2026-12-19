@@ -35,11 +35,6 @@ impl Default for App {
       session_plays: Vec::new(),
       recap_prompt: None,
       community_pin_item: PlaylistFolderItem::CommunityPin,
-      local_playlists: Vec::new(),
-      subsonic_playlists: Vec::new(),
-      apple_music: Default::default(),
-      qobuz_playlists: Vec::new(),
-      radio_stations: Vec::new(),
       youtube_playlists: Vec::new(),
       cross_playlists: Vec::new(),
       sign_ins: Default::default(),
@@ -236,34 +231,8 @@ impl Default for App {
       last_dispatched_volume: None,
       #[cfg(feature = "streaming")]
       streaming_player: None,
-      #[cfg(feature = "soloist")]
-      soloist_link: None,
-      #[cfg(feature = "soloist")]
-      soloist_generation: 0,
-      #[cfg(feature = "soloist")]
-      soloist_engine_request: 0,
-      #[cfg(feature = "soloist")]
-      soloist_downloading: false,
-      #[cfg(feature = "soloist")]
-      librespot_standby: None,
-      soloist_pairing: false,
-      soloist_offer: false,
-      #[cfg(feature = "soloist")]
-      soloist_offered: false,
       decoded_repeat: RepeatMode::Off,
       decoded_shuffle: false,
-      #[cfg(feature = "local-files")]
-      local_playback: None,
-      #[cfg(feature = "subsonic")]
-      subsonic_playback: None,
-      #[cfg(feature = "qobuz")]
-      qobuz_playback: None,
-      #[cfg(feature = "internet-radio")]
-      radio_playback: None,
-      #[cfg(feature = "internet-radio")]
-      radio_retuning: false,
-      #[cfg(feature = "internet-radio")]
-      playback_requests: 0,
       #[cfg(feature = "youtube")]
       youtube_playback: None,
       #[cfg(feature = "youtube")]
@@ -272,8 +241,6 @@ impl Default for App {
       youtube_search_generation: 0,
       #[cfg(any(test, feature = "audio-decode"))]
       decoded_sink_claim: None,
-      #[cfg(any(feature = "local-files", feature = "internet-radio"))]
-      decoded_start_generation: 0,
       #[cfg(feature = "streaming")]
       streaming_recovery_tx: None,
       #[cfg(feature = "streaming")]
@@ -429,8 +396,6 @@ impl App {
     let active_source = runtime_state.active_source;
     // Same reason: read before the move. The config only seeds the DJ's filter;
     // the toggle owns it from then on.
-    #[cfg(feature = "ai-dj")]
-    let dj_avoid_library = user_config.behavior.dj_avoid_library;
     // Resolve configurable per-context default sort states. Config validation
     // already rejected invalid specs at load time, so parse failure here is a
     // defensive fallback to the built-in default sort.
@@ -489,11 +454,6 @@ impl App {
       album_sort,
       artist_sort,
       recently_played_sort,
-      #[cfg(feature = "ai-dj")]
-      dj: crate::infra::dj::DjState {
-        avoid_library: dj_avoid_library,
-        ..crate::infra::dj::DjState::default()
-      },
       ..App::default()
     }
   }
@@ -546,19 +506,5 @@ mod tests {
       assert_eq!(app.active_source, source);
       assert_eq!(app.runtime_state.active_source, source);
     }
-  }
-
-  #[cfg(not(all(feature = "apple-music", target_os = "macos")))]
-  #[test]
-  fn saved_apple_music_source_falls_back_when_the_build_cannot_offer_it() {
-    let mut app = app_restoring(Source::AppleMusic);
-    let fallback = Source::picker_sources()[0];
-    assert_eq!(app.active_source, fallback);
-    assert_eq!(app.runtime_state.active_source, fallback);
-    app.open_source_device_picker();
-    assert_eq!(
-      Source::picker_sources()[app.view.source_list_index],
-      fallback
-    );
   }
 }

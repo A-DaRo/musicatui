@@ -24,10 +24,6 @@ impl App {
     if let Some(player) = &self.streaming_player {
       player.pause();
     }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = &self.soloist_link {
-      link.pause();
-    }
     if let Some(ctx) = &mut self.current_playback_context {
       ctx.is_playing = false;
     }
@@ -101,12 +97,7 @@ impl App {
   }
 
   pub fn toggle_playback(&mut self) {
-    self.invalidate_radio_restore();
     if self.relay_party_toggle() {
-      return;
-    }
-    if self.apple_music_owns_playback() {
-      self.toggle_apple_music();
       return;
     }
     // The native queue slot owns the sink: toggle its player directly (covers the
@@ -142,37 +133,10 @@ impl App {
 
     // Local-file playback owns the session: toggle the local sink directly. The
     // playbar reads pause state live from the player, so nothing else to update.
-    #[cfg(feature = "local-files")]
-    if let Some(local) = &self.local_playback {
-      if local.player.is_paused() {
-        local.player.resume();
-      } else {
-        local.player.pause();
-      }
-      return;
-    }
 
     // Subsonic playback owns the session the same way: toggle its sink directly.
-    #[cfg(feature = "subsonic")]
-    if let Some(subsonic) = &self.subsonic_playback {
-      if subsonic.player.is_paused() {
-        subsonic.player.resume();
-      } else {
-        subsonic.player.pause();
-      }
-      return;
-    }
 
     // Qobuz playback owns the session the same way: toggle its sink directly.
-    #[cfg(feature = "qobuz")]
-    if let Some(qobuz) = &self.qobuz_playback {
-      if qobuz.player.is_paused() {
-        qobuz.player.resume();
-      } else {
-        qobuz.player.pause();
-      }
-      return;
-    }
 
     // YouTube playback owns the session the same way. A press during a track
     // change also decides how the new track starts.
@@ -187,15 +151,6 @@ impl App {
     // directly. Without this branch radio falls through to the streaming path,
     // which only ever emits a bare resume — so Play/Pause could resume radio but
     // never pause it.
-    #[cfg(feature = "internet-radio")]
-    if let Some(radio) = &self.radio_playback {
-      if radio.player.is_paused() {
-        radio.player.resume();
-      } else {
-        radio.player.pause();
-      }
-      return;
-    }
 
     // A decoded start in flight, or a source that lost its sink: nothing to
     // toggle, and the paused librespot underneath is not the player the user
@@ -282,18 +237,6 @@ impl App {
     if self.relay_party_transport(PlaybackAction::PrevTrack) {
       return;
     }
-    if self.apple_music_owns_playback() {
-      if self.apple_music_refuses_while_switching() {
-        return;
-      }
-      // Past the first 3s Music's own previous restarts the track, which
-      // works; earlier, step back in the list the track was started from.
-      let restart = self.apple_music_position_ms() > 3_000 && !self.apple_music_just_stepped();
-      if restart || !self.step_apple_music(false) {
-        self.dispatch(IoEvent::PreviousTrack);
-      }
-      return;
-    }
     info!("playing previous track or restarting current track");
     // A skip drops a waiting start, except one that waits for the rebuild of
     // a parked backend: the skip is refused there.
@@ -362,15 +305,6 @@ impl App {
     if self.relay_party_transport(PlaybackAction::ForcePrevTrack) {
       return;
     }
-    if self.apple_music_owns_playback() {
-      if self.apple_music_refuses_while_switching() {
-        return;
-      }
-      if !self.step_apple_music(false) {
-        self.dispatch(IoEvent::ForcePreviousTrack);
-      }
-      return;
-    }
     info!("force skipping to previous track");
     // A skip drops a waiting start, except one that waits for the rebuild of
     // a parked backend: the skip is refused there.
@@ -415,17 +349,6 @@ impl App {
 
   pub fn next_track(&mut self) {
     if self.relay_party_transport(PlaybackAction::NextTrack) {
-      return;
-    }
-    if self.apple_music_owns_playback() {
-      if self.apple_music_refuses_while_switching() {
-        return;
-      }
-      // A track started by itself has no queue in Music, so its own next
-      // does nothing: start the next track of the list spotatui kept.
-      if !self.step_apple_music(true) {
-        self.dispatch(IoEvent::NextTrack);
-      }
       return;
     }
     info!("skipping to next track");
@@ -519,15 +442,6 @@ impl App {
     if uris.is_empty() {
       return;
     }
-    // One Music track at a time: there is no cross-source queue for Apple Music.
-    if uris.iter().all(|uri| uri.starts_with("applemusic:")) {
-      let offset = offset.unwrap_or(0);
-      if let Some(uri) = uris.get(offset) {
-        let occurrence = uris[..offset].iter().filter(|u| *u == uri).count();
-        self.play_apple_music_track_at(uri.clone(), occurrence);
-      }
-      return;
-    }
     self.dispatch(IoEvent::StartPlayback(None, Some(uris), offset));
   }
 
@@ -554,7 +468,7 @@ impl App {
   /// Transfer Spotify playback to a Connect device, refused while another
   /// source owns the sink.
   pub(crate) fn transfer_playback_to_device(&mut self, device_id: String, persist: bool) {
-    if self.apple_music_owns_playback() || self.active_decoded_source() {
+    if self.active_decoded_source() {
       self.set_status_message(self.strings().status.app.another_source_playing, 4);
       return;
     }
@@ -690,28 +604,6 @@ impl App {
 mod tests {
   use super::*;
   use crate::core::app::test_support::*;
-
-  #[cfg(all(feature = "soloist", feature = "audio-decode"))]
-  #[test]
-  fn decoded_start_after_a_soloist_handoff_sends_no_pause() {
-    use crate::infra::soloist::protocol::{Event, Status};
-    use crate::infra::soloist::SoloistLink;
-
-    let mut app = make_app_simple();
-    let (link, mut rx) = SoloistLink::test_pair("soloist-device");
-    app.install_soloist_link(link.clone());
-    app.apply_soloist_event(&link, &Event::Device { is_active: true });
-    app.apply_soloist_event(&link, &Event::Playback(Status::Playing));
-    app.apply_soloist_event(&link, &Event::Device { is_active: false });
-
-    app.claim_decoded_sink(crate::core::source::Source::Local);
-    app.release_native_for_decoded();
-
-    assert!(matches!(
-      rx.try_recv(),
-      Err(tokio::sync::mpsc::error::TryRecvError::Empty)
-    ));
-  }
 
   #[cfg(feature = "streaming")]
   #[test]

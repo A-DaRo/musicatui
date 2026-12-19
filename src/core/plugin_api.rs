@@ -603,10 +603,7 @@ impl PlaylistInfo {
 /// `current_playback_snapshot` and `app.current_playback_context` are absent).
 pub fn playback_state(app: &App) -> Option<PlaybackState> {
   let snapshot = current_playback_snapshot(app);
-  let context = app
-    .current_playback_context
-    .as_ref()
-    .filter(|_| !app.apple_music_owns_playback());
+  let context = app.current_playback_context.as_ref();
 
   if snapshot.is_none() && context.is_none() {
     return None;
@@ -638,17 +635,7 @@ pub fn playback_state(app: &App) -> Option<PlaybackState> {
       .repeat
       .map(PlaybackState::repeat_from)
       .unwrap_or_else(|| "off".to_string());
-    let device = if app.apple_music_owns_playback() {
-      Some(DeviceInfo {
-        id: None,
-        name: "Music.app".into(),
-        kind: "computer".into(),
-        is_active: true,
-        volume_percent: Some(app.apple_music_volume()),
-      })
-    } else {
-      context.map(|ctx| DeviceInfo::from_rspotify(&ctx.device))
-    };
+    let device = context.map(|ctx| DeviceInfo::from_rspotify(&ctx.device));
     (s.is_playing, s.shuffle, repeat_str, device)
   } else {
     // snapshot is None but context is Some — build from context only
@@ -727,11 +714,8 @@ pub fn route_name(route: &crate::core::app::Route) -> String {
     RouteId::Party => "party",
     RouteId::CreatePlaylist => "create_playlist",
     RouteId::Friends => "friends",
-    RouteId::LocalBrowser => "local_browser",
     RouteId::Stats => "stats",
     RouteId::PlaylistSync => "playlist_sync",
-    #[cfg(feature = "ai-dj")]
-    RouteId::AiDj => "ai_dj",
     RouteId::PluginScreen(name) => return format!("plugin:{name}"),
   }
   .to_string()
@@ -1069,6 +1053,8 @@ mod tests {
 
   // --- config_snapshot ---
 
+  // --- PlaylistInfo::from_simplified ---
+
   #[test]
   fn config_snapshot_uses_runtime_state_for_migrated_fields_without_mutating_config() {
     let mut config = UserConfig::new();
@@ -1083,7 +1069,7 @@ mod tests {
       sidebar_width_percent: 42,
       playbar_height_rows: 12,
       library_height_percent: 64,
-      active_source: Source::Radio,
+      active_source: Source::Bandcamp,
       ..RuntimeState::default()
     };
 
@@ -1093,7 +1079,7 @@ mod tests {
     assert_eq!(snapshot.behavior.sidebar_width_percent, 42);
     assert_eq!(snapshot.behavior.playbar_height_rows, 12);
     assert_eq!(snapshot.behavior.library_height_percent, 64);
-    assert_eq!(snapshot.behavior.active_source, "radio");
+    assert_eq!(snapshot.behavior.active_source, "bandcamp");
     assert!(snapshot.behavior.stop_after_current_track);
 
     assert_eq!(config.behavior.volume_percent, Some(10));
@@ -1101,8 +1087,6 @@ mod tests {
     assert_eq!(config.behavior.playbar_height_rows, Some(6));
     assert_eq!(config.behavior.library_height_percent, Some(30));
   }
-
-  // --- PlaylistInfo::from_simplified ---
 
   #[test]
   fn playlist_info_maps_all_fields() {

@@ -52,8 +52,7 @@ pub fn handler(key: Key, app: &mut App) {
         | ActiveBlock::RecentlyPlayed
         | ActiveBlock::TrackTable
         | ActiveBlock::Stats
-        | ActiveBlock::PlaylistSync
-        | ActiveBlock::LocalBrowser => {
+        | ActiveBlock::PlaylistSync => {
           app.set_current_route_state(None, Some(app.view.last_sidebar_block.into()));
         }
         _ => {}
@@ -78,7 +77,7 @@ mod tests {
 
   #[test]
   fn up_and_left_reach_the_library_under_a_free_source() {
-    let mut app = App::default().under_source(Source::Local);
+    let mut app = App::default().under_source(Source::YouTube);
     app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::MyPlaylists));
 
     handler(Key::Up, &mut app);
@@ -151,11 +150,7 @@ mod tests {
 
   #[test]
   fn an_unfocused_stats_screen_moves_left_to_the_sidebar() {
-    for block in [
-      ActiveBlock::Stats,
-      ActiveBlock::PlaylistSync,
-      ActiveBlock::LocalBrowser,
-    ] {
+    for block in [ActiveBlock::Stats, ActiveBlock::PlaylistSync] {
       let mut app = App::default();
       app.set_current_route_state(Some(ActiveBlock::Empty), Some(block));
 
@@ -182,11 +177,7 @@ mod tests {
 
   #[test]
   fn an_unfocused_stats_screen_moves_down_to_the_playbar() {
-    for block in [
-      ActiveBlock::Stats,
-      ActiveBlock::PlaylistSync,
-      ActiveBlock::LocalBrowser,
-    ] {
+    for block in [ActiveBlock::Stats, ActiveBlock::PlaylistSync] {
       let mut app = App::default();
       app.set_current_route_state(Some(ActiveBlock::Empty), Some(block));
 

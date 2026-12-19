@@ -450,11 +450,11 @@ impl ToolStrings {
   pub fn nothing_queued(&self, detail: &str) -> String {
     super::format_template(self.nothing_queued, &[("detail", detail)])
   }
-  #[cfg(any(feature = "ai-dj", test))]
+  #[cfg(test)]
   pub fn unknown_tool(&self, name: &str) -> String {
     super::format_template(self.unknown_tool, &[("name", name)])
   }
-  #[cfg(any(feature = "ai-dj", test))]
+  #[cfg(test)]
   pub fn invalid_arguments(&self, detail: &str) -> String {
     super::format_template(self.invalid_arguments, &[("detail", detail)])
   }

@@ -11,14 +11,9 @@ use crate::tui::event::Key;
 /// (no write capability, so no "Add Playlist").
 pub(crate) fn total_display_count(app: &App) -> usize {
   match app.active_source {
-    Source::Local => app.local_playlists().len(),
-    Source::Subsonic => app.subsonic_playlists().len(),
-    Source::Radio => app.radio_stations().len(),
     // Local YouTube playlists + the "+ New Playlist" entry.
     Source::YouTube => app.youtube_playlists().len() + app.cross_playlists().len() + 1,
-    Source::Qobuz => app.qobuz_playlists().len(),
     Source::Spotify => app.get_playlist_display_count() + 1,
-    Source::AppleMusic => app.apple_music_playlists().len(),
     Source::Bandcamp | Source::SoundCloud => 0,
   }
 }
@@ -28,38 +23,6 @@ pub(super) fn open_source_playlist(app: &mut App, uri: Option<String>) {
   if let Some(uri) = uri {
     app.apply(Action::Open(OpenTarget::SourcePlaylist(uri)));
   }
-}
-
-/// Local Files: open the highlighted folder's tracks in the shared track table.
-fn open_local_folder(app: &mut App) {
-  let uri = app
-    .view
-    .selected_playlist_index
-    .and_then(|idx| app.local_playlists().get(idx))
-    .map(|folder| folder.uri.clone());
-  open_source_playlist(app, uri);
-}
-
-/// Subsonic: open the highlighted server playlist's tracks in the shared track
-/// table.
-fn open_subsonic_folder(app: &mut App) {
-  let uri = app
-    .view
-    .selected_playlist_index
-    .and_then(|idx| app.subsonic_playlists().get(idx))
-    .map(|playlist| playlist.uri.clone());
-  open_source_playlist(app, uri);
-}
-
-/// Qobuz: open the highlighted row (favorites, playlist, or album) in the
-/// shared track table.
-fn open_qobuz_folder(app: &mut App) {
-  let uri = app
-    .view
-    .selected_playlist_index
-    .and_then(|idx| app.qobuz_playlists().get(idx))
-    .map(|playlist| playlist.uri.clone());
-  open_source_playlist(app, uri);
 }
 
 /// The track-table address of the highlighted cross playlist row, when the
@@ -115,49 +78,6 @@ fn open_youtube_playlist(app: &mut App) {
   open_source_playlist(app, uri);
 }
 
-/// Internet Radio: play the highlighted station directly. A station is a leaf,
-/// not a container — there is no track list to drill into — so Enter starts the
-/// stream instead of opening the track table.
-fn play_radio_station(app: &mut App) {
-  let Some(idx) = app.view.selected_playlist_index else {
-    return;
-  };
-  let uri = app.radio_stations().get(idx).and_then(|s| s.uri.clone());
-  if let Some(uri) = uri {
-    // A one-item URI list: the radio router starts the station for both shapes.
-    app.apply(Action::PlayUris {
-      uris: vec![uri],
-      offset: None,
-    });
-  }
-}
-
-fn remove_radio_station(app: &mut App) {
-  let Some(idx) = app.view.selected_playlist_index else {
-    app.set_status_message(app.strings().status.app.no_radio_selected.to_string(), 4);
-    return;
-  };
-  let Some(uri) = app
-    .radio_stations()
-    .get(idx)
-    .map(|station| station.uri.clone())
-  else {
-    app.set_status_message(app.strings().status.app.no_radio_selected.to_string(), 4);
-    return;
-  };
-  let Some(uri) = uri else {
-    app.set_status_message(app.strings().status.app.radio_no_url.to_string(), 4);
-    return;
-  };
-  app.apply(Action::RemoveRadioStation(uri));
-  // The clamp is a no-op for every outcome that leaves the list untouched.
-  app.view.selected_playlist_index = if app.radio_stations().is_empty() {
-    None
-  } else {
-    Some(idx.min(app.radio_stations().len() - 1))
-  };
-}
-
 pub fn handler(key: Key, app: &mut App) {
   match key {
     Key::Char(',')
@@ -191,9 +111,6 @@ pub fn handler(key: Key, app: &mut App) {
     Key::Enter => {
       common_key_events::remember_sidebar_block(app, ActiveBlock::MyPlaylists);
       activate_selected(app);
-    }
-    Key::Char('D') if app.active_source == Source::Radio => {
-      remove_radio_station(app);
     }
     // Deleting a local YouTube playlist: same confirm dialog UX as Spotify.
     Key::Char('D') if app.active_source == Source::YouTube => {
@@ -281,21 +198,9 @@ pub(super) fn select_previous(app: &mut App) {
 pub(super) fn activate_selected(app: &mut App) {
   app.view.last_sidebar_block = SidebarBlock::Playlists;
   match app.active_source {
-    Source::Local => open_local_folder(app),
-    Source::Subsonic => open_subsonic_folder(app),
-    Source::Radio => play_radio_station(app),
     Source::YouTube => open_youtube_playlist(app),
-    Source::Qobuz => open_qobuz_folder(app),
     Source::Spotify => open_spotify_row(app),
     Source::Bandcamp | Source::SoundCloud => {}
-    Source::AppleMusic => {
-      let uri = app
-        .view
-        .selected_playlist_index
-        .and_then(|i| app.apple_music_playlists().get(i))
-        .map(|p| p.uri.clone());
-      open_source_playlist(app, uri);
-    }
   }
 }
 
@@ -343,33 +248,9 @@ fn open_spotify_row(app: &mut App) {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::core::plugin_api::TrackInfo;
-  use crate::core::state::RadioStationConfig;
   use crate::core::test_helpers::playlist_info;
   use crate::core::user_config::{UserConfig, UserConfigPaths};
-  use crate::infra::network::IoEvent;
   use std::sync::mpsc::channel;
-  use std::time::SystemTime;
-
-  fn radio_station_row(name: &str, url: &str) -> TrackInfo {
-    TrackInfo {
-      generated_name: None,
-      uri: Some(format!("radio:{url}")),
-      name: name.to_string(),
-      artists: vec![],
-      album: String::new(),
-      duration_ms: 0,
-      id: None,
-      album_id: None,
-      artist_refs: vec![],
-      is_playable: true,
-      is_local: false,
-      track_number: 0,
-      explicit: false,
-      image_url: None,
-      release_date: None,
-    }
-  }
 
   fn pin_app_with(key: Key, source: Source) -> (App, tempfile::TempDir) {
     let mut config = UserConfig::new();
@@ -830,207 +711,6 @@ mod tests {
     assert_eq!(app.get_current_route().id, route_before);
     assert!(app.view.dialog.is_none());
     assert!(rx.try_recv().is_err());
-  }
-
-  #[test]
-  fn enter_on_local_folder_dispatches_get_local_tracks() {
-    use crate::core::plugin_api::PlaylistInfo;
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.active_source = Source::Local;
-    *app.local_playlists_mut() = vec![PlaylistInfo {
-      generated_name: None,
-      uri: "file:///music/Jazz".to_string(),
-      name: "Jazz".to_string(),
-      owner: "local".to_string(),
-      track_count: 0,
-      id: None,
-      owner_id: None,
-      collaborative: false,
-      public: None,
-      image_url: None,
-    }];
-    app.view.selected_playlist_index = Some(0);
-
-    handler(Key::Enter, &mut app);
-
-    match rx.recv().unwrap() {
-      IoEvent::GetLocalTracks(uri, _) => assert_eq!(uri, "file:///music/Jazz"),
-      _ => panic!("expected local tracks fetch"),
-    }
-  }
-
-  #[test]
-  fn shift_d_on_radio_station_removes_favorite_and_updates_sidebar() {
-    let dir = tempfile::tempdir().unwrap();
-    let (tx, _rx) = channel();
-    let mut config = UserConfig::new();
-    config.path_to_config = Some(UserConfigPaths {
-      config_file_path: dir.path().join("config.yml"),
-    });
-    let mut app = App::new(tx, config, Some(SystemTime::now()));
-    app.state_path = Some(dir.path().join("state.yml"));
-    app.runtime_state.radio_stations = vec![
-      RadioStationConfig {
-        name: "Groove Salad".to_string(),
-        url: "https://ice1.somafm.com/groovesalad-128-mp3".to_string(),
-      },
-      RadioStationConfig {
-        name: "Secret Agent".to_string(),
-        url: "https://ice1.somafm.com/secretagent-128-mp3".to_string(),
-      },
-    ];
-
-    app.active_source = Source::Radio;
-    *app.radio_stations_mut() = vec![
-      TrackInfo {
-        generated_name: None,
-        uri: Some("radio:https://ice1.somafm.com/groovesalad-128-mp3".to_string()),
-        name: "Groove Salad".to_string(),
-        artists: vec![],
-        album: String::new(),
-        duration_ms: 0,
-        id: None,
-        album_id: None,
-        artist_refs: vec![],
-        is_playable: true,
-        is_local: false,
-        track_number: 0,
-        explicit: false,
-        image_url: None,
-        release_date: None,
-      },
-      TrackInfo {
-        generated_name: None,
-        uri: Some("radio:https://ice1.somafm.com/secretagent-128-mp3".to_string()),
-        name: "Secret Agent".to_string(),
-        artists: vec![],
-        album: String::new(),
-        duration_ms: 0,
-        id: None,
-        album_id: None,
-        artist_refs: vec![],
-        is_playable: true,
-        is_local: false,
-        track_number: 0,
-        explicit: false,
-        image_url: None,
-        release_date: None,
-      },
-    ];
-    app.view.selected_playlist_index = Some(0);
-
-    handler(Key::Char('D'), &mut app);
-
-    assert_eq!(app.runtime_state.radio_stations.len(), 1);
-    assert_eq!(
-      app.runtime_state.radio_stations[0].url,
-      "https://ice1.somafm.com/secretagent-128-mp3"
-    );
-    assert_eq!(app.radio_stations().len(), 1);
-    assert_eq!(app.radio_stations()[0].name, "Secret Agent");
-    assert_eq!(app.view.selected_playlist_index, Some(0));
-    assert_eq!(
-      app.status_message(),
-      Some("Removed saved radio station: Groove Salad")
-    );
-  }
-
-  #[test]
-  fn shift_d_on_config_only_radio_station_reports_config_ownership() {
-    let dir = tempfile::tempdir().unwrap();
-    let (tx, _rx) = channel();
-    let mut config = UserConfig::new();
-    config.path_to_config = Some(UserConfigPaths {
-      config_file_path: dir.path().join("config.yml"),
-    });
-    config.behavior.radio_stations = vec![RadioStationConfig {
-      name: "Configured Groove".to_string(),
-      url: "https://ice1.somafm.com/groovesalad-128-mp3".to_string(),
-    }];
-    let mut app = App::new(tx, config, Some(SystemTime::now()));
-    app.state_path = Some(dir.path().join("state.yml"));
-    app.active_source = Source::Radio;
-    *app.radio_stations_mut() = vec![radio_station_row(
-      "Configured Groove",
-      "https://ice1.somafm.com/groovesalad-128-mp3",
-    )];
-    app.view.selected_playlist_index = Some(0);
-
-    handler(Key::Char('D'), &mut app);
-
-    assert!(app.runtime_state.radio_stations.is_empty());
-    assert_eq!(app.radio_stations().len(), 1);
-    assert_eq!(app.view.selected_playlist_index, Some(0));
-    assert_eq!(
-      app.status_message(),
-      Some("Radio station is configured in config.yml: Configured Groove")
-    );
-  }
-
-  #[test]
-  fn shift_d_on_config_and_state_radio_station_removes_saved_copy_only() {
-    let dir = tempfile::tempdir().unwrap();
-    let (tx, _rx) = channel();
-    let mut config = UserConfig::new();
-    config.path_to_config = Some(UserConfigPaths {
-      config_file_path: dir.path().join("config.yml"),
-    });
-    config.behavior.radio_stations = vec![RadioStationConfig {
-      name: "Configured Groove".to_string(),
-      url: "https://ice1.somafm.com/groovesalad-128-mp3".to_string(),
-    }];
-    let mut app = App::new(tx, config, Some(SystemTime::now()));
-    app.state_path = Some(dir.path().join("state.yml"));
-    app.runtime_state.radio_stations = vec![RadioStationConfig {
-      name: "Runtime Duplicate".to_string(),
-      url: "https://ice1.somafm.com/groovesalad-128-mp3".to_string(),
-    }];
-    app.active_source = Source::Radio;
-    *app.radio_stations_mut() = vec![radio_station_row(
-      "Configured Groove",
-      "https://ice1.somafm.com/groovesalad-128-mp3",
-    )];
-    app.view.selected_playlist_index = Some(0);
-
-    handler(Key::Char('D'), &mut app);
-
-    assert!(app.runtime_state.radio_stations.is_empty());
-    assert_eq!(app.radio_stations().len(), 1);
-    assert_eq!(app.radio_stations()[0].name, "Configured Groove");
-    assert_eq!(app.view.selected_playlist_index, Some(0));
-    assert_eq!(
-      app.status_message(),
-      Some("Removed saved radio station: Runtime Duplicate")
-    );
-  }
-
-  #[test]
-  fn m_on_a_qobuz_playlist_opens_the_mirror_picker() {
-    use crate::core::plugin_api::PlaylistInfo;
-    let (tx, _rx) = channel();
-    let mut app =
-      App::new(tx, UserConfig::new(), Some(SystemTime::now())).under_source(Source::Qobuz);
-    app.qobuz_playlists_mut().push(PlaylistInfo {
-      generated_name: None,
-      uri: "qobuz:playlist:9".to_string(),
-      name: "Mine".to_string(),
-      owner: "qobuz".to_string(),
-      track_count: 3,
-      id: Some("9".to_string()),
-      owner_id: None,
-      collaborative: false,
-      public: None,
-      image_url: None,
-    });
-    app.view.selected_playlist_index = Some(0);
-
-    handler(Key::Char('M'), &mut app);
-
-    assert_eq!(
-      app.get_current_route().active_block,
-      ActiveBlock::Dialog(DialogContext::PlaylistSyncPicker)
-    );
   }
 
   #[test]

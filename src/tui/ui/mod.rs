@@ -1,5 +1,3 @@
-#[cfg(feature = "ai-dj")]
-pub mod ai_dj;
 pub mod artist;
 pub mod audio_analysis;
 pub mod click_regions;
@@ -54,12 +52,12 @@ pub use self::plugin_screen::draw_plugin_screen;
 pub use self::popups::{
   draw_announcement_prompt, draw_community_pin_prompt, draw_dialog, draw_error_screen,
   draw_exit_prompt, draw_help_menu, draw_party, draw_plugin_popup, draw_queue, draw_recap_prompt,
-  draw_soloist_offer, draw_soloist_pairing, draw_sort_menu, ensure_help_menu_model,
+  draw_sort_menu, ensure_help_menu_model,
 };
 pub use self::search::draw_search_results;
 pub use self::stats::draw_stats;
 pub use self::tables::{
-  draw_album_list, draw_album_table, draw_artist_table, draw_local_browser, draw_podcast_table,
+  draw_album_list, draw_album_table, draw_artist_table, draw_podcast_table,
   draw_recently_played_table, draw_recommendations_table, draw_show_episodes, draw_song_table,
 };
 pub fn draw_main_layout(f: &mut Frame<'_>, app: &App) {
@@ -140,10 +138,6 @@ fn draw_route_content(f: &mut Frame<'_>, app: &App, content_area: Rect) {
     RouteId::Friends => {
       draw_friends(f, app, content_area);
     }
-    #[cfg(feature = "ai-dj")]
-    RouteId::AiDj => {
-      ai_dj::draw_ai_dj(f, app, content_area);
-    }
     RouteId::Stats => {
       draw_stats(f, app, content_area);
     }
@@ -152,9 +146,6 @@ fn draw_route_content(f: &mut Frame<'_>, app: &App, content_area: Rect) {
     }
     RouteId::Artists => {
       draw_artist_table(f, app, content_area);
-    }
-    RouteId::LocalBrowser => {
-      draw_local_browser(f, app, content_area);
     }
     RouteId::Podcasts => {
       draw_podcast_table(f, app, content_area);

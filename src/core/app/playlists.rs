@@ -65,46 +65,6 @@ pub enum CreatePlaylistFocus {
 impl App {
   // The per-source sidebar lists, part of the Library display state.
 
-  pub(crate) fn local_playlists(&self) -> &Vec<PlaylistInfo> {
-    &self.local_playlists
-  }
-
-  #[cfg_attr(not(feature = "local-files"), allow(dead_code))]
-  pub(crate) fn local_playlists_mut(&mut self) -> &mut Vec<PlaylistInfo> {
-    self.display_revisions.bump(DisplayDomain::Library);
-    &mut self.local_playlists
-  }
-
-  pub(crate) fn subsonic_playlists(&self) -> &Vec<PlaylistInfo> {
-    &self.subsonic_playlists
-  }
-
-  #[cfg_attr(not(feature = "subsonic"), allow(dead_code))]
-  pub(crate) fn subsonic_playlists_mut(&mut self) -> &mut Vec<PlaylistInfo> {
-    self.display_revisions.bump(DisplayDomain::Library);
-    &mut self.subsonic_playlists
-  }
-
-  pub(crate) fn qobuz_playlists(&self) -> &Vec<PlaylistInfo> {
-    &self.qobuz_playlists
-  }
-
-  #[cfg_attr(not(feature = "qobuz"), allow(dead_code))]
-  pub(crate) fn qobuz_playlists_mut(&mut self) -> &mut Vec<PlaylistInfo> {
-    self.display_revisions.bump(DisplayDomain::Library);
-    &mut self.qobuz_playlists
-  }
-
-  pub(crate) fn radio_stations(&self) -> &Vec<TrackInfo> {
-    &self.radio_stations
-  }
-
-  #[cfg_attr(not(feature = "internet-radio"), allow(dead_code))]
-  pub(crate) fn radio_stations_mut(&mut self) -> &mut Vec<TrackInfo> {
-    self.display_revisions.bump(DisplayDomain::Library);
-    &mut self.radio_stations
-  }
-
   pub(crate) fn cross_playlists(&self) -> &[crate::core::cross_playlists::CrossPlaylistSummary] {
     &self.cross_playlists
   }
@@ -603,13 +563,7 @@ impl App {
         }
       }
       // The Qobuz sidebar also lists the favorites row and favorite albums.
-      Source::Qobuz => self
-        .qobuz_playlists
-        .get(index)
-        .filter(|playlist| playlist.uri.starts_with("qobuz:playlist:"))?,
-      Source::Subsonic => self.subsonic_playlists.get(index)?,
       Source::YouTube => self.youtube_playlists.get(index)?,
-      Source::Local | Source::Radio | Source::AppleMusic => return None,
     };
     Some(crate::core::playlist_sync::Endpoint {
       source: self.active_source,

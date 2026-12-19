@@ -1,6 +1,5 @@
 use crate::core::format::Template;
 use crate::core::input::{Arrow, Key};
-use crate::core::state::{sanitized_radio_stations, RadioStationConfig};
 // Re-exported so existing `crate::core::user_config::{Theme, ...}` importers
 // keep working now that the theme types live in `core/theme.rs`.
 pub use crate::core::theme::{color_to_string, parse_theme_item, Theme, ThemePreset};
@@ -8,14 +7,6 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::{fs, path::PathBuf};
-#[cfg(feature = "soloist")]
-use std::{
-  path::Path,
-  sync::{
-    atomic::{AtomicU64, Ordering},
-    Arc,
-  },
-};
 
 const FILE_NAME: &str = "config.yml";
 
@@ -97,36 +88,6 @@ pub fn normalize_tick_rate_milliseconds(value: i64) -> u64 {
   value.clamp(1, MAX_TICK_RATE_MILLISECONDS as i64) as u64
 }
 
-/// The Qobuz `format_id` values, in the order of [`QOBUZ_QUALITY_LABELS`].
-const QOBUZ_QUALITY_IDS: [u8; 4] = [5, 6, 7, 27];
-/// Settings-screen labels for the Qobuz qualities, in [`QOBUZ_QUALITY_IDS`] order.
-#[cfg_attr(not(feature = "qobuz"), allow(dead_code))]
-pub const QOBUZ_QUALITY_LABELS: &[&str] = &["MP3 320", "FLAC 16/44.1", "FLAC 24/96", "FLAC 24/192"];
-/// The default quality (FLAC 16/44.1) as an index into both tables.
-const QOBUZ_QUALITY_DEFAULT_INDEX: usize = 1;
-const QOBUZ_QUALITY_DEFAULT: u8 = QOBUZ_QUALITY_IDS[QOBUZ_QUALITY_DEFAULT_INDEX];
-
-/// The settings label of a Qobuz `format_id` (unknown ids read as the default).
-#[cfg_attr(not(feature = "qobuz"), allow(dead_code))]
-pub fn qobuz_quality_label(quality: u8) -> &'static str {
-  let index = QOBUZ_QUALITY_IDS
-    .iter()
-    .position(|&id| id == quality)
-    .unwrap_or(QOBUZ_QUALITY_DEFAULT_INDEX);
-  QOBUZ_QUALITY_LABELS[index]
-}
-
-/// The Qobuz `format_id` behind a settings label (unknown labels read as the default).
-#[cfg_attr(not(feature = "qobuz"), allow(dead_code))]
-pub fn qobuz_quality_from_label(label: &str) -> u8 {
-  let index = QOBUZ_QUALITY_LABELS
-    .iter()
-    .position(|&l| l == label)
-    .unwrap_or(QOBUZ_QUALITY_DEFAULT_INDEX);
-  QOBUZ_QUALITY_IDS[index]
-}
-
-/// A configured Qobuz quality, or the default for an unknown id.
 /// The native streaming bitrates librespot offers, in kbps.
 pub const STREAMING_BITRATES: &[&str] = &["96", "160", "320"];
 const STREAMING_BITRATE_DEFAULT: u16 = 320;
@@ -136,14 +97,6 @@ pub fn streaming_bitrate_or_default(bitrate: u16) -> u16 {
     bitrate
   } else {
     STREAMING_BITRATE_DEFAULT
-  }
-}
-
-fn qobuz_quality_or_default(quality: u8) -> u8 {
-  if QOBUZ_QUALITY_IDS.contains(&quality) {
-    quality
-  } else {
-    QOBUZ_QUALITY_DEFAULT
   }
 }
 
@@ -343,81 +296,12 @@ impl StartupBehavior {
   }
 }
 
-/// What plays the audio behind spotatui's own Connect device.
+/// What plays the audio behind the native streaming device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlaybackEngine {
   #[default]
   Librespot,
-  /// Spotify Soloist, a binary the user downloads from Spotify.
-  Soloist,
-}
-
-#[cfg(feature = "soloist")]
-impl PlaybackEngine {
-  pub fn name(self) -> &'static str {
-    match self {
-      PlaybackEngine::Librespot => "librespot",
-      PlaybackEngine::Soloist => "Soloist",
-    }
-  }
-
-  pub fn options() -> &'static [&'static str] {
-    &["librespot", "Soloist"]
-  }
-
-  pub fn from_name(name: &str) -> Self {
-    match name {
-      "Soloist" => PlaybackEngine::Soloist,
-      _ => PlaybackEngine::Librespot,
-    }
-  }
-}
-
-/// The stream quality Soloist asks for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SoloistQuality {
-  Normal,
-  High,
-  VeryHigh,
-  #[default]
-  Lossless,
-}
-
-#[cfg(feature = "soloist")]
-impl SoloistQuality {
-  pub fn name(self) -> &'static str {
-    match self {
-      SoloistQuality::Normal => "Normal",
-      SoloistQuality::High => "High",
-      SoloistQuality::VeryHigh => "Very high",
-      SoloistQuality::Lossless => "Lossless",
-    }
-  }
-
-  pub fn options() -> &'static [&'static str] {
-    &["Normal", "High", "Very high", "Lossless"]
-  }
-
-  pub fn from_name(name: &str) -> Self {
-    match name {
-      "Normal" => SoloistQuality::Normal,
-      "High" => SoloistQuality::High,
-      "Very high" => SoloistQuality::VeryHigh,
-      _ => SoloistQuality::Lossless,
-    }
-  }
-
-  /// Spotify's `audio.play_bitrate_enumeration`; only 5 (FLAC) is measured on Soloist.
-  pub fn enumeration(self) -> u8 {
-    match self {
-      SoloistQuality::Normal => 2,
-      SoloistQuality::High => 3,
-      SoloistQuality::VeryHigh => 4,
-      SoloistQuality::Lossless => 5,
-    }
-  }
 }
 
 fn parse_key(key: String) -> Result<Key> {
@@ -609,16 +493,6 @@ pub struct KeyBindingsString {
   jump_to_start: Option<String>,
   jump_to_end: Option<String>,
   jump_to_album: Option<String>,
-  #[cfg(feature = "ai-dj")]
-  dj_open: Option<String>,
-  #[cfg(feature = "ai-dj")]
-  dj_toggle_auto_queue: Option<String>,
-  #[cfg(feature = "ai-dj")]
-  dj_vibe_shift: Option<String>,
-  #[cfg(feature = "ai-dj")]
-  dj_toggle_fresh_only: Option<String>,
-  #[cfg(feature = "ai-dj")]
-  dj_pick_model: Option<String>,
   jump_to_artist_album: Option<String>,
   jump_to_context: Option<String>,
   manage_devices: Option<String>,
@@ -680,23 +554,6 @@ pub struct KeyBindings {
   pub jump_to_start: Key,
   pub jump_to_end: Key,
   pub jump_to_album: Key,
-  /// Open the AI DJ screen. A global binding rather than only a sidebar row: the
-  /// Library panel is not drawn for non-Spotify sources, so the row alone would
-  /// make the DJ unreachable there.
-  #[cfg(feature = "ai-dj")]
-  pub dj_open: Key,
-  #[cfg(feature = "ai-dj")]
-  pub dj_toggle_auto_queue: Key,
-  #[cfg(feature = "ai-dj")]
-  pub dj_vibe_shift: Key,
-  /// Toggle "only tracks I do not already have" for DJ recommendations.
-  #[cfg(feature = "ai-dj")]
-  pub dj_toggle_fresh_only: Key,
-  /// Reopen the "which AI, which model" picker. Which brain the DJ uses is the one
-  /// setting that costs money (or quota) per turn, so it has to be changeable
-  /// without hand-editing YAML.
-  #[cfg(feature = "ai-dj")]
-  pub dj_pick_model: Key,
   pub jump_to_artist_album: Key,
   pub jump_to_context: Key,
   pub manage_devices: Key,
@@ -796,32 +653,6 @@ pub struct BehaviorConfigString {
   pub cover_art_dither_pixel_scale: Option<i64>,
   #[cfg(feature = "mcp-server")]
   pub mcp_enabled: Option<bool>,
-  #[cfg(feature = "ai-dj")]
-  pub dj_backend: Option<String>,
-  #[cfg(feature = "ai-dj")]
-  pub dj_agent_command: Option<Vec<String>>,
-  #[cfg(feature = "ai-dj")]
-  pub dj_agent_prompt_via: Option<String>,
-  #[cfg(feature = "ai-dj")]
-  pub dj_agent_timeout_secs: Option<u64>,
-  #[cfg(feature = "ai-dj")]
-  pub dj_agent_model: Option<String>,
-  #[cfg(feature = "ai-dj")]
-  pub dj_model: Option<String>,
-  #[cfg(feature = "ai-dj")]
-  pub dj_base_url: Option<String>,
-  #[cfg(feature = "ai-dj")]
-  pub dj_api_key: Option<String>,
-  #[cfg(feature = "ai-dj")]
-  pub dj_max_tokens: Option<u32>,
-  #[cfg(feature = "ai-dj")]
-  pub dj_batch_size: Option<usize>,
-  #[cfg(feature = "ai-dj")]
-  pub dj_history_period: Option<String>,
-  #[cfg(feature = "ai-dj")]
-  pub dj_avoid_library: Option<bool>,
-  #[cfg(feature = "ai-dj")]
-  pub dj_configured: Option<bool>,
   pub keepawake_enabled: Option<bool>,
   pub enable_media_keys: Option<bool>,
   pub volume_follows_system: Option<bool>,
@@ -836,18 +667,9 @@ pub struct BehaviorConfigString {
   pub crossfeed_enabled: Option<bool>,
   pub crossfeed_dry_run: Option<bool>,
   pub sync_token: Option<String>,
-  pub local_music_path: Option<String>,
-  pub subsonic_url: Option<String>,
-  pub subsonic_username: Option<String>,
-  pub subsonic_password: Option<String>,
   pub ytdlp_path: Option<String>,
   pub offline_dir: Option<String>,
   pub playback_engine: Option<PlaybackEngine>,
-  pub soloist_path: Option<String>,
-  pub soloist_audio_quality: Option<SoloistQuality>,
-  pub qobuz_quality: Option<u8>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub radio_stations: Option<Vec<RadioStationConfig>>,
   // --- Phase 2: icons / glyphs / labels (defaults = today's glyphs) ---
   pub gauge_filled_icon: Option<String>,
   pub gauge_unfilled_icon: Option<String>,
@@ -950,79 +772,6 @@ pub struct BehaviorConfig {
   /// `~/.config/spotatui/mcp.json`.
   #[cfg(feature = "mcp-server")]
   pub mcp_enabled: bool,
-  /// Which DJ brain to use: `agent_cli`, `anthropic`, or `openai_compat`.
-  #[cfg(feature = "ai-dj")]
-  pub dj_backend: String,
-  /// argv for the `agent_cli` backend. A config field rather than a hardcoded
-  /// table so any headless agent works and spotatui never tracks their flags.
-  #[cfg(feature = "ai-dj")]
-  pub dj_agent_command: Vec<String>,
-  /// How the prompt reaches that CLI: `stdin` or `arg`.
-  ///
-  /// `None` means "unset: the preset decides". It has to be optional, because a
-  /// resolved `String` here can never fall through to the preset's own mode, and
-  /// getting it wrong is not cosmetic: `agy` ignores stdin entirely, so a prompt
-  /// written there is silently dropped and the DJ answers something else.
-  #[cfg(feature = "ai-dj")]
-  pub dj_agent_prompt_via: Option<String>,
-  #[cfg(feature = "ai-dj")]
-  pub dj_agent_timeout_secs: u64,
-  /// Model for the `agent_cli` backend, passed as that CLI's own model flag
-  /// (`claude --model haiku`).
-  ///
-  /// Separate from [`Self::dj_model`] on purpose: they are different namespaces.
-  /// `dj_model` is an API model id billed per token; this is a CLI alias spent
-  /// against the subscription the CLI is already logged into. One field would make
-  /// `claude-haiku-4-5` and `haiku` interchangeable, and they are not.
-  #[cfg(feature = "ai-dj")]
-  pub dj_agent_model: Option<String>,
-  /// Model id for the API backends (`anthropic`, `openai_compat`).
-  #[cfg(feature = "ai-dj")]
-  pub dj_model: Option<String>,
-  /// Base URL for `openai_compat`. Defaults to Ollama's local endpoint.
-  #[cfg(feature = "ai-dj")]
-  pub dj_base_url: Option<String>,
-  /// API key for the HTTP backends.
-  ///
-  /// **Stored in plaintext in the YAML config** — prefer the
-  /// `SPOTATUI_DJ_API_KEY` environment variable, which overrides this field at
-  /// request time and is never written to disk. The config directory is `0700`
-  /// on unix and carries a `.gitignore`, but a plaintext secret is still a
-  /// plaintext secret.
-  #[cfg(feature = "ai-dj")]
-  pub dj_api_key: Option<String>,
-  /// Per-step completion token budget for the HTTP backends (`anthropic`,
-  /// `openai_compat`). Reasoning models spend tokens on chain-of-thought before
-  /// producing the reply JSON, so raising this prevents empty `length`-truncated
-  /// responses.
-  #[cfg(feature = "ai-dj")]
-  pub dj_max_tokens: u32,
-  /// How many tracks the DJ queues per round. Clamped to the resolver's cap.
-  #[cfg(feature = "ai-dj")]
-  pub dj_batch_size: usize,
-  /// History window the taste brief summarises: `7d`, `30d`, `month`, `year`,
-  /// `all`.
-  #[cfg(feature = "ai-dj")]
-  pub dj_history_period: String,
-  /// Start the DJ in "only tracks I do not already have" mode: reject anything in
-  /// Liked Songs or the listener's own playlists instead of recommending it.
-  ///
-  /// Only the starting value; the DJ screen toggles it per session, because which
-  /// mode is wanted depends on the ask. Turning it on costs one crawl of every
-  /// playlist the first time it is used in a session.
-  #[cfg(feature = "ai-dj")]
-  pub dj_avoid_library: bool,
-  /// Whether the DJ's backend and model have ever been chosen deliberately.
-  ///
-  /// `Option<bool>`, not `bool`. Key *presence* cannot be the signal: `save_config`
-  /// writes every `dj_*` key unconditionally as `Some(...)`, and it saves from hot
-  /// paths (volume, shuffle, sidebar resize, shutdown, first run), so every install
-  /// that has ever changed its volume already has the whole `dj_*` block on disk.
-  /// A bare `bool` is worse still: the first unrelated save would write `false` and
-  /// pin it there forever. Only the `Option` fields survive `build_behavior`
-  /// untouched, so this round-trips as `null` until the picker sets it.
-  #[cfg(feature = "ai-dj")]
-  pub dj_configured: Option<bool>,
   pub keepawake_enabled: bool,
   /// When false, spotatui ignores OS media-control commands (headphone
   /// play/pause/skip buttons, media keys, MPRIS/SMTC/Now Playing, playerctl).
@@ -1056,16 +805,12 @@ pub struct BehaviorConfig {
   pub sync_token: Option<String>,
   /// Filesystem path to the local music library root (browsed by the Local
   /// Files screen). Defaults to the OS music directory; `None` if unavailable.
-  pub local_music_path: Option<String>,
   /// Base URL of the Subsonic/OpenSubsonic server (e.g.
   /// `https://demo.navidrome.org`). `None` until configured.
-  pub subsonic_url: Option<String>,
   /// Subsonic account username.
-  pub subsonic_username: Option<String>,
   /// Subsonic account password. **Stored in plaintext in the YAML config** —
   /// prefer the `SPOTATUI_SUBSONIC_PASSWORD` environment variable, which
   /// overrides this field at connection time and is never written to disk.
-  pub subsonic_password: Option<String>,
   /// Path to the `yt-dlp` binary used by the YouTube source. `None` resolves
   /// plain `yt-dlp` through `$PATH`.
   pub ytdlp_path: Option<String>,
@@ -1073,15 +818,6 @@ pub struct BehaviorConfig {
   pub offline_dir: String,
   /// What plays behind the Native Streaming device; a change in Settings switches at once.
   pub playback_engine: PlaybackEngine,
-  /// Path to the Soloist binary the user downloaded from Spotify.
-  pub soloist_path: Option<String>,
-  pub soloist_audio_quality: SoloistQuality,
-  /// Qobuz stream quality: 5 (MP3 320), 6 (FLAC 16/44.1), 7 (FLAC 24/96),
-  /// 27 (FLAC 24/192). Default 6.
-  pub qobuz_quality: u8,
-  /// User-authored stations shown alongside stations saved at runtime.
-  /// In-app favorite/remove actions mutate `state.yml`, not this list.
-  pub radio_stations: Vec<RadioStationConfig>,
   // --- Phase 2: icons / glyphs / labels ---
   pub gauge_filled_icon: String,
   pub gauge_unfilled_icon: String,
@@ -1118,55 +854,9 @@ pub struct BehaviorConfig {
   pub small_terminal_height: u16,
 }
 
-/// The DJ brains a config may name. Module-level rather than a local `const` in
-/// the load validator so the validator, the picker and [`BehaviorConfig::dj_is_configured`]
-/// cannot drift apart.
-#[cfg(feature = "ai-dj")]
-pub const DJ_BACKENDS: [&str; 3] = ["agent_cli", "anthropic", "openai_compat"];
-
-/// The shipped default backend. Also what "not configured" compares against.
-#[cfg(feature = "ai-dj")]
-pub const DEFAULT_DJ_BACKEND: &str = "agent_cli";
-
-/// The shipped default `agent_cli` argv.
-///
-/// A function rather than a `const` because it allocates, and one source of truth
-/// because [`BehaviorConfig::dj_is_configured`] asks "is this still the value
-/// spotatui shipped?" — a second copy would answer that question wrongly the first
-/// time either changed.
-#[cfg(feature = "ai-dj")]
-pub fn default_dj_agent_command() -> Vec<String> {
-  vec!["claude".to_string(), "-p".to_string()]
-}
-
 impl BehaviorConfig {
   // `emphasis` moved to `tui/theme.rs::EmphasisExt` (it returns a terminal
   // `Modifier` type, which core no longer names).
-
-  /// Has the DJ already been set up, by the picker or by hand?
-  ///
-  /// Two signals, and both are needed. The marker covers "the picker ran, or the
-  /// user dismissed it". Value-differs-from-default covers the user who configured
-  /// the DJ in their YAML before the picker existed: those values can only have
-  /// been typed, because `save_config` writes the defaults back verbatim.
-  ///
-  /// Deliberately absent: `dj_batch_size`, `dj_history_period`, `dj_avoid_library`,
-  /// `dj_max_tokens` and the timeout are tuning, not a choice of AI. So is `dj_agent_prompt_via`,
-  /// and that one is the trap — `save_config` already wrote `stdin` into every
-  /// existing install, so counting it would mean nobody is ever asked, including
-  /// the Claude Pro users this picker exists for.
-  #[cfg(feature = "ai-dj")]
-  pub fn dj_is_configured(&self) -> bool {
-    if self.dj_configured == Some(true) {
-      return true;
-    }
-    self.dj_backend != DEFAULT_DJ_BACKEND
-      || self.dj_agent_command != default_dj_agent_command()
-      || self.dj_agent_model.is_some()
-      || self.dj_model.is_some()
-      || self.dj_api_key.is_some()
-      || self.dj_base_url.is_some()
-  }
 }
 
 // ===== Phase 4: format templates =====
@@ -1356,8 +1046,6 @@ pub struct UserConfig {
   pub cover_art_dither_color: Option<crate::core::theme::Color>,
   pub behavior: BehaviorConfig,
   pub path_to_config: Option<UserConfigPaths>,
-  #[cfg(feature = "soloist")]
-  config_save_revision: Arc<AtomicU64>,
   /// Keybindings for plugin commands: key -> command name.
   pub plugin_command_keys: HashMap<Key, String>,
   /// Whether the config named `reconnect_native_streaming` itself. The F8
@@ -1395,24 +1083,14 @@ impl UserConfig {
         jump_to_start: Key::Ctrl('a'),
         jump_to_end: Key::Ctrl('e'),
         jump_to_album: Key::Char('a'),
-        #[cfg(feature = "ai-dj")]
-        dj_open: Key::Ctrl('j'),
-        #[cfg(feature = "ai-dj")]
-        dj_toggle_auto_queue: Key::Ctrl('t'),
-        #[cfg(feature = "ai-dj")]
-        dj_vibe_shift: Key::Ctrl('y'),
         // Ctrl+O for "only new". The readline-ish keys the DJ prompt implements
         // (Ctrl+A/B/D/E/F/H/U) are all spoken for, and this has to work while the
         // prompt has focus.
-        #[cfg(feature = "ai-dj")]
-        dj_toggle_fresh_only: Key::Ctrl('o'),
         // Ctrl+G, chosen because it is the only unused modifier key that also
         // survives the DJ prompt: Ctrl+L is the macOS settings alias, Ctrl+N is
         // `down_event` for every list in the app, and Ctrl+K / Ctrl+W kill a line in
         // the search input. Needs a modifier at all because the DJ prompt takes
         // every bare character.
-        #[cfg(feature = "ai-dj")]
-        dj_pick_model: Key::Ctrl('g'),
         jump_to_artist_album: Key::Char('A'),
         jump_to_context: Key::Char('o'),
         manage_devices: Key::Char('d'),
@@ -1517,36 +1195,10 @@ impl UserConfig {
         cover_art_dither_pixel_scale: 1,
         #[cfg(feature = "mcp-server")]
         mcp_enabled: false,
-        #[cfg(feature = "ai-dj")]
-        dj_backend: DEFAULT_DJ_BACKEND.to_string(),
-        #[cfg(feature = "ai-dj")]
-        dj_agent_command: default_dj_agent_command(),
         // Unset, so the preset's own delivery mode applies. Pinning "stdin" here
         // would silently break `agy`, which reads the prompt from argv only.
-        #[cfg(feature = "ai-dj")]
-        dj_agent_prompt_via: None,
-        #[cfg(feature = "ai-dj")]
-        dj_agent_timeout_secs: 90,
-        #[cfg(feature = "ai-dj")]
-        dj_agent_model: None,
-        #[cfg(feature = "ai-dj")]
-        dj_model: None,
-        #[cfg(feature = "ai-dj")]
-        dj_base_url: None,
-        #[cfg(feature = "ai-dj")]
-        dj_api_key: None,
-        #[cfg(feature = "ai-dj")]
-        dj_max_tokens: crate::infra::dj::brain::DEFAULT_MAX_TOKENS,
-        #[cfg(feature = "ai-dj")]
-        dj_batch_size: crate::infra::dj::DEFAULT_BATCH,
-        #[cfg(feature = "ai-dj")]
-        dj_history_period: "30d".to_string(),
         // Off by default: the filter costs a playlist crawl, and "more like this"
         // is a perfectly reasonable thing to want from a DJ.
-        #[cfg(feature = "ai-dj")]
-        dj_avoid_library: false,
-        #[cfg(feature = "ai-dj")]
-        dj_configured: None,
         keepawake_enabled: true,
         enable_media_keys: true,
         volume_follows_system: cfg!(target_os = "linux"),
@@ -1561,17 +1213,9 @@ impl UserConfig {
         crossfeed_enabled: false,
         crossfeed_dry_run: false,
         sync_token: None,
-        local_music_path: dirs::audio_dir().map(|p| p.to_string_lossy().to_string()),
-        subsonic_url: None,
-        subsonic_username: None,
-        subsonic_password: None,
         ytdlp_path: None,
         offline_dir: crate::core::cross_playlists::offline::DEFAULT_OFFLINE_DIR.to_string(),
         playback_engine: PlaybackEngine::Librespot,
-        soloist_path: None,
-        soloist_audio_quality: SoloistQuality::Lossless,
-        qobuz_quality: QOBUZ_QUALITY_DEFAULT,
-        radio_stations: Vec::new(),
         // --- Phase 2: icons / glyphs / labels (defaults = today's glyphs) ---
         gauge_filled_icon: "⣿".to_string(),
         gauge_unfilled_icon: "⣉".to_string(),
@@ -1602,8 +1246,6 @@ impl UserConfig {
         small_terminal_height: 45,
       },
       path_to_config: None,
-      #[cfg(feature = "soloist")]
-      config_save_revision: Arc::default(),
       // Phase 4 / 5: parsed templates + resolved columns default to today's
       // built-in output (empty TablesConfig == built-in default columns).
       format: FormatConfig::default_templates(),
@@ -1651,16 +1293,6 @@ impl UserConfig {
     to_keys!(jump_to_start);
     to_keys!(jump_to_end);
     to_keys!(jump_to_album);
-    #[cfg(feature = "ai-dj")]
-    to_keys!(dj_open);
-    #[cfg(feature = "ai-dj")]
-    to_keys!(dj_toggle_auto_queue);
-    #[cfg(feature = "ai-dj")]
-    to_keys!(dj_vibe_shift);
-    #[cfg(feature = "ai-dj")]
-    to_keys!(dj_toggle_fresh_only);
-    #[cfg(feature = "ai-dj")]
-    to_keys!(dj_pick_model);
     to_keys!(jump_to_artist_album);
     to_keys!(jump_to_context);
     to_keys!(manage_devices);
@@ -2009,10 +1641,6 @@ impl UserConfig {
       self.behavior.stop_after_current_track = stop_after_current_track;
     }
 
-    if let Some(radio_stations) = behavior_config.radio_stations {
-      self.behavior.radio_stations = sanitized_radio_stations(&radio_stations);
-    }
-
     if let Some(sidebar_width_percent) = behavior_config.sidebar_width_percent {
       self.behavior.sidebar_width_percent = Some(sidebar_width_percent.min(100));
     }
@@ -2068,98 +1696,6 @@ impl UserConfig {
     if let Some(mcp_enabled) = behavior_config.mcp_enabled {
       self.behavior.mcp_enabled = mcp_enabled;
     }
-    #[cfg(feature = "ai-dj")]
-    {
-      if let Some(dj_backend) = behavior_config.dj_backend {
-        let normalized = dj_backend.trim().to_ascii_lowercase();
-        if DJ_BACKENDS.contains(&normalized.as_str()) {
-          self.behavior.dj_backend = normalized;
-        } else {
-          log::warn!(
-            "behavior.dj_backend '{dj_backend}' is not one of {DJ_BACKENDS:?}; keeping '{}'",
-            self.behavior.dj_backend
-          );
-        }
-      }
-      if let Some(dj_agent_command) = behavior_config.dj_agent_command {
-        // Only argv[0] has to be a real word: it is the program to exec, and a
-        // blank one reaches `spawn` as a confusing ENOENT. Later arguments are
-        // left alone, since a CLI can legitimately take an empty one.
-        if dj_agent_command
-          .first()
-          .is_some_and(|program| !program.trim().is_empty())
-        {
-          self.behavior.dj_agent_command = dj_agent_command;
-        } else {
-          log::warn!("behavior.dj_agent_command has no program to run; keeping the default");
-        }
-      }
-      if let Some(dj_agent_prompt_via) = behavior_config.dj_agent_prompt_via {
-        match crate::infra::dj::brain::agent_cli::PromptDelivery::from_config_str(
-          &dj_agent_prompt_via,
-        ) {
-          // Store the canonical form, so `arg`/`argv`/`last-arg` all read back the
-          // same way.
-          Some(delivery) => {
-            self.behavior.dj_agent_prompt_via = Some(delivery.to_config_str().to_string())
-          }
-          None => log::warn!(
-            "behavior.dj_agent_prompt_via '{dj_agent_prompt_via}' is not 'stdin' or 'arg';              keeping '{}'",
-            self
-              .behavior
-              .dj_agent_prompt_via
-              .as_deref()
-              .unwrap_or("unset")
-          ),
-        }
-      }
-      if let Some(secs) = behavior_config.dj_agent_timeout_secs {
-        // A sub-second timeout would kill every agent before it started.
-        self.behavior.dj_agent_timeout_secs = secs.clamp(5, 600);
-      }
-      if let Some(dj_agent_model) = behavior_config.dj_agent_model {
-        self.behavior.dj_agent_model =
-          Some(dj_agent_model).filter(|model| !model.trim().is_empty());
-      }
-      if let Some(dj_model) = behavior_config.dj_model {
-        self.behavior.dj_model = Some(dj_model).filter(|model| !model.trim().is_empty());
-      }
-      if let Some(dj_base_url) = behavior_config.dj_base_url {
-        self.behavior.dj_base_url = Some(dj_base_url).filter(|url| !url.trim().is_empty());
-      }
-      if let Some(dj_api_key) = behavior_config.dj_api_key {
-        self.behavior.dj_api_key = Some(dj_api_key).filter(|key| !key.trim().is_empty());
-      }
-      if let Some(dj_max_tokens) = behavior_config.dj_max_tokens {
-        self.behavior.dj_max_tokens = dj_max_tokens.clamp(
-          crate::infra::dj::brain::MAX_TOKENS_MIN,
-          crate::infra::dj::brain::MAX_TOKENS_MAX,
-        );
-      }
-      if let Some(dj_batch_size) = behavior_config.dj_batch_size {
-        self.behavior.dj_batch_size = dj_batch_size.clamp(1, crate::infra::dj::MAX_BATCH);
-      }
-      if let Some(dj_history_period) = behavior_config.dj_history_period {
-        const PERIODS: [&str; 5] = ["7d", "30d", "month", "year", "all"];
-        let normalized = dj_history_period.trim().to_ascii_lowercase();
-        if PERIODS.contains(&normalized.as_str()) {
-          self.behavior.dj_history_period = normalized;
-        } else {
-          log::warn!(
-            "behavior.dj_history_period '{dj_history_period}' is not one of {PERIODS:?};              keeping '{}'",
-            self.behavior.dj_history_period
-          );
-        }
-      }
-      if let Some(dj_avoid_library) = behavior_config.dj_avoid_library {
-        self.behavior.dj_avoid_library = dj_avoid_library;
-      }
-      // No validation to do: the only value that means anything is `true`, and a
-      // config that says `false` is telling us the picker has not run yet.
-      if let Some(dj_configured) = behavior_config.dj_configured {
-        self.behavior.dj_configured = Some(dj_configured);
-      }
-    }
     if let Some(keepawake_enabled) = behavior_config.keepawake_enabled {
       self.behavior.keepawake_enabled = keepawake_enabled;
     }
@@ -2213,15 +1749,7 @@ impl UserConfig {
     if let Some(crossfeed_dry_run) = behavior_config.crossfeed_dry_run {
       self.behavior.crossfeed_dry_run = crossfeed_dry_run;
     }
-    if let Some(local_music_path) = behavior_config.local_music_path {
-      let trimmed = local_music_path.trim();
-      self.behavior.local_music_path = if trimmed.is_empty() {
-        None
-      } else {
-        Some(trimmed.to_string())
-      };
-    }
-    // Subsonic server config: trim-to-None so blank keys read as unset.
+    // Trim-to-None so blank keys read as unset.
     let trim_to_none = |value: Option<String>| -> Option<String> {
       value.and_then(|v| {
         let trimmed = v.trim();
@@ -2232,15 +1760,6 @@ impl UserConfig {
         }
       })
     };
-    if let Some(subsonic_url) = trim_to_none(behavior_config.subsonic_url) {
-      self.behavior.subsonic_url = Some(subsonic_url);
-    }
-    if let Some(subsonic_username) = trim_to_none(behavior_config.subsonic_username) {
-      self.behavior.subsonic_username = Some(subsonic_username);
-    }
-    if let Some(subsonic_password) = trim_to_none(behavior_config.subsonic_password) {
-      self.behavior.subsonic_password = Some(subsonic_password);
-    }
     if let Some(ytdlp_path) = trim_to_none(behavior_config.ytdlp_path) {
       self.behavior.ytdlp_path = Some(ytdlp_path);
     }
@@ -2250,16 +1769,6 @@ impl UserConfig {
     if let Some(playback_engine) = behavior_config.playback_engine {
       self.behavior.playback_engine = playback_engine;
     }
-    if let Some(soloist_path) = trim_to_none(behavior_config.soloist_path) {
-      self.behavior.soloist_path = Some(soloist_path);
-    }
-    if let Some(quality) = behavior_config.soloist_audio_quality {
-      self.behavior.soloist_audio_quality = quality;
-    }
-    if let Some(qobuz_quality) = behavior_config.qobuz_quality {
-      self.behavior.qobuz_quality = qobuz_quality_or_default(qobuz_quality);
-    }
-
     // ===== Phase 2: icons / glyphs / labels =====
     // Width-restricted glyphs (column math depends on them) are validated to
     // exactly one terminal column; free-form labels are accepted as-is.
@@ -2504,16 +2013,6 @@ impl UserConfig {
       k.jump_to_start,
       k.jump_to_end,
       k.jump_to_album,
-      #[cfg(feature = "ai-dj")]
-      k.dj_open,
-      #[cfg(feature = "ai-dj")]
-      k.dj_toggle_auto_queue,
-      #[cfg(feature = "ai-dj")]
-      k.dj_vibe_shift,
-      #[cfg(feature = "ai-dj")]
-      k.dj_toggle_fresh_only,
-      #[cfg(feature = "ai-dj")]
-      k.dj_pick_model,
       k.jump_to_artist_album,
       k.jump_to_context,
       k.manage_devices,
@@ -2725,21 +2224,6 @@ impl UserConfig {
     self.tables.recently_played = load("recently_played", tables.recently_played);
   }
 
-  /// The path a future launch would read, which can differ after a failed save.
-  #[cfg(feature = "soloist")]
-  pub(crate) fn saved_soloist_path(path: &Path) -> Option<String> {
-    let config: UserConfigString = serde_yaml::from_reader(fs::File::open(path).ok()?).ok()?;
-    let selected_path = config.behavior?.soloist_path?;
-    let selected_path = selected_path.trim();
-    (!selected_path.is_empty()).then(|| selected_path.to_string())
-  }
-
-  /// Invalidates a Soloist cleanup that read the saved selection off the App lock.
-  #[cfg(feature = "soloist")]
-  pub(crate) fn config_save_revision(&self) -> u64 {
-    self.config_save_revision.load(Ordering::Relaxed)
-  }
-
   /// Save the current configuration to the config file
   pub fn save_config(&self) -> Result<()> {
     let paths = match &self.path_to_config {
@@ -2779,21 +2263,9 @@ impl UserConfig {
       visualizer_style: Some(self.behavior.visualizer_style),
       relay_server_url: Some(self.behavior.relay_server_url.clone()),
       sync_token: self.behavior.sync_token.clone(),
-      local_music_path: self.behavior.local_music_path.clone(),
-      subsonic_url: self.behavior.subsonic_url.clone(),
-      subsonic_username: self.behavior.subsonic_username.clone(),
-      subsonic_password: self.behavior.subsonic_password.clone(),
       ytdlp_path: self.behavior.ytdlp_path.clone(),
       offline_dir: Some(self.behavior.offline_dir.clone()),
       playback_engine: Some(self.behavior.playback_engine),
-      soloist_path: self.behavior.soloist_path.clone(),
-      soloist_audio_quality: Some(self.behavior.soloist_audio_quality),
-      qobuz_quality: Some(self.behavior.qobuz_quality),
-      radio_stations: if self.behavior.radio_stations.is_empty() {
-        None
-      } else {
-        Some(self.behavior.radio_stations.clone())
-      },
       stop_after_current_track: Some(self.behavior.stop_after_current_track),
       startup_behavior: Some(self.behavior.startup_behavior),
       player_bar_visualizer: Some(self.behavior.player_bar_visualizer),
@@ -2815,36 +2287,10 @@ impl UserConfig {
       ))),
       #[cfg(feature = "mcp-server")]
       mcp_enabled: Some(self.behavior.mcp_enabled),
-      #[cfg(feature = "ai-dj")]
-      dj_backend: Some(self.behavior.dj_backend.clone()),
-      #[cfg(feature = "ai-dj")]
-      dj_agent_command: Some(self.behavior.dj_agent_command.clone()),
       // Passed through rather than wrapped in `Some`: it is already an `Option`,
       // and `null` on disk is what lets the preset decide.
-      #[cfg(feature = "ai-dj")]
-      dj_agent_prompt_via: self.behavior.dj_agent_prompt_via.clone(),
-      #[cfg(feature = "ai-dj")]
-      dj_agent_timeout_secs: Some(self.behavior.dj_agent_timeout_secs),
-      #[cfg(feature = "ai-dj")]
-      dj_agent_model: self.behavior.dj_agent_model.clone(),
-      #[cfg(feature = "ai-dj")]
-      dj_model: self.behavior.dj_model.clone(),
-      #[cfg(feature = "ai-dj")]
-      dj_base_url: self.behavior.dj_base_url.clone(),
-      #[cfg(feature = "ai-dj")]
-      dj_api_key: self.behavior.dj_api_key.clone(),
-      #[cfg(feature = "ai-dj")]
-      dj_max_tokens: Some(self.behavior.dj_max_tokens),
-      #[cfg(feature = "ai-dj")]
-      dj_batch_size: Some(self.behavior.dj_batch_size),
-      #[cfg(feature = "ai-dj")]
-      dj_history_period: Some(self.behavior.dj_history_period.clone()),
-      #[cfg(feature = "ai-dj")]
-      dj_avoid_library: Some(self.behavior.dj_avoid_library),
       // Never `Some(false)`: an automatic save must not answer the picker's
       // question on the user's behalf.
-      #[cfg(feature = "ai-dj")]
-      dj_configured: self.behavior.dj_configured,
       keepawake_enabled: Some(self.behavior.keepawake_enabled),
       enable_media_keys: Some(self.behavior.enable_media_keys),
       volume_follows_system: Some(self.behavior.volume_follows_system),
@@ -2905,16 +2351,6 @@ impl UserConfig {
       jump_to_start: Some(key_to_config_string(self.keys.jump_to_start)),
       jump_to_end: Some(key_to_config_string(self.keys.jump_to_end)),
       jump_to_album: Some(key_to_config_string(self.keys.jump_to_album)),
-      #[cfg(feature = "ai-dj")]
-      dj_open: Some(key_to_config_string(self.keys.dj_open)),
-      #[cfg(feature = "ai-dj")]
-      dj_toggle_auto_queue: Some(key_to_config_string(self.keys.dj_toggle_auto_queue)),
-      #[cfg(feature = "ai-dj")]
-      dj_vibe_shift: Some(key_to_config_string(self.keys.dj_vibe_shift)),
-      #[cfg(feature = "ai-dj")]
-      dj_toggle_fresh_only: Some(key_to_config_string(self.keys.dj_toggle_fresh_only)),
-      #[cfg(feature = "ai-dj")]
-      dj_pick_model: Some(key_to_config_string(self.keys.dj_pick_model)),
       jump_to_artist_album: Some(key_to_config_string(self.keys.jump_to_artist_album)),
       jump_to_context: Some(key_to_config_string(self.keys.jump_to_context)),
       manage_devices: Some(key_to_config_string(self.keys.manage_devices)),
@@ -3034,8 +2470,6 @@ impl UserConfig {
     }
     let content_yml = serde_yaml::to_string(&content)?;
     crate::core::auth::write_private_file_atomic(&paths.config_file_path, content_yml.as_bytes())?;
-    #[cfg(feature = "soloist")]
-    self.config_save_revision.fetch_add(1, Ordering::Relaxed);
 
     Ok(())
   }
@@ -3672,19 +3106,6 @@ mod tests {
   }
 
   #[test]
-  fn soloist_settings_parse_in_every_build() {
-    use super::{BehaviorConfigString, PlaybackEngine, SoloistQuality};
-
-    let config: BehaviorConfigString = serde_yaml::from_str(
-      "playback_engine: soloist\nsoloist_path: C:/soloist.exe\nsoloist_audio_quality: very_high",
-    )
-    .unwrap();
-    assert_eq!(config.playback_engine, Some(PlaybackEngine::Soloist));
-    assert_eq!(config.soloist_path.as_deref(), Some("C:/soloist.exe"));
-    assert_eq!(config.soloist_audio_quality, Some(SoloistQuality::VeryHigh));
-  }
-
-  #[test]
   fn tick_rates_load_defaults_explicit_values_and_legacy_defaults() {
     use super::{
       BehaviorConfigString, UserConfig, DEFAULT_ANIMATION_TICK_RATE_MILLISECONDS,
@@ -3955,252 +3376,6 @@ volume_increment: 5
     assert_eq!(config.behavior.volume_increment, 5);
   }
 
-  /// The DJ keys a build *does* understand survive a save/load round trip.
-  #[cfg(feature = "ai-dj")]
-  #[test]
-  fn dj_behavior_keys_round_trip_through_yaml() {
-    use super::{BehaviorConfigString, UserConfig};
-
-    let mut config = UserConfig::new();
-    config.behavior.dj_backend = "openai_compat".to_string();
-    config.behavior.dj_batch_size = 7;
-    config.behavior.dj_history_period = "7d".to_string();
-    config.behavior.dj_agent_command = vec!["codex".to_string()];
-    config.behavior.dj_agent_prompt_via = Some("arg".to_string());
-    config.behavior.dj_agent_model = Some("haiku".to_string());
-    config.behavior.dj_agent_timeout_secs = 240;
-    config.behavior.dj_model = Some("some-model".to_string());
-    config.behavior.dj_base_url = Some("http://localhost:1234/v1".to_string());
-    config.behavior.dj_api_key = Some("sk-not-a-real-key".to_string());
-    config.behavior.dj_max_tokens = 16_384;
-    config.behavior.dj_avoid_library = true;
-    config.behavior.dj_configured = Some(true);
-
-    // Mirrors what `save_config` writes, then reads it back. Every persisted DJ
-    // key belongs here: one left out is one a persistence regression keeps green.
-    let written = serde_yaml::to_string(&BehaviorConfigString {
-      dj_backend: Some(config.behavior.dj_backend.clone()),
-      dj_batch_size: Some(config.behavior.dj_batch_size),
-      dj_history_period: Some(config.behavior.dj_history_period.clone()),
-      dj_agent_command: Some(config.behavior.dj_agent_command.clone()),
-      dj_agent_prompt_via: config.behavior.dj_agent_prompt_via.clone(),
-      dj_agent_model: config.behavior.dj_agent_model.clone(),
-      dj_agent_timeout_secs: Some(config.behavior.dj_agent_timeout_secs),
-      dj_model: config.behavior.dj_model.clone(),
-      dj_base_url: config.behavior.dj_base_url.clone(),
-      dj_api_key: config.behavior.dj_api_key.clone(),
-      dj_max_tokens: Some(config.behavior.dj_max_tokens),
-      dj_avoid_library: Some(config.behavior.dj_avoid_library),
-      dj_configured: config.behavior.dj_configured,
-      ..Default::default()
-    })
-    .unwrap();
-
-    let mut reloaded = UserConfig::new();
-    reloaded
-      .load_behaviorconfig(serde_yaml::from_str(&written).unwrap())
-      .unwrap();
-    assert_eq!(reloaded.behavior.dj_backend, "openai_compat");
-    assert_eq!(reloaded.behavior.dj_batch_size, 7);
-    assert_eq!(reloaded.behavior.dj_history_period, "7d");
-    assert_eq!(reloaded.behavior.dj_agent_command, vec!["codex"]);
-    assert_eq!(
-      reloaded.behavior.dj_agent_prompt_via.as_deref(),
-      Some("arg")
-    );
-    assert_eq!(reloaded.behavior.dj_agent_model.as_deref(), Some("haiku"));
-    assert_eq!(reloaded.behavior.dj_agent_timeout_secs, 240);
-    assert_eq!(reloaded.behavior.dj_model.as_deref(), Some("some-model"));
-    assert_eq!(
-      reloaded.behavior.dj_base_url.as_deref(),
-      Some("http://localhost:1234/v1")
-    );
-    assert_eq!(
-      reloaded.behavior.dj_api_key.as_deref(),
-      Some("sk-not-a-real-key")
-    );
-    assert_eq!(reloaded.behavior.dj_max_tokens, 16_384);
-    assert!(reloaded.behavior.dj_avoid_library);
-    assert_eq!(reloaded.behavior.dj_configured, Some(true));
-  }
-
-  /// argv[0] is the program to exec, so a blank one is no command at all.
-  #[cfg(feature = "ai-dj")]
-  #[test]
-  fn a_dj_agent_command_without_a_program_keeps_the_default() {
-    let default = super::default_dj_agent_command();
-
-    let config = loaded("dj_agent_command:\n  - '   '\n  - -p");
-    assert_eq!(
-      config.behavior.dj_agent_command, default,
-      "a blank argv[0] reaches spawn as a confusing ENOENT"
-    );
-
-    // A blank *later* argument is the user's business, so it still loads.
-    let config = loaded("dj_agent_command:\n  - claude\n  - ''");
-    assert_eq!(config.behavior.dj_agent_command, vec!["claude", ""]);
-  }
-
-  /// The reopen binding is really registered, not just declared.
-  ///
-  /// Several sites have to agree for a binding to work and a miss in any of them
-  /// fails silently. This covers the three that are reachable without a config file
-  /// on disk: the shipped default, the rebind path, and the named-action list that
-  /// stops a plugin shadowing it.
-  #[cfg(feature = "ai-dj")]
-  #[test]
-  fn the_dj_model_picker_binding_round_trips_and_is_reserved() {
-    use super::{KeyBindingsString, UserConfig};
-    use crate::core::input::Key;
-    use std::collections::HashMap;
-
-    let mut config = UserConfig::new();
-    assert_eq!(config.keys.dj_pick_model, Key::Ctrl('g'));
-
-    config
-      .load_keybindings(KeyBindingsString {
-        dj_pick_model: Some("ctrl-x".to_string()),
-        ..Default::default()
-      })
-      .unwrap();
-    assert_eq!(config.keys.dj_pick_model, Key::Ctrl('x'));
-
-    // Named actions are off limits to Lua `plugin_commands`, or a plugin silently
-    // steals the binding.
-    let mut entries = HashMap::new();
-    entries.insert("steal_it".to_string(), "ctrl-x".to_string());
-    config.load_plugin_commands(entries);
-    assert!(config.plugin_command_keys.is_empty());
-  }
-
-  /// The exact YAML an existing install carries: every `dj_*` key present, every
-  /// one of them written by an automatic `save_config` rather than typed.
-  #[cfg(feature = "ai-dj")]
-  fn machine_written_dj_defaults() -> &'static str {
-    "
-dj_backend: agent_cli
-dj_agent_command:
-  - claude
-  - -p
-dj_agent_prompt_via: stdin
-dj_agent_timeout_secs: 90
-dj_max_tokens: 8192
-dj_batch_size: 6
-dj_history_period: 30d
-dj_avoid_library: false
-dj_model: null
-dj_base_url: null
-dj_api_key: null
-"
-  }
-
-  #[cfg(feature = "ai-dj")]
-  fn loaded(yaml: &str) -> super::UserConfig {
-    use super::{BehaviorConfigString, UserConfig};
-    let mut config = UserConfig::new();
-    config
-      .load_behaviorconfig(serde_yaml::from_str::<BehaviorConfigString>(yaml).unwrap())
-      .unwrap();
-    config
-  }
-
-  #[cfg(feature = "ai-dj")]
-  #[test]
-  fn a_fresh_config_is_not_treated_as_a_configured_dj() {
-    use super::UserConfig;
-    assert!(!UserConfig::new().behavior.dj_is_configured());
-  }
-
-  #[cfg(feature = "ai-dj")]
-  #[test]
-  fn an_install_carrying_only_machine_written_dj_defaults_is_still_asked_once() {
-    // The test that keeps the predicate from silently excluding everybody: every
-    // key below is present on disk today, so presence can never be the signal.
-    // `dj_agent_prompt_via: stdin` in particular is the trap.
-    let config = loaded(machine_written_dj_defaults());
-    assert!(
-      !config.behavior.dj_is_configured(),
-      "a config written entirely by save_config has not chosen anything"
-    );
-  }
-
-  #[cfg(feature = "ai-dj")]
-  #[test]
-  fn the_completion_marker_makes_a_default_config_count_as_configured() {
-    let yaml = format!("{}dj_configured: true\n", machine_written_dj_defaults());
-    assert!(loaded(&yaml).behavior.dj_is_configured());
-  }
-
-  #[cfg(feature = "ai-dj")]
-  #[test]
-  fn a_hand_edited_dj_backend_counts_as_configured_without_the_marker() {
-    assert!(loaded("dj_backend: anthropic").behavior.dj_is_configured());
-    assert!(loaded("dj_agent_command:\n  - agy")
-      .behavior
-      .dj_is_configured());
-    assert!(loaded("dj_agent_model: haiku").behavior.dj_is_configured());
-  }
-
-  #[cfg(feature = "ai-dj")]
-  #[test]
-  fn a_configured_api_key_counts_as_configured_without_the_marker() {
-    assert!(loaded("dj_api_key: sk-whatever")
-      .behavior
-      .dj_is_configured());
-    assert!(loaded("dj_base_url: http://localhost:11434/v1")
-      .behavior
-      .dj_is_configured());
-  }
-
-  #[cfg(feature = "ai-dj")]
-  #[test]
-  fn tuning_the_dj_is_not_choosing_an_ai() {
-    // Batch size and the history window are knobs, not a backend choice, so a user
-    // who touched them is still owed the question.
-    let config = loaded(
-      "dj_batch_size: 3\ndj_history_period: 7d\ndj_avoid_library: true\ndj_max_tokens: 16384",
-    );
-    assert!(!config.behavior.dj_is_configured());
-  }
-
-  #[cfg(feature = "ai-dj")]
-  #[test]
-  fn the_configured_marker_stays_null_until_something_sets_it() {
-    use super::{UserConfig, UserConfigPaths, UserConfigString};
-
-    // Through the real save path, because that is where the hazard is: `save_config`
-    // runs from volume changes and shutdown, and if it wrote `false` it would answer
-    // the picker's question on the user's behalf and pin the answer forever.
-    let dir = tempfile::tempdir().unwrap();
-    let config_path = dir.path().join("config.yml");
-    let mut config = UserConfig::new();
-    config.path_to_config = Some(UserConfigPaths {
-      config_file_path: config_path.clone(),
-    });
-
-    config.save_config().unwrap();
-    let on_disk = |path: &std::path::Path| -> super::BehaviorConfigString {
-      let raw = std::fs::read_to_string(path).unwrap();
-      serde_yaml::from_str::<UserConfigString>(&raw)
-        .unwrap()
-        .behavior
-        .unwrap()
-    };
-    let saved = on_disk(&config_path);
-    assert_eq!(
-      saved.dj_configured, None,
-      "an automatic save answers nothing"
-    );
-    assert_eq!(
-      saved.dj_agent_prompt_via, None,
-      "and leaves the delivery mode for the preset to decide"
-    );
-
-    config.behavior.dj_configured = Some(true);
-    config.save_config().unwrap();
-    assert_eq!(on_disk(&config_path).dj_configured, Some(true));
-  }
-
   #[test]
   fn a_save_keeps_alt_arrow_bindings() {
     use super::{UserConfig, UserConfigPaths, UserConfigString};
@@ -4252,23 +3427,6 @@ dj_api_key: null
       "a field this build has and left unset is not brought back"
     );
     assert!(super::field_names::<super::BehaviorConfigString>().contains(&"seek_milliseconds"));
-  }
-
-  #[cfg(feature = "ai-dj")]
-  #[test]
-  fn an_invalid_dj_agent_prompt_via_keeps_the_previous_value() {
-    let config = loaded("dj_agent_prompt_via: carrier pigeon");
-    assert_eq!(
-      config.behavior.dj_agent_prompt_via, None,
-      "unset stays unset, so the preset still decides"
-    );
-
-    let config = loaded("dj_agent_prompt_via: argv");
-    assert_eq!(
-      config.behavior.dj_agent_prompt_via.as_deref(),
-      Some("arg"),
-      "the canonical form is stored, not what the user typed"
-    );
   }
 
   #[test]
@@ -4616,34 +3774,6 @@ library_height_percent: 101
   }
 
   #[test]
-  fn radio_stations_load_as_user_config() {
-    use super::{BehaviorConfigString, UserConfig};
-    use crate::core::state::RadioStationConfig;
-
-    let behavior: BehaviorConfigString = serde_yaml::from_str(
-      r#"
-radio_stations:
-  - name: " Groove Salad "
-    url: " https://ice1.somafm.com/groovesalad-128-mp3 "
-  - name: Duplicate
-    url: https://ice1.somafm.com/groovesalad-128-mp3
-  - name: ""
-    url: https://blank-name.example/dropped
-"#,
-    )
-    .unwrap();
-    let mut config = UserConfig::new();
-    config.load_behaviorconfig(behavior).unwrap();
-    assert_eq!(
-      config.behavior.radio_stations,
-      vec![RadioStationConfig {
-        name: "Groove Salad".to_string(),
-        url: "https://ice1.somafm.com/groovesalad-128-mp3".to_string(),
-      }]
-    );
-  }
-
-  #[test]
   fn active_source_unknown_string_falls_back_to_spotify() {
     use crate::core::source::Source;
 
@@ -4663,8 +3793,8 @@ radio_stations:
       Source::Spotify
     );
     assert_eq!(
-      Source::from_config_str(Source::Local.to_config_str()),
-      Source::Local
+      Source::from_config_str(Source::YouTube.to_config_str()),
+      Source::YouTube
     );
   }
 

@@ -115,30 +115,16 @@ impl App {
       self.open_cross_playlist_entries(name);
       return;
     }
-    if uri.starts_with("applemusic:") {
-      self.source_table_uri = None;
-      self.show_tracks_in_table(Vec::new(), TrackTableContext::AppleMusicPlaylist);
-      self.browse_apple_music(crate::infra::apple_music::Browse::Tracks(uri));
-      return;
-    }
-    let (context, event): (_, fn(String, u64) -> IoEvent) = if uri.starts_with("file:") {
-      (TrackTableContext::LocalPlaylist, IoEvent::GetLocalTracks)
-    } else if uri.starts_with("subsonic:") {
-      (
-        TrackTableContext::SubsonicPlaylist,
-        IoEvent::GetSubsonicTracks,
-      )
-    } else if uri.starts_with(YOUTUBE_PLAYLIST_PREFIX) {
-      (
-        TrackTableContext::YouTubePlaylist,
-        IoEvent::GetYouTubeTracks,
-      )
-    } else if uri.starts_with("qobuz:") {
-      (TrackTableContext::QobuzPlaylist, IoEvent::GetQobuzTracks)
-    } else {
-      // Unknown scheme: silent no-op, like the other opening paths.
-      return;
-    };
+    let (context, event): (_, fn(String, u64) -> IoEvent) =
+      if uri.starts_with(YOUTUBE_PLAYLIST_PREFIX) {
+        (
+          TrackTableContext::YouTubePlaylist,
+          IoEvent::GetYouTubeTracks,
+        )
+      } else {
+        // Unknown scheme: silent no-op, like the other opening paths.
+        return;
+      };
     self.source_table_uri = None;
     self.show_tracks_in_table(Vec::new(), context);
     // The empty table is the loading state. Bind the epoch before the request
@@ -223,26 +209,13 @@ impl App {
     self.track_table_epoch == epoch
       && matches!(
         self.track_table.context,
-        Some(
-          TrackTableContext::LocalPlaylist
-            | TrackTableContext::SubsonicPlaylist
-            | TrackTableContext::QobuzPlaylist
-            | TrackTableContext::YouTubePlaylist
-        )
+        Some(TrackTableContext::YouTubePlaylist)
       )
   }
 
   /// Show the rows of the decoded-source list `uri` in the shared track table.
   /// The caller checks the request under the same App lock.
-  #[cfg_attr(
-    not(any(
-      feature = "local-files",
-      feature = "subsonic",
-      feature = "youtube",
-      feature = "qobuz"
-    )),
-    allow(dead_code)
-  )]
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
   pub(crate) fn set_source_track_table(
     &mut self,
     uri: &str,
@@ -256,12 +229,7 @@ impl App {
   /// Show a decoded source's search hits as a songs-only result set with the
   /// songs block focused. The album/artist blocks stay empty: their Enter
   /// paths dispatch Spotify-bound events.
-  #[cfg(any(
-    feature = "subsonic",
-    feature = "qobuz",
-    feature = "internet-radio",
-    feature = "youtube"
-  ))]
+  #[cfg(feature = "youtube")]
   pub(crate) fn show_source_search_tracks(&mut self, query: &str, tracks: Vec<TrackInfo>) {
     let total = tracks.len() as u32;
     // No cursor clamp here, unlike set_search_results: the hidden blocks keep
@@ -283,12 +251,7 @@ impl App {
 
   /// Populate source search hits only if the active browse source has not
   /// changed since the search started (`source_rev`).
-  #[cfg(any(
-    feature = "subsonic",
-    feature = "qobuz",
-    feature = "internet-radio",
-    feature = "youtube"
-  ))]
+  #[cfg(feature = "youtube")]
   pub(crate) fn show_source_search_tracks_if_current(
     &mut self,
     source_rev: u64,
@@ -671,16 +634,16 @@ mod tests {
   fn a_source_playlist_load_keeps_its_loading_flag_until_finished_or_replaced() {
     let (tx, rx) = channel();
     let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.open_source_playlist_tracks("subsonic:playlist:1".into());
-    let Ok(IoEvent::GetSubsonicTracks(_, first)) = rx.try_recv() else {
-      panic!("expected GetSubsonicTracks");
+    app.open_source_playlist_tracks("youtube:playlist:1".into());
+    let Ok(IoEvent::GetYouTubeTracks(_, first)) = rx.try_recv() else {
+      panic!("expected GetYouTubeTracks");
     };
     assert!(!app.is_loading);
     assert!(app.is_source_track_table_loading());
 
-    app.open_source_playlist_tracks("subsonic:playlist:2".into());
-    let Ok(IoEvent::GetSubsonicTracks(_, second)) = rx.try_recv() else {
-      panic!("expected GetSubsonicTracks");
+    app.open_source_playlist_tracks("youtube:playlist:2".into());
+    let Ok(IoEvent::GetYouTubeTracks(_, second)) = rx.try_recv() else {
+      panic!("expected GetYouTubeTracks");
     };
     app.finish_source_track_table_load(first);
     assert!(
@@ -769,23 +732,6 @@ mod tests {
       app.pending_track_table_selection,
       Some(PendingTrackSelection::Index(3))
     );
-  }
-
-  #[test]
-  fn a_radio_result_is_dropped_once_a_playlist_opened_after_the_request() {
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.get_recommendations_for_track_id("0000000000000000000001".to_string());
-    assert!(app.radio_result_is_current());
-
-    app.open_playlist_tracks(
-      playlist_id("37i9dQZF1DXcBWIGoYBM5M"),
-      TrackTableContext::MyPlaylists,
-    );
-
-    assert!(!app.radio_result_is_current());
-    app.get_recommendations_for_track_id("0000000000000000000002".to_string());
-    assert!(app.radio_result_is_current());
   }
 
   #[test]
@@ -1342,12 +1288,7 @@ mod tests {
     assert!(!app.playlist_track_pages.is_complete());
   }
 
-  #[cfg(any(
-    feature = "subsonic",
-    feature = "qobuz",
-    feature = "internet-radio",
-    feature = "youtube"
-  ))]
+  #[cfg(feature = "youtube")]
   #[test]
   fn a_decoded_source_search_bumps_the_search_revision() {
     let mut app = App::default();
@@ -1367,12 +1308,7 @@ mod tests {
     );
   }
 
-  #[cfg(any(
-    feature = "subsonic",
-    feature = "qobuz",
-    feature = "internet-radio",
-    feature = "youtube"
-  ))]
+  #[cfg(feature = "youtube")]
   #[test]
   fn stale_source_search_is_dropped_after_source_revision_changes() {
     let mut app = App::default();

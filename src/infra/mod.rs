@@ -1,4 +1,3 @@
-pub mod apple_music;
 pub mod audio;
 #[cfg(feature = "youtube")]
 pub mod credentials;
@@ -11,8 +10,6 @@ pub mod dj;
 // leg lints this module in full.
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod history;
-#[cfg(feature = "local-files")]
-pub mod local;
 #[cfg(feature = "mcp-server")]
 pub mod loopback;
 #[cfg(feature = "mcp-server")]
@@ -26,21 +23,11 @@ pub mod offline;
 #[cfg(feature = "streaming")]
 pub mod player;
 pub mod playlist_sync;
-#[cfg(feature = "qobuz")]
-pub mod qobuz;
 pub mod queue;
-#[cfg(feature = "internet-radio")]
-pub mod radio;
-#[cfg(feature = "qobuz")]
-pub mod redirect_uri;
 #[cfg(feature = "scripting")]
 pub mod scripting;
-#[cfg(feature = "soloist")]
-pub mod soloist;
 #[cfg(feature = "spotify-session")]
 pub mod spotify;
-#[cfg(feature = "subsonic")]
-pub mod subsonic;
 #[cfg(feature = "youtube")]
 pub mod youtube;
 

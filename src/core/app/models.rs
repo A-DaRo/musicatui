@@ -28,11 +28,7 @@ pub enum TrackTableContext {
   PlaylistSearch,
   SavedTracks,
   RecommendedTracks,
-  LocalPlaylist,
-  SubsonicPlaylist,
   YouTubePlaylist,
-  QobuzPlaylist,
-  AppleMusicPlaylist,
   /// The entries of the cross playlist with this name, one row per entry.
   CrossPlaylist(String),
 }
@@ -106,10 +102,6 @@ impl App {
 
   /// Show `tracks` in the shared table with the cursor on the top row.
   pub(crate) fn set_track_table(&mut self, tracks: Vec<TrackInfo>, context: TrackTableContext) {
-    // Another list replaced the Music one: its later pages must not land here.
-    if context != TrackTableContext::AppleMusicPlaylist {
-      self.cancel_apple_music_browse();
-    }
     self.track_table_epoch = self.track_table_epoch.wrapping_add(1);
     self.track_table.tracks = tracks;
     self.track_table.context = Some(context);
@@ -198,13 +190,7 @@ impl App {
       {
         self.playlist_track_table_id.as_ref().map(|id| id.uri())
       }
-      Some(
-        TrackTableContext::LocalPlaylist
-        | TrackTableContext::SubsonicPlaylist
-        | TrackTableContext::YouTubePlaylist
-        | TrackTableContext::QobuzPlaylist
-        | TrackTableContext::AppleMusicPlaylist,
-      ) => self.source_table_uri.clone(),
+      Some(TrackTableContext::YouTubePlaylist) => self.source_table_uri.clone(),
       _ => None,
     }
   }

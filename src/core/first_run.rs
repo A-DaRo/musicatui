@@ -14,8 +14,6 @@ use crate::core::onboarding::Onboarding;
 use crate::core::source::Source;
 use crate::core::state::{PersistedRuntimeState, RuntimeState};
 use crate::core::user_config::UserConfig;
-#[cfg(feature = "subsonic")]
-use anyhow::anyhow;
 use anyhow::Result;
 use std::path::Path;
 
@@ -172,15 +170,6 @@ pub(crate) fn compiled_in_sources() -> Vec<Source> {
   [
     (cfg!(feature = "spotify-session"), Source::Spotify),
     (cfg!(feature = "youtube"), Source::YouTube),
-    (cfg!(feature = "subsonic"), Source::Subsonic),
-    (cfg!(feature = "internet-radio"), Source::Radio),
-    (cfg!(feature = "local-files"), Source::Local),
-    (cfg!(feature = "qobuz"), Source::Qobuz),
-    // Needs nothing up front: macOS asks for Automation access on first use.
-    (
-      cfg!(all(feature = "apple-music", target_os = "macos")),
-      Source::AppleMusic,
-    ),
   ]
   .into_iter()
   .filter_map(|(compiled, source)| compiled.then_some(source))
@@ -189,124 +178,17 @@ pub(crate) fn compiled_in_sources() -> Vec<Source> {
 
 // `user_config` and `onboarding` are only read by credential/config-collecting
 // sources; a build with none of them (slim, or Qobuz alone) leaves them unused.
-#[cfg_attr(
-  not(any(feature = "subsonic", feature = "youtube", feature = "local-files")),
-  allow(unused_variables)
-)]
+#[cfg_attr(not(feature = "youtube"), allow(unused_variables))]
 async fn configure_source(
   source: Source,
   user_config: &mut UserConfig,
   onboarding: &dyn Onboarding,
 ) -> Result<()> {
   match source {
-    #[cfg(feature = "subsonic")]
-    Source::Subsonic => configure_subsonic(user_config, onboarding).await?,
     #[cfg(feature = "youtube")]
     Source::YouTube => configure_youtube(user_config, onboarding),
-    #[cfg(feature = "local-files")]
-    Source::Local => configure_local(user_config, onboarding),
-    #[cfg(feature = "qobuz")]
-    Source::Qobuz => configure_qobuz(onboarding).await?,
-    // Radio needs no setup; other sources are handled above when compiled in.
     _ => {}
   }
-  Ok(())
-}
-
-/// Log in to Qobuz through the browser and save the credentials file.
-#[cfg(feature = "qobuz")]
-async fn configure_qobuz(onboarding: &dyn Onboarding) -> Result<()> {
-  use crate::infra::qobuz::{auth, shared_qobuz_client, QobuzSource};
-
-  let strings = &onboarding.strings().onboarding;
-  onboarding.info(strings.qobuz_setup);
-  onboarding.progress(strings.fetching_qobuz_constants);
-  let constants = match auth::resolve_constants(&shared_qobuz_client(), None).await {
-    Ok(constants) => {
-      onboarding.info(strings.ok);
-      constants
-    }
-    Err(e) => {
-      onboarding.info(&strings.failed(&format!("{e:#}")));
-      onboarding.info(strings.qobuz_retry);
-      return Ok(());
-    }
-  };
-
-  let attempt = match auth::LoginAttempt::bind(constants.clone()).await {
-    Ok(attempt) => attempt,
-    Err(e) => {
-      onboarding.info(&strings.qobuz_login_start_failed(&format!("{e:#}")));
-      onboarding.info(strings.qobuz_retry);
-      return Ok(());
-    }
-  };
-  let url = attempt.url();
-  onboarding.info(strings.opening_browser);
-  onboarding.info(&format!("{url}\n"));
-  if let Err(e) = open::that_detached(&url) {
-    onboarding.info(&strings.browser_open_failed(&e.to_string()));
-    onboarding.info(strings.open_browser_manually);
-  }
-  onboarding.info(strings.qobuz_waiting);
-
-  let credentials = match attempt.wait().await {
-    Ok(credentials) => credentials,
-    Err(e) => {
-      onboarding.info(&strings.qobuz_login_failed(&format!("{e:#}")));
-      onboarding.info(strings.qobuz_retry);
-      return Ok(());
-    }
-  };
-  auth::save_login(&credentials)?;
-  onboarding.info(strings.qobuz_logged_in);
-
-  // Best-effort stream check: a failure is not fatal, the login is saved.
-  onboarding.progress(strings.testing_stream);
-  let source = QobuzSource::new(
-    constants.app_id,
-    constants.app_secret,
-    credentials.user_auth_token,
-  );
-  match source.session_start().await {
-    Ok(_) => onboarding.info(strings.ok),
-    Err(e) => onboarding.info(&strings.failed(&format!("{e:#}"))),
-  }
-  Ok(())
-}
-
-#[cfg(feature = "subsonic")]
-async fn configure_subsonic(
-  user_config: &mut UserConfig,
-  onboarding: &dyn Onboarding,
-) -> Result<()> {
-  let strings = &onboarding.strings().onboarding;
-  onboarding.info(strings.subsonic_setup);
-  let url = prompt_required(onboarding, strings.server_url, false)?;
-  let username = prompt_required(onboarding, strings.username, false)?;
-  let password = prompt_required(onboarding, strings.password, true)?;
-
-  user_config.behavior.subsonic_url = Some(url.clone());
-  user_config.behavior.subsonic_username = Some(username.clone());
-  user_config.behavior.subsonic_password = Some(password.clone());
-  let saved = save_config_or_warn(user_config, onboarding);
-
-  // Best-effort connectivity check: a failure is not fatal (the server may just
-  // be temporarily down), the details are already saved.
-  onboarding.progress(strings.testing_connection);
-  let client = crate::infra::subsonic::SubsonicSource::new(url, username, password);
-  match client.ping().await {
-    Ok(()) => onboarding.info(strings.ok),
-    Err(e) => {
-      onboarding.info(&strings.failed(&e.to_string()));
-      if saved {
-        onboarding.info(&strings.saved_anyway(&config_file_path_display(user_config)));
-      } else {
-        onboarding.info(strings.session_only);
-      }
-    }
-  }
-
   Ok(())
 }
 
@@ -340,45 +222,6 @@ fn configure_youtube(user_config: &UserConfig, onboarding: &dyn Onboarding) {
   }
 }
 
-#[cfg(feature = "local-files")]
-fn configure_local(user_config: &UserConfig, onboarding: &dyn Onboarding) {
-  let strings = &onboarding.strings().onboarding;
-  match &user_config.behavior.local_music_path {
-    Some(path) => {
-      onboarding.info(&strings.local_music_path(path));
-      onboarding.info(&strings.change_local_music_path(&config_file_path_display(user_config)));
-    }
-    None => {
-      onboarding.info(strings.no_local_music_path);
-      onboarding.info(&strings.set_local_music_path(&config_file_path_display(user_config)));
-    }
-  }
-}
-
-// Only credential-collecting sources (currently Subsonic) use this.
-#[cfg(feature = "subsonic")]
-fn prompt_required(onboarding: &dyn Onboarding, label: &str, masked: bool) -> Result<String> {
-  const MAX_RETRIES: u8 = 5;
-  let mut retries = 0;
-  loop {
-    let prompt = format!("  {label}: ");
-    let input = if masked {
-      onboarding.prompt_masked(&prompt)?
-    } else {
-      onboarding.prompt_line(&prompt)?
-    };
-    let trimmed = input.trim().to_string();
-    if !trimmed.is_empty() {
-      return Ok(trimmed);
-    }
-    onboarding.info(onboarding.strings().onboarding.required);
-    retries += 1;
-    if retries >= MAX_RETRIES {
-      return Err(anyhow!("Maximum retries ({MAX_RETRIES}) exceeded."));
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -388,8 +231,8 @@ mod tests {
   fn the_first_run_picker_offers_the_same_sources_as_the_d_picker() {
     let compiled = compiled_in_sources();
     assert_eq!(
-      compiled.contains(&Source::AppleMusic),
-      Source::picker_sources().contains(&Source::AppleMusic)
+      compiled.contains(&Source::YouTube),
+      Source::picker_sources().contains(&Source::YouTube)
     );
   }
 
@@ -401,11 +244,7 @@ mod tests {
     );
   }
 
-  #[cfg(not(any(
-    feature = "spotify-session",
-    feature = "audio-decode",
-    all(feature = "apple-music", target_os = "macos")
-  )))]
+  #[cfg(not(any(feature = "spotify-session", feature = "audio-decode")))]
   #[tokio::test]
   async fn a_build_with_no_source_ends_the_first_run_without_a_login() {
     let dir = tempfile::tempdir().unwrap();
@@ -425,21 +264,6 @@ mod tests {
 
     assert!(!log_in);
     assert!(!is_first_run(&state_path, None));
-  }
-
-  #[cfg(feature = "subsonic")]
-  #[test]
-  fn a_masked_field_is_read_through_the_masked_prompt() {
-    let onboarding = ScriptedOnboarding::with_answers(&["hunter2"]);
-
-    assert_eq!(
-      prompt_required(&onboarding, "Password", true).unwrap(),
-      "hunter2"
-    );
-    assert_eq!(
-      *onboarding.masked_prompts.lock().unwrap(),
-      vec!["  Password: ".to_string()]
-    );
   }
 
   #[test]
@@ -511,29 +335,6 @@ mod tests {
     assert!(!is_first_run(&state, None));
   }
 
-  #[cfg(feature = "subsonic")]
-  #[tokio::test]
-  async fn interrupted_source_configuration_keeps_the_first_run_pending() {
-    let dir = tempfile::tempdir().unwrap();
-    let state_path = dir.path().join("state.yml");
-    let mut user_config = user_config_in(dir.path());
-    let mut runtime_state = RuntimeState::default();
-    crate::core::state::save(&state_path, &runtime_state.to_persisted()).unwrap();
-
-    assert!(apply_selections(
-      vec![Source::Subsonic],
-      &mut user_config,
-      &mut runtime_state,
-      Some(&state_path),
-      &ScriptedOnboarding::with_answers(&[]),
-    )
-    .await
-    .is_err());
-
-    assert!(is_first_run(&state_path, None));
-    assert!(!runtime_state.first_run_complete);
-  }
-
   #[test]
   fn legacy_installs_with_a_client_or_saved_source_keep_their_completed_setup() {
     let dir = tempfile::tempdir().unwrap();
@@ -587,30 +388,6 @@ mod tests {
       Some(true)
     );
     assert!(!is_first_run(&state_path, None));
-  }
-
-  #[cfg(feature = "internet-radio")]
-  #[tokio::test]
-  async fn picking_only_a_free_source_starts_without_a_spotify_login() {
-    let dir = tempfile::tempdir().unwrap();
-    let state_path = dir.path().join("state.yml");
-    let mut user_config = user_config_in(dir.path());
-    let mut runtime_state = RuntimeState::default();
-    let onboarding = ScriptedOnboarding::with_answers(&[]);
-
-    let log_in = apply_selections(
-      vec![Source::Radio],
-      &mut user_config,
-      &mut runtime_state,
-      Some(&state_path),
-      &onboarding,
-    )
-    .await
-    .unwrap();
-
-    assert!(!log_in);
-    assert_eq!(runtime_state.active_source, Source::Radio);
-    assert!(state_path.exists());
   }
 
   #[test]
@@ -693,9 +470,9 @@ mod localization_tests {
   #[tokio::test]
   async fn localized_source_setup_preserves_the_source_identity() {
     for (language, expected) in [
-      (Language::En, "\nStarting spotatui with Internet Radio as your source. Press `d` anytime to switch or to log in to Spotify.\n"),
-      (Language::ZhHans, "\n正在以 网络电台 为音源启动 spotatui。随时按 `d` 切换音源或登录 Spotify。\n"),
-      (Language::ZhHant, "\n正在以 網路電台 為來源啟動 spotatui。隨時按 `d` 切換來源或登入 Spotify。\n"),
+      (Language::En, "\nStarting spotatui with YouTube as your source. Press `d` anytime to switch or to log in to Spotify.\n"),
+      (Language::ZhHans, "\n正在以 YouTube 为音源启动 spotatui。随时按 `d` 切换音源或登录 Spotify。\n"),
+      (Language::ZhHant, "\n正在以 YouTube 為來源啟動 spotatui。隨時按 `d` 切換來源或登入 Spotify。\n"),
     ] {
       let dir = tempfile::tempdir().unwrap();
       let state_path = dir.path().join("state.yml");
@@ -703,17 +480,16 @@ mod localization_tests {
       let mut state = RuntimeState::default();
       let onboarding = LocalizedOnboarding::new(language, &[]);
 
-      // Radio never needs credentials or external work, even when the build
-      // would not offer it in compiled_in_sources().
+      // YouTube never needs credentials or external work.
       assert!(!apply_selections(
-        vec![Source::Radio],
+        vec![Source::YouTube],
         &mut config,
         &mut state,
         Some(&state_path),
         &onboarding,
       ).await.unwrap());
 
-      assert_eq!(state.active_source, Source::Radio);
+      assert_eq!(state.active_source, Source::YouTube);
       assert!(state_path.exists());
       assert!(onboarding.scripted.saw(expected));
     }
@@ -738,84 +514,6 @@ mod localization_tests {
       assert!(!path.exists());
     }
   }
-
-  #[cfg(feature = "subsonic")]
-  #[test]
-  fn localized_required_password_stays_masked_and_keeps_input_literal() {
-    for (language, label) in [(Language::ZhHans, "密码"), (Language::ZhHant, "密碼")] {
-      let onboarding = LocalizedOnboarding::new(language, &["", "  p{max}密碼&:  "]);
-
-      assert_eq!(
-        prompt_required(&onboarding, onboarding.strings().onboarding.password, true).unwrap(),
-        "p{max}密碼&:"
-      );
-      assert_eq!(
-        *onboarding.scripted.masked_prompts.lock().unwrap(),
-        vec![format!("  {label}: "); 2]
-      );
-      assert!(onboarding.scripted.saw("  （必填）"));
-      assert!(!onboarding.scripted.saw("  (required)"));
-    }
-  }
-
-  #[cfg(feature = "subsonic")]
-  #[tokio::test]
-  async fn localized_subsonic_setup_masks_only_the_password() {
-    for (language, password_label) in [(Language::ZhHans, "密码"), (Language::ZhHant, "密碼")] {
-      let dir = tempfile::tempdir().unwrap();
-      let mut config = config_at(dir.path().join("config.yml"));
-      let onboarding = LocalizedOnboarding::new(
-        language,
-        &["http://127.0.0.1:9", "用户{name}", "p{max}密碼"],
-      );
-
-      configure_subsonic(&mut config, &onboarding).await.unwrap();
-
-      assert_eq!(
-        *onboarding.scripted.masked_prompts.lock().unwrap(),
-        vec![format!("  {password_label}: ")]
-      );
-      assert_eq!(
-        config.behavior.subsonic_url.as_deref(),
-        Some("http://127.0.0.1:9")
-      );
-      assert_eq!(
-        config.behavior.subsonic_username.as_deref(),
-        Some("用户{name}")
-      );
-      assert_eq!(
-        config.behavior.subsonic_password.as_deref(),
-        Some("p{max}密碼")
-      );
-    }
-  }
-
-  #[cfg(feature = "local-files")]
-  #[test]
-  fn localized_local_setup_keeps_user_paths_and_config_keys_literal() {
-    for (language, prefix) in [
-      (Language::ZhHans, "\n将从此文件夹读取本地文件："),
-      (Language::ZhHant, "\n將從此資料夾讀取本機檔案："),
-    ] {
-      let dir = tempfile::tempdir().unwrap();
-      let mut config = config_at(dir.path().join("{path}-config.yml"));
-      let music_path = "/Music/音樂-{path}";
-      config.behavior.local_music_path = Some(music_path.to_string());
-      let onboarding = LocalizedOnboarding::new(language, &[]);
-
-      configure_local(&config, &onboarding);
-
-      assert!(onboarding.scripted.saw(&format!("{prefix}{music_path}")));
-      let change = onboarding
-        .strings()
-        .onboarding
-        .change_local_music_path(&config_file_path_display(&config));
-      assert!(change.starts_with('（') && change.ends_with("。）"));
-      assert!(change.contains("behavior.local_music_path"));
-      assert!(change.contains("{path}-config.yml"));
-      assert!(onboarding.scripted.saw(&change));
-    }
-  }
 }
 
 #[cfg(test)]
@@ -833,7 +531,7 @@ mod boot_source_tests {
   #[test]
   fn a_saved_source_missing_from_this_build_falls_back_to_the_first_compiled_source() {
     assert_eq!(
-      boot_source_fallback(Source::Local, &[Source::YouTube]),
+      boot_source_fallback(Source::Bandcamp, &[Source::YouTube]),
       Some(Source::YouTube)
     );
     assert_eq!(

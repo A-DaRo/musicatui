@@ -175,15 +175,7 @@ mod tests {
 
   #[test]
   fn english_picker_source_text_matches_the_original_domain_labels() {
-    for source in [
-      Source::Spotify,
-      Source::YouTube,
-      Source::Subsonic,
-      Source::Radio,
-      Source::Local,
-      Source::Qobuz,
-      Source::AppleMusic,
-    ] {
+    for source in Source::ALL {
       assert_eq!(EN.sidebar.source_label(source), source.label());
       assert_eq!(EN.onboarding.source_note(source), source.note());
     }

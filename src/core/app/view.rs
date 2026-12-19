@@ -72,7 +72,6 @@ pub struct ViewState {
   pub episode_list_index: usize,
   pub queue_selected_index: usize,
   /// Cursor in the Local Files folder list.
-  pub local_playlists_index: usize,
   /// Hold the last sidebar block the user was on.
   /// Defaults to [`SidebarBlock::Library`]
   pub last_sidebar_block: SidebarBlock,
@@ -241,7 +240,6 @@ pub struct ViewState {
   pub search_shows_scroll_offset: Cell<usize>,
   pub library_scroll_offset: Cell<usize>,
   pub playlist_scroll_offset: Cell<usize>,
-  pub local_files_scroll_offset: Cell<usize>,
   pub artist_top_tracks_scroll_offset: Cell<usize>,
   pub artist_albums_scroll_offset: Cell<usize>,
   pub artist_related_artists_scroll_offset: Cell<usize>,

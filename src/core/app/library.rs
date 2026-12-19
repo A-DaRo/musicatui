@@ -25,10 +25,6 @@ pub(crate) fn library_row_requirements() -> &'static [(LibraryTarget, Requiremen
       LibraryTarget::Podcasts,
       Requirement::Source(Source::Spotify),
     ),
-    #[cfg(feature = "local-files")]
-    (LibraryTarget::LocalFiles, Requirement::None),
-    #[cfg(feature = "ai-dj")]
-    (LibraryTarget::AiDj, Requirement::None),
   ]
 }
 
@@ -553,16 +549,10 @@ impl App {
       }
       // The row cannot be selected in builds without `local-files`, so the
       // arm is a no-op there.
-      LibraryTarget::LocalFiles => {
-        #[cfg(feature = "local-files")]
-        self.push_navigation_stack(RouteId::LocalBrowser, ActiveBlock::LocalBrowser);
-      }
+      LibraryTarget::LocalFiles => {}
       // The row cannot be selected in builds without `ai-dj`, so the arm is
       // a no-op there.
-      LibraryTarget::AiDj => {
-        #[cfg(feature = "ai-dj")]
-        self.open_ai_dj_screen();
-      }
+      LibraryTarget::AiDj => {}
     }
   }
 
@@ -1054,18 +1044,6 @@ mod tests {
       .map(|t| t.name.as_str())
       .collect();
     assert_eq!(names, vec!["Charlie", "Bravo", "Alpha"]);
-  }
-
-  #[test]
-  fn a_radio_result_is_dropped_once_liked_songs_opened_after_the_request() {
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.get_recommendations_for_track_id("0000000000000000000001".to_string());
-    assert!(app.radio_result_is_current());
-
-    app.reset_saved_tracks_view();
-
-    assert!(!app.radio_result_is_current());
   }
 
   #[test]

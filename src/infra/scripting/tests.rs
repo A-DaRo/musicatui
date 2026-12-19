@@ -3922,7 +3922,7 @@ mod config_tests {
     app.runtime_state.sidebar_width_percent = 42;
     app.runtime_state.playbar_height_rows = 12;
     app.runtime_state.library_height_percent = 64;
-    app.runtime_state.active_source = Source::Radio;
+    app.runtime_state.active_source = Source::SoundCloud;
     engine.on_tick(&mut app);
 
     engine
@@ -3945,7 +3945,7 @@ mod config_tests {
       .unwrap();
 
     match one(&engine) {
-      Action::Notify(msg, 1) => assert_eq!(msg, "true:42:12:64:radio"),
+      Action::Notify(msg, 1) => assert_eq!(msg, "true:42:12:64:soundcloud"),
       _ => panic!("expected runtime-backed config notify"),
     }
     assert_eq!(app.user_config.behavior.sidebar_width_percent, Some(20));

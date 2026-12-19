@@ -202,36 +202,6 @@ pub(crate) fn legacy_client_config_path() -> Option<PathBuf> {
   app_config_dir().map(|dir| dir.join("client.yml"))
 }
 
-/// The Qobuz credentials file: `<config dir>/qobuz_credentials.yml`.
-#[cfg(feature = "qobuz")]
-pub(crate) fn qobuz_credentials_path() -> Option<PathBuf> {
-  app_config_dir().map(|dir| dir.join("qobuz_credentials.yml"))
-}
-
-/// The Soloist API key: `<config dir>/soloist_credentials.yml`.
-#[cfg(feature = "soloist")]
-pub(crate) fn soloist_credentials_path() -> Option<PathBuf> {
-  app_config_dir().map(|dir| dir.join("soloist_credentials.yml"))
-}
-
-/// Soloist's own data dir (device id, paired session, prefs): `<state dir>/soloist`.
-#[cfg(feature = "soloist")]
-pub(crate) fn soloist_data_dir() -> Option<PathBuf> {
-  app_state_dir().map(|dir| dir.join("soloist"))
-}
-
-/// The Soloist builds spotatui downloaded from Spotify: `<state dir>/soloist-bin`.
-#[cfg(feature = "soloist")]
-pub(crate) fn soloist_bin_dir() -> Option<PathBuf> {
-  app_state_dir().map(|dir| dir.join("soloist-bin"))
-}
-
-/// Soloist's playback cache: `<cache dir>/soloist`.
-#[cfg(feature = "soloist")]
-pub(crate) fn soloist_cache_dir() -> Option<PathBuf> {
-  app_cache_dir().map(|dir| dir.join("soloist"))
-}
-
 /// The waiting match of the Player's find key, while a copy is picked in a web app.
 pub(crate) fn pending_match_path() -> Option<PathBuf> {
   app_state_dir().map(|dir| dir.join("pending_match.json"))

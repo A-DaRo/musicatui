@@ -25,7 +25,7 @@ use anyhow::Result;
 use log::info;
 use std::sync::Arc;
 // Used by `restore_playback_session`'s per-source position seeks.
-#[cfg(any(feature = "subsonic", feature = "youtube"))]
+#[cfg(feature = "youtube")]
 use std::time::Duration;
 use tokio::sync::Mutex;
 
@@ -151,9 +151,6 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
   #[cfg(feature = "streaming")]
   let streaming_attempted =
     streaming_on && engine == crate::core::user_config::PlaybackEngine::Librespot;
-  #[cfg(feature = "soloist")]
-  let soloist_attempted =
-    streaming_on && engine == crate::core::user_config::PlaybackEngine::Soloist;
 
   // Create shared atomic for real-time position updates from native player
   // This avoids lock contention - the player event handler can update position
@@ -184,13 +181,6 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
     app_mut.streaming_recovery_tx = Some(streaming_recovery_tx.clone());
   }
   // Soloist mode keeps the sender aside, for a switch to librespot in Settings.
-  #[cfg(feature = "soloist")]
-  if soloist_attempted {
-    app
-      .lock()
-      .await
-      .stand_by_librespot(streaming_recovery_tx.clone());
-  }
 
   // Initialize MPRIS D-Bus integration for desktop media control
   // This registers spotatui as a controllable media player on the session bus
@@ -365,19 +355,6 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
     });
   }
 
-  #[cfg(feature = "soloist")]
-  if soloist_attempted {
-    let start = app.lock().await.begin_soloist_start(
-      if restore_playback.is_some() {
-        None
-      } else {
-        Some(initial_startup_behavior)
-      },
-      initial_shuffle_enabled,
-    );
-    crate::infra::soloist::startup::deferred_soloist_startup(Arc::clone(&app), start);
-  }
-
   let cloned_app = Arc::clone(&app);
   info!("spawning spotify network event handler");
   tokio::spawn(async move {
@@ -402,31 +379,12 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
       network.app.lock().await.restore_play_queue(saved);
     }
     let radio_restore = RadioRestore::new();
-    #[cfg(feature = "internet-radio")]
-    let mut radio_restore = radio_restore;
     if let Some(session) = restore_playback {
-      match session {
-        #[cfg(feature = "internet-radio")]
-        crate::core::persisted_playback::PersistedPlayback::Radio { station, paused } => {
-          if station.uri.is_some() {
-            let paused = restore_paused(initial_startup_behavior, paused);
-            let requests = network.app.lock().await.playback_requests();
-            radio_restore.spawn(crate::infra::radio::dispatch::prepare_radio(
-              station,
-              paused,
-              Some(requests),
-            ));
-          }
-        }
-        session => {
-          // Keep slow sources off the event pump during startup. The local
-          // restore reserves its generation here and publishes on the pump.
-          let restore =
-            prepare_playback_restore(Arc::clone(&network.app), session, initial_startup_behavior)
-              .await;
-          tokio::spawn(restore);
-        }
-      }
+      // Keep slow sources off the event pump during startup. The local
+      // restore reserves its generation here and publishes on the pump.
+      let restore =
+        prepare_playback_restore(Arc::clone(&network.app), session, initial_startup_behavior).await;
+      tokio::spawn(restore);
     } else if network.spotify.is_some() {
       // Spotify startup play/pause only applies with a Spotify session; a
       // free-source launch has nothing to activate here. When native
@@ -438,8 +396,6 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
       #[cfg(not(feature = "streaming"))]
       let startup_behavior_runs_here = true;
       // Soloist fires it at its first login.
-      #[cfg(feature = "soloist")]
-      let startup_behavior_runs_here = startup_behavior_runs_here && !soloist_attempted;
       if startup_behavior_runs_here {
         match initial_startup_behavior {
           StartupBehavior::Continue => {}
@@ -580,8 +536,6 @@ pub(super) async fn shutdown_frontend(
 
   #[cfg(feature = "streaming")]
   let native_teardown = park_native_playback_before_exit(app).await;
-  #[cfg(feature = "soloist")]
-  crate::infra::soloist::supervisor::stop(std::time::Duration::from_millis(1500)).await;
 
   // Stop the collector and all network work it owns before the final sync and
   // clear. In particular, a pause-triggered now-playing push must not race the
@@ -652,17 +606,8 @@ pub(super) async fn prepare_playback_restore(
   session: crate::core::persisted_playback::PersistedPlayback,
   startup_behavior: StartupBehavior,
 ) -> impl std::future::Future<Output = ()> {
-  #[cfg(feature = "local-files")]
-  let generation = app.lock().await.begin_decoded_start();
   async move {
-    restore_playback_session(
-      &app,
-      session,
-      startup_behavior,
-      #[cfg(feature = "local-files")]
-      generation,
-    )
-    .await;
+    restore_playback_session(&app, session, startup_behavior).await;
   }
 }
 
@@ -682,113 +627,14 @@ async fn restore_playback_session(
   app: &Arc<Mutex<App>>,
   session: crate::core::persisted_playback::PersistedPlayback,
   startup_behavior: StartupBehavior,
-  #[cfg(feature = "local-files")] generation: u64,
 ) {
-  #[cfg(any(
-    feature = "local-files",
-    feature = "subsonic",
-    feature = "qobuz",
-    feature = "youtube"
-  ))]
+  #[cfg(feature = "youtube")]
   use crate::core::persisted_playback::PersistedPlayback;
 
   #[cfg(feature = "audio-decode")]
   let resolve_paused = |saved_paused| restore_paused(startup_behavior, saved_paused);
 
   match session {
-    #[cfg(feature = "local-files")]
-    PersistedPlayback::Local {
-      queue,
-      index,
-      position_ms,
-      paused,
-      repeat,
-      shuffle_on,
-      shuffle,
-    } => {
-      if queue.is_empty() {
-        return;
-      }
-      // Local reads tags from disk, so the URI queue alone drives the start.
-      let restore = crate::infra::local::dispatch::LocalRestore {
-        generation,
-        resume: crate::infra::queue::ResumePoint {
-          position_ms,
-          paused: resolve_paused(paused),
-        },
-        repeat,
-        shuffle_on,
-        shuffle,
-      };
-      crate::infra::local::dispatch::start_local_queue(app, queue, index, Some(restore)).await;
-    }
-    #[cfg(feature = "subsonic")]
-    PersistedPlayback::Subsonic {
-      tracks,
-      index,
-      position_ms,
-      paused,
-      repeat,
-      shuffle_on,
-      shuffle,
-    } => {
-      let uris: Vec<String> = tracks.iter().filter_map(|t| t.uri.clone()).collect();
-      if uris.is_empty() {
-        return;
-      }
-      // Seed the browse table so the start path's snapshot resolves metadata.
-      app.lock().await.track_table.tracks = tracks;
-      crate::infra::subsonic::dispatch::route_subsonic_event(
-        app,
-        &IoEvent::StartPlayback(None, Some(uris), Some(index)),
-      )
-      .await;
-      let mut guard = app.lock().await;
-      if guard.subsonic_playback.is_some() {
-        guard.decoded_repeat = repeat;
-        guard.decoded_shuffle = shuffle_on;
-      }
-      if let Some(s) = guard.subsonic_playback.as_mut() {
-        if position_ms > 0 {
-          let _ = s.player.seek(Duration::from_millis(position_ms));
-        }
-        if resolve_paused(paused) {
-          s.player.pause();
-        }
-        s.shuffle_backup = shuffle;
-      }
-    }
-    #[cfg(feature = "qobuz")]
-    PersistedPlayback::Qobuz {
-      tracks,
-      index,
-      position_ms,
-      paused,
-      repeat,
-      shuffle_on,
-      shuffle,
-    } => {
-      let uris: Vec<String> = tracks.iter().filter_map(|t| t.uri.clone()).collect();
-      if uris.is_empty() {
-        return;
-      }
-      // Seed the browse table so the start path's snapshot resolves metadata.
-      app.lock().await.track_table.tracks = tracks;
-      // The download runs off the pump; the seek and pause apply when it plays.
-      let resume = crate::infra::qobuz::ResumePoint {
-        position_ms,
-        paused: resolve_paused(paused),
-      };
-      crate::infra::qobuz::dispatch::start_qobuz_queue(app, &uris, index, Some(resume)).await;
-      let mut guard = app.lock().await;
-      if guard.qobuz_playback.is_some() {
-        guard.decoded_repeat = repeat;
-        guard.decoded_shuffle = shuffle_on;
-      }
-      if let Some(s) = guard.qobuz_playback.as_mut() {
-        s.shuffle_backup = shuffle;
-      }
-    }
     #[cfg(feature = "youtube")]
     PersistedPlayback::YouTube {
       tracks,

@@ -34,10 +34,7 @@ pub trait Onboarding: Send + Sync {
   /// completed by a later [`Self::info`] (a flushed `print!` on the console).
   // Only the source-configuration flows emit progress fragments; builds
   // without those sources have no caller.
-  #[cfg_attr(
-    not(any(feature = "subsonic", feature = "qobuz", feature = "youtube")),
-    allow(dead_code)
-  )]
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
   fn progress(&self, text: &str);
 
   /// Show `prompt` verbatim (nothing appended) and read one line of input,
@@ -47,7 +44,7 @@ pub trait Onboarding: Send + Sync {
   fn prompt_line(&self, prompt: &str) -> Result<String>;
 
   /// [`Self::prompt_line`] for a value the frontend must not echo.
-  #[cfg_attr(not(feature = "subsonic"), allow(dead_code))]
+  #[allow(dead_code)]
   fn prompt_masked(&self, prompt: &str) -> Result<String> {
     self.prompt_line(prompt)
   }

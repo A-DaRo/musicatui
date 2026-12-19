@@ -115,9 +115,6 @@ impl App {
     use crate::core::user_config::{parse_theme_item, ThemePreset};
 
     let mut settings_error: Option<String> = None;
-    let sources_before = self.source_settings();
-    #[cfg(feature = "soloist")]
-    let engine_before = self.user_config.behavior.playback_engine;
     // What is actually on screen right now, put back by the reconciliation at
     // the end so an adaptive-theme fade continues from it.
     let theme_before = self.user_config.theme;
@@ -170,13 +167,6 @@ impl App {
         "behavior.web_open_command" => {
           if let SettingValue::String(v) = &setting.value {
             self.user_config.behavior.web_open_command = v.trim().to_string();
-          }
-        }
-        #[cfg(feature = "qobuz")]
-        "behavior.qobuz_quality" => {
-          if let SettingValue::Cycle(v, _) = &setting.value {
-            self.user_config.behavior.qobuz_quality =
-              crate::core::user_config::qobuz_quality_from_label(v);
           }
         }
         "behavior.playback_poll_seconds" => {
@@ -355,26 +345,6 @@ impl App {
             self.user_config.behavior.mix_autoplay = *v;
           }
         }
-        #[cfg(feature = "soloist")]
-        "behavior.playback_engine" => {
-          if let SettingValue::Cycle(v, _) = &setting.value {
-            self.user_config.behavior.playback_engine =
-              crate::core::user_config::PlaybackEngine::from_name(v);
-          }
-        }
-        #[cfg(feature = "soloist")]
-        "behavior.soloist_path" => {
-          if let SettingValue::String(v) = &setting.value {
-            self.user_config.behavior.soloist_path = trimmed(v);
-          }
-        }
-        #[cfg(feature = "soloist")]
-        "behavior.soloist_audio_quality" => {
-          if let SettingValue::Cycle(v, _) = &setting.value {
-            self.user_config.behavior.soloist_audio_quality =
-              crate::core::user_config::SoloistQuality::from_name(v);
-          }
-        }
         "behavior.enable_announcements" => {
           if let SettingValue::Bool(v) = &setting.value {
             self.user_config.behavior.enable_announcements = *v;
@@ -393,30 +363,6 @@ impl App {
         "behavior.pin_community_playlist" => {
           if let SettingValue::Bool(v) = &setting.value {
             self.user_config.behavior.pin_community_playlist = *v;
-          }
-        }
-        #[cfg(feature = "subsonic")]
-        "behavior.subsonic_url" => {
-          if let SettingValue::String(v) = &setting.value {
-            self.user_config.behavior.subsonic_url = trimmed(v);
-          }
-        }
-        #[cfg(feature = "subsonic")]
-        "behavior.subsonic_username" => {
-          if let SettingValue::String(v) = &setting.value {
-            self.user_config.behavior.subsonic_username = trimmed(v);
-          }
-        }
-        #[cfg(feature = "subsonic")]
-        "behavior.subsonic_password" => {
-          if let SettingValue::Secret(v) = &setting.value {
-            self.user_config.behavior.subsonic_password = trimmed(v);
-          }
-        }
-        #[cfg(feature = "local-files")]
-        "behavior.local_music_path" => {
-          if let SettingValue::String(v) = &setting.value {
-            self.user_config.behavior.local_music_path = trimmed(v);
           }
         }
         #[cfg(feature = "youtube")]
@@ -1017,10 +963,6 @@ impl App {
         _ => {}
       }
     }
-    #[cfg(feature = "soloist")]
-    if !self.save_soloist_key_row() && self.user_config.behavior.playback_engine != engine_before {
-      self.playback_engine_changed();
-    }
     self.refresh_language();
     self.refresh_settings_labels();
     #[cfg(feature = "art-decode")]
@@ -1031,30 +973,6 @@ impl App {
     if let Some(message) = settings_error {
       self.set_status_message(message, 4);
     }
-    // The active source's sidebar was loaded with the old server or folder.
-    let sources_after = self.source_settings();
-    let reload = match self.active_source {
-      Source::Subsonic => sources_after.0 != sources_before.0,
-      Source::Local => sources_after.1 != sources_before.1,
-      _ => false,
-    };
-    if reload {
-      self.load_source_sidebar(self.active_source);
-    }
-  }
-
-  /// The Subsonic login and the music folder, to tell when a save changed them.
-  #[allow(clippy::type_complexity)]
-  fn source_settings(&self) -> ([Option<String>; 3], Option<String>) {
-    let behavior = &self.user_config.behavior;
-    (
-      [
-        behavior.subsonic_url.clone(),
-        behavior.subsonic_username.clone(),
-        behavior.subsonic_password.clone(),
-      ],
-      behavior.local_music_path.clone(),
-    )
   }
 
   /// Updates the colour RGB entries when switching through the presets in themes

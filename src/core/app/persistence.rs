@@ -4,18 +4,6 @@ use super::*;
 /// shuffle) into one disk write, and the retry delay after a failed save.
 const STATE_SAVE_DEBOUNCE_MS: u64 = 500;
 
-/// Ungated copy of the `radio:` scheme: favoriting persists stations in
-/// builds without the radio player too.
-const RADIO_URI_PREFIX: &str = "radio:";
-
-/// The trimmed stream URL behind a `radio:` URI.
-fn radio_stream_url(uri: &str) -> Option<&str> {
-  uri
-    .strip_prefix(RADIO_URI_PREFIX)
-    .map(str::trim)
-    .filter(|url| !url.is_empty())
-}
-
 impl App {
   /// Snapshot the currently-playing non-Spotify session for persistence, or
   /// `None` when Spotify (or nothing) owns playback. Reads the live position and
@@ -29,21 +17,6 @@ impl App {
   #[cfg(feature = "audio-decode-queue")]
   fn suspended_resume(&self) -> Option<(Option<usize>, u64)> {
     match self.queue_suspended.as_ref()? {
-      #[cfg(feature = "local-files")]
-      crate::core::queue::SuspendedContext::Local {
-        resume_index,
-        resume_position_ms,
-      } => Some((*resume_index, *resume_position_ms)),
-      #[cfg(feature = "subsonic")]
-      crate::core::queue::SuspendedContext::Subsonic {
-        resume_index,
-        resume_position_ms,
-      } => Some((*resume_index, *resume_position_ms)),
-      #[cfg(feature = "qobuz")]
-      crate::core::queue::SuspendedContext::Qobuz {
-        resume_index,
-        resume_position_ms,
-      } => Some((*resume_index, *resume_position_ms)),
       #[cfg(feature = "youtube")]
       crate::core::queue::SuspendedContext::YouTube {
         resume_index,
@@ -94,97 +67,6 @@ impl App {
           });
         }
       }
-    }
-    #[cfg(feature = "subsonic")]
-    if let Some(s) = self.subsonic_playback.as_ref() {
-      match self.suspended_resume() {
-        Some((Some(index), position_ms)) => {
-          return Some(PersistedPlayback::Subsonic {
-            tracks: s.tracks.clone(),
-            index,
-            position_ms,
-            paused: false,
-            repeat: self.decoded_repeat,
-            shuffle_on: self.decoded_shuffle,
-            shuffle: s.shuffle_backup.clone(),
-          });
-        }
-        Some((None, _)) => {}
-        None => {
-          return Some(PersistedPlayback::Subsonic {
-            tracks: s.tracks.clone(),
-            index: s.index,
-            position_ms: s.player.position().as_millis() as u64,
-            paused: s.player.is_paused(),
-            repeat: self.decoded_repeat,
-            shuffle_on: self.decoded_shuffle,
-            shuffle: s.shuffle_backup.clone(),
-          });
-        }
-      }
-    }
-    #[cfg(feature = "qobuz")]
-    if let Some(s) = self.qobuz_playback.as_ref() {
-      match self.suspended_resume() {
-        Some((Some(index), position_ms)) => {
-          return Some(PersistedPlayback::Qobuz {
-            tracks: s.tracks.clone(),
-            index,
-            position_ms,
-            paused: false,
-            repeat: self.decoded_repeat,
-            shuffle_on: self.decoded_shuffle,
-            shuffle: s.shuffle_backup.clone(),
-          });
-        }
-        Some((None, _)) => {}
-        None => {
-          return Some(PersistedPlayback::Qobuz {
-            tracks: s.tracks.clone(),
-            index: s.index,
-            position_ms: s.player.position().as_millis() as u64,
-            paused: s.player.is_paused(),
-            repeat: self.decoded_repeat,
-            shuffle_on: self.decoded_shuffle,
-            shuffle: s.shuffle_backup.clone(),
-          });
-        }
-      }
-    }
-    #[cfg(feature = "local-files")]
-    if let Some(s) = self.local_playback.as_ref() {
-      match self.suspended_resume() {
-        Some((Some(index), position_ms)) => {
-          return Some(PersistedPlayback::Local {
-            queue: s.queue.clone(),
-            index,
-            position_ms,
-            paused: false,
-            repeat: self.decoded_repeat,
-            shuffle_on: self.decoded_shuffle,
-            shuffle: s.shuffle_backup.clone(),
-          });
-        }
-        Some((None, _)) => {}
-        None => {
-          return Some(PersistedPlayback::Local {
-            queue: s.queue.clone(),
-            index: s.index,
-            position_ms: s.player.position().as_millis() as u64,
-            paused: s.player.is_paused(),
-            repeat: self.decoded_repeat,
-            shuffle_on: self.decoded_shuffle,
-            shuffle: s.shuffle_backup.clone(),
-          });
-        }
-      }
-    }
-    #[cfg(feature = "internet-radio")]
-    if let Some(s) = self.radio_playback.as_ref() {
-      return Some(PersistedPlayback::Radio {
-        station: s.station.clone(),
-        paused: s.player.is_paused(),
-      });
     }
     None
   }
@@ -285,24 +167,7 @@ impl App {
       if self.youtube_playback.is_some() && context_resumable {
         return true;
       }
-      #[cfg(feature = "subsonic")]
-      if self.subsonic_playback.is_some() && context_resumable {
-        return true;
-      }
-      #[cfg(feature = "qobuz")]
-      if self.qobuz_playback.is_some() && context_resumable {
-        return true;
-      }
-      #[cfg(feature = "local-files")]
-      if self.local_playback.is_some() && context_resumable {
-        return true;
-      }
     }
-    #[cfg(feature = "internet-radio")]
-    {
-      self.radio_playback.is_some()
-    }
-    #[cfg(not(feature = "internet-radio"))]
     {
       false
     }
@@ -370,191 +235,6 @@ impl App {
       None => crate::core::state::default_state_path()?,
     };
     crate::core::state::save_removing_pinned_playlists(&path, uris, Some(account))
-  }
-
-  fn save_removed_radio_station(&self, url: &str) -> anyhow::Result<()> {
-    let path = match &self.state_path {
-      Some(path) => path.clone(),
-      None => crate::core::state::default_state_path()?,
-    };
-    crate::core::state::save_removing_radio_station(&path, url)
-  }
-
-  pub fn add_radio_station(
-    &mut self,
-    name: impl AsRef<str>,
-    url: impl AsRef<str>,
-  ) -> anyhow::Result<RadioStationAddOutcome> {
-    if self.is_configured_radio_station_url(url.as_ref()) {
-      return Ok(RadioStationAddOutcome::AlreadyExists);
-    }
-    let before_len = self.runtime_state.radio_stations.len();
-    let outcome = self.runtime_state.add_radio_station(name, url)?;
-    if outcome == RadioStationAddOutcome::Added {
-      let Some(station) = self.runtime_state.radio_stations.get(before_len).cloned() else {
-        // `Added` promises the station was appended at `before_len`; if it is
-        // not there, don't report success for a station that was never saved.
-        self.runtime_state.radio_stations.truncate(before_len);
-        return Err(anyhow!(self.strings().status.app.radio_position_missing));
-      };
-      if let Err(error) = self.save_runtime_state(&PersistedRuntimeState::radio_station(station)) {
-        self.runtime_state.radio_stations.truncate(before_len);
-        return Err(error);
-      }
-    }
-    Ok(outcome)
-  }
-
-  pub fn is_configured_radio_station_url(&self, url: &str) -> bool {
-    let url = url.trim();
-    self.is_config_owned_radio_station_url(url) && !self.is_state_owned_radio_station_url(url)
-  }
-
-  pub fn is_config_owned_radio_station_url(&self, url: &str) -> bool {
-    let url = url.trim();
-    !url.is_empty()
-      && self
-        .user_config
-        .behavior
-        .radio_stations
-        .iter()
-        .any(|station| station.url.trim() == url)
-  }
-
-  pub fn is_state_owned_radio_station_url(&self, url: &str) -> bool {
-    let url = url.trim();
-    !url.is_empty()
-      && self
-        .runtime_state
-        .radio_stations
-        .iter()
-        .any(|station| station.url.trim() == url)
-  }
-
-  pub fn remove_radio_station_by_url(
-    &mut self,
-    url: impl AsRef<str>,
-  ) -> anyhow::Result<Option<RadioStationConfig>> {
-    let url = url.as_ref().trim().to_string();
-    let Some(index) = self
-      .runtime_state
-      .radio_stations
-      .iter()
-      .position(|station| station.url.trim() == url)
-    else {
-      return Ok(None);
-    };
-    let removed = self.runtime_state.remove_radio_station_by_url(&url)?;
-    if let Err(error) = self.save_removed_radio_station(&url) {
-      if let Some(removed) = removed {
-        self.runtime_state.radio_stations.insert(index, removed);
-      }
-      return Err(error);
-    }
-    Ok(removed)
-  }
-
-  fn add_station_to_sidebar(&mut self, mut station: TrackInfo, name: String, url: &str) {
-    let uri = format!("{}{url}", RADIO_URI_PREFIX);
-    if self
-      .radio_stations
-      .iter()
-      .any(|existing| existing.uri.as_deref() == Some(uri.as_str()))
-    {
-      return;
-    }
-
-    station.name = name;
-    station.uri = Some(uri);
-    self.radio_stations.push(station);
-    self.display_revisions.bump(DisplayDomain::Library);
-    if self.view.selected_playlist_index.is_none() {
-      self.view.selected_playlist_index = Some(0);
-    }
-  }
-
-  /// Favorite one radio station: persist it and mirror it into the sidebar.
-  pub(crate) fn favorite_radio_station(&mut self, station: TrackInfo) {
-    let Some(url) = station.uri.as_deref().and_then(radio_stream_url) else {
-      self.set_status_message(self.strings().status.app.radio_no_url.to_string(), 4);
-      return;
-    };
-
-    let trimmed = station.name.trim();
-    let name = if trimmed.is_empty() { url } else { trimmed }.to_string();
-    let url = url.to_string();
-
-    let message = match self.add_radio_station(&name, &url) {
-      Ok(RadioStationAddOutcome::Added) => self.strings().status.app.radio_favorited(&name),
-      Ok(RadioStationAddOutcome::AlreadyExists) => {
-        self.strings().status.app.radio_already_favorited(&name)
-      }
-      Err(error) => {
-        self.set_error_status_message(
-          self
-            .strings()
-            .status
-            .app
-            .radio_favorite_failed(&error.to_string()),
-          6,
-        );
-        return;
-      }
-    };
-
-    self.add_station_to_sidebar(station, name, &url);
-    self.set_status_message(message, 4);
-  }
-
-  /// Remove a saved radio station by `radio:` URI; a config.yml station is
-  /// reported, not removed.
-  pub(crate) fn remove_saved_radio_station(&mut self, uri: String) {
-    let Some(url) = radio_stream_url(&uri) else {
-      self.set_status_message(self.strings().status.app.radio_no_url.to_string(), 4);
-      return;
-    };
-    let station_name = |app: &Self| {
-      app
-        .radio_stations
-        .iter()
-        .find(|station| station.uri.as_deref() == Some(uri.as_str()))
-        .map(|station| station.name.clone())
-        .unwrap_or_default()
-    };
-    let config_owned = self.is_config_owned_radio_station_url(url);
-    if config_owned && !self.is_state_owned_radio_station_url(url) {
-      let name = station_name(self);
-      self.set_status_message(self.strings().status.app.radio_configured(&name), 4);
-      return;
-    }
-
-    match self.remove_radio_station_by_url(url) {
-      Ok(Some(removed)) => {
-        if !config_owned {
-          self
-            .radio_stations
-            .retain(|station| station.uri.as_deref() != Some(uri.as_str()));
-          self.display_revisions.bump(DisplayDomain::Library);
-        }
-        // The saved copy's name, not the sidebar row's: a station configured in
-        // config.yml keeps its configured name while its saved duplicate goes.
-        self.set_status_message(self.strings().status.app.radio_removed(&removed.name), 4);
-      }
-      Ok(None) => {
-        let name = station_name(self);
-        self.set_status_message(self.strings().status.app.radio_not_favorited(&name), 4);
-      }
-      Err(error) => {
-        self.set_error_status_message(
-          self
-            .strings()
-            .status
-            .app
-            .radio_remove_failed(&error.to_string()),
-          6,
-        );
-      }
-    }
   }
 
   /// Flush a scheduled state save once its debounce window has passed, or

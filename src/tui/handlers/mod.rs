@@ -1,5 +1,3 @@
-#[cfg(feature = "ai-dj")]
-mod ai_dj;
 mod album_list;
 mod album_tracks;
 mod analysis;
@@ -23,7 +21,6 @@ mod home;
 mod input;
 mod library;
 mod link_overlay;
-mod local_browser;
 mod lyrics_view;
 mod miniplayer;
 mod mouse;
@@ -58,7 +55,6 @@ use crate::core::app::{
   TrackTableContext, View,
 };
 use crate::core::requirement::{Availability, Capability, Requirement};
-use crate::core::source::Source;
 use crate::infra::network::sync::PartyStatus;
 use crate::tui::event::Key;
 
@@ -137,23 +133,6 @@ pub fn handle_app(key: Key, app: &mut App) {
     return;
   }
 
-  if app.soloist_offer_shows() {
-    if key == Key::Enter {
-      app.apply(Action::AnswerSoloistOffer { set_up: true });
-    } else if matches!(key, Key::Esc | Key::Char('q')) || key == app.user_config.keys.back {
-      app.apply(Action::AnswerSoloistOffer { set_up: false });
-    }
-    return;
-  }
-
-  // The Soloist pairing guide is a modal too, under the plugin popup.
-  if app.soloist_pairing_device().is_some() {
-    if matches!(key, Key::Esc | Key::Enter | Key::Char('q')) || key == app.user_config.keys.back {
-      app.apply(Action::DismissSoloistPairing);
-    }
-    return;
-  }
-
   // The link overlay is modal too: it takes every key until it closes.
   if app.link_overlay().is_some() {
     link_overlay::handler(key, app);
@@ -191,8 +170,7 @@ pub fn handle_app(key: Key, app: &mut App) {
     && (app.view.settings_unsaved_prompt_visible
       || app.view.settings_edit_mode
       || app.view.settings_filter_editing
-      || key == app.user_config.keys.search
-      || (key == settings::BUTTON_KEY && settings::selected_row_has_button(app)))
+      || key == app.user_config.keys.search)
   {
     settings::handler(key, app);
     return;
@@ -207,11 +185,6 @@ pub fn handle_app(key: Key, app: &mut App) {
   // The DJ prompt is a typing surface, so it needs first refusal on every key —
   // otherwise global bindings eat any character that happens to be a shortcut
   // ('d' for devices, space for play/pause, and so on).
-  #[cfg(feature = "ai-dj")]
-  if app.get_current_route().active_block == ActiveBlock::AiDj {
-    handle_block_events(key, app);
-    return;
-  }
 
   // When Create Playlist form is open, all keys go directly to the form handler
   // (so typed characters aren't stolen by global bindings like 'd', space, etc.)
@@ -311,26 +284,6 @@ pub fn handle_app(key: Key, app: &mut App) {
       app.apply(Action::JumpToContext);
     }
     // Reachable from anywhere, without a trip through the sidebar row.
-    #[cfg(feature = "ai-dj")]
-    _ if key == app.user_config.keys.dj_open => {
-      ai_dj::open(app);
-    }
-    #[cfg(feature = "ai-dj")]
-    _ if key == app.user_config.keys.dj_toggle_auto_queue => {
-      app.apply(Action::ToggleDjAutoQueue);
-    }
-    #[cfg(feature = "ai-dj")]
-    _ if key == app.user_config.keys.dj_vibe_shift => {
-      app.apply(Action::DjVibeShift);
-    }
-    #[cfg(feature = "ai-dj")]
-    _ if key == app.user_config.keys.dj_toggle_fresh_only => {
-      app.apply(Action::ToggleDjFreshOnly);
-    }
-    #[cfg(feature = "ai-dj")]
-    _ if key == app.user_config.keys.dj_pick_model => {
-      app.apply(Action::OpenDjSetup);
-    }
     _ if key == app.user_config.keys.manage_devices => {
       app.apply(Action::Navigate(NavTarget::Devices));
     }
@@ -442,12 +395,6 @@ pub fn handle_app(key: Key, app: &mut App) {
     _ if key == app.user_config.keys.like_track => {
       if is_input_mode(app) {
         handle_block_events(key, app);
-      } else if app.active_source == Source::Radio {
-        if app.get_current_route().active_block == ActiveBlock::SearchResultBlock {
-          handle_block_events(key, app);
-        } else if !search_results::favorite_current_radio_station(app) {
-          app.set_status_message(app.strings().status.app.no_radio_playing.to_string(), 4);
-        }
       } else if app.active_source.supports_like() {
         app.apply(Action::ToggleSaveCurrentItem);
       } else {
@@ -570,11 +517,8 @@ pub(super) fn focus_global_search(app: &mut App) {
 fn combined_search_answers(app: &App) -> bool {
   #[cfg(feature = "youtube")]
   {
-    use crate::core::source::Source;
-    !matches!(
-      app.active_source,
-      Source::Subsonic | Source::Qobuz | Source::Radio | Source::Local | Source::AppleMusic
-    )
+    let _ = app;
+    true
   }
   #[cfg(not(feature = "youtube"))]
   {
@@ -629,7 +573,7 @@ fn copy_url(app: &mut App, copy: Action) {
       }
     }
     PlaybackOwner::None => app.set_status_message(app.strings().status.app.nothing_playing, 4),
-    PlaybackOwner::AppleMusic | PlaybackOwner::Queue | PlaybackOwner::Decoded => {
+    PlaybackOwner::Queue | PlaybackOwner::Decoded => {
       app.set_status_message(app.strings().status.app.copy_needs_spotify, 4)
     }
   }
@@ -667,11 +611,6 @@ fn is_input_mode(app: &App) -> bool {
       | ActiveBlock::RecapPrompt
       | ActiveBlock::CommunityPinPrompt
   ) || {
-    #[cfg(feature = "ai-dj")]
-    {
-      app.get_current_route().active_block == ActiveBlock::AiDj
-    }
-    #[cfg(not(feature = "ai-dj"))]
     {
       false
     }
@@ -748,9 +687,6 @@ fn handle_block_events(key: Key, app: &mut App) {
     ActiveBlock::Artists => {
       artists::handler(key, app);
     }
-    ActiveBlock::LocalBrowser => {
-      local_browser::handler(key, app);
-    }
     ActiveBlock::Discover => {
       discover::handler(key, app);
     }
@@ -801,10 +737,6 @@ fn handle_block_events(key: Key, app: &mut App) {
     }
     ActiveBlock::PlaylistSync => {
       playlist_sync::handler(key, app);
-    }
-    #[cfg(feature = "ai-dj")]
-    ActiveBlock::AiDj => {
-      ai_dj::handler(key, app);
     }
     ActiveBlock::RecapPrompt => {
       recap_prompt::handler(key, app);
@@ -873,8 +805,6 @@ fn handle_escape(app: &mut App) {
     // The DJ's Esc is now three-state (step back through the picker, clear a
     // half-typed prompt, leave the screen), so a second copy of the rule here would
     // go stale the moment either side changed.
-    #[cfg(feature = "ai-dj")]
-    ActiveBlock::AiDj => ai_dj::handler(Key::Esc, app),
     // The Search view: back to Home (the query and results stay for the next visit).
     ActiveBlock::SearchResultBlock if app.get_current_route().id == RouteId::Search => {
       app.go_back();
@@ -986,6 +916,7 @@ mod tests {
   use super::*;
   use crate::core::app::TrackTableContext;
   use crate::core::sort::{SortContext, SortField, SortOrder};
+  use crate::core::source::Source;
   use crate::core::test_helpers::full_track;
   use crate::core::user_config::UserConfig;
   use crate::infra::network::IoEvent;
@@ -1059,8 +990,8 @@ mod tests {
   fn sidebar_playlist_sort_menu_requires_the_spotify_source_and_session() {
     for (source, connected) in [
       (Source::Spotify, false),
-      (Source::Local, false),
-      (Source::Local, true),
+      (Source::YouTube, false),
+      (Source::YouTube, true),
     ] {
       let mut user_config = crate::core::user_config::UserConfig::new();
       user_config.keys.open_settings = Key::Alt(',');
@@ -1642,9 +1573,9 @@ mod tests {
   // --- U5: source-gate tests ---
 
   #[test]
-  fn like_track_shows_hint_when_local_source() {
+  fn like_track_shows_hint_when_the_source_has_no_library() {
     let mut app = App::default();
-    app.active_source = Source::Local;
+    app.active_source = Source::YouTube;
     app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
 
     // Default like_track key is 'F' (Shift+F)
@@ -1652,7 +1583,7 @@ mod tests {
 
     assert_eq!(
       app.status_message(),
-      Some("Like isn't available for Local Files")
+      Some("Like isn't available for YouTube")
     );
   }
 
@@ -1670,60 +1601,6 @@ mod tests {
     assert_ne!(
       app.status_message(),
       Some("Like isn't available for Local Files")
-    );
-  }
-
-  #[test]
-  fn global_like_key_favorites_radio_search_station() {
-    use crate::core::pagination::Paged;
-    use crate::core::plugin_api::TrackInfo;
-    use crate::core::user_config::UserConfigPaths;
-
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = App::default();
-    app.active_source = Source::Radio;
-    app.user_config.path_to_config = Some(UserConfigPaths {
-      config_file_path: dir.path().join("config.yml"),
-    });
-    app.state_path = Some(dir.path().join("state.yml"));
-    app.set_search_results(crate::core::app::SearchResult {
-      tracks: Some(Paged {
-        items: vec![TrackInfo {
-          generated_name: None,
-          uri: Some("radio:https://example.com/stream".to_string()),
-          name: "Example FM".to_string(),
-          artists: vec![],
-          album: String::new(),
-          duration_ms: 0,
-          id: None,
-          album_id: None,
-          artist_refs: vec![],
-          is_playable: true,
-          is_local: false,
-          track_number: 0,
-          explicit: false,
-          image_url: None,
-          release_date: None,
-        }],
-        total: 1,
-        ..Default::default()
-      }),
-      ..Default::default()
-    });
-    app.view.search_selected_tracks_index = Some(0);
-    app.push_navigation_stack(RouteId::Search, ActiveBlock::SearchResultBlock);
-
-    let favorite_key = app.user_config.keys.like_track;
-    handle_app(favorite_key, &mut app);
-
-    assert_eq!(app.runtime_state.radio_stations.len(), 1);
-    assert_eq!(
-      app.runtime_state.radio_stations[0].url,
-      "https://example.com/stream"
-    );
-    assert_eq!(
-      app.status_message(),
-      Some("Favorited radio station: Example FM")
     );
   }
 
@@ -1755,7 +1632,7 @@ mod tests {
 
   #[test]
   fn copy_url_keys_follow_the_playback_owner_not_the_browse_scope() {
-    let mut app = App::default().under_source(Source::Local);
+    let mut app = App::default().under_source(Source::YouTube);
     app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
 
     handle_app(app.user_config.keys.copy_song_url, &mut app);
@@ -1766,7 +1643,7 @@ mod tests {
     assert_eq!(app.status_message(), Some("Nothing is playing"));
 
     // An idle session is not a playing track.
-    let mut app = App::default_connected().under_source(Source::Local);
+    let mut app = App::default_connected().under_source(Source::YouTube);
     app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
     handle_app(app.user_config.keys.copy_album_url, &mut app);
     assert_eq!(app.status_message(), Some("Nothing is playing"));
@@ -1774,7 +1651,7 @@ mod tests {
     // A Spotify track playing under the Local scope still copies; with no
     // clipboard the copy says the clipboard is not available.
     let mut app = App::default_connected()
-      .under_source(Source::Local)
+      .under_source(Source::YouTube)
       .with_playback(spotify_track_context())
       .without_clipboard();
     app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
@@ -1785,7 +1662,7 @@ mod tests {
   #[test]
   fn copy_url_keys_without_a_clipboard_say_the_clipboard_is_not_available() {
     let mut app = App::default_connected()
-      .under_source(Source::Local)
+      .under_source(Source::YouTube)
       .with_playback(spotify_track_context())
       .without_clipboard();
     app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
@@ -1856,27 +1733,6 @@ mod tests {
       assert_eq!(app.get_current_route().id, RouteId::Party);
       assert!(app.status_message().is_none());
     }
-  }
-
-  /// The DJ's own tests all call `ai_dj::handler` directly, which is the branch
-  /// taken once the DJ screen already has focus (`handle_app` returns early for
-  /// `ActiveBlock::AiDj`). That leaves the `dj_pick_model` arm of the global match
-  /// untested, and it is the arm that makes the key work from Home, Search, Library
-  /// or anywhere else — which is the only reason a global binding exists rather
-  /// than a DJ-screen-local one.
-  #[cfg(feature = "ai-dj")]
-  #[test]
-  fn the_reopen_binding_opens_the_dj_with_the_picker_from_another_screen() {
-    let mut app = App::default();
-    app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
-
-    handle_app(app.user_config.keys.dj_pick_model, &mut app);
-
-    assert_eq!(app.get_current_route().id, RouteId::AiDj);
-    assert!(
-      app.dj.setup.is_some(),
-      "and it arrives with the picker already up, not on an empty prompt"
-    );
   }
 
   #[test]

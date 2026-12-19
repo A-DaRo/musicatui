@@ -234,15 +234,7 @@ fn process_input(app: &mut App, input: String) {
   // search together, one box each, when the YouTube sources are built in.
   #[cfg(feature = "youtube")]
   {
-    use crate::core::source::Source;
-    if matches!(
-      app.active_source,
-      Source::Subsonic | Source::Qobuz | Source::Radio | Source::Local | Source::AppleMusic
-    ) {
-      app.apply(Action::SearchActiveSource(input));
-    } else {
-      app.start_multi_source_search(input);
-    }
+    app.start_multi_source_search(input);
   }
   #[cfg(not(feature = "youtube"))]
   app.apply(Action::SearchActiveSource(input));

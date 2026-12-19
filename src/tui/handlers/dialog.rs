@@ -720,12 +720,12 @@ mod tests {
 
     let (tx, rx) = channel();
     let mut app =
-      App::new(tx, UserConfig::new(), Some(SystemTime::now())).under_source(Source::Qobuz);
-    app.qobuz_playlists_mut().push(PlaylistInfo {
+      App::new(tx, UserConfig::new(), Some(SystemTime::now())).under_source(Source::SoundCloud);
+    app.youtube_playlists_mut().push(PlaylistInfo {
       generated_name: None,
-      uri: "qobuz:playlist:9".to_string(),
+      uri: "youtube:playlist:9".to_string(),
       name: "Mine".to_string(),
-      owner: "qobuz".to_string(),
+      owner: "youtube".to_string(),
       track_count: 3,
       id: Some("9".to_string()),
       owner_id: None,
@@ -759,8 +759,8 @@ mod tests {
     app.set_playlist_sync_links(vec![Link {
       id: "aaaaaaaaaaaa".to_string(),
       master: Endpoint {
-        source: Source::Qobuz,
-        playlist_uri: "qobuz:playlist:9".to_string(),
+        source: Source::SoundCloud,
+        playlist_uri: "youtube:playlist:9".to_string(),
         name: "Mine".to_string(),
       },
       mirrors: Vec::new(),

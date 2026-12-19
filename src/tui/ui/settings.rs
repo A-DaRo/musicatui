@@ -1,6 +1,4 @@
 use crate::core::app::{setting_requirement, App, SettingItem, SettingValue, SettingsCategory};
-use crate::core::user_config::key_to_config_string;
-use crate::tui::event::Key;
 use crate::tui::fuzzy::fuzzy_match;
 use crate::tui::theme::{EmphasisExt, ThemeExt};
 use crate::tui::ui::popups::highlighted_spans;
@@ -38,9 +36,6 @@ pub fn settings_layout(area: Rect) -> [Rect; 3] {
 /// ranges of its name the query covered (empty when the row only survived on
 /// its config id).
 pub type FilteredSetting = (usize, Vec<(usize, usize)>);
-
-/// Presses the selected row's button; global `jump_to_context` keeps the key on other rows.
-pub const BUTTON_KEY: Key = Key::Char('o');
 
 /// Rows that survive the active filter, best match first. With no filter this
 /// is every row in schema order.
@@ -264,21 +259,6 @@ fn draw_settings_list(f: &mut Frame<'_>, app: &App, area: Rect, scroll_offset: &
           Style::default().fg(app.user_config.theme.inactive.into()),
         ));
       }
-      if let Some((label, busy)) = app
-        .setting_button_label(&setting.id)
-        .filter(|_| is_selected)
-      {
-        let text = if busy {
-          format!("  {label}")
-        } else {
-          format!("  [{}] {label}", key_to_config_string(&BUTTON_KEY))
-        };
-        spans.push(Span::styled(
-          text,
-          Style::default().fg(app.user_config.theme.hint.into()),
-        ));
-      }
-
       ListItem::new(Line::from(spans))
     })
     .collect();
@@ -599,28 +579,6 @@ mod tests {
       "{rebound_rendered}"
     );
     assert!(!rebound_rendered.contains("Esc/q"), "{rebound_rendered}");
-  }
-
-  #[cfg(feature = "soloist")]
-  #[test]
-  fn only_the_selected_soloist_path_row_names_its_download_key() {
-    let row = |id: &str, name: &str| SettingItem {
-      id: id.to_string(),
-      name: name.to_string(),
-      description: String::new(),
-      value: SettingValue::String(String::new()),
-    };
-    let mut app = filtered_app("", false);
-    app.spotify_connected = true;
-    app.settings_items = vec![
-      row("behavior.soloist_path", "Soloist Path"),
-      row("behavior.ytdlp_path", "yt-dlp Path"),
-    ];
-    app.view.settings_selected_index = 0;
-    let selected = rendered(&app);
-    assert!(selected.contains("[o] Download from Spotify"), "{selected}");
-    app.view.settings_selected_index = 1;
-    assert!(!rendered(&app).contains("Download from Spotify"));
   }
 
   #[test]

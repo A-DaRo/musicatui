@@ -73,22 +73,7 @@ pub const ZH_HANT: RuntimeStatusStrings = RuntimeStatusStrings {
 // The full table is shipped on every feature leg; some producers are optional.
 // Each helper's callers sit behind an optional source or frontend, so only the
 // build with all of them (CI's all-sources leg) checks that none is dead.
-#[cfg_attr(
-  not(all(
-    feature = "tui",
-    feature = "streaming",
-    feature = "discord-rpc",
-    feature = "scripting",
-    feature = "mcp-server",
-    feature = "ai-dj",
-    feature = "local-files",
-    feature = "subsonic",
-    feature = "internet-radio",
-    feature = "youtube",
-    feature = "qobuz"
-  )),
-  allow(dead_code)
-)]
+#[allow(dead_code)]
 impl RuntimeStatusStrings {
   pub fn local_file_missing(&self, path: &str) -> String {
     super::format_template(self.local_file_missing, &[("path", path)])

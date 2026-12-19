@@ -7,8 +7,7 @@ use crate::core::app::App;
 use crate::core::auth::{self, SpotifyLogin};
 use crate::core::limits::MAX_PLAYBAR_ROWS;
 use crate::core::migrations::{
-  apply_legacy_client_config_migration, apply_legacy_config_radio_station_migration,
-  apply_legacy_config_runtime_state_migration,
+  apply_legacy_client_config_migration, apply_legacy_config_runtime_state_migration,
 };
 use crate::core::onboarding::Onboarding;
 use crate::core::state::{PersistedRuntimeState, RuntimeState};
@@ -359,11 +358,6 @@ pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) 
   runtime_state.first_run_complete = !first_run;
   let default_fields =
     apply_configured_runtime_defaults(&mut runtime_state, &persisted_state, &user_config.behavior);
-  let legacy_radio_fields = apply_legacy_config_radio_station_migration(
-    &mut runtime_state,
-    &persisted_state,
-    &user_config.behavior,
-  );
   let legacy_runtime_fields = match user_config
     .path_to_config
     .as_ref()
@@ -405,7 +399,6 @@ pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) 
     _ => PersistedRuntimeState::default(),
   };
   let mut state = default_fields;
-  state.merge_patch(&legacy_radio_fields);
   state.merge_patch(&legacy_runtime_fields);
   state.merge_patch(&legacy_client_fields);
   // Pin the legacy decision once. Future saves must distinguish an old saved

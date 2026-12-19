@@ -40,7 +40,7 @@ pub struct ToolSpec {
   pub needs_network: bool,
   /// Offered to the in-app DJ too. The library, playlist and device tools are
   /// MCP-only: an agent there acts for a user who asked it to.
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   pub dj: bool,
   /// Removes something the user keeps; MCP clients confirm it with the user.
   #[cfg_attr(not(feature = "mcp-server"), allow(dead_code))]
@@ -410,13 +410,13 @@ pub const TOOLS: &[ToolSpec] = &[
 ];
 
 /// The tools the in-app DJ may call.
-#[cfg(any(test, feature = "ai-dj"))]
+#[cfg(test)]
 pub fn dj_tools() -> impl Iterator<Item = &'static ToolSpec> {
   TOOLS.iter().filter(|tool| tool.dj)
 }
 
 /// [`parse_call`] for the in-app DJ: an MCP-only tool is unknown to it.
-#[cfg(any(test, feature = "ai-dj"))]
+#[cfg(test)]
 pub fn parse_dj_call(name: &str, args: &Value) -> Result<DjToolCall, ToolCallError> {
   if !spec(name).is_some_and(|tool| tool.dj) {
     return Err(ToolCallError::UnknownTool(name.to_string()));
@@ -1274,15 +1274,6 @@ async fn playlists_outcome(app: &Arc<Mutex<App>>) -> ToolOutcome {
 /// stored on `App` and comes back out through `get_listening_history`, so an
 /// agent running its own top-up loop can read it and honour it itself.
 fn vibe_effect(app: &App, strings: &crate::core::i18n::Strings) -> &'static str {
-  #[cfg(feature = "ai-dj")]
-  {
-    if app.dj.auto_queue {
-      strings.status.tools.vibe_on
-    } else {
-      strings.status.tools.vibe_off
-    }
-  }
-  #[cfg(not(feature = "ai-dj"))]
   {
     let _ = app;
     strings.status.tools.vibe_unavailable
@@ -1680,12 +1671,7 @@ mod tests {
       assert!(detail.contains("spotify:track:"), "{uri}: {detail}");
     }
 
-    for uri in [
-      "spotify:track:abc",
-      "file:/music/a.flac",
-      "youtube:abc",
-      "qobuz:track:1",
-    ] {
+    for uri in ["spotify:track:abc", "youtube:abc", "bandcamp:track:1"] {
       assert!(
         parse_call("play_now", &json!({"uri": uri})).is_ok(),
         "{uri}"
@@ -1866,13 +1852,6 @@ mod tests {
       "the agent needs to be told it can read the vibe back: {}",
       outcome.text
     );
-    #[cfg(feature = "ai-dj")]
-    assert!(
-      outcome.text.contains("auto-queue is off"),
-      "a default App has auto-queue off: {}",
-      outcome.text
-    );
-    #[cfg(not(feature = "ai-dj"))]
     assert!(
       outcome.text.contains("no built-in auto-queue DJ"),
       "without ai-dj there is no DJ to switch on, and saying \"off\" would imply there is: {}",
@@ -1907,15 +1886,15 @@ mod tests {
 
   #[test]
   fn a_call_with_no_spotify_item_needs_no_network() {
-    let opaque_play = parse_call("play_now", &json!({"uri": "qobuz:track:1"})).unwrap();
+    let opaque_play = parse_call("play_now", &json!({"uri": "bandcamp:track:1"})).unwrap();
     let opaque_queue = parse_call(
       "queue_tracks",
-      &json!({"tracks": [{"uri": "file:/a.flac"}, {"uri": "youtube:abc"}], "exclude_owned": true}),
+      &json!({"tracks": [{"uri": "soundcloud:a"}, {"uri": "youtube:abc"}], "exclude_owned": true}),
     )
     .unwrap();
     let named_queue = parse_call(
       "queue_tracks",
-      &json!({"tracks": [{"uri": "file:/a.flac"}, {"title": "t", "artist": "a"}]}),
+      &json!({"tracks": [{"uri": "soundcloud:a"}, {"title": "t", "artist": "a"}]}),
     )
     .unwrap();
 

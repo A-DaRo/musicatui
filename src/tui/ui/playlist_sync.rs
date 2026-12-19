@@ -201,7 +201,7 @@ mod tests {
       id: "aaaaaaaaaaaa".to_string(),
       master: endpoint(Source::Spotify, "Road Trip"),
       mirrors: vec![Mirror {
-        endpoint: endpoint(Source::Qobuz, "Road Trip"),
+        endpoint: endpoint(Source::SoundCloud, "Road Trip"),
         matches,
         pending_matches: BTreeMap::new(),
         unmatched: vec![Unmatched {
@@ -218,11 +218,11 @@ mod tests {
     let content = rendered(&app, Rect::new(0, 0, 100, 20));
 
     assert!(
-      content.contains("Road Trip [Spotify] -> Qobuz"),
+      content.contains("Road Trip [Spotify] -> SoundCloud"),
       "link row missing: {content}"
     );
     assert!(
-      content.contains("Qobuz: 1 matched, 1 unmatched, last run 2026-09-17T10:00:00Z"),
+      content.contains("SoundCloud: 1 matched, 1 unmatched, last run 2026-09-17T10:00:00Z"),
       "mirror detail missing: {content}"
     );
     assert!(

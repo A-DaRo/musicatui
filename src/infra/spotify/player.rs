@@ -539,13 +539,6 @@ fn is_playing_on(cluster: &Cluster, device_id: &str) -> bool {
   cluster.active_device_id == device_id && state.is_playing && !state.is_paused
 }
 
-fn is_soloist_device(cluster: &Cluster, device_id: &str) -> bool {
-  cluster
-    .device
-    .get(device_id)
-    .is_some_and(|info| info.model.to_ascii_lowercase().contains("soloist"))
-}
-
 #[derive(Debug, PartialEq)]
 enum PlayAction {
   Play(Value),
@@ -862,73 +855,6 @@ mod tests {
       "spotify:track:b"
     );
     assert_eq!(list["options"]["skip_to"]["track_index"], 1);
-  }
-
-  #[test]
-  fn soloist_flat_uris_resolve_to_single_track_context() {
-    let by_position = unwrap_play(play_command(
-      Some(&json!({
-        "uris": ["spotify:track:a", "spotify:track:b"],
-        "offset": { "position": 1 },
-      })),
-      true,
-    ));
-    assert_eq!(by_position["context"]["uri"], "spotify:track:b");
-    assert_eq!(by_position["context"]["url"], "context://spotify:track:b");
-    assert!(by_position["context"].get("pages").is_none());
-    assert_eq!(by_position["options"]["skip_to"], json!({}));
-
-    let by_uri = unwrap_play(play_command(
-      Some(&json!({
-        "uris": ["spotify:track:a", "spotify:track:b"],
-        "offset": { "uri": "spotify:track:b" },
-      })),
-      true,
-    ));
-    assert_eq!(by_uri["context"]["uri"], "spotify:track:b");
-    assert_eq!(by_uri["context"]["url"], "context://spotify:track:b");
-    assert_eq!(by_uri["options"]["skip_to"], json!({}));
-
-    let no_offset = unwrap_play(play_command(
-      Some(&json!({
-        "uris": ["spotify:track:a", "spotify:track:b"],
-      })),
-      true,
-    ));
-    assert_eq!(no_offset["context"]["uri"], "spotify:track:a");
-
-    let out_of_bounds = unwrap_play(play_command(
-      Some(&json!({
-        "uris": ["spotify:track:a", "spotify:track:b"],
-        "offset": { "position": 99 },
-      })),
-      true,
-    ));
-    assert_eq!(out_of_bounds["context"]["uri"], "spotify:track:a");
-
-    assert_eq!(
-      play_command(Some(&json!({ "uris": [] })), true),
-      PlayAction::Noop
-    );
-    assert_eq!(
-      play_command(Some(&json!({ "uris": [] })), false),
-      PlayAction::Noop
-    );
-  }
-
-  #[test]
-  fn is_soloist_device_matches_soloist_model() {
-    let mut cluster = Cluster::new();
-    let mut soloist = device("spotatui", DeviceType::SPEAKER, false);
-    soloist.model = "Soloist".to_string();
-    let mut other = device("Desktop", DeviceType::COMPUTER, false);
-    other.model = "librespot".to_string();
-    cluster.device.insert("soloist-id".to_string(), soloist);
-    cluster.device.insert("other-id".to_string(), other);
-
-    assert!(is_soloist_device(&cluster, "soloist-id"));
-    assert!(!is_soloist_device(&cluster, "other-id"));
-    assert!(!is_soloist_device(&cluster, "missing-id"));
   }
 
   #[test]

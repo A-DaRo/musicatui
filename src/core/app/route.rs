@@ -102,12 +102,8 @@ pub enum ActiveBlock {
   Party,
   CreatePlaylistForm,
   Friends,
-  LocalBrowser,
   Stats,
   PlaylistSync,
-  /// The AI DJ screen's prompt + transcript.
-  #[cfg(feature = "ai-dj")]
-  AiDj,
   /// A plugin-registered custom screen (the screen name lives in
   /// [`RouteId::PluginScreen`]; `ActiveBlock` is `Copy` and can't carry it).
   /// Only script effects construct it.
@@ -201,14 +197,8 @@ pub enum RouteId {
   Party,
   CreatePlaylist,
   Friends,
-  /// Only reachable when `local-files` is built in (the sidebar row that opens it
-  /// is gated on that feature).
-  #[cfg_attr(not(feature = "local-files"), allow(dead_code))]
-  LocalBrowser,
   Stats,
   PlaylistSync,
-  #[cfg(feature = "ai-dj")]
-  AiDj,
   /// A plugin-registered custom screen, keyed by its registered name.
   /// Only script effects construct it.
   #[cfg_attr(not(feature = "scripting"), allow(dead_code))]
@@ -310,7 +300,6 @@ impl App {
   /// source and never interrupts playback (routing goes by URI scheme).
   pub fn set_active_source(&mut self, source: Source) {
     if self.active_source != source {
-      self.cancel_apple_music_browse();
       self.cancel_youtube_search();
       self.display_revisions.bump(DisplayDomain::Source);
       self.view.playlist_scroll_offset.set(0);
@@ -345,15 +334,7 @@ impl App {
   /// with the session.
   pub(crate) fn load_source_sidebar(&mut self, source: Source) {
     let event = match source {
-      Source::Local => IoEvent::GetLocalPlaylists,
-      Source::Subsonic => IoEvent::GetSubsonicPlaylists,
-      Source::Radio => IoEvent::GetRadioStations,
       Source::YouTube => IoEvent::GetYouTubePlaylists,
-      Source::Qobuz => IoEvent::GetQobuzPlaylists,
-      Source::AppleMusic => {
-        self.browse_apple_music(crate::infra::apple_music::Browse::Playlists);
-        return;
-      }
       Source::Spotify | Source::Bandcamp | Source::SoundCloud => return,
     };
     self.dispatch(event);

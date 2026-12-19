@@ -16,6 +16,7 @@ use tokio::sync::{Mutex, MutexGuard};
 
 use crate::core::app::App;
 use crate::core::plugin_api::TrackInfo;
+#[cfg(feature = "audio-decode-queue")]
 use crate::core::queue::QueueItemSource;
 use crate::core::queue::{queue_item_source, source_available, source_label};
 #[cfg(feature = "audio-decode-queue")]
@@ -37,35 +38,22 @@ use std::time::Duration;
 /// return `false` (the per-source teardowns/starts still run) but first clear
 /// the queue slot so a new play cleanly takes over.
 pub async fn route_queue_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool {
-  let mut guard = app.lock().await;
+  let guard = app.lock().await;
   #[cfg(feature = "queue-download")]
   if let IoEvent::AdvanceNativeQueueAfterFetchFailure(fetch_id) = event {
     use crate::infra::queue::QueueNowPlaying;
     // A skip may have been queued before the failure was reported. Check the
     // slot again under the same lock that removes the next item.
-    if !guard.apple_music_owns_playback()
-      && matches!(
-        guard.queue_now.as_ref(),
-        Some(QueueNowPlaying::Decoded(slot)) if slot.fetch_id == *fetch_id
-      )
-    {
+    if matches!(
+      guard.queue_now.as_ref(),
+      Some(QueueNowPlaying::Decoded(slot)) if slot.fetch_id == *fetch_id
+    ) {
       advance_native_queue(app, guard).await;
     }
     return true;
   }
   // Music owns playback: the queue slot was cleared by the claim, and an
   // advance must not start a second player under it.
-  if guard.apple_music_owns_playback() {
-    if matches!(
-      event,
-      IoEvent::AdvanceNativeQueue | IoEvent::FinishNativeQueue
-    ) {
-      let message = guard.strings().status.infra.music_queue_unsupported;
-      guard.set_status_message(message, 4);
-      return true;
-    }
-    return false;
-  }
   if let IoEvent::AdvanceNativeQueue = event {
     advance_native_queue(app, guard).await;
     return true;
@@ -418,10 +406,7 @@ async fn try_play_queued(app: &Arc<Mutex<App>>, track: &TrackInfo) -> bool {
     return play_queued_offline(app, track, path, copy_source).await;
   }
   let strings = crate::infra::app_strings(app).await;
-  let source_name = match source {
-    QueueItemSource::LocalFile => strings.status.infra.queue_local_source,
-    _ => source_label(source),
-  };
+  let source_name = source_label(source);
   if !source_available(source) {
     set_status(
       app,
@@ -434,12 +419,6 @@ async fn try_play_queued(app: &Arc<Mutex<App>>, track: &TrackInfo) -> bool {
     return false;
   }
   match source {
-    #[cfg(feature = "local-files")]
-    QueueItemSource::LocalFile => play_queued_local(app, track, &uri).await,
-    #[cfg(feature = "subsonic")]
-    QueueItemSource::Subsonic => play_queued_subsonic(app, track, &uri).await,
-    #[cfg(feature = "qobuz")]
-    QueueItemSource::Qobuz => play_queued_qobuz(app, track, &uri).await,
     #[cfg(feature = "youtube")]
     QueueItemSource::YouTube => play_queued_ytdlp(app, track, &uri, Source::YouTube).await,
     #[cfg(feature = "youtube")]
@@ -450,19 +429,6 @@ async fn try_play_queued(app: &Arc<Mutex<App>>, track: &TrackInfo) -> bool {
     QueueItemSource::Spotify => play_queued_spotify(app, track, &uri).await,
     // `add_track_to_native_queue` refuses these; a hand-edited session file
     // is the only other way in.
-    QueueItemSource::AppleMusic => {
-      set_status(
-        app,
-        crate::infra::app_strings(app)
-          .await
-          .status
-          .infra
-          .music_queue_unsupported
-          .to_string(),
-      )
-      .await;
-      false
-    }
     // Reached only when a source is `source_available` but its play arm is
     // cfg'd out — impossible (the check above *is* the cfg gate), but the match
     // must be exhaustive across builds.
@@ -521,86 +487,6 @@ async fn play_queued_offline(
       false
     }
   }
-}
-
-#[cfg(feature = "local-files")]
-async fn play_queued_local(app: &Arc<Mutex<App>>, track: &TrackInfo, uri: &str) -> bool {
-  release_librespot(app, Source::Local).await;
-  let Some(player) = acquire_queue_player(app).await else {
-    return false;
-  };
-  let _ = publish_pending_decoded(app, &player, track).await;
-  match crate::infra::local::dispatch::stage_single_file(&player, uri).await {
-    Ok(_info) => {
-      apply_volume(app, &player).await;
-      publish_decoded(app, player, track.clone(), None).await;
-      true
-    }
-    Err(e) => {
-      let mut guard = app.lock().await;
-      let strings = guard.strings();
-      guard.set_status_message(
-        strings
-          .status
-          .infra
-          .queue_play_failed(track.display_name(strings), &e.to_string()),
-        4,
-      );
-      false
-    }
-  }
-}
-
-#[cfg(feature = "subsonic")]
-async fn play_queued_subsonic(app: &Arc<Mutex<App>>, track: &TrackInfo, uri: &str) -> bool {
-  release_librespot(app, Source::Subsonic).await;
-  let Some(source) = crate::infra::subsonic::dispatch::build_source(app).await else {
-    return false; // build_source surfaced its own status
-  };
-  let Some(player) = acquire_queue_player(app).await else {
-    return false;
-  };
-  let fetch_id = publish_pending_decoded(app, &player, track).await;
-  // Fetch off the IoEvent pump: awaiting the download here would freeze every
-  // other event (skips included, for every source) for its whole duration.
-  let app_for_spawn = Arc::clone(app);
-  let uri = uri.to_string();
-  let name = track.name.clone();
-  let handle = tokio::spawn(async move {
-    let result = crate::infra::subsonic::dispatch::download_for_queue(&source, &uri)
-      .await
-      .map(|tmp| (tmp.into(), None));
-    finish_decoded_fetch(&app_for_spawn, fetch_id, result, &name, None).await;
-  });
-
-  attach_abort_handle(app, fetch_id, handle.abort_handle()).await;
-  true
-}
-
-#[cfg(feature = "qobuz")]
-async fn play_queued_qobuz(app: &Arc<Mutex<App>>, track: &TrackInfo, uri: &str) -> bool {
-  release_librespot(app, Source::Qobuz).await;
-  let Some(source) = crate::infra::qobuz::dispatch::build_playback_source(app).await else {
-    return false; // build_playback_source surfaced its own status
-  };
-  let Some(player) = acquire_queue_player(app).await else {
-    return false;
-  };
-  let fetch_id = publish_pending_decoded(app, &player, track).await;
-  let quality = app.lock().await.user_config.behavior.qobuz_quality;
-  // Fetch off the IoEvent pump, like Subsonic: a Qobuz track is a long download.
-  let app_for_spawn = Arc::clone(app);
-  let uri = uri.to_string();
-  let name = track.name.clone();
-  let handle = tokio::spawn(async move {
-    let result = crate::infra::qobuz::dispatch::download_for_queue(&source, &uri, quality)
-      .await
-      .map(|(tmp, label)| (tmp.into(), Some(label)));
-    finish_decoded_fetch(&app_for_spawn, fetch_id, result, &name, None).await;
-  });
-
-  attach_abort_handle(app, fetch_id, handle.abort_handle()).await;
-  true
 }
 
 /// Play a queued yt-dlp item (YouTube, Bandcamp or SoundCloud): download its
@@ -919,16 +805,6 @@ fn is_not_streamable(error: &anyhow::Error) -> bool {
 #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
 fn report_fetch_failure(app: &mut App, track_name: &str, err: &anyhow::Error) {
   let strings = app.strings();
-  #[cfg(feature = "qobuz")]
-  if err
-    .downcast_ref::<crate::infra::qobuz::NoFullStream>()
-    .is_some()
-  {
-    let message = strings.status.infra.qobuz_no_full_stream.to_string();
-    app.set_last_playback_error(Some(message.clone()));
-    app.set_error_status_message(message, 8);
-    return;
-  }
   #[cfg(feature = "youtube")]
   if let Some(detail) = crate::infra::youtube::ytdlp_error_detail(&strings.status.infra, err) {
     let message = strings.status.infra.queue_play_failed(track_name, &detail);
@@ -1029,7 +905,7 @@ async fn finish_decoded_fetch(
 /// Publish the decoded queue slot and announce the track. Only the local-file
 /// path finalizes synchronously through here (it plays straight from disk);
 /// downloaded sources finalize via [`finish_decoded_fetch`].
-#[cfg(any(feature = "local-files", feature = "youtube"))]
+#[cfg(feature = "youtube")]
 async fn publish_decoded(
   app: &Arc<Mutex<App>>,
   player: Arc<LocalPlayer>,
@@ -1120,18 +996,6 @@ async fn acquire_queue_player(app: &Arc<Mutex<App>>) -> Option<Arc<LocalPlayer>>
 #[cfg(feature = "audio-decode-queue")]
 async fn suspended_context_player(app: &Arc<Mutex<App>>) -> Option<Arc<LocalPlayer>> {
   let guard = app.lock().await;
-  #[cfg(feature = "local-files")]
-  if let Some(s) = guard.local_playback.as_ref() {
-    return Some(Arc::clone(&s.player));
-  }
-  #[cfg(feature = "subsonic")]
-  if let Some(s) = guard.subsonic_playback.as_ref() {
-    return Some(Arc::clone(&s.player));
-  }
-  #[cfg(feature = "qobuz")]
-  if let Some(s) = guard.qobuz_playback.as_ref() {
-    return Some(Arc::clone(&s.player));
-  }
   #[cfg(feature = "youtube")]
   if let Some(s) = guard.youtube_playback.as_ref() {
     return Some(Arc::clone(&s.player));
@@ -1169,7 +1033,7 @@ async fn release_librespot(app: &Arc<Mutex<App>>, source: Source) {
   guard.pause_native_playback();
 }
 
-#[cfg(any(feature = "local-files", feature = "youtube"))]
+#[cfg(feature = "youtube")]
 async fn apply_volume(app: &Arc<Mutex<App>>, player: &Arc<LocalPlayer>) {
   let volume = app.lock().await.runtime_state.volume_percent;
   player.set_volume(volume);
@@ -1184,7 +1048,7 @@ async fn apply_volume(app: &Arc<Mutex<App>>, player: &Arc<LocalPlayer>) {
 /// stopped only when it is **not** shared with the context being resumed
 /// (`Arc::ptr_eq`).
 async fn resume_or_finish(app: &Arc<Mutex<App>>, end: QueueEnd) {
-  #[cfg(any(feature = "queue", feature = "internet-radio"))]
+  #[cfg(feature = "queue")]
   use crate::core::queue::SuspendedContext;
 
   let suspended = { app.lock().await.queue_suspended.take() };
@@ -1258,47 +1122,11 @@ async fn resume_or_finish(app: &Arc<Mutex<App>>, end: QueueEnd) {
       // No decoded context resumes, so the queue's hold on the sink ends here.
       app.lock().await.release_decoded_sink_claim();
     }
-    #[cfg(feature = "local-files")]
-    Some(SuspendedContext::Local {
-      resume_index,
-      resume_position_ms,
-    }) => resume_local(app, resume_index, resume_position_ms, queue_player, playing).await,
-    #[cfg(feature = "subsonic")]
-    Some(SuspendedContext::Subsonic {
-      resume_index,
-      resume_position_ms,
-    }) => resume_subsonic(app, resume_index, resume_position_ms, queue_player, playing).await,
-    #[cfg(feature = "qobuz")]
-    Some(SuspendedContext::Qobuz {
-      resume_index,
-      resume_position_ms,
-    }) => resume_qobuz(app, resume_index, resume_position_ms, queue_player, playing).await,
     #[cfg(feature = "youtube")]
     Some(SuspendedContext::YouTube {
       resume_index,
       resume_position_ms,
     }) => resume_youtube(app, resume_index, resume_position_ms, queue_player, playing).await,
-    #[cfg(feature = "internet-radio")]
-    Some(SuspendedContext::Radio { station }) => {
-      // Radio uses its own fresh player, so always stop the queue slot. A
-      // radio-only build has no queueable source, hence no slot to stop.
-      #[cfg(feature = "audio-decode-queue")]
-      if let Some(player) = queue_player {
-        player.stop();
-      }
-      if playing && station.uri.is_some() {
-        // Complete the handoff on this pump turn, before later starts can run.
-        crate::infra::radio::dispatch::resume_suspended_radio(app, *station).await;
-      } else {
-        let mut guard = app.lock().await;
-        guard.release_decoded_sink_claim();
-        // A station cannot resume paused, so it stays off.
-        if !playing {
-          let message = guard.strings().status.infra.radio_not_resumed;
-          guard.set_status_message(message, 8);
-        }
-      }
-    }
     #[cfg(feature = "streaming")]
     Some(SuspendedContext::SpotifyShuffled {
       resume_index,
@@ -1369,17 +1197,9 @@ fn drain_resumes_decoded(
     None | Some(SuspendedContext::Spotify { .. } | SuspendedContext::SpotifyShuffled { .. }) => {
       false
     }
-    #[cfg(feature = "local-files")]
-    Some(SuspendedContext::Local { resume_index, .. }) => resume_index.is_some(),
-    #[cfg(feature = "subsonic")]
-    Some(SuspendedContext::Subsonic { resume_index, .. }) => resume_index.is_some(),
-    #[cfg(feature = "qobuz")]
-    Some(SuspendedContext::Qobuz { resume_index, .. }) => resume_index.is_some(),
     #[cfg(feature = "youtube")]
     Some(SuspendedContext::YouTube { resume_index, .. }) => resume_index.is_some(),
     // A station resumes through its own start, which releases librespot.
-    #[cfg(feature = "internet-radio")]
-    Some(SuspendedContext::Radio { .. }) => false,
   }
 }
 
@@ -1393,195 +1213,12 @@ fn drop_context_sharing(
 ) -> bool {
   use crate::core::queue::SuspendedContext;
   match suspended {
-    #[cfg(feature = "local-files")]
-    Some(SuspendedContext::Local { .. }) => app
-      .local_playback
-      .take_if(|s| Arc::ptr_eq(&s.player, dead))
-      .is_some(),
-    #[cfg(feature = "subsonic")]
-    Some(SuspendedContext::Subsonic { .. }) => app
-      .subsonic_playback
-      .take_if(|s| Arc::ptr_eq(&s.player, dead))
-      .is_some(),
-    #[cfg(feature = "qobuz")]
-    Some(SuspendedContext::Qobuz { .. }) => app
-      .qobuz_playback
-      .take_if(|s| Arc::ptr_eq(&s.player, dead))
-      .is_some(),
     #[cfg(feature = "youtube")]
     Some(SuspendedContext::YouTube { .. }) => app
       .youtube_playback
       .take_if(|s| Arc::ptr_eq(&s.player, dead))
       .is_some(),
     _ => false,
-  }
-}
-
-#[cfg(feature = "local-files")]
-async fn resume_local(
-  app: &Arc<Mutex<App>>,
-  resume_index: Option<usize>,
-  resume_position_ms: u64,
-  queue_player: Option<Arc<LocalPlayer>>,
-  playing: bool,
-) {
-  let Some(index) = resume_index else {
-    // Context exhausted: tear it down and stop the queue slot.
-    let ended = {
-      let mut guard = app.lock().await;
-      guard.release_decoded_sink_claim();
-      guard.local_playback.take()
-    };
-    if let Some(local) = ended {
-      Arc::clone(&local.player).stop_detached_holding(local);
-    }
-    if let Some(player) = queue_player {
-      player.stop();
-    }
-    return;
-  };
-  // Point the context at the resume track and keep it latched until play_index
-  // commits. Stop the queue slot only if it is a different player.
-  let shared = {
-    let mut guard = app.lock().await;
-    match guard.local_playback.as_mut() {
-      Some(local) => {
-        let shared = queue_player
-          .as_ref()
-          .is_some_and(|qp| Arc::ptr_eq(qp, &local.player));
-        local.index = index;
-        local.advancing = true;
-        // Local has no retained tempfile; play_index re-reads from disk and
-        // applies this seek and pause to the restarted track.
-        local.resume_at = Some(super::ResumePoint {
-          position_ms: resume_position_ms,
-          paused: !playing,
-        });
-        shared
-      }
-      None => false,
-    }
-  };
-  if !shared {
-    if let Some(player) = queue_player {
-      player.stop();
-    }
-  }
-  crate::infra::local::dispatch::play_index(app, index).await;
-}
-
-#[cfg(feature = "subsonic")]
-async fn resume_subsonic(
-  app: &Arc<Mutex<App>>,
-  resume_index: Option<usize>,
-  resume_position_ms: u64,
-  queue_player: Option<Arc<LocalPlayer>>,
-  playing: bool,
-) {
-  let Some(index) = resume_index else {
-    let ended = {
-      let mut guard = app.lock().await;
-      guard.release_decoded_sink_claim();
-      guard.subsonic_playback.take()
-    };
-    if let Some(s) = ended {
-      Arc::clone(&s.player).stop_detached_holding(s);
-    }
-    if let Some(player) = queue_player {
-      player.stop();
-    }
-    return;
-  };
-  let resume = super::ResumePoint {
-    position_ms: resume_position_ms,
-    paused: !playing,
-  };
-  // Same track and its tempfile is still loaded (mid-track Enter-jump): replay
-  // the retained tempfile and seek, avoiding a re-download. Otherwise re-download
-  // the target index through the existing play_index machinery.
-  let replay = {
-    let mut guard = app.lock().await;
-    match guard.subsonic_playback.as_mut() {
-      Some(s) if index == s.index => {
-        s.advancing = true;
-        Some((Arc::clone(&s.player), s.tempfile.path().to_path_buf()))
-      }
-      Some(s) => {
-        s.index = index;
-        s.advancing = true;
-        s.resume_at = Some(resume);
-        None
-      }
-      None => None,
-    }
-  };
-  // The queue slot shares the context player (reused at acquire time), so it is
-  // never stopped here — the same sink is reloaded on resume.
-  let _ = queue_player;
-  match replay {
-    Some((player, path)) => {
-      super::replay_file(player, path, Some(resume)).await;
-      // Clear the latch either way: on failure the sink is empty, so leaving
-      // `advancing = true` would wedge the runner tick's advance off forever.
-      if let Some(s) = app.lock().await.subsonic_playback.as_mut() {
-        s.advancing = false;
-      }
-    }
-    None => crate::infra::subsonic::dispatch::play_index(app, index).await,
-  }
-}
-
-#[cfg(feature = "qobuz")]
-async fn resume_qobuz(
-  app: &Arc<Mutex<App>>,
-  resume_index: Option<usize>,
-  resume_position_ms: u64,
-  queue_player: Option<Arc<LocalPlayer>>,
-  playing: bool,
-) {
-  let Some(index) = resume_index else {
-    // Take under the lock, stop off it: a sink clear waits for the audio thread.
-    let session = {
-      let mut guard = app.lock().await;
-      guard.release_decoded_sink_claim();
-      guard.qobuz_playback.take()
-    };
-    if let Some(s) = session {
-      Arc::clone(&s.player).stop_detached_holding(s);
-    }
-    if let Some(player) = queue_player {
-      player.stop();
-    }
-    return;
-  };
-  let resume = super::ResumePoint {
-    position_ms: resume_position_ms,
-    paused: !playing,
-  };
-  // Same track with its whole file still on disk: replay it and seek, with no
-  // second download. Otherwise re-download the target through play_index.
-  let replay = {
-    let mut guard = app.lock().await;
-    match guard.qobuz_playback.as_mut() {
-      Some(s) if index == s.index && s.finished_file().is_some() => {
-        s.advancing = true;
-        s.finished_file()
-          .map(|path| (Arc::clone(&s.player), path.to_path_buf()))
-      }
-      Some(_) => None,
-      None => return,
-    }
-  };
-  // The queue slot shares the context player, so it is never stopped here.
-  let _ = queue_player;
-  match replay {
-    Some((player, path)) => {
-      super::replay_file(player, path, Some(resume)).await;
-      if let Some(s) = app.lock().await.qobuz_playback.as_mut() {
-        s.advancing = false;
-      }
-    }
-    None => crate::infra::qobuz::dispatch::play_index(app, index, Some(resume)).await,
   }
 }
 
@@ -1657,10 +1294,6 @@ mod tests {
   use std::sync::mpsc::channel;
   use std::time::SystemTime;
 
-  #[cfg(any(
-    feature = "streaming",
-    not(all(feature = "qobuz", feature = "subsonic"))
-  ))]
   fn track(uri: &str, name: &str) -> TrackInfo {
     TrackInfo {
       generated_name: None,
@@ -1679,20 +1312,6 @@ mod tests {
       image_url: None,
       release_date: None,
     }
-  }
-
-  #[cfg(feature = "qobuz")]
-  #[test]
-  fn a_queued_qobuz_track_without_a_full_stream_names_the_subscription() {
-    let mut app = App::default();
-    let err = anyhow::Error::new(crate::infra::qobuz::NoFullStream).context("file url");
-    report_fetch_failure(&mut app, "Song", &err);
-    let strings = app.strings();
-    assert_eq!(
-      app.status_message(),
-      Some(strings.status.infra.qobuz_no_full_stream)
-    );
-    assert!(app.status_message_is_error());
   }
 
   #[cfg(feature = "queue-download")]
@@ -1764,71 +1383,6 @@ mod tests {
     )
   }
 
-  #[cfg(all(
-    feature = "queue-download",
-    feature = "streaming",
-    feature = "local-files",
-    feature = "internet-radio"
-  ))]
-  #[tokio::test]
-  async fn a_late_queue_fetch_failure_cannot_skip_a_new_fetch_on_the_same_player() {
-    let (app, rx) = test_app_with_rx();
-    let (player, mut output) = LocalPlayer::playing_for_test();
-    for _ in output.by_ref().take(44_102) {}
-    let item = track("youtube:failed", "Failed");
-    let fetch_id = publish_pending_decoded(&app, &player, &item).await;
-    {
-      let mut guard = app.lock().await;
-      guard.seed_native_parked();
-      guard.native_queue.push(track("spotify:track:next", "Next"));
-    }
-    finish_decoded_fetch(
-      &app,
-      fetch_id,
-      Err(anyhow::anyhow!("download failed")),
-      "Failed",
-      None,
-    )
-    .await;
-    let failure = rx.try_recv().expect("the fetch was current when it failed");
-    let new_fetch_id = publish_pending_decoded(&app, &player, &item).await;
-
-    assert!(route_queue_event(&app, &failure).await);
-    let guard = app.lock().await;
-    assert!(
-      matches!(guard.queue_now.as_ref(), Some(crate::infra::queue::QueueNowPlaying::Decoded(slot)) if slot.fetch_id == new_fetch_id)
-    );
-    assert_eq!(guard.native_queue.len(), 1);
-  }
-
-  /// A queued item whose source feature is off in this build must be skipped
-  /// with an actionable status message — never panic, never stall the queue.
-  /// In the slim CI build every alternative source is unavailable, so a
-  /// `subsonic:` item exercises exactly that path.
-  #[cfg(not(feature = "qobuz"))]
-  #[tokio::test]
-  async fn advance_skips_unavailable_qobuz_item_without_panicking() {
-    let app = test_app();
-    app
-      .lock()
-      .await
-      .native_queue
-      .push(track("qobuz:track:1", "Unplayable"));
-
-    assert!(route_queue_event(&app, &IoEvent::AdvanceNativeQueue).await);
-
-    let guard = app.lock().await;
-    assert!(guard.native_queue.is_empty(), "the item is consumed");
-    assert!(
-      guard
-        .status_message()
-        .is_some_and(|m| m.contains("Qobuz playback isn't available in this build")),
-      "expected an unavailable-source message, got {:?}",
-      guard.status_message()
-    );
-  }
-
-  #[cfg(not(feature = "subsonic"))]
   #[tokio::test]
   async fn advance_skips_unavailable_source_without_panicking() {
     let app = test_app();
@@ -2160,146 +1714,6 @@ mod tests {
     assert_eq!(guard.native_is_playing, None);
   }
 
-  #[cfg(all(feature = "internet-radio", feature = "audio-decode-queue"))]
-  #[tokio::test]
-  async fn a_queue_drain_resumes_radio_before_the_next_explicit_play() {
-    use crate::core::queue::SuspendedContext;
-    use crate::infra::radio::config_station_to_track_info;
-
-    let (tx, rx) = channel();
-    let mut state = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    let mut station =
-      config_station_to_track_info("Suspended station", "https://station.invalid/live");
-    // Exercise the tune-in's validation without reaching the network or audio device.
-    station.uri = Some("invalid-radio-uri".into());
-    state.queue_suspended = Some(SuspendedContext::Radio {
-      station: Box::new(station.clone()),
-    });
-    let mut browsed = station.clone();
-    browsed.uri = Some("file:///music/browsed.flac".into());
-    browsed.name = "Browsed track".into();
-    state.set_source_track_table(
-      "file:///music/",
-      vec![browsed.clone()],
-      crate::core::app::TrackTableContext::LocalPlaylist,
-    );
-    state.claim_decoded_sink(Source::Local);
-    let app = Arc::new(Mutex::new(state));
-    let player = Arc::new(LocalPlayer::without_audio_device());
-    publish_pending_decoded(&app, &player, &browsed).await;
-    app.lock().await.dispatch(IoEvent::StartPlayback(
-      Some("file:///music/new.flac".into()),
-      None,
-      None,
-    ));
-
-    assert!(route_queue_event(&app, &IoEvent::AdvanceNativeQueue).await);
-
-    assert!(matches!(
-      rx.try_recv(),
-      Ok(IoEvent::StartPlayback(Some(_), None, None))
-    ));
-    assert!(
-      rx.try_recv().is_err(),
-      "the drain queued a late radio start"
-    );
-    let guard = app.lock().await;
-    assert_eq!(
-      guard.status_message(),
-      Some(guard.strings().status.infra.radio_uri_invalid)
-    );
-    assert_eq!(guard.track_table.tracks, vec![browsed]);
-    assert!(!guard.decoded_sink_claimed());
-  }
-
-  #[cfg(all(feature = "internet-radio", feature = "audio-decode-queue"))]
-  #[tokio::test]
-  async fn draining_a_paused_queue_over_radio_releases_the_decoded_sink_claim() {
-    use crate::core::queue::SuspendedContext;
-    use crate::infra::radio::config_station_to_track_info;
-
-    let (tx, rx) = channel();
-    let app = Arc::new(Mutex::new(App::new(tx, UserConfig::new(), None)));
-    let station = config_station_to_track_info("Station", "https://station.invalid/live");
-    {
-      let mut guard = app.lock().await;
-      guard.queue_suspended = Some(SuspendedContext::Radio {
-        station: Box::new(station),
-      });
-      guard.queue_slot_desired_playing = false;
-      guard.claim_decoded_sink(Source::YouTube);
-    }
-
-    assert!(route_queue_event(&app, &IoEvent::AdvanceNativeQueue).await);
-
-    let guard = app.lock().await;
-    assert!(guard.queue_suspended.is_none());
-    assert!(guard.radio_playback.is_none());
-    assert!(
-      !guard.decoded_sink_claimed(),
-      "nothing was left to own the sink"
-    );
-    assert_eq!(
-      guard.status_message(),
-      Some(guard.strings().status.infra.radio_not_resumed)
-    );
-    assert!(rx.try_recv().is_err());
-  }
-
-  #[cfg(all(feature = "internet-radio", feature = "audio-decode-queue"))]
-  #[tokio::test]
-  async fn draining_a_queue_over_a_station_without_a_uri_releases_the_sink() {
-    use crate::core::queue::SuspendedContext;
-    use crate::infra::radio::config_station_to_track_info;
-
-    let (tx, rx) = channel();
-    let mut state = App::new(tx, UserConfig::new(), None);
-    let mut station = config_station_to_track_info("Station", "https://station.invalid/live");
-    station.uri = None;
-    state.queue_suspended = Some(SuspendedContext::Radio {
-      station: Box::new(station),
-    });
-    state.claim_decoded_sink(Source::Local);
-    let app = Arc::new(Mutex::new(state));
-
-    assert!(route_queue_event(&app, &IoEvent::AdvanceNativeQueue).await);
-    let guard = app.lock().await;
-    assert!(guard.queue_suspended.is_none());
-    assert!(guard.radio_playback.is_none());
-    assert!(!guard.decoded_sink_claimed());
-    assert!(rx.try_recv().is_err());
-  }
-
-  #[cfg(all(feature = "internet-radio", feature = "audio-decode-queue"))]
-  #[tokio::test]
-  async fn next_from_a_paused_queue_restarts_the_suspended_station() {
-    use crate::core::queue::SuspendedContext;
-    use crate::infra::radio::config_station_to_track_info;
-
-    let (tx, rx) = channel();
-    let mut state = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    let mut station = config_station_to_track_info("Station", "https://station.invalid/live");
-    station.uri = Some("invalid-radio-uri".into());
-    state.queue_suspended = Some(SuspendedContext::Radio {
-      station: Box::new(station.clone()),
-    });
-    state.queue_slot_desired_playing = false;
-    let app = Arc::new(Mutex::new(state));
-    let player = Arc::new(LocalPlayer::without_audio_device());
-    let mut queued = station.clone();
-    queued.uri = Some("file:///music/queued.flac".into());
-    publish_pending_decoded(&app, &player, &queued).await;
-
-    assert!(route_queue_event(&app, &IoEvent::NextTrack).await);
-
-    let guard = app.lock().await;
-    assert_eq!(
-      guard.status_message(),
-      Some(guard.strings().status.infra.radio_uri_invalid)
-    );
-    assert!(rx.try_recv().is_err());
-  }
-
   /// When the queue drains over a suspended shuffle session, the resume forwards
   /// both the snapshotted index *and* the session generation, so the handler can
   /// preserve the existing shuffle order (reloading it in place at that index)
@@ -2334,7 +1748,7 @@ mod tests {
     app
       .lock()
       .await
-      .claim_decoded_sink(crate::core::source::Source::Local);
+      .claim_decoded_sink(crate::core::source::Source::YouTube);
 
     assert!(route_queue_event(&app, &IoEvent::AdvanceNativeQueue).await);
 
@@ -2347,7 +1761,7 @@ mod tests {
     app
       .lock()
       .await
-      .claim_decoded_sink(crate::core::source::Source::Qobuz);
+      .claim_decoded_sink(crate::core::source::Source::SoundCloud);
 
     assert!(route_queue_event(&app, &IoEvent::FinishNativeQueue).await);
 
@@ -2597,68 +2011,6 @@ mod tests {
 
     assert_eq!(app.lock().await.native_is_playing, Some(false));
     assert!(rx.try_recv().is_err());
-  }
-
-  /// A live end-to-end queue test: browse a Subsonic playlist, start it, queue a
-  /// track from mid-playlist, then advance the native queue. Asserts the
-  /// suspended context (index + tempfile) survives the queue playback so it can
-  /// resume. Ignored (needs the demo server AND an audio device); run:
-  /// `cargo test --features subsonic -- --ignored live_queue`
-  #[cfg(feature = "subsonic")]
-  #[tokio::test]
-  #[ignore = "hits the live demo server AND requires an audio output device"]
-  async fn live_queue_suspends_and_preserves_subsonic_context() {
-    use crate::infra::subsonic::dispatch::route_subsonic_event;
-
-    let (app, rx) = {
-      let (tx, rx) = channel();
-      let mut a = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-      a.user_config.behavior.subsonic_url = Some("https://demo.navidrome.org".to_string());
-      a.user_config.behavior.subsonic_username = Some("demo".to_string());
-      a.user_config.behavior.subsonic_password = Some("demo".to_string());
-      (Arc::new(Mutex::new(a)), rx)
-    };
-
-    assert!(route_subsonic_event(&app, &IoEvent::GetSubsonicPlaylists).await);
-    let playlist_uri = app
-      .lock()
-      .await
-      .subsonic_playlists()
-      .first()
-      .unwrap()
-      .uri
-      .clone();
-    app.lock().await.open_source_playlist_tracks(playlist_uri);
-    assert!(route_subsonic_event(&app, &rx.try_recv().unwrap()).await);
-    let tracks: Vec<TrackInfo> = app.lock().await.track_table.tracks.clone();
-    assert!(tracks.len() >= 3, "need a multi-track playlist");
-    let uris: Vec<String> = tracks.iter().filter_map(|t| t.uri.clone()).collect();
-
-    // Start the playlist at index 0.
-    assert!(route_subsonic_event(&app, &IoEvent::StartPlayback(None, Some(uris), Some(0))).await);
-
-    // Queue a track from later in the playlist, then advance the native queue
-    // (as an end-of-track suspension would).
-    {
-      let mut guard = app.lock().await;
-      guard.native_queue.push(tracks[2].clone());
-      guard.queue_suspended = Some(crate::core::queue::SuspendedContext::Subsonic {
-        resume_index: crate::infra::queue::next_index(0, tracks.len()),
-        resume_position_ms: 0,
-      });
-      if let Some(s) = guard.subsonic_playback.as_mut() {
-        s.advancing = true;
-      }
-    }
-    assert!(route_queue_event(&app, &IoEvent::AdvanceNativeQueue).await);
-
-    let guard = app.lock().await;
-    let s = guard.subsonic_playback.as_ref().expect("context preserved");
-    assert_eq!(s.index, 0, "the suspended context index is untouched");
-    assert!(
-      guard.queue_owns_playback(),
-      "the queue slot now owns playback"
-    );
   }
 }
 

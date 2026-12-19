@@ -178,7 +178,7 @@ impl TasteBrief {
   /// Deliberately prose-and-lists rather than JSON: every backend consumes this,
   /// including small local models that handle a bulleted list better than a
   /// nested object.
-  #[cfg(any(feature = "ai-dj", test))]
+  #[cfg(test)]
   pub fn to_prompt_block(&self) -> String {
     self.display_block(&crate::core::i18n::EN, self.period_label)
   }
@@ -308,25 +308,6 @@ pub(crate) mod tests {
       .item_uri
       .as_deref()
       .is_some_and(|uri| uri.starts_with("youtube:")));
-  }
-
-  #[test]
-  fn radio_never_qualifies_so_it_cannot_reach_the_brief() {
-    // The radio branch passes `duration_ms = 0` (media_metadata.rs:282), so
-    // `qualifies_listen` rejects it and `filter_listens_for_period` drops it.
-    // This is correct, not a bug to be "fixed".
-    let listens = vec![record(
-      "SomaFM Groove Salad",
-      "SomaFM",
-      Some("radio:soma"),
-      0,
-    )];
-    assert!(!listens[0].qualified);
-
-    let brief = build_brief(&listens, RecapPeriod::All);
-    assert_eq!(brief.total_plays, 0);
-    assert!(brief.recent.is_empty());
-    assert!(brief.is_sparse());
   }
 
   #[test]

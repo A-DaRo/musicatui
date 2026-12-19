@@ -495,13 +495,6 @@ async fn native_can_claim_player_command(network: &Network) -> bool {
   }
 }
 
-/// The Soloist link, when a Spotify command goes to Soloist over its WebSocket.
-#[cfg(feature = "soloist")]
-async fn soloist_target(network: &Network) -> Option<Arc<crate::infra::soloist::SoloistLink>> {
-  let app = network.app.lock().await;
-  app.soloist_link().filter(|_| app.soloist_is_target())
-}
-
 /// The saved device to retry a player command on, or `None` to surface the
 /// original error. Sending `device_id` with `me/player/*` both targets and
 /// activates the device, which a bare command cannot do — without it every
@@ -1324,8 +1317,6 @@ impl PlaybackNetwork for Network {
           app.current_playback_context = Some(c);
           app.set_spotify_context_name(context_name);
           // Soloist's WebSocket is newer than the cluster the poll read.
-          #[cfg(feature = "soloist")]
-          app.overlay_soloist_snapshot(true);
         }
 
         // Update is_streaming_active based on whether the current device matches native streaming
@@ -1493,18 +1484,6 @@ impl PlaybackNetwork for Network {
 
     let result = match request {
       CoverArtRequest::Url(url) => fetch_and_decode(&url).await,
-      #[cfg(feature = "local-files")]
-      CoverArtRequest::LocalFile { path, .. } => {
-        // Tag read + image decode are blocking; keep them off the async runtime.
-        match tokio::task::spawn_blocking(move || {
-          crate::infra::local::extract_embedded_cover(&path)
-        })
-        .await
-        {
-          Ok(inner) => inner,
-          Err(join_err) => Err(anyhow!(join_err)),
-        }
-      }
     };
 
     // Dominant-color extraction for the adaptive theme: one pass over a 64x64
@@ -1566,18 +1545,7 @@ impl PlaybackNetwork for Network {
     if decoded_source_owns_playback(self).await {
       return;
     }
-    #[cfg(feature = "soloist")]
-    let soloist = soloist_target(self).await;
     // A restored Soloist is paused and inactive: activate it, then play.
-    #[cfg(feature = "soloist")]
-    if let (Some(link), None, None, None) = (&soloist, &context_id, &uris, offset) {
-      use crate::infra::soloist::protocol::Command;
-      if !link.snapshot().is_active {
-        link.send(Command::Activate);
-      }
-      link.send(Command::Play);
-      return;
-    }
     // A handed-off device holds no track: a bare resume pulls the last playback
     // over first, Spirc ignores a transfer once activated (#693).
     #[cfg(feature = "streaming")]
@@ -1913,12 +1881,6 @@ impl PlaybackNetwork for Network {
 
     let body = api_playback_body(context_id.as_ref(), uris.as_deref(), offset);
     // WS `play` takes no offset, so Soloist starts go over connect-state, aimed at its id.
-    #[cfg(feature = "soloist")]
-    let query: Vec<(&str, String)> = soloist
-      .iter()
-      .map(|link| ("device_id", link.device_id().to_string()))
-      .collect();
-    #[cfg(not(feature = "soloist"))]
     let query: Vec<(&str, String)> = Vec::new();
     let result =
       player_command_with_saved_device_retry(self, Method::PUT, "me/player/play", &query, body)
@@ -2236,12 +2198,6 @@ impl PlaybackNetwork for Network {
     if decoded_source_owns_playback(self).await {
       return;
     }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = soloist_target(self).await {
-      self.app.lock().await.pending_start_playback = None;
-      link.pause();
-      return;
-    }
     #[cfg(feature = "streaming")]
     {
       let mut app = self.app.lock().await;
@@ -2303,11 +2259,6 @@ impl PlaybackNetwork for Network {
       app.pending_start_playback = None;
       app.native_load_watchdog = None;
     }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = soloist_target(self).await {
-      link.send(crate::infra::soloist::protocol::Command::SkipNext);
-      return;
-    }
     #[cfg(feature = "streaming")]
     if let PlaybackBackend::Native(player) = symmetric_playback_backend(self).await {
       player.next();
@@ -2336,11 +2287,6 @@ impl PlaybackNetwork for Network {
       app.pending_start_playback = None;
       app.native_load_watchdog = None;
     }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = soloist_target(self).await {
-      link.send(crate::infra::soloist::protocol::Command::SkipPrev);
-      return;
-    }
     #[cfg(feature = "streaming")]
     if let PlaybackBackend::Native(player) = symmetric_playback_backend(self).await {
       player.prev();
@@ -2362,21 +2308,6 @@ impl PlaybackNetwork for Network {
 
   async fn force_previous_track(&mut self) {
     if decoded_source_owns_playback(self).await {
-      return;
-    }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = soloist_target(self).await {
-      use crate::infra::soloist::protocol::Command;
-      link.send(Command::SkipPrev);
-      // The second skip_prev moves back once the position reset to 0, off the pump.
-      let app = Arc::clone(&self.app);
-      tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        let app = app.lock().await;
-        if app.soloist_is_target() && app.is_current_soloist(&link) {
-          link.send(Command::SkipPrev);
-        }
-      });
       return;
     }
     #[cfg(feature = "streaming")]
@@ -2442,13 +2373,6 @@ impl PlaybackNetwork for Network {
     if decoded_source_owns_playback(self).await {
       return;
     }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = soloist_target(self).await {
-      link.send(crate::infra::soloist::protocol::Command::Seek(
-        position_ms.into(),
-      ));
-      return;
-    }
     #[cfg(feature = "streaming")]
     if let PlaybackBackend::Native(player) = symmetric_playback_backend(self).await {
       player.seek(position_ms);
@@ -2476,18 +2400,6 @@ impl PlaybackNetwork for Network {
 
   async fn shuffle(&mut self, shuffle_state: bool) {
     if decoded_source_owns_playback(self).await {
-      return;
-    }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = soloist_target(self).await {
-      link.send(crate::infra::soloist::protocol::Command::SetShuffle(
-        shuffle_state,
-      ));
-      let mut app = self.app.lock().await;
-      app.runtime_state.shuffle_enabled = shuffle_state;
-      app.schedule_state_save(crate::core::state::PersistedRuntimeState::shuffle_enabled(
-        shuffle_state,
-      ));
       return;
     }
     #[cfg(feature = "streaming")]
@@ -2539,13 +2451,6 @@ impl PlaybackNetwork for Network {
     if decoded_source_owns_playback(self).await {
       return;
     }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = soloist_target(self).await {
-      for command in crate::infra::soloist::protocol::repeat_commands(repeat_state) {
-        link.send(command);
-      }
-      return;
-    }
     #[cfg(feature = "streaming")]
     if let PlaybackBackend::Native(player) = symmetric_playback_backend(self).await {
       let _ = player.set_repeat_mode(repeat_state);
@@ -2595,14 +2500,6 @@ impl PlaybackNetwork for Network {
   /// the API last reported.
   async fn change_volume(&mut self, volume: u8) {
     if decoded_source_owns_playback(self).await {
-      return;
-    }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = soloist_target(self).await {
-      link.set_volume(volume.min(100));
-      let mut app = self.app.lock().await;
-      app.is_volume_change_in_flight = false;
-      app.last_dispatched_volume = Some(volume);
       return;
     }
     #[cfg(feature = "streaming")]

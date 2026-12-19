@@ -339,22 +339,7 @@ pub struct InfraStatusStrings {
 
 // Each helper's callers sit behind an optional source or frontend, so only the
 // build with all of them (CI's all-sources leg) checks that none is dead.
-#[cfg_attr(
-  not(all(
-    feature = "tui",
-    feature = "streaming",
-    feature = "discord-rpc",
-    feature = "scripting",
-    feature = "mcp-server",
-    feature = "ai-dj",
-    feature = "local-files",
-    feature = "subsonic",
-    feature = "internet-radio",
-    feature = "youtube",
-    feature = "qobuz"
-  )),
-  allow(dead_code)
-)]
+#[allow(dead_code)]
 impl InfraStatusStrings {
   pub fn soloist_missing(&self, path: &str) -> String {
     super::format_template(self.soloist_missing, &[("path", path)])
@@ -609,10 +594,7 @@ impl InfraStatusStrings {
     )
   }
   // Apple Music exists only in a macOS build with the `apple-music` feature.
-  #[cfg_attr(
-    not(all(feature = "apple-music", target_os = "macos")),
-    allow(dead_code)
-  )]
+  #[allow(dead_code)]
   pub fn music_loading(&self, end: usize, total: usize) -> String {
     super::format_template(
       self.music_loading,
@@ -620,10 +602,7 @@ impl InfraStatusStrings {
     )
   }
   // Apple Music exists only in a macOS build with the `apple-music` feature.
-  #[cfg_attr(
-    not(all(feature = "apple-music", target_os = "macos")),
-    allow(dead_code)
-  )]
+  #[allow(dead_code)]
   pub fn music_loaded(&self, count: usize) -> String {
     super::format_template(self.music_loaded, &[("count", &count.to_string())])
   }
@@ -631,10 +610,7 @@ impl InfraStatusStrings {
     super::format_template(self.music_launch_failed, &[("error", error)])
   }
   // Apple Music exists only in a macOS build with the `apple-music` feature.
-  #[cfg_attr(
-    not(all(feature = "apple-music", target_os = "macos")),
-    allow(dead_code)
-  )]
+  #[allow(dead_code)]
   pub fn music_status_unavailable(&self, error: &str) -> String {
     super::format_template(self.music_status_unavailable, &[("error", error)])
   }

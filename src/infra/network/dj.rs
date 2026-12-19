@@ -10,27 +10,27 @@
 //! protocol text, independent of the user's interface language.
 
 use super::Network;
-#[cfg(any(feature = "mcp-server", feature = "ai-dj"))]
+#[cfg(feature = "mcp-server")]
 use crate::core::action::{Action, ActionOutcome};
 use crate::core::plugin_api::TrackInfo;
 use crate::infra::dj::resolve::{self, ResolveReport};
-#[cfg(any(feature = "mcp-server", feature = "ai-dj"))]
+#[cfg(feature = "mcp-server")]
 use crate::infra::dj::{
   exec::ToolRequest,
   tools::{DjToolCall, QueueItem, ToolOutcome},
 };
 use crate::infra::dj::{library, DjLibrary, DjLine, DjSuggestion};
-#[cfg(any(feature = "mcp-server", feature = "ai-dj"))]
+#[cfg(feature = "mcp-server")]
 use crate::infra::dj::{DjTurn, RefillProgress, TurnKind, MAX_BATCH};
 use crate::infra::network::IoEvent;
 use rspotify::model::track::FullTrack;
-#[cfg(any(feature = "mcp-server", feature = "ai-dj"))]
+#[cfg(feature = "mcp-server")]
 use serde_json::{json, Value};
 use std::collections::HashSet;
-#[cfg(all(test, any(feature = "mcp-server", feature = "ai-dj")))]
+#[cfg(all(test, feature = "mcp-server"))]
 use tokio::sync::oneshot;
 
-#[cfg(any(feature = "mcp-server", feature = "ai-dj"))]
+#[cfg(feature = "mcp-server")]
 fn artist_names(artists: &[rspotify::model::SimplifiedArtist]) -> String {
   artists
     .iter()
@@ -40,7 +40,7 @@ fn artist_names(artists: &[rspotify::model::SimplifiedArtist]) -> String {
 }
 
 /// `1. title [uri]` lines for tool text.
-#[cfg(any(feature = "mcp-server", feature = "ai-dj"))]
+#[cfg(feature = "mcp-server")]
 fn numbered(items: &[serde_json::Value]) -> String {
   items
     .iter()
@@ -58,7 +58,7 @@ fn numbered(items: &[serde_json::Value]) -> String {
 }
 
 /// The device a transfer goes to: an exact id, else a name in any case.
-#[cfg(any(feature = "mcp-server", feature = "ai-dj"))]
+#[cfg(feature = "mcp-server")]
 fn pick_device(
   devices: &[rspotify::model::device::Device],
   wanted: &str,
@@ -75,24 +75,12 @@ fn pick_device(
 }
 
 /// Reject known source failures before a start can interrupt current playback.
-#[cfg(any(feature = "mcp-server", feature = "ai-dj"))]
-fn play_now_source_error(
-  uri: &str,
-  subsonic_configured: bool,
-  qobuz_logged_in: bool,
-) -> Option<ToolOutcome> {
+#[cfg(feature = "mcp-server")]
+fn play_now_source_error(uri: &str) -> Option<ToolOutcome> {
   if let Some(feature) = crate::core::queue::missing_source_feature(uri) {
     return Some(ToolOutcome::error_localized(|strings| {
       strings.status.tools.missing_feature(feature, uri)
     }));
-  }
-  #[cfg(feature = "local-files")]
-  if uri.starts_with("file:") {
-    if let Err(error) = crate::infra::local::file_uri_to_path(uri) {
-      return Some(ToolOutcome::error_localized(|strings| {
-        strings.status.infra.local_uri_invalid(&error.to_string())
-      }));
-    }
   }
   #[cfg(feature = "youtube")]
   if uri.starts_with("youtube:") && crate::infra::youtube::video_id_from_uri(uri).is_err() {
@@ -100,38 +88,12 @@ fn play_now_source_error(
       strings.status.infra.youtube_uri_invalid
     }));
   }
-  if uri.starts_with("subsonic:") {
-    #[cfg(feature = "subsonic")]
-    if crate::infra::subsonic::track_id_from_uri(uri).map_or(true, str::is_empty) {
-      return Some(ToolOutcome::error_localized(|strings| {
-        strings.status.infra.subsonic_uri_invalid
-      }));
-    }
-    if !subsonic_configured {
-      return Some(ToolOutcome::error_localized(|strings| {
-        strings.status.infra.subsonic_no_server
-      }));
-    }
-  }
-  if uri.starts_with("qobuz:") {
-    #[cfg(feature = "qobuz")]
-    if crate::infra::qobuz::track_id_from_uri(uri).map_or(true, str::is_empty) {
-      return Some(ToolOutcome::error_localized(|strings| {
-        strings.status.infra.qobuz_uri_invalid
-      }));
-    }
-    if !qobuz_logged_in {
-      return Some(ToolOutcome::error_localized(|strings| {
-        strings.status.infra.qobuz_login_expired
-      }));
-    }
-  }
   None
 }
 
 /// The `search_tracks` answer for YouTube results. No `owned` mark: ownership
 /// is a Spotify-library notion, and the `youtube:` URIs say where they came from.
-#[cfg(all(feature = "youtube", any(feature = "mcp-server", feature = "ai-dj")))]
+#[cfg(all(feature = "youtube", feature = "mcp-server"))]
 fn youtube_search_outcome(query: &str, tracks: &[TrackInfo]) -> ToolOutcome {
   if tracks.is_empty() {
     return ToolOutcome::ok_localized(|strings| strings.status.tools.no_tracks(query));
@@ -170,7 +132,7 @@ fn youtube_search_outcome(query: &str, tracks: &[TrackInfo]) -> ToolOutcome {
 }
 
 /// The tool handlers behind `DjToolCall`, shared by both front doors.
-#[cfg(any(feature = "mcp-server", feature = "ai-dj"))]
+#[cfg(feature = "mcp-server")]
 impl Network {
   async fn queue_resolved_tracks(
     &self,
@@ -805,34 +767,12 @@ impl Network {
   }
 
   async fn dj_start_playback(&self, uri: &str, turn: Option<DjTurn>) -> Option<ToolOutcome> {
-    #[cfg(feature = "qobuz")]
-    let qobuz_logged_in =
-      !uri.starts_with("qobuz:") || crate::infra::qobuz::auth::current_token().is_some();
-    #[cfg(not(feature = "qobuz"))]
-    let qobuz_logged_in = false;
     let mut app = self.app.lock().await;
     if turn.is_some_and(|turn| !turn.is_current(&app)) {
       return Some(ToolOutcome::dropped());
     }
-    if let Some(error) = play_now_source_error(
-      uri,
-      app.user_config.behavior.subsonic_url.is_some(),
-      qobuz_logged_in,
-    ) {
+    if let Some(error) = play_now_source_error(uri) {
       return Some(error);
-    }
-    #[cfg(feature = "ai-dj")]
-    if turn.is_some() && app.dj.turn_kind == TurnKind::Refill {
-      let event = IoEvent::StartPlayback(None, Some(vec![uri.to_string()]), Some(0));
-      if !app.io_tx_clone().is_some_and(|tx| tx.send(event).is_ok()) {
-        return Some(ToolOutcome::error_localized(|strings| {
-          strings.status.tools.shutting_down
-        }));
-      }
-      if app.dj.refill_progress == RefillProgress::Waiting {
-        app.dj.refill_progress = RefillProgress::PlaybackRequested;
-      }
-      return None;
     }
     app.apply(Action::PlayUris {
       uris: vec![uri.to_string()],
@@ -906,7 +846,7 @@ impl Network {
   }
 }
 
-#[cfg(any(feature = "mcp-server", feature = "ai-dj"))]
+#[cfg(feature = "mcp-server")]
 fn track_label(track: &TrackInfo) -> String {
   if track.artists.is_empty() {
     track.name.clone()
@@ -915,7 +855,7 @@ fn track_label(track: &TrackInfo) -> String {
   }
 }
 
-#[cfg(any(feature = "mcp-server", feature = "ai-dj"))]
+#[cfg(feature = "mcp-server")]
 fn queue_errors(report: &ResolveReport, strings: &crate::core::i18n::Strings) -> Vec<String> {
   let mut reasons = Vec::new();
   let tools = &strings.status.tools;
@@ -940,7 +880,7 @@ fn queue_errors(report: &ResolveReport, strings: &crate::core::i18n::Strings) ->
 /// `"; "` between reasons: that is already the separator *within* a bucket, and a
 /// track label is `"Title — Artist"`, so neither semicolons nor dashes can
 /// separate the groups unambiguously.
-#[cfg(any(feature = "mcp-server", feature = "ai-dj"))]
+#[cfg(feature = "mcp-server")]
 fn nothing_queued_detail(report: &ResolveReport, strings: &crate::core::i18n::Strings) -> String {
   let s = &strings.status.tools;
   let mut reasons = Vec::new();
@@ -962,14 +902,14 @@ fn nothing_queued_detail(report: &ResolveReport, strings: &crate::core::i18n::St
 
 /// What `search_tracks` was able to work out about ownership for one page of
 /// results.
-#[cfg(any(feature = "mcp-server", feature = "ai-dj"))]
+#[cfg(feature = "mcp-server")]
 struct Ownership {
   /// Track IDs the listener already has.
   owned: HashSet<String>,
   playlists: PlaylistOwnership,
 }
 
-#[cfg(any(feature = "mcp-server", feature = "ai-dj"))]
+#[cfg(feature = "mcp-server")]
 enum PlaylistOwnership {
   Checked,
   IndexPending,
@@ -981,7 +921,7 @@ impl Network {
   /// Look up exact Spotify URIs so the queue shows real titles rather than raw
   /// URIs. Non-Spotify URIs are queued as-is, since only their own source can
   /// describe them.
-  #[cfg_attr(not(any(feature = "mcp-server", feature = "ai-dj")), allow(dead_code))]
+  #[cfg_attr(not(feature = "mcp-server"), allow(dead_code))]
   async fn tracks_for_uris(&self, uris: &[String]) -> ResolveReport {
     let mut report = ResolveReport::default();
 
@@ -1215,7 +1155,7 @@ impl Network {
 }
 
 /// Tests for the shared tool handlers, which exist under either front door.
-#[cfg(all(test, any(feature = "mcp-server", feature = "ai-dj")))]
+#[cfg(all(test, feature = "mcp-server"))]
 mod tests {
   use super::*;
   use crate::core::app::App;
@@ -1321,67 +1261,6 @@ mod tests {
     assert_eq!(
       network.app.lock().await.status_message(),
       Some(expected.as_str())
-    );
-  }
-
-  #[cfg(all(feature = "local-files", feature = "soloist"))]
-  #[tokio::test]
-  async fn dj_queue_reports_only_tracks_the_player_accepted() {
-    use crate::infra::soloist::{protocol::Event, SoloistLink};
-
-    let (mut network, events) = network_with_events();
-    let (link, _commands) = SoloistLink::test_pair("soloist-device");
-    {
-      let mut app = network.app.lock().await;
-      app.spotify_connected = true;
-      app.install_soloist_link(link.clone());
-      app.apply_soloist_event(
-        &link,
-        &Event::Auth {
-          logged_in: true,
-          is_active: false,
-        },
-      );
-      assert!(app.spotify_external_device_active() && app.soloist_is_target());
-    }
-    let body = serde_json::to_string(&crate::core::test_helpers::full_track(
-      TEST_TRACK_ID,
-      "Spotify Pick",
-    ))
-    .unwrap();
-    let (login, _fake, request, release) = spotify_reply("200 OK", body).await;
-    release.send(()).unwrap();
-    network.spotify = Some(login);
-    let spotify = format!("spotify:track:{TEST_TRACK_ID}");
-    let file = "file:/music/pick.flac";
-    let items = vec![QueueItem::Uri(spotify.clone()), QueueItem::Uri(file.into())];
-    let outcome = network.dj_queue(items, false, Vec::new(), None).await;
-    assert!(request.await.unwrap().starts_with("GET /v1/tracks/"));
-    assert!(!outcome.is_error, "{}", outcome.text);
-    assert!(
-      outcome
-        .text
-        .starts_with("Queued 1 track(s):\nSpotify Pick — Test Artist"),
-      "{}",
-      outcome.text
-    );
-    let data = outcome.structured.unwrap();
-    assert_eq!(data["queued"], json!(["Spotify Pick — Test Artist"]));
-    assert_eq!(data["refused"], json!([file]));
-    assert!(matches!(events.try_recv(), Ok(IoEvent::AddItemToQueue(uri)) if uri == spotify));
-    {
-      let app = network.app.lock().await;
-      assert!(app.native_queue.is_empty() && app.dj.queued_uris.is_empty());
-      assert_eq!(app.status_message(), Some("DJ: queued 1"));
-    }
-
-    let outcome = network
-      .dj_queue(vec![QueueItem::Uri(file.into())], false, Vec::new(), None)
-      .await;
-    assert!(
-      outcome.is_error && outcome.text.contains(file),
-      "{}",
-      outcome.text
     );
   }
 
@@ -1533,12 +1412,7 @@ mod tests {
 
   #[tokio::test]
   async fn play_now_reports_missing_source_features_without_dispatching() {
-    for uri in [
-      "file:/music/a.flac",
-      "subsonic:track:1",
-      "youtube:abc",
-      "qobuz:track:1",
-    ] {
+    for uri in ["youtube:abc"] {
       let Some(feature) = crate::core::queue::missing_source_feature(uri) else {
         continue;
       };
@@ -1559,92 +1433,15 @@ mod tests {
     }
   }
 
-  #[cfg(feature = "local-files")]
-  #[tokio::test]
-  async fn play_now_requests_an_off_screen_track_without_claiming_it_started() {
-    let (network, events) = network_with_events();
-    let uri = "file:/music/off-screen.flac";
-    let outcome = Network::answer_dj_tool_call_without_spotify(
-      &network.app,
-      DjToolCall::PlayNow { uri: uri.into() },
-      None,
-    )
-    .await;
-
-    // No pump is running: the reply can only acknowledge the queued request.
-    assert!(!outcome.is_error, "{}", outcome.text);
-    assert_eq!(outcome.text, format!("Asked the player to start {uri}. Playback has not been confirmed; use get_now_playing to check."));
-    assert!(
-      matches!(events.try_recv(), Ok(IoEvent::StartPlayback(None, Some(uris), Some(0))) if uris == [uri])
-    );
-    assert!(matches!(
-      events.try_recv(),
-      Err(std::sync::mpsc::TryRecvError::Empty)
-    ));
-  }
-
-  #[cfg(feature = "subsonic")]
-  #[tokio::test]
-  async fn play_now_reports_an_unconfigured_subsonic_source_without_dispatching() {
-    let (network, events) = network_with_events();
-    let outcome = Network::answer_dj_tool_call_without_spotify(
-      &network.app,
-      DjToolCall::PlayNow {
-        uri: "subsonic:track:1".into(),
-      },
-      None,
-    )
-    .await;
-
-    assert!(outcome.is_error);
-    assert_eq!(
-      outcome.text,
-      crate::core::i18n::EN.status.infra.subsonic_no_server
-    );
-    assert!(matches!(
-      events.try_recv(),
-      Err(std::sync::mpsc::TryRecvError::Empty)
-    ));
-    assert!(play_now_source_error("subsonic:track:1", true, false).is_none());
-  }
-
-  #[cfg(feature = "qobuz")]
-  #[test]
-  fn play_now_requires_a_qobuz_login_before_requesting_playback() {
-    // Pass readiness facts rather than changing the process-wide login cache.
-    let outcome = play_now_source_error("qobuz:track:51628161", false, false).unwrap();
-    assert!(outcome.is_error);
-    assert_eq!(
-      outcome.text,
-      crate::core::i18n::EN.status.infra.qobuz_login_expired
-    );
-    assert!(play_now_source_error("qobuz:track:51628161", false, true).is_none());
-  }
-
-  #[cfg(any(
-    feature = "local-files",
-    feature = "youtube",
-    feature = "subsonic",
-    feature = "qobuz"
-  ))]
+  #[cfg(feature = "youtube")]
   #[test]
   fn play_now_reports_malformed_uris_for_compiled_sources() {
     let cases: &[(&str, &str)] = &[
-      #[cfg(feature = "local-files")]
-      ("file://[", "Invalid local file URI"),
       #[cfg(feature = "youtube")]
       ("youtube:id&x=1", "Invalid YouTube URI"),
-      #[cfg(feature = "subsonic")]
-      ("subsonic:album:1", "Invalid Subsonic track URI"),
-      #[cfg(feature = "subsonic")]
-      ("subsonic:track:", "Invalid Subsonic track URI"),
-      #[cfg(feature = "qobuz")]
-      ("qobuz:album:1", "Invalid Qobuz track URI"),
-      #[cfg(feature = "qobuz")]
-      ("qobuz:track:", "Invalid Qobuz track URI"),
     ];
     for (uri, message) in cases {
-      let outcome = play_now_source_error(uri, true, true).unwrap();
+      let outcome = play_now_source_error(uri).unwrap();
       assert!(outcome.is_error, "{uri}");
       assert!(outcome.text.contains(message), "{}", outcome.text);
     }
@@ -1756,48 +1553,6 @@ mod tests {
     assert!(rx.await.is_ok());
   }
 
-  #[cfg(feature = "local-files")]
-  fn local_batch() -> DjToolCall {
-    DjToolCall::QueueTracks {
-      items: vec![QueueItem::Uri("file:/music/a.flac".into())],
-      exclude_owned: true,
-      extra_skip_keys: Vec::new(),
-    }
-  }
-
-  #[cfg(feature = "local-files")]
-  #[tokio::test]
-  async fn a_batch_with_no_spotify_item_queues_without_a_session_or_a_crawl() {
-    let app = Arc::new(Mutex::new(App::default()));
-
-    let outcome = Network::answer_dj_tool_call_without_spotify(&app, local_batch(), None).await;
-
-    assert!(!outcome.is_error, "{}", outcome.text);
-    assert!(outcome.text.contains("Queued 1"), "{}", outcome.text);
-    assert!(
-      outcome.text.contains("only checks Spotify"),
-      "{}",
-      outcome.text
-    );
-    let app = app.lock().await;
-    assert!(app.dj.library.is_none() && !app.dj.library_indexing);
-    assert_eq!(app.native_queue.len(), 1);
-  }
-
-  #[cfg(feature = "local-files")]
-  #[tokio::test]
-  async fn a_call_whose_caller_gave_up_runs_nothing() {
-    let mut network = unauthenticated_network().await;
-    let (tx, rx) = oneshot::channel();
-    drop(rx);
-
-    network
-      .run_dj_tool_call(ToolRequest::new(local_batch(), tx, None))
-      .await;
-
-    assert_eq!(network.app.lock().await.native_queue.len(), 0);
-  }
-
   #[tokio::test]
   async fn uris_that_are_not_tracks_are_reported_rather_than_fabricated() {
     // These reach no network: the point is that they never become a TrackInfo.
@@ -1850,10 +1605,7 @@ mod tests {
     // and a build without it would queue a row that can never play while telling
     // the agent it succeeded.
     let network = unauthenticated_network().await;
-    let uris: Vec<String> = ["file:/music/a.flac", "subsonic:track:1", "youtube:abc"]
-      .iter()
-      .map(|uri| uri.to_string())
-      .collect();
+    let uris: Vec<String> = ["youtube:abc"].iter().map(|uri| uri.to_string()).collect();
     let ResolveReport {
       resolved,
       unresolved: missing,
@@ -1944,26 +1696,6 @@ mod tests {
     assert!(!nothing_queued_detail(&ResolveReport::default(), &crate::core::i18n::EN).is_empty());
   }
 
-  #[tokio::test]
-  async fn a_radio_uri_is_reported_as_a_stream_rather_than_queued_as_a_track() {
-    // A live stream is not a finite track, and `add_track_to_native_queue`
-    // rejects it — so queueing one would leave a row that can never advance.
-    // The reason has to say *stream*: told "not found", the model learns the
-    // station does not exist and goes looking for another spelling.
-    let network = unauthenticated_network().await;
-    let ResolveReport {
-      resolved,
-      unresolved: missing,
-      ..
-    } = network.tracks_for_uris(&["radio:somafm".to_string()]).await;
-    assert!(resolved.is_empty(), "{resolved:?}");
-    assert_eq!(missing.len(), 1);
-    assert!(
-      missing[0].contains("a radio stream, not a track"),
-      "{missing:?}"
-    );
-  }
-
   /// `play_now`'s URI gate lives in `tools::parse_call`, which is the only
   /// producer of `DjToolCall::PlayNow`, so `dj_play_now` never sees a URI that
   /// is not a single playable track. This pins that the two stay joined up:
@@ -2008,937 +1740,3 @@ mod tests {
 // ---------------------------------------------------------------------------
 // The in-TUI DJ
 // ---------------------------------------------------------------------------
-
-#[cfg(feature = "ai-dj")]
-mod in_tui {
-  use super::*;
-  use crate::core::app::App;
-  use crate::infra::dj::agent::{Turn, TurnOutcome};
-  use crate::infra::dj::brain::DjBrain;
-  use crate::infra::dj::exec::AppExecutor;
-  use crate::infra::dj::session;
-  use crate::infra::dj::{AskDjRequest, DjState, QUEUE_LOW_WATER};
-  use std::sync::Arc;
-  use std::time::Instant;
-
-  impl Network {
-    /// Service lane: run one DJ turn.
-    ///
-    /// The turn loop lives in `dj::agent`; this assembles what it needs and
-    /// reports how it ended. Tool calls that need the catalogue go down the
-    /// Spotify lane from inside the loop, because this lane's `Network` has no
-    /// Spotify client.
-    ///
-    /// Writes no `you` line: the handler already pushed what the listener typed,
-    /// synchronously, so it is on screen while this lane is still waiting on the
-    /// brain. See `AskDjRequest::extra_instruction`.
-    pub async fn ask_dj(&mut self, request: AskDjRequest) {
-      let mut id = DjTurn {
-        generation: request.generation,
-        seq: request.turn_seq,
-      };
-      let Some(outcome) = self.run_turn(&request, &mut id).await.transpose() else {
-        return;
-      };
-      let mut app = self.app.lock().await;
-      let current = id.is_current(&app);
-      app.dj.finish_turn(id.seq);
-      if !current {
-        return;
-      }
-      let refill = (app.dj.turn_kind == TurnKind::Refill).then_some(app.dj.refill_progress);
-      if refill == Some(RefillProgress::Reset) || matches!(&outcome, Ok(turn) if turn.abandoned) {
-        return;
-      }
-      let playback_requested = refill == Some(RefillProgress::PlaybackRequested);
-      if playback_requested {
-        app.dj.reset_refill_backoff();
-      }
-      let failed_refill = refill == Some(RefillProgress::Waiting);
-      let spotify_wait = self.rate_gate.rate_limit_deadline();
-      match outcome {
-        Ok(turn) => {
-          if failed_refill {
-            let reason = turn
-              .tool_error
-              .map(|error| error.display_text(app.language()).to_string());
-            record_empty_refill(&mut app, reason, spotify_wait);
-            return;
-          }
-          // The listener's words only become the standing auto-queue direction
-          // when the turn actually did something. Otherwise "what did I play last
-          // week?" would silently steer every later refill. A vibe the model set
-          // itself is more considered than the raw sentence, so it wins.
-          if turn.acted && !turn.vibe_set {
-            if let Some(vibe) = request.vibe_on_success {
-              app.dj.vibe = Some(vibe);
-              app.dj.bump_revision();
-            }
-          }
-          // A refill happens while the listener is on another screen, so the
-          // transcript is not a surface they can see. The interactive case is
-          // deliberately left transcript-only.
-          if request.must_act && !playback_requested {
-            if turn.acted || refill == Some(RefillProgress::Queued) {
-              let strings = app.strings();
-              app.set_status_message(strings.status.infra.dj_topped_up.to_string(), 5);
-            } else {
-              // A turn that had to queue and did not is a failure, not a quiet
-              // success. A vibe shift has just *emptied* the queue, and with
-              // auto-queue off nothing retries — so saying nothing leaves the
-              // listener with silence and no explanation.
-              let message = app.strings().status.infra.dj_nothing_queued;
-              app.dj.push_line(DjLine::system(message));
-              app.set_error_status_message(message.to_string(), 6);
-            }
-          }
-        }
-        Err(e) => {
-          log::warn!("DJ: turn failed: {e}");
-          // Naming the backend matters when several are configurable: "DJ error"
-          // alone does not say whether to check the CLI or the key.
-          let backend = session::build_brain(&app.user_config.behavior)
-            .map(|brain| brain.label())
-            .unwrap_or("DJ");
-          let message = app.strings().status.infra.dj_error(backend, &e.to_string());
-          if failed_refill {
-            record_empty_refill(&mut app, Some(message), spotify_wait);
-            return;
-          }
-          app.dj.push_line(DjLine::system(message.clone()));
-          // A toast, never `handle_error` — that pushes a modal error page over
-          // whatever the user was doing.
-          app.set_error_status_message(message, 8);
-        }
-      }
-    }
-
-    async fn run_turn(
-      &mut self,
-      request: &AskDjRequest,
-      id: &mut DjTurn,
-    ) -> anyhow::Result<Option<TurnOutcome>> {
-      let (brain, io_tx): (DjBrain, _) = {
-        let mut app = self.app.lock().await;
-        if !id.is_current(&app) {
-          log::debug!("DJ: dropping a stale turn before it starts");
-          app.dj.finish_turn(id.seq);
-          return Ok(None);
-        }
-        if app.dj.turn_kind == TurnKind::Refill {
-          if let Some(until) = self.rate_gate.rate_limit_deadline() {
-            app.dj.refill_retry_at = app.dj.refill_retry_at.max(Some(until));
-            app.dj.finish_turn(id.seq);
-            return Ok(None);
-          }
-        }
-        (
-          session::build_brain(&app.user_config.behavior)?,
-          app.io_tx_clone(),
-        )
-      };
-      let Some(io_tx) = io_tx else {
-        anyhow::bail!("no event channel available");
-      };
-      let context = session::turn_context(&self.app, request.extra_instruction.as_deref()).await?;
-      // Silent: the DJ transcript already shows every call, so the MCP front
-      // door's status-bar announcements would be duplicated and misattributed.
-      let executor = AppExecutor::silent(Arc::clone(&self.app), io_tx);
-
-      let mut turn = Turn {
-        app: &self.app,
-        brain: &brain,
-        context: &context,
-        executor: &executor,
-        id: *id,
-        must_act: request.must_act,
-      };
-      let outcome = turn.run().await;
-      *id = turn.id;
-      outcome.map(Some)
-    }
-
-    /// Service lane: refill the queue because it is running low.
-    pub async fn dj_top_up(&mut self, generation: u64, turn_seq: u64) {
-      self
-        .ask_dj(AskDjRequest {
-          extra_instruction: None,
-          generation,
-          // Nobody is watching a refill, so it may not stop to ask anything.
-          must_act: true,
-          vibe_on_success: None,
-          turn_seq,
-        })
-        .await;
-    }
-  }
-
-  fn record_empty_refill(app: &mut App, reason: Option<String>, spotify_wait: Option<Instant>) {
-    if app.dj.failed_refill(Instant::now()) {
-      let strings = &app.strings().status.infra;
-      let reason = reason.as_deref().unwrap_or(strings.dj_refill_empty);
-      let message = strings.dj_auto_queue_stopped(app.dj.refill_failures as usize, reason);
-      app.dj.push_line(DjLine::system(message.clone()));
-      app.dj.refill_stop_status = Some(message.clone());
-      app.set_error_status_message(message, 8);
-    } else {
-      app.dj.refill_retry_at = app.dj.refill_retry_at.max(spotify_wait);
-      // Intermediate attempts stay in the transcript. Only the final failure
-      // takes over the status bar, so errors cannot monopolize it on every tick.
-      let reason = reason.unwrap_or_else(|| app.strings().status.infra.dj_refill_empty.into());
-      app.dj.push_line(DjLine::system(reason));
-    }
-  }
-
-  /// Refill when auto-queue is on, the DJ is idle, the native queue is low,
-  /// and both the local retry delay and shared Spotify rate limit have elapsed.
-  ///
-  /// External Spotify Connect and Apple Music use their own queues, so the
-  /// native queue's length cannot guide refills while they own playback.
-  pub fn wants_top_up(
-    queue_len: usize,
-    dj: &DjState,
-    playback_elsewhere: bool,
-    spotify_wait: Option<Instant>,
-  ) -> bool {
-    !playback_elsewhere
-      && dj.auto_queue
-      && !dj.thinking
-      && queue_len <= QUEUE_LOW_WATER
-      && dj
-        .refill_retry_at
-        .max(spotify_wait)
-        .is_none_or(|at| Instant::now() >= at)
-  }
-
-  #[cfg(test)]
-  mod tests {
-    use super::*;
-    use crate::core::app::App;
-
-    #[tokio::test]
-    async fn a_stale_dj_refill_cannot_publish_resolved_tracks() {
-      for replaced in [false, true] {
-        let (network, app) = network_with_app().await;
-        let mut app = app.lock().await;
-        app.dj.auto_queue = true;
-        let turn = DjTurn {
-          generation: app.dj.generation,
-          seq: app.dj.begin_turn(TurnKind::Refill),
-        };
-        let mut report = ResolveReport {
-          resolved: vec![TrackInfo::from(&crate::core::test_helpers::full_track(
-            "0000000000000000000001",
-            "Pick",
-          ))],
-          ..ResolveReport::default()
-        };
-        let publish = network.queue_resolved_tracks(&mut report, Some(turn));
-        tokio::pin!(publish);
-        assert!(futures::poll!(&mut publish).is_pending());
-        if replaced {
-          app.dj.begin_turn(TurnKind::Refill);
-        } else {
-          app.dj.bump_generation();
-        }
-        drop(app);
-
-        assert_eq!(publish.await, None);
-        let app = network.app.lock().await;
-        assert!(app.native_queue.is_empty());
-        assert_eq!(app.dj.refill_progress, RefillProgress::Waiting);
-        assert!(app.status_message().is_none());
-      }
-    }
-
-    #[test]
-    fn reenabling_auto_queue_dismisses_only_the_dj_stop_error() {
-      for replacement in [None, Some("Playback error")] {
-        let mut app = App::default();
-        app.dj.auto_queue = true;
-        app.dj.refill_failures = crate::infra::dj::REFILL_FAILURE_LIMIT - 1;
-        record_empty_refill(&mut app, None, None);
-        assert!(app.status_message_is_error());
-        if let Some(message) = replacement {
-          app.set_error_status_message(message, 8);
-        }
-        app.apply(Action::ToggleDjAutoQueue);
-        assert_eq!(app.status_message_is_error(), replacement.is_some());
-        assert_eq!(
-          app.status_message(),
-          replacement.or(Some(app.strings().status.app.dj_auto_queue_on))
-        );
-      }
-    }
-
-    #[test]
-    fn dj_shutdown_messages_render_each_reason_in_all_languages() {
-      use crate::core::i18n::Language;
-
-      let tool_error =
-        ToolOutcome::error_localized(|strings| strings.status.tools.catalogue_unavailable);
-      for (language, expected) in [
-        (
-          Language::En,
-          [
-            "DJ auto-queue stopped after 5 failed refills. DJ error (agent CLI): usage limit reached. Re-enable auto-queue to try again.",
-            "DJ auto-queue stopped after 5 failed refills. spotatui has no Spotify session, so the catalogue is unavailable. Log in from the spotatui UI, then try again. Re-enable auto-queue to try again.",
-            "DJ auto-queue stopped after 5 failed refills. No tracks were queued. Re-enable auto-queue to try again.",
-          ],
-        ),
-        (
-          Language::ZhHans,
-          [
-            "DJ 自动补充队列连续 5 次失败，已关闭。DJ 错误（agent CLI）：usage limit reached。请重新开启自动补充队列以重试。",
-            "DJ 自动补充队列连续 5 次失败，已关闭。spotatui 尚未登录 Spotify，无法访问曲库。请在 spotatui 界面中登录后重试。请重新开启自动补充队列以重试。",
-            "DJ 自动补充队列连续 5 次失败，已关闭。这次未加入任何曲目。请重新开启自动补充队列以重试。",
-          ],
-        ),
-        (
-          Language::ZhHant,
-          [
-            "DJ 自動補充佇列連續 5 次失敗，已關閉。DJ 錯誤（agent CLI）：usage limit reached。請重新開啟自動補充佇列以重試。",
-            "DJ 自動補充佇列連續 5 次失敗，已關閉。spotatui 尚未登入 Spotify，無法存取曲庫。請在 spotatui 介面中登入後重試。請重新開啟自動補充佇列以重試。",
-            "DJ 自動補充佇列連續 5 次失敗，已關閉。這次未加入任何曲目。請重新開啟自動補充佇列以重試。",
-          ],
-        ),
-      ] {
-        let strings = &language.strings().status.infra;
-        let reasons = [
-          Some(strings.dj_error("agent CLI", "usage limit reached")),
-          Some(tool_error.display_text(language).to_string()),
-          None,
-        ];
-        for (reason, expected) in reasons.into_iter().zip(expected) {
-          let mut app = App::default();
-          app.user_config.behavior.language = language;
-          app.refresh_language();
-          app.dj.auto_queue = true;
-          record_empty_refill(&mut app, reason.clone(), None);
-          assert_eq!(
-            app.dj.transcript.last().unwrap().text,
-            reason.as_deref().unwrap_or(strings.dj_refill_empty),
-          );
-          assert!(app.status_message().is_none());
-
-          app.dj.refill_failures = crate::infra::dj::REFILL_FAILURE_LIMIT - 1;
-          record_empty_refill(&mut app, reason, None);
-          assert!(!app.dj.auto_queue);
-          assert_eq!(app.status_message(), Some(expected));
-          assert!(app.status_message_is_error());
-          assert_eq!(app.dj.transcript.last().unwrap().text, expected);
-        }
-      }
-    }
-
-    /// A `Network` with no Spotify client, plus the `App` it shares.
-    async fn network_with_app() -> (Network, std::sync::Arc<tokio::sync::Mutex<App>>) {
-      let (tx, rx) = std::sync::mpsc::channel();
-      // Leaked deliberately: dropping the receiver would make every dispatch fail
-      // as "shutting down", which is not the state under test.
-      std::mem::forget(rx);
-      let app = std::sync::Arc::new(tokio::sync::Mutex::new(App::new(
-        tx,
-        crate::core::user_config::UserConfig::new(),
-        Some(std::time::SystemTime::now()),
-      )));
-      let network = Network::new(None, &app);
-      (network, app)
-    }
-
-    /// A stub agent CLI that answers with words and never calls a tool.
-    #[cfg(unix)]
-    fn say_only_stub() -> std::path::PathBuf {
-      use std::os::unix::fs::PermissionsExt;
-      static STUB: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-      STUB
-        .get_or_init(|| {
-          let dir =
-            std::env::temp_dir().join(format!("spotatui-turn-stub-{}", std::process::id()));
-          std::fs::create_dir_all(&dir).unwrap();
-          let path = dir.join("say-only");
-          std::fs::write(
-            &path,
-            "#!/bin/sh\ncat >/dev/null\necho '{\"say\":\"What sort of mood?\",\"tool_calls\":[]}'\n",
-          )
-          .unwrap();
-          std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-          path
-        })
-        .clone()
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_vibe_shift_that_queues_nothing_reports_the_failure_immediately() {
-      // A vibe shift drops the DJ's queued tracks *first*, so a turn that then
-      // queues nothing leaves the listener in silence. With auto-queue off there
-      // is no tick to retry it either, so this message is the only signal.
-      let (mut network, app) = network_with_app().await;
-      let turn_seq = {
-        let mut app = app.lock().await;
-        app.user_config.behavior.dj_agent_command =
-          vec![say_only_stub().to_string_lossy().to_string()];
-        app.user_config.behavior.dj_agent_prompt_via = Some("stdin".to_string());
-        app.dj.begin_turn(crate::infra::dj::TurnKind::Ask)
-      };
-
-      network
-        .ask_dj(AskDjRequest {
-          extra_instruction: None,
-          generation: 0,
-          must_act: true,
-          vibe_on_success: None,
-          turn_seq,
-        })
-        .await;
-
-      let app = app.lock().await;
-      assert!(!app.dj.thinking, "the flag has to be released either way");
-      let transcript: Vec<&str> = app
-        .dj
-        .transcript
-        .iter()
-        .map(|line| line.text.as_str())
-        .collect();
-      assert!(
-        transcript.iter().any(|t| t.contains("nothing was queued")),
-        "{transcript:?}"
-      );
-      assert!(
-        app.status_message_is_error(),
-        "and it is reported as a failure"
-      );
-    }
-
-    #[cfg(unix)]
-    fn refill_stub(
-      body: &str,
-    ) -> (
-      Network,
-      std::sync::mpsc::Receiver<IoEvent>,
-      tempfile::TempDir,
-    ) {
-      let stub = tempfile::tempdir().unwrap();
-      let path = stub.path().join("fake-agent");
-      std::fs::write(
-        &path,
-        format!("cat >/dev/null\necho run >> \"$(dirname \"$0\")/calls\"\n{body}\n"),
-      )
-      .unwrap();
-      let (tx, rx) = std::sync::mpsc::channel();
-      let mut config = crate::core::user_config::UserConfig::new();
-      config.behavior.dj_backend = "agent_cli".into();
-      // The shell reads the script. Direct exec can fail if a concurrent fork
-      // inherited a writable descriptor for the file.
-      config.behavior.dj_agent_command = vec!["/bin/sh".into(), path.to_string_lossy().into()];
-      config.behavior.dj_agent_prompt_via = Some("stdin".into());
-      let app = Arc::new(tokio::sync::Mutex::new(App::new(tx, config, None)));
-      (Network::new(None, &app), rx, stub)
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_dispatched_dj_refill_waits_for_a_new_spotify_rate_limit_window() {
-      use std::time::Duration;
-
-      let (mut network, _events, stub) = refill_stub(r#"echo '{"tool_calls":[]}'"#);
-      network.rate_gate = Default::default();
-      let seq = {
-        let mut app = network.app.lock().await;
-        app.dj.auto_queue = true;
-        app.dj.refill_failures = 1;
-        app.dj.begin_turn(TurnKind::Refill)
-      };
-      network.rate_gate.rate_limit_for(Duration::from_secs(60));
-      let deadline = network.rate_gate.rate_limit_deadline().unwrap();
-
-      network.dj_top_up(0, seq).await;
-
-      let app = network.app.lock().await;
-      assert!(
-        !stub.path().join("calls").exists(),
-        "the refill must wait before calling the brain"
-      );
-      assert!(app.dj.auto_queue && !app.dj.thinking);
-      assert_eq!(app.dj.refill_failures, 1);
-      assert_eq!(app.dj.refill_retry_at, Some(deadline));
-      assert!(app.dj.transcript.is_empty());
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_failed_spotify_refill_reports_why_it_could_not_queue() {
-      use super::super::tests::{spotify_reply, TEST_TRACK_ID};
-
-      let named = json!([{"title":"Pick","artist":"Test Artist"}]);
-      let uri = json!([{"uri":format!("spotify:track:{TEST_TRACK_ID}")}]);
-      let track = serde_json::to_string(&crate::core::test_helpers::full_track(
-        TEST_TRACK_ID,
-        "Pick",
-      ))
-      .unwrap();
-      let mut cases = vec![
-        (
-          "429 Too Many Requests",
-          "{}",
-          "/v1/search?",
-          &named,
-          false,
-          "rate limited by Spotify",
-        ),
-        (
-          "200 OK",
-          r#"{"tracks":{"items":[],"href":"","limit":5,"offset":0,"next":null,"previous":null,"total":0}}"#,
-          "/v1/search?",
-          &named,
-          false,
-          "Could not find: Pick",
-        ),
-        (
-          "429 Too Many Requests",
-          "{}",
-          "/v1/tracks/",
-          &uri,
-          false,
-          "rate limited by Spotify",
-        ),
-        (
-          "404 Not Found",
-          "{}",
-          "/v1/tracks/",
-          &uri,
-          false,
-          "Could not find: spotify:track:",
-        ),
-        (
-          "503 Service Unavailable",
-          "catalogue unavailable",
-          "/v1/tracks/",
-          &uri,
-          false,
-          "Search failed:",
-        ),
-        (
-          "503 Service Unavailable",
-          "library unavailable",
-          "/v1/me ",
-          &uri,
-          true,
-          "library unavailable",
-        ),
-      ];
-      if !cfg!(feature = "streaming") {
-        cases.push((
-          "200 OK",
-          &track,
-          "/v1/tracks/",
-          &uri,
-          false,
-          "native queue needs the `streaming` feature",
-        ));
-      }
-      for (status, body, path, tracks, exclude_owned, reason) in cases {
-        let call = json!({"tool_calls":[{"name":"queue_tracks","arguments":{"tracks":tracks,"exclude_owned":exclude_owned}}]});
-        let (mut service, events, _stub) = refill_stub(&format!(
-          r#"if [ "$(wc -l < "$(dirname "$0")/calls")" -eq 1 ]; then echo '{call}'; else echo '{{"say":"Done.","tool_calls":[]}}'; fi"#
-        ));
-        let (login, _fake, request, release) = spotify_reply(status, body.into()).await;
-        release.send(()).unwrap();
-        service.rate_gate = Default::default();
-        let mut lane = service.spotify_lane_network();
-        lane.spotify = Some(login);
-        let app = Arc::clone(&service.app);
-        let seq = {
-          let mut app = app.lock().await;
-          app.user_config.behavior.ytdlp_path = Some("/nonexistent/spotatui-test/yt-dlp".into());
-          app.dj.auto_queue = true;
-          app.dj.begin_turn(TurnKind::Refill)
-        };
-        let tool = async {
-          loop {
-            if let Ok(IoEvent::DjToolCall(request)) = events.try_recv() {
-              lane.run_dj_tool_call(*request).await;
-              break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-          }
-        };
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-          tokio::join!(service.dj_top_up(0, seq), tool);
-        })
-        .await
-        .unwrap();
-        assert!(request.await.unwrap().starts_with(&format!("GET {path}")));
-
-        let window = lane.rate_gate.rate_limit_deadline();
-        let app = app.lock().await;
-        let message = &app.dj.transcript.last().unwrap().text;
-        assert!(message.contains(reason), "{message}");
-        assert!(app.native_queue.is_empty() && app.status_message().is_none());
-        assert!(!app.dj.library_indexing);
-        assert_eq!(app.dj.refill_failures, 1);
-        assert_eq!(window.is_some(), status.starts_with("429"));
-        if let Some(until) = window {
-          assert!(!message.contains("Could not find"), "{message}");
-          assert!(app.dj.refill_retry_at.is_some_and(|retry| retry >= until));
-        }
-      }
-    }
-
-    #[cfg(unix)]
-    async fn failed_refill_waits_before_retrying(body: &str, expected_calls: usize, reason: &str) {
-      let (mut service, rx, stub) = refill_stub(body);
-      let app = Arc::clone(&service.app);
-      app.lock().await.dj.auto_queue = true;
-      let mut spotify_lane = Network::new(None, &app);
-      for attempt in 1..=crate::infra::dj::REFILL_FAILURE_LIMIT {
-        let (generation, turn_seq) = {
-          let mut app = app.lock().await;
-          assert!(wants_top_up(0, &app.dj, false, None));
-          let seq = app.dj.begin_turn(crate::infra::dj::TurnKind::Refill);
-          (app.dj.generation, seq)
-        };
-        let tools = async {
-          loop {
-            while let Ok(event) = rx.try_recv() {
-              if let IoEvent::DjToolCall(request) = event {
-                spotify_lane.run_dj_tool_call(*request).await;
-              }
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-          }
-        };
-        tokio::select! {
-          () = service.dj_top_up(generation, turn_seq) => {},
-          () = tools => unreachable!(),
-          () = tokio::time::sleep(std::time::Duration::from_secs(10)) => panic!("fake refill timed out"),
-        }
-        let calls = std::fs::read_to_string(stub.path().join("calls")).unwrap();
-        assert_eq!(calls.lines().count(), expected_calls * usize::from(attempt));
-        let mut app = app.lock().await;
-        assert!(app.native_queue.is_empty());
-        assert!(!app.dj.thinking);
-        assert_eq!(app.dj.refill_failures, attempt);
-        assert!(app
-          .dj
-          .transcript
-          .iter()
-          .any(|line| line.text.contains(reason)));
-        assert!(
-          !wants_top_up(0, &app.dj, false, None),
-          "a failed refill must not launch another agent on the next tick"
-        );
-        if attempt < crate::infra::dj::REFILL_FAILURE_LIMIT {
-          assert!(app.dj.auto_queue);
-          assert!(
-            !app.status_message_is_error(),
-            "only stopping raises an error toast"
-          );
-          // Advance the deadline rather than sleeping through the backoff.
-          app.dj.refill_retry_at = Some(std::time::Instant::now());
-        } else {
-          assert!(!app.dj.auto_queue);
-          let status = app.status_message().unwrap();
-          assert!(status.contains("auto-queue stopped"), "{status}");
-          assert!(status.contains(reason), "{status}");
-          assert!(app.status_message_is_error());
-          assert_eq!(
-            app
-              .dj
-              .transcript
-              .iter()
-              .filter(|line| line.text.contains("auto-queue stopped"))
-              .count(),
-            1
-          );
-        }
-      }
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn dj_auto_queue_backs_off_when_the_agent_cli_hits_its_usage_limit() {
-      failed_refill_waits_before_retrying(
-        "echo 'usage limit reached' >&2; exit 1",
-        1,
-        "usage limit reached",
-      )
-      .await;
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn failed_queue_tools_supply_the_reason_when_auto_queue_stops() {
-      for (tracks, reason) in [
-        (r#"[{"uri":"spotify:track:abc"}]"#, "no Spotify session"),
-        ("[]", "Invalid arguments"),
-      ] {
-        failed_refill_waits_before_retrying(
-          &format!(r#"echo '{{"tool_calls":[{{"name":"queue_tracks","arguments":{{"tracks":{tracks}}}}}]}}'"#),
-          crate::infra::dj::agent::MAX_STEPS_MUST_ACT,
-          reason,
-        )
-        .await;
-      }
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn dj_auto_queue_backs_off_when_the_model_only_talks_or_changes_the_vibe() {
-      failed_refill_waits_before_retrying(
-        r#"echo '{"say":"No matches.","tool_calls":[]}'"#,
-        1,
-        "No tracks were queued",
-      )
-      .await;
-      failed_refill_waits_before_retrying(
-        r#"echo '{"tool_calls":[{"name":"set_dj_vibe","arguments":{"vibe":"quiet"}}]}'"#,
-        crate::infra::dj::agent::MAX_STEPS_MUST_ACT,
-        "No tracks were queued",
-      )
-      .await;
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_stale_dj_refill_failure_leaves_newer_retry_and_progress_state_untouched() {
-      let failures = crate::infra::dj::REFILL_FAILURE_LIMIT - 1;
-      for (action, expected_failures, expected_progress, replacement) in [
-        (
-          Action::SetDjVibe(Some("quiet".into())),
-          failures,
-          RefillProgress::Waiting,
-          false,
-        ),
-        (Action::ToggleDjAutoQueue, 0, RefillProgress::Queued, true),
-        (Action::ClearQueue, 0, RefillProgress::Reset, false),
-      ] {
-        let (mut network, _events, stub) = refill_stub(
-          r#"
-        touch "$(dirname "$0")/ready"
-        while [ ! -e "$(dirname "$0")/release" ]; do sleep 0.01; done
-        echo 'usage limit reached' >&2
-        exit 1
-      "#,
-        );
-        let app = Arc::clone(&network.app);
-        let newer_retry_at = Instant::now() + std::time::Duration::from_secs(60);
-        let seq = {
-          let mut app = app.lock().await;
-          app.dj.auto_queue = true;
-          app.dj.refill_failures = failures;
-          app.dj.begin_turn(crate::infra::dj::TurnKind::Refill)
-        };
-        let listener = async {
-          while !stub.path().join("ready").exists() {
-            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-          }
-          let mut app = app.lock().await;
-          app.apply(action);
-          if replacement {
-            app.apply(Action::ToggleDjAutoQueue);
-            app.dj.step = Some((1, 2));
-            app.dj.refill_retry_at = Some(newer_retry_at);
-            app.dj.refill_progress = RefillProgress::Queued;
-          }
-          std::fs::write(stub.path().join("release"), b"").unwrap();
-        };
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-          tokio::join!(network.dj_top_up(0, seq), listener);
-        })
-        .await
-        .unwrap();
-        let app = app.lock().await;
-        assert!(app.dj.auto_queue);
-        assert_eq!(
-          app.dj.thinking, replacement,
-          "only a replacement keeps the progress flag"
-        );
-        assert_eq!(app.dj.step, replacement.then_some((1, 2)));
-        assert_eq!(app.dj.refill_failures, expected_failures);
-        assert_eq!(
-          app.dj.refill_retry_at,
-          replacement.then_some(newer_retry_at)
-        );
-        assert_eq!(app.dj.refill_progress, expected_progress);
-        assert!(!app.status_message_is_error());
-      }
-    }
-
-    #[cfg(all(unix, feature = "local-files"))]
-    #[tokio::test]
-    async fn a_dj_refill_resets_backoff_only_for_new_tracks_or_playback_requests() {
-      let uri = "file:///dj-test.flac";
-      for (play_now, already_queued, fail_followup) in [
-        (false, false, false),
-        (false, false, true),
-        (false, true, false),
-        (true, false, false),
-        (true, false, true),
-      ] {
-        let call = if play_now {
-          json!({"name":"play_now","arguments":{"uri":uri}})
-        } else {
-          json!({"name":"queue_tracks","arguments":{"tracks":[{"uri":uri}]}})
-        };
-        let step = format!("echo '{}'", json!({"tool_calls":[call]}));
-        let followup = if fail_followup {
-          "echo 'usage limit reached' >&2; exit 1"
-        } else if play_now {
-          r#"echo '{"say":"Done.","tool_calls":[]}'"#
-        } else {
-          &step
-        };
-        let (mut network, events, _stub) = refill_stub(&format!(
-          r#"if [ "$(wc -l < "$(dirname "$0")/calls")" -eq 1 ]; then {step}; else {followup}; fi"#
-        ));
-        let app = Arc::clone(&network.app);
-        let seq = {
-          let mut app = app.lock().await;
-          app.dj.auto_queue = true;
-          if already_queued {
-            app.apply(Action::QueueTrack(
-              serde_json::from_value(json!({
-                "uri":uri, "name":"Manual pick", "artists":[], "album":"", "duration_ms":0
-              }))
-              .unwrap(),
-            ));
-            app.clear_status_message();
-          }
-          app.dj.failed_refill(Instant::now());
-          app.dj.begin_turn(TurnKind::Refill)
-        };
-        network.dj_top_up(0, seq).await;
-        if play_now {
-          assert!(matches!(
-            events.try_recv(),
-            Ok(IoEvent::StartPlayback(None, Some(uris), Some(0))) if uris == [uri]
-          ));
-        }
-        let app = app.lock().await;
-        assert_eq!(app.native_queue.len(), usize::from(!play_now));
-        assert_eq!(app.dj.refill_failures, if already_queued { 2 } else { 0 });
-        assert_eq!(app.dj.refill_retry_at.is_some(), already_queued);
-        assert!(app.dj.auto_queue);
-        assert!(!app.dj.thinking);
-        if fail_followup {
-          assert!(app
-            .status_message()
-            .unwrap()
-            .contains("usage limit reached"));
-        } else if play_now || already_queued {
-          assert!(app.status_message().is_none());
-        } else {
-          assert_eq!(
-            app.status_message(),
-            Some(app.strings().status.infra.dj_topped_up)
-          );
-        }
-        if already_queued {
-          assert!(app
-            .dj
-            .transcript
-            .last()
-            .unwrap()
-            .text
-            .contains("Already queued"));
-        }
-      }
-    }
-
-    #[test]
-    fn top_up_is_wanted_only_when_enabled_idle_and_low() {
-      let mut dj = DjState {
-        auto_queue: true,
-        ..DjState::default()
-      };
-      assert!(
-        wants_top_up(0, &dj, false, None),
-        "an empty queue wants a refill"
-      );
-      assert!(
-        wants_top_up(QUEUE_LOW_WATER, &dj, false, None),
-        "at the watermark"
-      );
-      assert!(
-        !wants_top_up(QUEUE_LOW_WATER + 1, &dj, false, None),
-        "above it"
-      );
-
-      let now = Instant::now();
-      assert!(
-        wants_top_up(0, &dj, false, Some(now)),
-        "the shared window has expired"
-      );
-      assert!(
-        !wants_top_up(
-          0,
-          &dj,
-          false,
-          Some(now + std::time::Duration::from_secs(60))
-        ),
-        "Spotify is rate limiting requests"
-      );
-
-      dj.thinking = true;
-      assert!(
-        !wants_top_up(0, &dj, false, None),
-        "must not stack refills while one is in flight"
-      );
-
-      dj.thinking = false;
-      dj.auto_queue = false;
-      assert!(!wants_top_up(0, &dj, false, None), "DJ off means no refill");
-    }
-
-    #[test]
-    fn no_refill_while_an_external_spotify_device_owns_playback() {
-      // On an external Connect device, queued Spotify tracks are diverted to the
-      // Web API queue and `native_queue` stays empty — so a length of 0 is not
-      // "out of runway", and refilling on it queues a batch per brain call
-      // forever.
-      let dj = DjState {
-        auto_queue: true,
-        ..DjState::default()
-      };
-      assert!(
-        !wants_top_up(0, &dj, true, None),
-        "an empty native queue proves nothing on a remote device"
-      );
-      assert!(
-        wants_top_up(0, &dj, false, None),
-        "and refills resume once playback is back on this device"
-      );
-    }
-
-    #[tokio::test]
-    async fn a_stale_top_up_releases_the_progress_flag_before_bailing() {
-      // The `finish_turn` in that bail is load-bearing, not tidiness: the
-      // dispatcher already set `thinking`, and `wants_top_up` gates on it, so a
-      // bail that skipped it would stop auto-queue for the rest of the session
-      // with nothing on screen to explain why.
-      let (mut network, app) = network_with_app().await;
-      let turn_seq = {
-        let mut app = app.lock().await;
-        app.dj.auto_queue = true;
-        let turn_seq = app.dj.begin_turn(crate::infra::dj::TurnKind::Refill);
-        // The listener moved on while the refill was in flight.
-        app.dj.bump_generation();
-        turn_seq
-      };
-
-      network.dj_top_up(0, turn_seq).await;
-
-      let app = app.lock().await;
-      assert!(
-        !app.dj.thinking,
-        "a dropped refill must not wedge auto-queue"
-      );
-      assert!(wants_top_up(0, &app.dj, false, None));
-    }
-  }
-}
-
-#[cfg(feature = "ai-dj")]
-pub use in_tui::wants_top_up;

@@ -1,6 +1,4 @@
 use super::common_key_events;
-#[cfg(feature = "local-files")]
-use crate::core::action::LibraryTarget;
 use crate::core::app::App;
 use crate::core::{action::Action, app::SidebarBlock};
 use crate::tui::event::Key;
@@ -50,23 +48,7 @@ pub(super) fn activate_selected(app: &mut App) {
     return;
   };
 
-  #[cfg(feature = "local-files")]
-  if target == LibraryTarget::LocalFiles {
-    open_local_source(app);
-    return;
-  }
   app.apply(Action::OpenLibrary(target));
-}
-
-/// Doubles as the "switch to Local source" shortcut: it flips the active source
-/// so the sidebar re-scopes to local folders, then opens the browser. The
-/// sidebar cursor resets are presentation state and stay in the TUI.
-#[cfg(feature = "local-files")]
-fn open_local_source(app: &mut App) {
-  app.view.selected_playlist_index = Some(0);
-  app.view.local_playlists_index = 0;
-  app.apply(Action::SelectSource(Source::Local));
-  app.apply(Action::OpenLibrary(LibraryTarget::LocalFiles));
 }
 
 #[cfg(test)]
@@ -154,20 +136,6 @@ mod tests {
       app.library_rows()[app.library_cursor()],
       LibraryTarget::Podcasts
     );
-  }
-
-  #[cfg(feature = "local-files")]
-  #[test]
-  fn enter_on_local_files_switches_source_and_opens_the_browser() {
-    let (mut app, rx) = app_selecting(LibraryTarget::LocalFiles, Some(SystemTime::now()));
-    let _dir = seed_state_path(&mut app);
-    handler(Key::Enter, &mut app);
-    assert_eq!(app.active_source, Source::Local);
-    assert_eq!(app.runtime_state.active_source, Source::Local);
-    assert_eq!(app.get_current_route().id, RouteId::LocalBrowser);
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetLocalPlaylists)));
-    assert_eq!(app.view.selected_playlist_index, Some(0));
-    assert_eq!(app.view.local_playlists_index, 0);
   }
 
   // This also applies to playlist block

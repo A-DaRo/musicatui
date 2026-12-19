@@ -334,33 +334,4 @@ mod tests {
     assert!(super::finish_startup_pending(&mut app, newer));
     assert!(!app.native_backend_pending);
   }
-
-  #[cfg(all(
-    feature = "soloist",
-    not(all(target_os = "macos", target_arch = "x86_64"))
-  ))]
-  #[test]
-  fn a_soloist_switch_keeps_its_pending_flag_and_skips_startup_replay() {
-    use crate::core::user_config::{PlaybackEngine, UserConfig};
-    use std::sync::mpsc::channel;
-    use std::time::SystemTime;
-
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.native_backend_pending = true;
-    let generation = app.begin_native_recovery();
-
-    // Soloist takes over the pending flag without bumping the recovery generation.
-    app.user_config.behavior.enable_streaming = true;
-    app.user_config.behavior.playback_engine = PlaybackEngine::Soloist;
-    assert!(app.apply_playback_engine().is_some());
-    assert!(app.native_backend_pending);
-    assert_eq!(app.native_recovery_generation(), generation);
-
-    assert!(!super::finish_startup_pending(&mut app, generation));
-    assert!(
-      app.native_backend_pending,
-      "Soloist owns the pending flag now"
-    );
-  }
 }

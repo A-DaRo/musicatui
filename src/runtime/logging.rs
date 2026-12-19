@@ -101,7 +101,7 @@ macro_rules! feature_list {
   ($($feature:literal),* $(,)?) => {
     /// The compiled feature list for the startup header. Kept as one flat list
     /// (source features included) rather than a separate "enabled sources"
-    /// field — a bug reporter just needs to see `local-files`/`subsonic`/... in
+    /// field — a bug reporter just needs to see the source features in
     /// the same place as everything else.
     pub(super) fn compiled_features() -> Vec<&'static str> {
       let mut features = Vec::new();
@@ -118,30 +118,23 @@ macro_rules! feature_list {
   };
 }
 
-// Every `[features]` entry except the `default` and `all-sources` aliases, whose
-// members are listed one by one. `every_cargo_feature_is_in_the_startup_header`
+// Every `[features]` entry except the `default` alias, whose members are
+// listed one by one. `every_cargo_feature_is_in_the_startup_header`
 // fails when a feature is added to `Cargo.toml` without a line here.
 feature_list![
   "tui",
   "spotify-session",
   "streaming",
-  "soloist",
-  "apple-music",
   "audio-viz",
   "audio-viz-cpal",
   "cover-art",
   "art-decode",
   "scripting",
   "mcp-server",
-  "ai-dj",
   "dj-core",
   "mpris",
   "discord-rpc",
-  "local-files",
-  "subsonic",
-  "internet-radio",
   "youtube",
-  "qobuz",
   "audio-decode",
   "audio-decode-queue",
   "queue",

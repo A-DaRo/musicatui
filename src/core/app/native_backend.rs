@@ -128,11 +128,6 @@ impl App {
   /// every build so callers need no `#[cfg(feature = "soloist")]`.
   #[cfg(feature = "streaming")]
   pub(crate) fn native_engine_still_selected(&self) -> bool {
-    #[cfg(feature = "soloist")]
-    {
-      !self.soloist_engine_selected()
-    }
-    #[cfg(not(feature = "soloist"))]
     {
       true
     }
@@ -244,7 +239,7 @@ impl App {
   /// `App::restart_soloist`). Exists in every build so the `Action` arm
   /// needs no `#[cfg]`.
   pub fn reconnect_native_streaming(&mut self) {
-    if self.apple_music_owns_playback() || self.active_decoded_source() {
+    if self.active_decoded_source() {
       self.set_status_message(self.strings().status.app.another_source_playing, 4);
       return;
     }
@@ -256,11 +251,6 @@ impl App {
       }
       if self.streaming_recovery_tx.is_some() && !self.soloist_engine_installed() {
         self.reconnect_native_backend();
-        return;
-      }
-      #[cfg(feature = "soloist")]
-      if self.soloist_engine_selected() && self.user_config.behavior.enable_streaming {
-        self.restart_soloist();
         return;
       }
     }
@@ -441,12 +431,6 @@ impl App {
     }
     // A rebuild may have started before Music took over. Park it, so an
     // explicit Spotify start later reacquires it instead of it resuming now.
-    if self.apple_music_owns_playback() {
-      self.park_native_backend();
-      self.native_parked = true;
-      self.native_backend_pending = false;
-      return false;
-    }
     if self.native_parked && !self.native_should_drive() {
       return false;
     }
@@ -511,7 +495,7 @@ impl App {
     shuffle: bool,
   ) {
     use crate::core::user_config::StartupBehavior;
-    if self.pending_start_playback.is_some() || self.apple_music_owns_playback() {
+    if self.pending_start_playback.is_some() {
       return;
     }
     match behavior {

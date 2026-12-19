@@ -379,7 +379,7 @@ mod tests {
     let state_dir = tempfile::tempdir().unwrap();
     app.state_path = Some(state_dir.path().join("state.yml"));
     let stale_rev = app.source_revision();
-    app.set_active_source(crate::core::source::Source::Radio);
+    app.set_active_source(crate::core::source::Source::Bandcamp);
     let app = Arc::new(Mutex::new(app));
     let mut network = Network::new(None, &app);
 

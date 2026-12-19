@@ -613,7 +613,7 @@ mod tests {
         .count(),
       1
     );
-    app.active_source = Source::Local;
+    app.active_source = Source::YouTube;
     app.open_playlist_folder(0);
     assert_eq!(
       sidebar_names(&app),
@@ -1087,7 +1087,7 @@ mod tests {
       assert_eq!(sidebar_names(&app)[row - 1], name);
     }
     // A source switch must not move that source's playlist cursor.
-    app.active_source = Source::Local;
+    app.active_source = Source::YouTube;
     app.view.selected_playlist_index = Some(7);
     app.set_playlist_last_listens(PlaylistLastListens::new());
     assert_eq!(app.view.selected_playlist_index, Some(7));
@@ -1195,7 +1195,7 @@ mod tests {
   #[test]
   fn community_pin_hidden_under_non_spotify_source() {
     let app = App {
-      active_source: Source::Local,
+      active_source: Source::YouTube,
       ..Default::default()
     };
     assert!(!app.community_pin_visible());

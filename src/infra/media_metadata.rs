@@ -18,7 +18,6 @@ pub enum PlaybackSource {
   NativeContext,
   NativeRawList,
   ExternalDevice,
-  AppleMusic,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,29 +65,6 @@ fn playback_snapshot_with(
   app: &App,
   _strings: Option<&crate::core::i18n::Strings>,
 ) -> Option<PlaybackSnapshot> {
-  if app.apple_music_owns_playback() {
-    let snapshot = app.apple_music_state().snapshot.as_ref()?;
-    let track = snapshot.track.as_ref()?;
-    return Some(PlaybackSnapshot {
-      metadata: PlaybackMetadata {
-        title: track.name.clone(),
-        artists: track.artists.clone(),
-        album: track.album.clone(),
-        image_url: None,
-        duration_ms: track.duration_ms as u32,
-      },
-      item_kind: PlaybackItemKind::Track,
-      item_id: None,
-      item_uri: track.uri.clone(),
-      context_uri: None,
-      source: PlaybackSource::AppleMusic,
-      progress_ms: app.apple_music_position_ms().into(),
-      is_playing: snapshot.playing,
-      is_live: false,
-      shuffle: false,
-      repeat: None,
-    });
-  }
   // A non-Spotify decoded source (local / subsonic / internet-radio / youtube)
   // owns the audio sink while its `*_playback` field is `Some`. Starting such a
   // source pauses or parks librespot and never clears the Spotify context, so
@@ -175,7 +151,7 @@ fn playback_snapshot_with(
   let context_uri = context
     .and_then(|ctx| ctx.context.as_ref())
     .map(|context| context.uri.clone());
-  let source = if app.is_streaming_active || app.soloist_is_target() {
+  let source = if app.is_streaming_active {
     match app.native_playback_origin.unwrap_or_else(|| {
       if context_uri.is_some() {
         NativePlaybackOrigin::Context
@@ -268,56 +244,6 @@ fn source_playback_snapshot(
     return None;
   }
 
-  #[cfg(feature = "local-files")]
-  if let Some(local) = app.local_playback.as_ref() {
-    return Some(source_snapshot(
-      snapshot_track_title(&local.name, local.generated_name, strings),
-      vec![local.artists.clone()],
-      local.album.clone(),
-      local.duration_ms as u32,
-      local.queue.get(local.index).cloned(),
-      // Local files carry embedded art (read via `extract_embedded_cover`), not
-      // a URL, so the snapshot's `image_url` stays `None`.
-      None,
-      local.player.position().as_millis(),
-      !local.player.is_paused(),
-      app,
-    ));
-  }
-
-  #[cfg(feature = "subsonic")]
-  if let Some(subsonic) = app.subsonic_playback.as_ref() {
-    let track = subsonic.tracks.get(subsonic.index)?;
-    return Some(source_snapshot(
-      track.name.clone(),
-      track.artists.clone(),
-      track.album.clone(),
-      track.duration_ms as u32,
-      track.uri.clone(),
-      track.image_url.clone(),
-      subsonic.player.position().as_millis(),
-      !subsonic.player.is_paused(),
-      app,
-    ));
-  }
-
-  #[cfg(feature = "qobuz")]
-  if let Some(qobuz) = app.qobuz_playback.as_ref() {
-    let track = qobuz.tracks.get(qobuz.index)?;
-    return Some(source_snapshot(
-      track.name.clone(),
-      track.artists.clone(),
-      track.album.clone(),
-      track.duration_ms as u32,
-      track.uri.clone(),
-      track.image_url.clone(),
-      qobuz.player.position().as_millis(),
-      // Until the new stream commits, the sink still holds the old track.
-      !qobuz.player.is_paused() && !qobuz.advancing,
-      app,
-    ));
-  }
-
   #[cfg(feature = "youtube")]
   if let Some(youtube) = app.youtube_playback.as_ref() {
     let track = youtube.tracks.get(youtube.index)?;
@@ -334,45 +260,10 @@ fn source_playback_snapshot(
     ));
   }
 
-  #[cfg(feature = "internet-radio")]
-  if let Some(radio) = app.radio_playback.as_ref() {
-    // Prefer the live ICY "Artist - Title" when the stream provides it; fall
-    // back to the station's own tags. A live stream has no track duration.
-    let artists = radio.now_playing_title().unwrap_or_else(|| {
-      if radio.station.artists.is_empty() {
-        radio.station.album.clone()
-      } else {
-        radio.station.artists.join(", ")
-      }
-    });
-    let mut snapshot = source_snapshot(
-      radio.station.name.clone(),
-      vec![artists],
-      radio.station.album.clone(),
-      0,
-      radio.station.uri.clone(),
-      // Live radio streams carry no per-track cover art.
-      None,
-      radio.player.position().as_millis(),
-      !radio.player.is_paused(),
-      app,
-    );
-    snapshot.is_live = true;
-    // Radio is an infinite stream with no queue: repeat/shuffle don't apply.
-    snapshot.shuffle = false;
-    snapshot.repeat = None;
-    return Some(snapshot);
-  }
-
   None
 }
 
-#[cfg(any(feature = "audio-decode", feature = "art-decode"))]
-fn is_subsonic(uri: &str) -> bool {
-  crate::core::queue::queue_item_source(uri) == crate::core::queue::QueueItemSource::Subsonic
-}
-
-/// The cover URL to fetch in this process; for Subsonic it carries the login, so it is not in the snapshot.
+/// The cover URL to fetch in this process.
 #[cfg(feature = "art-decode")]
 pub fn cover_fetch_url(app: &App, snapshot: &PlaybackSnapshot) -> Option<String> {
   if snapshot.metadata.image_url.is_some() {
@@ -384,15 +275,6 @@ pub fn cover_fetch_url(app: &App, snapshot: &PlaybackSnapshot) -> Option<String>
     if d.track.uri.as_deref() == Some(uri) {
       if let Some(url) = d.track.image_url.clone() {
         return Some(url);
-      }
-    }
-  }
-  #[cfg(feature = "subsonic")]
-  if is_subsonic(uri) {
-    if let Some(subsonic) = app.subsonic_playback.as_ref() {
-      let track = subsonic.current()?;
-      if track.uri.as_deref() == Some(uri) {
-        return track.image_url.clone();
       }
     }
   }
@@ -452,9 +334,6 @@ fn source_snapshot(
     RepeatMode::Context => RepeatState::Context,
     RepeatMode::Track => RepeatState::Track,
   };
-  // Discord, MPRIS, Now Playing, the desktop host and the cloud feed publish
-  // this field, and a Subsonic URL carries the login (`u`, `t`, `s`).
-  let image_url = image_url.filter(|_| !item_uri.as_deref().is_some_and(is_subsonic));
   PlaybackSnapshot {
     metadata: PlaybackMetadata {
       title,
@@ -551,51 +430,6 @@ fn matching_context_image_url(
   same_item.then_some(ctx_meta.image_url).flatten()
 }
 
-/// Static metadata for an active local-files playback session, decoupled from
-/// the live [`crate::infra::local::LocalPlaybackState`] (which embeds an audio
-/// device that cannot be constructed in a headless test). Used to drive the OS
-/// media integrations (MPRIS / macOS Now Playing) when a local file owns the
-/// playback session.
-///
-/// Compiled only when both the local-files source and an OS media integration
-/// that consumes it (MPRIS on Linux, Now Playing on macOS) are enabled, so
-/// other combos (e.g. local-files + discord-rpc alone) stay free of dead-code
-/// warnings under `-D warnings`.
-#[cfg(all(feature = "local-files", all(feature = "mpris", target_os = "linux")))]
-#[derive(Clone, Debug, PartialEq)]
-pub struct LocalMediaMetadata {
-  pub title: String,
-  pub artists: Vec<String>,
-  pub album: String,
-  pub duration_ms: u32,
-}
-
-/// Choose the metadata the OS media integration should display.
-///
-/// When a local file owns the playback session (`local` is `Some`), its static
-/// metadata wins so media keys / Now Playing follow local playback instead of
-/// the stale Spotify context. Otherwise the Spotify-derived `spotify` metadata
-/// (if any) is used.
-///
-/// This is a pure function over plain fields so it is unit-testable without a
-/// live D-Bus connection or an audio device.
-#[cfg(all(feature = "local-files", all(feature = "mpris", target_os = "linux")))]
-pub fn select_media_metadata(
-  local: Option<LocalMediaMetadata>,
-  spotify: Option<PlaybackMetadata>,
-) -> Option<PlaybackMetadata> {
-  match local {
-    Some(local) => Some(PlaybackMetadata {
-      title: local.title,
-      artists: local.artists,
-      album: local.album,
-      image_url: None,
-      duration_ms: local.duration_ms,
-    }),
-    None => spotify,
-  }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
   #[cfg(feature = "youtube")]
@@ -650,36 +484,6 @@ pub(crate) mod tests {
       crate::core::user_config::UserConfig::new(),
       Some(SystemTime::now()),
     )
-  }
-
-  /// A playing Subsonic track whose stored cover URL is the real authenticated one.
-  #[cfg(feature = "subsonic")]
-  pub(crate) fn subsonic_snapshot() -> PlaybackSnapshot {
-    let source = crate::infra::subsonic::SubsonicSource::new(
-      "http://music.example.com",
-      "alice",
-      String::new(),
-    );
-    source_snapshot(
-      "Track".to_string(),
-      vec!["Artist".to_string()],
-      "Album".to_string(),
-      180_000,
-      Some("subsonic:track:7".to_string()),
-      Some(source.cover_art_url("al-7")),
-      0,
-      true,
-      &app(),
-    )
-  }
-
-  #[cfg(feature = "subsonic")]
-  #[test]
-  fn subsonic_snapshot_publishes_no_cover_url_with_the_login() {
-    let url = subsonic_snapshot().metadata.image_url.unwrap_or_default();
-    for param in ["u=", "t=", "s="] {
-      assert!(!url.contains(param), "{url}");
-    }
   }
 
   #[cfg(feature = "audio-decode")]
@@ -1068,61 +872,6 @@ pub(crate) mod tests {
     app.claim_decoded_sink(crate::core::source::Source::YouTube);
 
     assert_eq!(current_playback_snapshot(&app), None);
-  }
-
-  #[cfg(all(feature = "local-files", all(feature = "mpris", target_os = "linux")))]
-  #[test]
-  fn local_metadata_is_selected_when_local_active() {
-    use super::{select_media_metadata, LocalMediaMetadata};
-
-    let local = LocalMediaMetadata {
-      title: "Local Song".to_string(),
-      artists: vec!["Local Artist".to_string()],
-      album: "Local Album".to_string(),
-      duration_ms: 200_000,
-    };
-    let spotify = PlaybackMetadata {
-      title: "Spotify Song".to_string(),
-      artists: vec!["Spotify Artist".to_string()],
-      album: "Spotify Album".to_string(),
-      image_url: Some("https://example.com/cover.jpg".to_string()),
-      duration_ms: 181_000,
-    };
-
-    let selected = select_media_metadata(Some(local), Some(spotify)).unwrap();
-
-    assert_eq!(selected.title, "Local Song");
-    assert_eq!(selected.artists, vec!["Local Artist"]);
-    assert_eq!(selected.album, "Local Album");
-    assert_eq!(selected.duration_ms, 200_000);
-    // Local sessions carry no album art URL.
-    assert_eq!(selected.image_url, None);
-  }
-
-  #[cfg(all(feature = "local-files", all(feature = "mpris", target_os = "linux")))]
-  #[test]
-  fn spotify_metadata_is_selected_when_local_inactive() {
-    use super::select_media_metadata;
-
-    let spotify = PlaybackMetadata {
-      title: "Spotify Song".to_string(),
-      artists: vec!["Spotify Artist".to_string()],
-      album: "Spotify Album".to_string(),
-      image_url: Some("https://example.com/cover.jpg".to_string()),
-      duration_ms: 181_000,
-    };
-
-    let selected = select_media_metadata(None, Some(spotify.clone())).unwrap();
-
-    assert_eq!(selected, spotify);
-  }
-
-  #[cfg(all(feature = "local-files", all(feature = "mpris", target_os = "linux")))]
-  #[test]
-  fn no_metadata_when_neither_source_active() {
-    use super::select_media_metadata;
-
-    assert_eq!(select_media_metadata(None, None), None);
   }
 
   #[cfg(all(feature = "art-decode", feature = "youtube"))]

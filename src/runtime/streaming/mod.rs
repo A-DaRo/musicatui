@@ -368,18 +368,6 @@ mod engine_tests {
   use crate::core::user_config::PlaybackEngine;
 
   #[test]
-  fn effective_engine_falls_back_when_soloist_is_not_compiled() {
-    assert_eq!(
-      effective_engine(PlaybackEngine::Soloist, false, false),
-      PlaybackEngine::Librespot
-    );
-    assert_eq!(
-      effective_engine(PlaybackEngine::Soloist, true, false),
-      PlaybackEngine::Soloist
-    );
-  }
-
-  #[test]
   fn effective_engine_picks_librespot_on_an_intel_mac() {
     assert_eq!(
       effective_engine(PlaybackEngine::Soloist, true, true),

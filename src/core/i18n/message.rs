@@ -1,11 +1,6 @@
 //! An error's presentation text stays separate from its English diagnostic.
 use super::Language;
-#[cfg(any(
-  test,
-  feature = "spotify-session",
-  feature = "dj-core",
-  all(feature = "apple-music", target_os = "macos")
-))]
+#[cfg(any(test, feature = "spotify-session", feature = "dj-core"))]
 use super::{Strings, EN, ZH_HANS, ZH_HANT};
 
 #[derive(Debug, Clone)]
@@ -16,12 +11,7 @@ pub(crate) struct LocalizedMessage {
 }
 
 impl LocalizedMessage {
-  #[cfg(any(
-    test,
-    feature = "spotify-session",
-    feature = "dj-core",
-    all(feature = "apple-music", target_os = "macos")
-  ))]
+  #[cfg(any(test, feature = "spotify-session", feature = "dj-core"))]
   pub(crate) fn new(render: impl Fn(&Strings) -> String) -> Self {
     Self {
       english: render(&EN),

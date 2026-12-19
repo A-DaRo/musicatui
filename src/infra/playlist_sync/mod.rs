@@ -19,10 +19,6 @@ use crate::core::playlist_sync::{Endpoint, SyncReason, SyncReport, SyncTrack};
 use crate::core::source::Source;
 use crate::infra::network::IoEvent;
 
-/// Candidates asked of a mirror's catalog for one master track.
-#[cfg(any(feature = "qobuz", feature = "subsonic"))]
-const CANDIDATE_LIMIT: u32 = 10;
-
 /// Everything a run needs from boot in order to open clients.
 pub struct SyncContext {
   spotify: Option<SpotifyLogin>,
@@ -106,10 +102,6 @@ impl SyncClients for SyncContext {
 /// The one client type a run uses; the three optional arms follow their source's feature.
 pub(crate) enum SourceClient {
   Spotify(Box<spotify::SpotifyClient>),
-  #[cfg(feature = "qobuz")]
-  Qobuz(crate::infra::qobuz::QobuzSource),
-  #[cfg(feature = "subsonic")]
-  Subsonic(crate::infra::subsonic::SubsonicSource),
   #[cfg(feature = "youtube")]
   YouTube(youtube::YouTubeSyncClient),
 }
@@ -118,18 +110,6 @@ impl SyncClient for SourceClient {
   async fn find_playlist(&self, name: &str) -> Result<Option<String>> {
     match self {
       SourceClient::Spotify(client) => client.find_playlist(name).await,
-      #[cfg(feature = "qobuz")]
-      SourceClient::Qobuz(source) => Ok(named_playlist(
-        &crate::core::source::MediaSource::playlists(source).await?,
-        "qobuz:playlist:",
-        name,
-      )),
-      #[cfg(feature = "subsonic")]
-      SourceClient::Subsonic(source) => Ok(named_playlist(
-        &crate::core::source::MediaSource::playlists(source).await?,
-        "subsonic:playlist:",
-        name,
-      )),
       #[cfg(feature = "youtube")]
       SourceClient::YouTube(client) => client.find_playlist(name).await,
     }
@@ -138,16 +118,6 @@ impl SyncClient for SourceClient {
   async fn create_playlist(&self, name: &str) -> Result<String> {
     match self {
       SourceClient::Spotify(client) => client.create_playlist(name).await,
-      #[cfg(feature = "qobuz")]
-      SourceClient::Qobuz(source) => Ok(format!(
-        "qobuz:playlist:{}",
-        source.create_playlist(name).await?
-      )),
-      #[cfg(feature = "subsonic")]
-      SourceClient::Subsonic(source) => Ok(format!(
-        "subsonic:playlist:{}",
-        source.create_playlist(name).await?
-      )),
       #[cfg(feature = "youtube")]
       SourceClient::YouTube(client) => client.create_playlist(name).await,
     }
@@ -156,10 +126,6 @@ impl SyncClient for SourceClient {
   async fn read_playlist(&self, playlist_uri: &str) -> Result<PlaylistRead> {
     match self {
       SourceClient::Spotify(client) => client.read_playlist(playlist_uri).await,
-      #[cfg(feature = "qobuz")]
-      SourceClient::Qobuz(source) => Ok(source.sync_playlist_tracks(playlist_uri).await?.into()),
-      #[cfg(feature = "subsonic")]
-      SourceClient::Subsonic(source) => Ok(source.sync_playlist_tracks(playlist_uri).await?.into()),
       #[cfg(feature = "youtube")]
       SourceClient::YouTube(client) => client.read_playlist(playlist_uri).await,
     }
@@ -168,26 +134,6 @@ impl SyncClient for SourceClient {
   async fn resolve(&self, target: &SyncTrack) -> Result<Option<SyncTrack>> {
     match self {
       SourceClient::Spotify(client) => client.resolve(target).await,
-      #[cfg(feature = "qobuz")]
-      SourceClient::Qobuz(source) => {
-        let found = source
-          .sync_search(&catalog_query(target), CANDIDATE_LIMIT)
-          .await?;
-        Ok(
-          crate::core::playlist_sync::pick_candidate(target, &found)
-            .map(|index| found[index].clone()),
-        )
-      }
-      #[cfg(feature = "subsonic")]
-      SourceClient::Subsonic(source) => {
-        let found = source
-          .sync_search(&catalog_query(target), CANDIDATE_LIMIT)
-          .await?;
-        Ok(
-          crate::core::playlist_sync::pick_candidate(target, &found)
-            .map(|index| found[index].clone()),
-        )
-      }
       #[cfg(feature = "youtube")]
       SourceClient::YouTube(client) => client.resolve(target).await,
     }
@@ -196,16 +142,6 @@ impl SyncClient for SourceClient {
   async fn add(&self, playlist_uri: &str, tracks: &[SyncTrack]) -> Result<()> {
     match self {
       SourceClient::Spotify(client) => client.add(playlist_uri, tracks).await,
-      #[cfg(feature = "qobuz")]
-      SourceClient::Qobuz(source) => {
-        crate::core::source::PlaylistWriter::add_tracks(source, playlist_uri, &keys_of(tracks))
-          .await
-      }
-      #[cfg(feature = "subsonic")]
-      SourceClient::Subsonic(source) => {
-        crate::core::source::PlaylistWriter::add_tracks(source, playlist_uri, &keys_of(tracks))
-          .await
-      }
       #[cfg(feature = "youtube")]
       SourceClient::YouTube(client) => client.add(playlist_uri, tracks).await,
     }
@@ -214,14 +150,6 @@ impl SyncClient for SourceClient {
   async fn remove(&self, playlist_uri: &str, keys: &[String]) -> Result<()> {
     match self {
       SourceClient::Spotify(client) => client.remove(playlist_uri, keys).await,
-      #[cfg(feature = "qobuz")]
-      SourceClient::Qobuz(source) => {
-        crate::core::source::PlaylistWriter::remove_tracks(source, playlist_uri, keys).await
-      }
-      #[cfg(feature = "subsonic")]
-      SourceClient::Subsonic(source) => {
-        crate::core::source::PlaylistWriter::remove_tracks(source, playlist_uri, keys).await
-      }
       #[cfg(feature = "youtube")]
       SourceClient::YouTube(client) => client.remove(playlist_uri, keys).await,
     }
@@ -233,21 +161,8 @@ pub(crate) fn same_name(left: &str, right: &str) -> bool {
   left.trim().eq_ignore_ascii_case(right.trim())
 }
 
-/// The first listed playlist under `prefix` named `name`, as a URI.
-#[cfg(any(feature = "qobuz", feature = "subsonic"))]
-fn named_playlist(
-  listing: &[crate::core::plugin_api::PlaylistInfo],
-  prefix: &str,
-  name: &str,
-) -> Option<String> {
-  listing
-    .iter()
-    .find(|playlist| playlist.uri.starts_with(prefix) && same_name(&playlist.name, name))
-    .map(|playlist| playlist.uri.clone())
-}
-
 /// The query a catalog search uses for one master track.
-#[cfg(any(feature = "qobuz", feature = "subsonic", feature = "youtube"))]
+#[cfg(feature = "youtube")]
 fn catalog_query(target: &SyncTrack) -> String {
   format!(
     "{} {}",
@@ -258,21 +173,13 @@ fn catalog_query(target: &SyncTrack) -> String {
   .to_string()
 }
 
-/// The source-native ids of `tracks`, which is what both playlist writers take.
-#[cfg(any(feature = "qobuz", feature = "subsonic"))]
-fn keys_of(tracks: &[SyncTrack]) -> Vec<String> {
-  tracks.iter().map(|track| track.key.clone()).collect()
-}
-
 /// The Cargo feature this build is missing to sync `source`, if any.
 pub(crate) fn missing_sync_feature(source: Source) -> Option<&'static str> {
   match source {
-    Source::Qobuz => (!cfg!(feature = "qobuz")).then_some("qobuz"),
-    Source::Subsonic => (!cfg!(feature = "subsonic")).then_some("subsonic"),
     Source::YouTube | Source::Bandcamp | Source::SoundCloud => {
       (!cfg!(feature = "youtube")).then_some("youtube")
     }
-    Source::Spotify | Source::Local | Source::Radio | Source::AppleMusic => None,
+    Source::Spotify => None,
   }
 }
 
@@ -283,14 +190,6 @@ pub(crate) async fn for_source(endpoint: &Endpoint, ctx: &SyncContext) -> Result
       .spotify
       .map(|_| SourceClient::Spotify(Box::new(spotify::SpotifyClient)))
       .ok_or_else(|| anyhow!(SyncReason::SpotifyNotConnected)),
-    #[cfg(feature = "qobuz")]
-    Source::Qobuz => Ok(SourceClient::Qobuz(
-      crate::infra::qobuz::dispatch::build_sync_source(&ctx.app).await?,
-    )),
-    #[cfg(feature = "subsonic")]
-    Source::Subsonic => Ok(SourceClient::Subsonic(
-      crate::infra::subsonic::dispatch::build_sync_source(&ctx.app).await?,
-    )),
     #[cfg(feature = "youtube")]
     Source::YouTube => Ok(SourceClient::YouTube(youtube::YouTubeSyncClient::new(
       crate::infra::youtube::dispatch::build_source(&ctx.app).await,
@@ -397,15 +296,8 @@ pub fn spawn_run(spotify: Option<SpotifyLogin>, app: Arc<Mutex<App>>, retry_unma
 fn refresh_playlists_event(source: Source) -> Option<IoEvent> {
   match source {
     Source::Spotify => Some(IoEvent::GetPlaylists),
-    Source::Qobuz => Some(IoEvent::GetQobuzPlaylists),
-    Source::Subsonic => Some(IoEvent::GetSubsonicPlaylists),
     // The YouTube client reloads the sidebar itself after every write.
-    Source::YouTube
-    | Source::Local
-    | Source::Radio
-    | Source::AppleMusic
-    | Source::Bandcamp
-    | Source::SoundCloud => None,
+    Source::YouTube | Source::Bandcamp | Source::SoundCloud => None,
   }
 }
 

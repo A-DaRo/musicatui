@@ -75,9 +75,7 @@ impl App {
   /// not drive the host's queue slot. A parked native backend has no Spotify
   /// playback to relay or follow.
   pub(crate) fn party_yields_to_local_playback(&self) -> bool {
-    self.apple_music_owns_playback()
-      || self.playback_owner().owns_local_sink()
-      || self.native_parked_here()
+    self.playback_owner().owns_local_sink() || self.native_parked_here()
   }
 
   /// A guest heard the host publish playback it can follow. No revision bump: nothing shows it.

@@ -45,11 +45,6 @@ impl ToolRequest {
 
 pub trait ToolExecutor {
   async fn call(&self, call: DjToolCall) -> ToolOutcome;
-
-  #[cfg(feature = "ai-dj")]
-  async fn call_in_turn(&self, call: DjToolCall, _turn: DjTurn) -> ToolOutcome {
-    self.call(call).await
-  }
 }
 
 /// Executes against the live player.
@@ -76,7 +71,7 @@ impl AppExecutor {
   }
 
   /// For the in-TUI DJ, which reports its own tool calls in the transcript.
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   pub fn silent(app: Arc<Mutex<App>>, io_tx: Sender<IoEvent>) -> Self {
     Self {
       app,
@@ -144,11 +139,6 @@ impl AppExecutor {
 impl ToolExecutor for AppExecutor {
   async fn call(&self, call: DjToolCall) -> ToolOutcome {
     self.execute(call, None).await
-  }
-
-  #[cfg(feature = "ai-dj")]
-  async fn call_in_turn(&self, call: DjToolCall, turn: DjTurn) -> ToolOutcome {
-    self.execute(call, Some(turn)).await
   }
 }
 
