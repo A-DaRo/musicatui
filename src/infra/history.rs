@@ -2454,7 +2454,6 @@ fn js_string(input: &str) -> String {
 mod tests {
   use super::*;
   use chrono::{FixedOffset, TimeZone};
-  use std::io::Read;
 
   #[test]
   fn listens_from_bandcamp_and_soundcloud_are_attributed_to_their_own_sources() {

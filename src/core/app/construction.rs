@@ -100,6 +100,23 @@ impl Default for App {
       // Settings defaults
       settings_items: Vec::new(),
       settings_saved_items: Vec::new(),
+      sleep_timer: None,
+      not_interested: {
+        #[cfg(test)]
+        {
+          Default::default()
+        }
+        #[cfg(not(test))]
+        {
+          crate::core::paths::app_state_dir()
+            .map(|d| {
+              crate::core::not_interested::NotInterested::load(&d.join("not_interested.json"))
+                .unwrap_or_default()
+            })
+            .unwrap_or_default()
+        }
+      },
+      last_not_interested: None,
       #[cfg(not(any(target_os = "android", target_os = "ios")))]
       keepawake: Default::default(),
       // Sort menu defaults

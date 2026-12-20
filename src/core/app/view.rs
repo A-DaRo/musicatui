@@ -119,6 +119,10 @@ pub struct ViewState {
   // Modal dialogs
   /// Whether the open exit prompt stops playback and quits (from `Q`) rather than detaching.
   pub exit_prompt_stops: bool,
+  /// Command palette (`:`) state.
+  pub palette_open: bool,
+  pub palette_query: String,
+  pub palette_cursor: usize,
   /// Which modal dialog is open, if any.
   pub dialog: Option<String>,
   /// The yes/no cursor of the open dialog.

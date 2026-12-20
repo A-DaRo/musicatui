@@ -185,39 +185,30 @@ history on `main`. Every change below is merged there.
 | Own defaults, no upstream calls | `chore/own-defaults` | Mixes, cross-feed and the MCP socket on by default; announcement feed, recap popup, Friends and cloud sync removed; old config and state files still load |
 | TUI harness and MCP driver tools | `test/tui-harness` | `tests/tui.rs` drives the real binary through its socket (home, help, search, quit, takeover, latency p95 about 7 ms); MCP tools `tui_screen`, `tui_press`, `tui_wait_for` |
 | Public README | none | Install (Nix, Cargo), use, sign-in, web pages, development, credits |
-| Repository cut-over | none | Public repo created and pushed; `old-origin` is the old fork; `upstream` and the merged branches removed |
+| Repository cut-over | none | Public repo created and pushed; `old-origin` and `upstream` removed |
+| Dependency updates | `chore/update-audio-and-colorgrad` | All six Dependabot PRs accepted (`rodio` 0.23, `cpal` 0.18, `colorgrad` 0.9, `mpris-server` 0.11, `tokio` 1.54.2, `install-nix-action` 32.1.1); `tui-bar-graph` replaced |
+| Docs rewrite | `docs/generic-setup` | Spotify-era `docs/` rewritten (`-1723` net lines); `sign-in.md`, `web-pages.md`, `music-picker.md` added; `ai-dj.md` and `android-tv-termux.md` deleted |
+| Keys and latency | `feat/keys-and-latency` | Approved key table, `Q` stop-and-quit / `q` detach-or-quit, `Esc` back, `L` like everywhere, `c` new playlist, `E` rename, collision check, `--play-file` removed, cached cross-playlists reads, dirty-flag redraw / 1 s idle tick |
+| `SiteClient` trait | `refactor/site-trait` | Shared trait over YouTube Music, SoundCloud and Bandcamp; `cross` and `crossfeed` migrated |
+| Automatic cross-link matcher | `feat/auto-cross-link` | Four-stage matcher helpers, calibration fixture, `musicatui cross eval`, `musicatui open-url`, `behavior.auto_cross_link`, `ffmpeg-headless` + desktop entry; auto-lookup wired on like and save with per-platform status |
+| ListenBrainz | `feat/listenbrainz` | Env/helper token client, offline FIFO queue, scrobble threshold, `playing_now`/listen spawned off the `App` lock from `Driver::tick` |
+| Extras | `feat/extras` | Command palette `:`, Not interested `N` (with 5 s artist escalation), sleep timer and stop-after-track with footer/fade, LRCLIB synced lyrics parser |
+| Recap iTunes removal | none | Dropped the iTunes cover lookup from `history.rs`; no Discord app id registered |
 
-Gate on `main`: clippy `-D warnings` clean on both feature sets; 2027 library tests and 12
-end-to-end tests on the default build, 1315 and 12 on the slim build.
+Gate on `main`: clippy `-D warnings` clean on both feature sets; 2048 library tests and 14
+end-to-end tests on the default build (50 ms p95 latency bound, command palette), 1333 and 14 on
+the slim build.
 
 ### Remaining
 
-In order:
-
-1. **Host change** (host repo branch `music-player-musicatui`, committed): lock the `musicatui`
-   input to the pushed `main`, build, diff the closure, then the host test ladder with
-   `nixos-rebuild test` (needs the user's sudo) and its verification rows, then switch and tag.
-2. **Old repository**: once the new host generation is accepted, the user archives or deletes
-   `A-DaRo/spotatui`; the `old-origin` remote goes with it.
-3. **Keys and latency** (`feat/keys-and-latency`): the approved key table, every key rebindable,
-   a collision test, `q detach` / `q quit` in the footer, `L` like everywhere, the `N` collision,
-   `--play-file` removed, and the lock-hold fixes listed in its design.
-4. **`Site` trait** (`refactor/site-trait`): one interface for search, metadata, stream URL and
-   links over the three sites, shared by the matcher, the recommender bridges and rematch.
-5. **Automatic cross-link matcher** (`feat/auto-cross-link`): page links and ISRC, MusicBrainz,
-   gated search, Chromaprint as the last resort; `musicatui open-url` as the `music-queue://`
-   handler; `musicatui cross eval` for calibration.
-6. **ListenBrainz** (`feat/listenbrainz`): scrobbles, stats, friends' listens, like/love sync.
-7. **Extras**: command palette, Not interested, synced lyrics (LRCLIB, already a dependency of
-   the lyrics view), sleep timer and stop after.
-8. **Docs** (`docs/generic-setup`): rewrite the Spotify-era `docs/` (installation still lists
-   desktop downloads that do not exist, configuration, themes, scripting), new logos or none.
-9. **Small decisions**: drop the iTunes cover lookup used only by the recap export; register a
-   Discord application of our own (presence shows the old name until then).
-
-Harness follow-ups, each with the feature that needs it: a stand-in mpv speaking the JSON IPC for
-playback tests, recorded HTTP fixtures, `insta` snapshots, the lock-hold check, and a latency
-bound of 50 ms under a slow network.
+1. **Host follow-ups**: switch `music-queue.sh` to `musicatui open-url` and drop `rescrobbled` in
+   `~/Projects/nixos-setup` once the new player commit is locked.
+2. **Deeper UI follow-ups** (optional enhancements on top of the merged modules): ListenBrainz
+   stats/friends view and love sync UI, live MusicBrainz/ffmpeg/`rusty-chromaprint` invocation in
+   the background cross-link runner, settings UI for managing suppressed Not interested entries,
+   and `Candidate.evidence` persistence.
+3. **Harness follow-ups**: stand-in `mpv` JSON IPC playback tests, recorded HTTP fixtures, `insta`
+   snapshots, and lock-hold check.
 
 Still to check by hand: closing the window while a song plays, then reattaching; browser sign-in
 against a real browser; the MCP `tui_*` tools against a live player; the Chinese strings for the
@@ -437,3 +428,12 @@ web-open settings.
   `StreamConfig`) and `colorgrad` 0.9.0 (`preset` feature); `tui-bar-graph` was replaced with a
   direct Braille bar renderer so `colorgrad` 0.8 and `csscolorparser` 0.8 are gone. Gate green on
   both feature sets.
+- 2026-12-20: merged `docs/generic-setup`, `feat/keys-and-latency`, `refactor/site-trait`,
+  `feat/auto-cross-link`, `feat/listenbrainz` and `feat/extras` into `main`; removed `old-origin`
+  and dropped the iTunes cover lookup (no Discord app id registered). Wired live automatic
+  cross-link lookups (on like and save, gated by `behavior.auto_cross_link`, per-platform status
+  messages), ListenBrainz `playing_now`/scrobble background tasks off `Driver::tick`, sleep timer
+  and stop-after-track with footer label, Not interested `N` on suggestions with 5 s artist
+  escalation, command palette `:` overlay (fixing `Esc` capture before global back), Home footer
+  `c new playlist` hints, and the 50 ms p95 latency bound in `tests/tui.rs`. Gate green on both
+  feature sets (`2048` + `14` default, `1333` + `14` slim).

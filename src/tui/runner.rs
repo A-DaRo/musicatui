@@ -78,6 +78,9 @@ fn import_prompt_captures_key_before_back(app: &App) -> bool {
 /// its route popped instead of receiving the key, however well its own handler
 /// copes with it.
 fn key_reaches_handlers_before_back(app: &App, key: Key) -> bool {
+  if app.view.palette_open {
+    return true;
+  }
   if player_find_captures_key_before_back(app) {
     return true;
   }
@@ -183,6 +186,11 @@ fn draw_frame(f: &mut ratatui::Frame<'_>, app: &mut App, active_block: ActiveBlo
   // Plugin popup overlays every screen.
   ui::draw_plugin_popup(f, app);
 
+  // Command palette (`:`) overlay.
+  if app.view.palette_open {
+    draw_command_palette(f, app);
+  }
+
   // Cursor management lives inside the frame: ratatui shows and moves the
   // terminal cursor when a widget requests a position and hides it when
   // none does. The old post-draw hide/show pair ran on every animation
@@ -191,6 +199,57 @@ fn draw_frame(f: &mut ratatui::Frame<'_>, app: &mut App, active_block: ActiveBlo
   if let Some(position) = frame_cursor_position(app, active_block) {
     f.set_cursor_position(position);
   }
+}
+
+fn draw_command_palette(f: &mut ratatui::Frame<'_>, app: &App) {
+  use ratatui::{
+    layout::Rect,
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, Borders, Clear, Paragraph},
+  };
+  let area = f.area();
+  let width = area.width.clamp(20, 60);
+  let height = area.height.clamp(6, 14);
+  let x = area.x + (area.width.saturating_sub(width)) / 2;
+  let y = area.y + (area.height.saturating_sub(height)) / 2;
+  let popup = Rect::new(x, y, width, height);
+  f.render_widget(Clear, popup);
+
+  let entries = handlers::palette_entries();
+  let ranked = crate::core::palette::rank_entries(&entries, &app.view.palette_query);
+  let mut lines = vec![Line::from(vec![
+    Span::styled(": ", Style::default().fg(app.user_config.theme.hint.into())),
+    Span::raw(app.view.palette_query.clone()),
+  ])];
+  let max_rows = height.saturating_sub(3) as usize;
+  for (idx, entry) in ranked.iter().take(max_rows).enumerate() {
+    let selected = idx == app.view.palette_cursor;
+    let style = if selected {
+      Style::default()
+        .fg(app.user_config.theme.active.into())
+        .add_modifier(Modifier::BOLD)
+    } else {
+      Style::default().fg(app.user_config.theme.text.into())
+    };
+    let text = if entry.key_hint.is_empty() {
+      format!("{} {}", if selected { ">" } else { " " }, entry.label)
+    } else {
+      format!(
+        "{} {} [{}]",
+        if selected { ">" } else { " " },
+        entry.label,
+        entry.key_hint
+      )
+    };
+    lines.push(Line::styled(text, style));
+  }
+  let block = Block::default()
+    .title(" Command Palette ")
+    .borders(Borders::ALL)
+    .border_style(Style::default().fg(app.user_config.theme.active.into()))
+    .style(Style::default().bg(app.user_config.theme.background.into()));
+  f.render_widget(Paragraph::new(lines).block(block), popup);
 }
 
 /// Store the size of the frame to draw and update what depends on it.

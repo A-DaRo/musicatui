@@ -313,9 +313,15 @@ pub struct App {
   /// Whether the current `lyrics` carry real LRC timestamps rather than
   /// synthesized evenly-spaced ones derived from plain lyrics.
   lyrics_synced: bool,
-  // Settings screen state
+  /// Settings screen state
   pub settings_items: Vec<SettingItem>,
   settings_saved_items: Vec<SettingItem>,
+  /// Active sleep timer / stop-after-track control.
+  pub sleep_timer: Option<crate::core::sleep_timer::SleepTimer>,
+  /// Suppressed suggestion tracks and artists (`N` on Queue view).
+  pub not_interested: crate::core::not_interested::NotInterested,
+  /// Last suppressed suggestion for quick second-press artist escalation.
+  pub last_not_interested: Option<(String, String, std::time::Instant)>,
   /// Prevent idle/sleep during playback
   #[cfg(not(any(target_os = "android", target_os = "ios")))]
   keepawake: keep_awake::KeepAwake,

@@ -245,7 +245,9 @@ impl App {
       4,
     );
     self.reload_home_playlists();
-    self.start_copy_lookups(&name, &entry);
+    if self.user_config.behavior.auto_cross_link {
+      self.start_copy_lookups(&name, &entry);
+    }
     self.offline_entry_added(&name);
   }
 

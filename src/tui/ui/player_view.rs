@@ -240,8 +240,12 @@ pub(crate) fn render(f: &mut Frame<'_>, app: &App, facts: &PlayerFacts, area: Re
   } else {
     "q quit"
   };
+  let timer_hint = app
+    .sleep_timer
+    .map(|t| format!(" · {}", t.footer_label(std::time::Instant::now())))
+    .unwrap_or_default();
   let keys = format!(
-    "{} · {quit_hint}",
+    "{} · {quit_hint}{timer_hint}",
     if facts.preview {
       strings.player_keys_preview
     } else {

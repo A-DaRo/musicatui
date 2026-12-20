@@ -207,7 +207,20 @@ fn a_second_client_takes_over_and_the_first_is_told_to_detach() {
 }
 
 #[test]
-fn a_key_reaches_the_screen_within_two_hundred_milliseconds_at_the_95th_percentile() {
+fn colon_opens_command_palette_and_escape_closes_it() {
+  let Some((_server, driver)) = started() else {
+    return;
+  };
+  driver.press(":").unwrap();
+  driver.wait_for("Command Palette", SHORT).unwrap();
+  driver.press("slp").unwrap();
+  driver.wait_for("Sleep timer: 30 minutes", SHORT).unwrap();
+  driver.press("<Esc>").unwrap();
+  driver.wait_for_gone("Command Palette", SHORT).unwrap();
+}
+
+#[test]
+fn a_key_reaches_the_screen_within_fifty_milliseconds_at_the_95th_percentile() {
   let Some((_server, driver)) = started() else {
     return;
   };
@@ -233,5 +246,5 @@ fn a_key_reaches_the_screen_within_two_hundred_milliseconds_at_the_95th_percenti
     "key-to-frame over 20 presses: min {:.1} ms, median {:.1} ms, p95 {:.1} ms, max {:.1} ms",
     millis[0], millis[10], p95, millis[19]
   );
-  assert!(p95 < 200.0, "p95 was {p95:.1} ms");
+  assert!(p95 < 50.0, "p95 was {p95:.1} ms");
 }

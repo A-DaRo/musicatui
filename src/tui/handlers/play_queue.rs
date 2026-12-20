@@ -9,7 +9,9 @@ use crate::tui::event::Key;
 pub fn captures_key_before_globals(key: Key) -> bool {
   matches!(
     key,
-    Key::Char('a' | 'c' | 'd' | 'e' | 'J' | 'K' | 'P' | 'w' | 'C' | 'S' | 'R' | '+') | Key::Enter
+    Key::Char(
+      'a' | 'm' | 'c' | 'x' | 'd' | 'e' | 'J' | 'K' | 'P' | 'w' | 'C' | 'S' | 'R' | 'N' | '+'
+    ) | Key::Enter
   )
 }
 
@@ -40,9 +42,47 @@ pub fn handler(key: Key, app: &mut App) {
     Key::Char('C') => app.begin_clear_play_queue(),
     Key::Char('S') => app.begin_save_play_queue_name(),
     Key::Char('R') => app.play_queue_cycle_repeat(),
-    Key::Char('a') => app.play_queue_cycle_mode(),
+    Key::Char('a' | 'm') => app.play_queue_cycle_mode(),
     Key::Char('e') => app.play_queue_cycle_engine(),
-    Key::Char('c') => app.play_queue_reroll(),
+    Key::Char('c' | 'x') => app.play_queue_reroll(),
+    Key::Char('N') if cursor >= app.play_queue().user_len() && rows > 0 => {
+      let user_len = app.play_queue().user_len();
+      let item = app
+        .play_queue()
+        .algo_buffer()
+        .nth(cursor - user_len)
+        .cloned();
+      if let Some(item) = item {
+        let now = std::time::Instant::now();
+        let (elapsed, same) = match app.last_not_interested.as_ref() {
+          Some((a, t, at)) => (
+            Some(now.saturating_duration_since(*at)),
+            a == &item.artist && t == &item.title,
+          ),
+          None => (None, false),
+        };
+        let outcome = app
+          .not_interested
+          .apply_press(&item.artist, &item.title, elapsed, same);
+        app.last_not_interested = Some((item.artist.clone(), item.title.clone(), now));
+        if let Some(dir) = crate::core::paths::app_state_dir() {
+          let _ = app.not_interested.save(&dir.join("not_interested.json"));
+        }
+        app.play_queue_drop(cursor);
+        let msg = match outcome {
+          crate::core::not_interested::SuppressOutcome::Track => {
+            format!(
+              "Not interested: {} (press N again to block artist)",
+              item.title
+            )
+          }
+          crate::core::not_interested::SuppressOutcome::Artist => {
+            format!("Blocked artist from suggestions: {}", item.artist)
+          }
+        };
+        app.set_status_message(msg, 5);
+      }
+    }
     Key::Char('d') if rows > 0 => app.play_queue_drop(cursor),
     Key::Char('J') => app.play_queue_move(cursor, false),
     Key::Char('K') => app.play_queue_move(cursor, true),

@@ -435,6 +435,7 @@ pub(crate) async fn fill_cross_copies(
   });
   let (found, failure) = complete_entry_reporting(app, &mut entry).await;
   let count = found.len();
+  let status = cross_lookup_status(&entry, &found, failure.as_deref());
   write_back(
     playlist.to_string(),
     vec![(artist.to_string(), title.to_string(), found)],
@@ -446,7 +447,57 @@ pub(crate) async fn fill_cross_copies(
     return;
   }
   drop(guard);
-  set_status(app, format!("Looked up copies of {title}: {count} found")).await;
+  set_status(app, status).await;
+}
+
+/// Formats a per-platform cross-link status message naming linked copies and offering `f` when
+/// a platform remains unmatched.
+fn cross_lookup_status(
+  entry: &CrossEntry,
+  found: &[(CandidateSite, Candidate)],
+  failure: Option<&str>,
+) -> String {
+  let site_name = |site: CandidateSite| match site {
+    CandidateSite::Bandcamp => "Bandcamp",
+    CandidateSite::YouTube => "YouTube",
+    CandidateSite::SoundCloud => "SoundCloud",
+  };
+  let mut parts: Vec<String> = found
+    .iter()
+    .map(|(site, _)| format!("{} (metadata)", site_name(*site)))
+    .collect();
+  let missing: Vec<&str> = [
+    CandidateSite::Bandcamp,
+    CandidateSite::YouTube,
+    CandidateSite::SoundCloud,
+  ]
+  .into_iter()
+  .filter(|site| entry.candidates.get(*site).is_none())
+  .map(site_name)
+  .collect();
+  if !parts.is_empty() {
+    parts.sort();
+    let linked = parts.join(", ");
+    if missing.is_empty() {
+      format!("{}: linked {linked}", entry.title)
+    } else {
+      format!(
+        "{}: linked {linked}; missing {} (press f to match)",
+        entry.title,
+        missing.join(", ")
+      )
+    }
+  } else if let Some(reason) = failure {
+    format!("{}: cross-link lookup failed ({reason})", entry.title)
+  } else if !missing.is_empty() {
+    format!(
+      "{}: no match on {} (press f to match)",
+      entry.title,
+      missing.join(", ")
+    )
+  } else {
+    format!("{}: all copies linked", entry.title)
+  }
 }
 
 /// Play direct Bandcamp or SoundCloud URIs (a start that names them, not a

@@ -13,6 +13,7 @@ pub struct LrcLine {
 }
 
 /// Decoded response from LRCLIB `/api/get` or `/api/search`.
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct LrcLibResponse {
   #[serde(rename = "syncedLyrics")]

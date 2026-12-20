@@ -133,6 +133,9 @@ pub struct Driver {
   discord_presence: presence::DiscordPresenceState,
   #[cfg(all(feature = "mpris", target_os = "linux"))]
   mpris_state: presence::MprisState,
+  lb_track_key: Option<String>,
+  lb_played_ms: u64,
+  lb_scrobbled: bool,
   window_title: presence::WindowTitleState,
   /// Last track the shared detector fired lyrics for, so the lookup re-fires
   /// only on an actual track change rather than every tick.
@@ -206,6 +209,9 @@ impl Driver {
       discord_presence: presence::DiscordPresenceState::default(),
       #[cfg(all(feature = "mpris", target_os = "linux"))]
       mpris_state: presence::MprisState::default(),
+      lb_track_key: None,
+      lb_played_ms: 0,
+      lb_scrobbled: false,
       window_title: presence::WindowTitleState::default(),
       last_track_identity: None,
       #[cfg(feature = "art-decode")]
@@ -258,7 +264,58 @@ impl Driver {
       // artist, duration — ARE the identity, so they are correct at the
       // instant the identity changes.
       let identity = snapshot.as_ref().map(track_identity);
-      if identity != self.last_track_identity {
+      let track_changed = identity != self.last_track_identity;
+      if let Some(timer) = app.sleep_timer {
+        if timer.is_due(env.now, track_changed && self.last_track_identity.is_some()) {
+          app.sleep_timer = None;
+          app.apply(crate::core::action::Action::Pause);
+          app.set_status_message("Sleep timer ended", 5);
+        }
+      }
+      if let Some(snap) = snapshot.as_ref() {
+        let key = format!("{} — {}", snap.primary_artist(), snap.metadata.title);
+        if self.lb_track_key.as_deref() != Some(key.as_str()) {
+          self.lb_track_key = Some(key);
+          self.lb_played_ms = 0;
+          self.lb_scrobbled = false;
+          if snap.is_playing {
+            let helper = app.user_config.behavior.credential_command.clone();
+            let now_payload = crate::infra::listenbrainz::PlayingNow {
+              artist_name: snap.primary_artist(),
+              track_name: snap.metadata.title.clone(),
+              release_name: (!snap.metadata.album.is_empty()).then(|| snap.metadata.album.clone()),
+              origin_url: snap.item_uri.clone(),
+              music_service: None,
+              recording_mbid: None,
+            };
+            spawn_listenbrainz_playing_now(helper, now_payload);
+          }
+        } else if snap.is_playing {
+          self.lb_played_ms = self.lb_played_ms.saturating_add(elapsed.as_millis() as u64);
+          let dur = u64::from(snap.metadata.duration_ms);
+          if !self.lb_scrobbled
+            && crate::infra::listenbrainz::should_submit_listen(self.lb_played_ms, dur)
+          {
+            self.lb_scrobbled = true;
+            let helper = app.user_config.behavior.credential_command.clone();
+            let listen = crate::infra::listenbrainz::QueuedListen {
+              listened_at: chrono::Utc::now().timestamp(),
+              artist_name: snap.primary_artist(),
+              track_name: snap.metadata.title.clone(),
+              release_name: (!snap.metadata.album.is_empty()).then(|| snap.metadata.album.clone()),
+              origin_url: snap.item_uri.clone(),
+              music_service: None,
+              recording_mbid: None,
+            };
+            spawn_listenbrainz_scrobble(helper, listen);
+          }
+        }
+      } else {
+        self.lb_track_key = None;
+        self.lb_played_ms = 0;
+        self.lb_scrobbled = false;
+      }
+      if track_changed {
         self.last_track_identity = identity;
         app.view.lyrics_view.reset();
         match snapshot.as_ref() {
@@ -793,6 +850,74 @@ impl Driver {
       manager.clear();
     }
   }
+}
+
+fn spawn_listenbrainz_playing_now(
+  helper_command: String,
+  now: crate::infra::listenbrainz::PlayingNow,
+) {
+  let Ok(handle) = tokio::runtime::Handle::try_current() else {
+    return;
+  };
+  handle.spawn(async move {
+    let token = tokio::task::spawn_blocking(move || {
+      let env_val = std::env::var(crate::infra::listenbrainz::LISTENBRAINZ_TOKEN_ENV).ok();
+      crate::infra::listenbrainz::resolve_token_with(env_val.as_deref(), &helper_command)
+    })
+    .await
+    .ok()
+    .flatten();
+    if let Some(token) = token {
+      let client = crate::infra::listenbrainz::ListenBrainzClient::new(
+        crate::infra::listenbrainz::DEFAULT_BASE_URL,
+        token,
+      );
+      if let Err(err) = client.submit_playing_now(&now).await {
+        log::debug!("[listenbrainz] playing_now failed: {err:#}");
+      }
+    }
+  });
+}
+
+fn spawn_listenbrainz_scrobble(
+  helper_command: String,
+  listen: crate::infra::listenbrainz::QueuedListen,
+) {
+  let Ok(handle) = tokio::runtime::Handle::try_current() else {
+    return;
+  };
+  handle.spawn(async move {
+    let queue_path = crate::core::paths::app_state_dir().map(|d| d.join("listenbrainz_queue.json"));
+    let token = tokio::task::spawn_blocking(move || {
+      let env_val = std::env::var(crate::infra::listenbrainz::LISTENBRAINZ_TOKEN_ENV).ok();
+      crate::infra::listenbrainz::resolve_token_with(env_val.as_deref(), &helper_command)
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(token) = token else {
+      return;
+    };
+    let client = crate::infra::listenbrainz::ListenBrainzClient::new(
+      crate::infra::listenbrainz::DEFAULT_BASE_URL,
+      token,
+    );
+    let mut queue = queue_path
+      .as_deref()
+      .and_then(|p| crate::infra::listenbrainz::OfflineQueue::load(p).ok())
+      .unwrap_or_default();
+    queue.enqueue(listen);
+    if let Err(err) = client.flush_offline_queue(&mut queue, 25).await {
+      log::debug!("[listenbrainz] queued listen offline: {err:#}");
+    }
+    if let Some(path) = queue_path.as_deref() {
+      if queue.is_empty() {
+        let _ = std::fs::remove_file(path);
+      } else {
+        let _ = queue.save(path);
+      }
+    }
+  });
 }
 
 #[cfg(test)]

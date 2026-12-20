@@ -70,6 +70,11 @@ pub fn handle_app(key: Key, app: &mut App) {
     player_view::handler(key, app);
     return;
   }
+  // Command palette (`:`) is modal: intercept all keys while open.
+  if app.view.palette_open {
+    handle_palette_key(key, app);
+    return;
+  }
   // Plugin popup is a modal: intercept all keys before anything else.
   if app.plugin_popup.is_some() {
     match key {
@@ -261,6 +266,11 @@ pub fn handle_app(key: Key, app: &mut App) {
     _ if key != Key::Unknown && key == app.user_config.keys.copy_song_url => {
       app.apply(Action::CopyUrl(CopyTarget::CurrentSong));
     }
+    Key::Char(':') if !is_input_mode(app) => {
+      app.view.palette_open = true;
+      app.view.palette_query.clear();
+      app.view.palette_cursor = 0;
+    }
     _ if key != Key::Unknown && key == app.user_config.keys.like_track && !is_input_mode(app) => {
       like_selected_or_playing(app);
     }
@@ -362,6 +372,144 @@ pub fn handle_app(key: Key, app: &mut App) {
         handle_block_events(key, app);
       }
     }
+  }
+}
+
+/// Entries offered by the command palette (`:`).
+pub(crate) fn palette_entries() -> Vec<crate::core::palette::PaletteEntry> {
+  use crate::core::palette::PaletteEntry;
+  vec![
+    PaletteEntry {
+      id: "toggle_playback",
+      label: "Play / pause",
+      key_hint: "space".into(),
+    },
+    PaletteEntry {
+      id: "next_track",
+      label: "Next track",
+      key_hint: "n".into(),
+    },
+    PaletteEntry {
+      id: "previous_track",
+      label: "Previous track",
+      key_hint: "p".into(),
+    },
+    PaletteEntry {
+      id: "home",
+      label: "Go to Home",
+      key_hint: "1".into(),
+    },
+    PaletteEntry {
+      id: "search",
+      label: "Search",
+      key_hint: "2 /".into(),
+    },
+    PaletteEntry {
+      id: "queue",
+      label: "Open Queue",
+      key_hint: "3".into(),
+    },
+    PaletteEntry {
+      id: "player",
+      label: "Open Player",
+      key_hint: "4".into(),
+    },
+    PaletteEntry {
+      id: "playlists",
+      label: "Open Playlists",
+      key_hint: "5".into(),
+    },
+    PaletteEntry {
+      id: "settings",
+      label: "Open Settings",
+      key_hint: "Alt+,".into(),
+    },
+    PaletteEntry {
+      id: "stop_after_track",
+      label: "Sleep: stop after current track",
+      key_hint: "".into(),
+    },
+    PaletteEntry {
+      id: "sleep_30m",
+      label: "Sleep timer: 30 minutes",
+      key_hint: "".into(),
+    },
+    PaletteEntry {
+      id: "sleep_cancel",
+      label: "Cancel sleep timer",
+      key_hint: "".into(),
+    },
+  ]
+}
+
+fn handle_palette_key(key: Key, app: &mut App) {
+  let entries = palette_entries();
+  let ranked = crate::core::palette::rank_entries(&entries, &app.view.palette_query);
+  match key {
+    Key::Esc => {
+      app.view.palette_open = false;
+      app.view.palette_query.clear();
+      app.view.palette_cursor = 0;
+    }
+    Key::Up | Key::Ctrl('p') => {
+      app.view.palette_cursor = app.view.palette_cursor.saturating_sub(1);
+    }
+    Key::Down | Key::Ctrl('n') => {
+      if !ranked.is_empty() {
+        app.view.palette_cursor = (app.view.palette_cursor + 1).min(ranked.len() - 1);
+      }
+    }
+    Key::Backspace => {
+      app.view.palette_query.pop();
+      app.view.palette_cursor = 0;
+    }
+    Key::Char(c) => {
+      app.view.palette_query.push(c);
+      app.view.palette_cursor = 0;
+    }
+    Key::Enter => {
+      let chosen = ranked.get(app.view.palette_cursor).map(|e| e.id);
+      app.view.palette_open = false;
+      app.view.palette_query.clear();
+      app.view.palette_cursor = 0;
+      match chosen {
+        Some("toggle_playback") => {
+          app.apply(Action::TogglePlayback);
+        }
+        Some("next_track") => {
+          app.apply(Action::NextTrack);
+        }
+        Some("previous_track") => {
+          app.apply(Action::PreviousTrack);
+        }
+        Some("home") => app.switch_view(View::Home),
+        Some("search") => app.switch_view(View::Search),
+        Some("queue") => app.switch_view(View::Queue),
+        Some("player") => app.switch_view(View::Player),
+        Some("playlists") => app.switch_view(View::Playlists),
+        Some("settings") => {
+          app.apply(Action::Navigate(NavTarget::Settings));
+        }
+        Some("stop_after_track") => {
+          app.sleep_timer = Some(crate::core::sleep_timer::SleepTimer::StopAfterTrack);
+          app.set_status_message("Sleep: stop after current track", 4);
+        }
+        Some("sleep_30m") => {
+          app.sleep_timer = Some(crate::core::sleep_timer::SleepTimer::after_minutes(
+            std::time::Instant::now(),
+            30,
+            15,
+          ));
+          app.set_status_message("Sleep timer set for 30 minutes", 4);
+        }
+        Some("sleep_cancel") => {
+          app.sleep_timer = None;
+          app.set_status_message("Sleep timer cancelled", 3);
+        }
+        _ => {}
+      }
+    }
+    _ => {}
   }
 }
 

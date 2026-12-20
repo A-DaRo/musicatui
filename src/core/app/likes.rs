@@ -135,6 +135,15 @@ impl App {
         album_wishlisted,
       });
     }
+    if liked && on_platform.is_some() && self.user_config.behavior.auto_cross_link {
+      if let Some(entry) = self.cross_file().playlist(LIKED_PLAYLIST).and_then(|list| {
+        list
+          .find_same_track(&target.artist, &target.title)
+          .map(|i| list.entries[i].clone())
+      }) {
+        self.start_copy_lookups(LIKED_PLAYLIST, &entry);
+      }
+    }
 
     let strings = &self.strings().screens;
     let text = if liked {
@@ -266,6 +275,7 @@ mod tests {
       rx.try_recv(),
       Ok(IoEvent::SetPlatformLike { liked: true, .. })
     ));
+    assert!(matches!(rx.try_recv(), Ok(IoEvent::FillCrossCopies { .. })));
     assert!(matches!(
       rx.try_recv(),
       Ok(IoEvent::SetPlatformLike { liked: false, .. })
