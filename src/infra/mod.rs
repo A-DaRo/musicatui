@@ -20,7 +20,6 @@ pub mod mpris;
 pub mod network;
 #[cfg(feature = "youtube")]
 pub mod offline;
-pub mod playlist_sync;
 pub mod queue;
 #[cfg(feature = "scripting")]
 pub mod scripting;

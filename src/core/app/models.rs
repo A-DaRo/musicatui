@@ -1,16 +1,5 @@
 use super::*;
 
-/// Minimal source-agnostic snapshot of the signed-in user, used for playlist
-/// ownership checks and market/country resolution. Holds only string fields so
-/// no `rspotify::model` type leaks into [`App`] state.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct UserInfo {
-  pub id: String,
-  pub display_name: Option<String>,
-  /// ISO 3166-1 alpha-2 country code (e.g. `"US"`), when known.
-  pub country: Option<String>,
-}
-
 /// State backing the recap popup.
 #[derive(Clone, Debug)]
 pub struct RecapPromptState {
@@ -23,28 +12,20 @@ pub struct RecapPromptState {
 // Is it possible to compose enums?
 #[derive(PartialEq, Debug)]
 pub enum TrackTableContext {
-  MyPlaylists,
-  AlbumSearch,
-  PlaylistSearch,
-  SavedTracks,
-  RecommendedTracks,
   YouTubePlaylist,
   /// The entries of the cross playlist with this name, one row per entry.
   CrossPlaylist(String),
 }
 
-/// The five search result pages. Their cursors and focus are `App.view`'s
+/// The search result pages. Their cursors and focus are `App.view`'s
 /// `search_*` fields.
 #[derive(Default)]
 pub struct SearchResult {
   /// The query these results answer; `None` for a search that did not name one.
   #[allow(dead_code)]
   pub query: Option<String>,
-  pub albums: Option<crate::core::pagination::Paged<crate::core::plugin_api::AlbumInfo>>,
-  pub artists: Option<crate::core::pagination::Paged<crate::core::plugin_api::ArtistInfo>>,
   pub playlists: Option<crate::core::pagination::Paged<crate::core::plugin_api::PlaylistInfo>>,
   pub tracks: Option<crate::core::pagination::Paged<crate::core::plugin_api::TrackInfo>>,
-  pub shows: Option<crate::core::pagination::Paged<crate::core::plugin_api::ShowInfo>>,
 }
 
 /// The shared track table's rows and what they are. Its cursor is
@@ -61,45 +42,9 @@ pub struct TrackTableView {
   /// The list the rows belong to; `None` while it loads, or for a table that is not a playlist.
   pub uri: Option<String>,
   pub tracks: Vec<TrackInfo>,
-  pub has_more: bool,
-  /// Each row's position in its Spotify playlist, for a remove; `None` for any other table.
-  pub positions: Option<Vec<usize>>,
-  /// The seed track id when the rows are that track's recommendations.
-  pub radio: Option<String>,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum PendingTrackSelection {
-  Index(usize),
 }
 
 impl App {
-  pub fn replace_track_table_tracks(&mut self, tracks: Vec<TrackInfo>) {
-    self.track_table_epoch = self.track_table_epoch.wrapping_add(1);
-    self.playlist_track_positions = None;
-
-    let track_count = tracks.len();
-    self.track_table.tracks = tracks;
-    if track_count > 0 {
-      if let Some(pending) = self.pending_track_table_selection.take() {
-        self.view.track_table_index = match pending {
-          // Short of the parked row while more pages load: wait for them on the last row.
-          PendingTrackSelection::Index(index)
-            if index >= track_count && self.track_table_has_more_rows() =>
-          {
-            self.pending_track_table_selection = Some(pending);
-            track_count - 1
-          }
-          PendingTrackSelection::Index(index) => index.min(track_count.saturating_sub(1)),
-        };
-      } else {
-        self.clamp_track_table_cursor();
-      }
-    } else {
-      self.view.track_table_index = 0;
-    }
-  }
-
   /// Show `tracks` in the shared table with the cursor on the top row.
   pub(crate) fn set_track_table(&mut self, tracks: Vec<TrackInfo>, context: TrackTableContext) {
     self.track_table_epoch = self.track_table_epoch.wrapping_add(1);
@@ -109,6 +54,7 @@ impl App {
   }
 
   /// Keep the track table cursor inside the rows the table holds now.
+  #[cfg_attr(not(feature = "youtube"), allow(dead_code))]
   pub(crate) fn clamp_track_table_cursor(&mut self) {
     let max_index = self.track_table.tracks.len().saturating_sub(1);
     if self.view.track_table_index > max_index {
@@ -116,132 +62,21 @@ impl App {
     }
   }
 
-  /// The Spotify track ids among the search results that are in Liked Songs.
-  pub(crate) fn search_liked_ids(&self) -> Vec<String> {
-    self
-      .search_results
-      .tracks
-      .iter()
-      .flat_map(|page| &page.items)
-      .filter(|track| {
-        track
-          .uri
-          .as_deref()
-          .is_some_and(|uri| uri.starts_with("spotify:track:"))
-      })
-      .filter_map(|track| track.id.clone())
-      .filter(|id| self.liked_song_ids_set.contains(id))
-      .collect()
-  }
-
-  /// Bump Search when the liked marks of its results change; they land after the results.
-  pub(super) fn note_search_liked_changes(&mut self) {
-    let liked = self.search_liked_ids();
-    if liked != self.search_liked_view {
-      self.search_liked_view = liked;
-      self.display_revisions.bump(DisplayDomain::Search);
-    }
-  }
-
-  #[allow(dead_code)]
-  /// The liked track ids among the track table, the album page, the artist's top
-  /// tracks, recently played and Liked Songs, sorted.
-  pub(crate) fn visible_liked_ids(&self) -> Vec<String> {
-    let album: &[TrackInfo] = match self.album_table_context {
-      AlbumTableContext::Full => self
-        .selected_album_full
-        .as_ref()
-        .map_or(&[], |selected| &selected.album.tracks),
-      AlbumTableContext::Simplified => self
-        .selected_album_simplified
-        .as_ref()
-        .map_or(&[], |selected| &selected.tracks.items),
-    };
-    let liked: std::collections::BTreeSet<&String> = self
-      .track_table
-      .tracks
-      .iter()
-      .chain(album)
-      .chain(self.artist.iter().flat_map(|artist| &artist.top_tracks))
-      .chain(self.recently_played.iter().flat_map(|page| &page.items))
-      .chain(
-        self
-          .library
-          .saved_tracks
-          .pages
-          .iter()
-          .flat_map(|page| &page.items),
-      )
-      .filter_map(|track| track.id.as_ref())
-      .filter(|id| self.liked_song_ids_set.contains(*id))
-      .collect();
-    liked.into_iter().cloned().collect()
-  }
-
-  /// Bump LikedMarks when the liked state of a visible row changes.
-  #[allow(dead_code)]
-  pub(super) fn note_liked_marks_changes(&mut self) {}
-
-  /// The playlist the track table holds, once its rows landed.
-  fn track_table_uri(&self) -> Option<String> {
-    match self.track_table.context {
-      Some(TrackTableContext::MyPlaylists | TrackTableContext::PlaylistSearch)
-        if self.pending_playlist_open.is_none() =>
-      {
-        self.playlist_track_table_id.as_ref().map(|id| id.uri())
-      }
-      Some(TrackTableContext::YouTubePlaylist) => self.source_table_uri.clone(),
-      _ => None,
-    }
-  }
-
   /// Bump TrackTable when its rows or their list change; many producers write the table.
   pub(super) fn note_track_table_changes(&mut self) {
-    let uri = self.track_table_uri();
-    let has_more = self.track_table_has_more_rows();
-    let positions = match self.track_table.context {
-      Some(TrackTableContext::MyPlaylists | TrackTableContext::PlaylistSearch) if uri.is_some() => {
-        self.playlist_track_positions.clone()
-      }
-      _ => None,
-    };
-    let radio = match self.track_table.context {
-      Some(TrackTableContext::RecommendedTracks) => self.radio_seed_id.clone(),
+    let uri = match self.track_table.context {
+      Some(TrackTableContext::YouTubePlaylist) => self.source_table_uri.clone(),
       _ => None,
     };
     let view = &self.track_table_view;
-    if view.uri == uri
-      && view.has_more == has_more
-      && view.positions == positions
-      && view.radio == radio
-      && view.tracks == self.track_table.tracks
-    {
+    if view.uri == uri && view.tracks == self.track_table.tracks {
       return;
     }
     self.track_table_view = TrackTableView {
       uri,
       tracks: self.track_table.tracks.clone(),
-      has_more,
-      positions,
-      radio,
     };
     self.display_revisions.bump(DisplayDomain::TrackTable);
-  }
-
-  /// Name the seed track of the recommendation rows the caller writes with it.
-  pub(crate) fn set_radio_seed_id(&mut self, id: Option<String>) {
-    self.radio_seed_id = id;
-  }
-
-  /// Start a radio request; its rows may land until another list opens in the table.
-  pub(super) fn begin_radio_request(&mut self) {
-    self.track_table_epoch = self.track_table_epoch.wrapping_add(1);
-    self.radio_epoch = Some(self.track_table_epoch);
-  }
-
-  /// No other list opened in the track table since the last radio request.
-  pub(crate) fn radio_result_is_current(&self) -> bool {
-    self.radio_epoch == Some(self.track_table_epoch)
   }
 
   pub(crate) fn search_results(&self) -> &SearchResult {
@@ -264,20 +99,8 @@ impl App {
       page_len(&pages.tracks),
     );
     clamp_cursor(
-      &mut self.view.search_selected_artists_index,
-      page_len(&pages.artists),
-    );
-    clamp_cursor(
-      &mut self.view.search_selected_album_index,
-      page_len(&pages.albums),
-    );
-    clamp_cursor(
       &mut self.view.search_selected_playlists_index,
       page_len(&pages.playlists),
-    );
-    clamp_cursor(
-      &mut self.view.search_selected_shows_index,
-      page_len(&pages.shows),
     );
   }
 
@@ -285,36 +108,6 @@ impl App {
   #[cfg(test)]
   pub(crate) fn select_track_row(&mut self, index: usize) {
     self.view.track_table_index = index;
-  }
-
-  /// Park a row index for the page a `LoadMore` is about to fetch; the next
-  /// `replace_track_table_tracks` moves the cursor there.
-  pub fn select_row_when_next_page_lands(&mut self, index: usize) {
-    self.pending_track_table_selection = Some(PendingTrackSelection::Index(index));
-  }
-
-  pub(crate) fn select_artist_when_next_page_lands(&mut self, index: usize) {
-    self.pending_artist_selection = Some(index);
-  }
-
-  /// Drop a row parked for an in-flight page: the user moved on since.
-  pub(crate) fn forget_pending_row_selection(&mut self) {
-    self.pending_track_table_selection = None;
-  }
-
-  fn track_table_has_more_rows(&self) -> bool {
-    match self.track_table.context {
-      Some(TrackTableContext::MyPlaylists | TrackTableContext::PlaylistSearch) => {
-        self.current_playlist_has_more_tracks()
-      }
-      Some(TrackTableContext::SavedTracks) => self.current_saved_tracks_has_more_tracks(),
-      _ => false,
-    }
-  }
-
-  #[cfg(test)]
-  pub(crate) fn pending_track_table_selection(&self) -> Option<PendingTrackSelection> {
-    self.pending_track_table_selection
   }
 }
 

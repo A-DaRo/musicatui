@@ -39,6 +39,7 @@ impl App {
   }
 
   /// Shared core/network diagnostics keep the CLI's English output contract.
+  #[cfg(test)]
   pub(crate) fn use_english_messages(&mut self) {
     self.localize_messages = false;
     self.refresh_language();

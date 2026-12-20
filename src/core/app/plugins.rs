@@ -5,21 +5,17 @@ use super::*;
 /// bumps whenever it writes that domain to `App`, so the script engine can tell
 /// "the data a plugin asked for has arrived" without a per-request completion
 /// signal.
+#[cfg_attr(not(feature = "scripting"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginDataKind {
   Playlists,
   Queue,
   Search,
-  SavedTracks,
-  SavedAlbums,
-  SavedShows,
-  RecentlyPlayed,
-  Devices,
   Lyrics,
 }
 
 impl PluginDataKind {
-  pub const COUNT: usize = 9;
+  pub const COUNT: usize = 4;
 
   pub fn index(self) -> usize {
     self as usize
@@ -88,7 +84,7 @@ mod tests {
   #[test]
   fn show_plugin_popup_resets_the_scroll() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.view.plugin_popup_scroll = 5;
 
     app.show_plugin_popup(crate::core::plugin_api::PluginPopup {
@@ -106,7 +102,7 @@ mod tests {
   #[test]
   fn close_plugin_popup_clears_the_popup_and_resets_the_scroll() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.show_plugin_popup(crate::core::plugin_api::PluginPopup {
       title: "Hi".to_string(),
       lines: Vec::new(),
@@ -122,7 +118,7 @@ mod tests {
   #[test]
   fn open_plugin_screen_resets_the_scroll_even_when_already_current() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
 
     app.view.plugin_screen_scroll = 4;
     app.open_plugin_screen("stats".to_string());

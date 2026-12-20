@@ -1,7 +1,7 @@
 use super::common_key_events;
 use super::filter_input::{self, FilterEdit};
 use crate::core::action::Action;
-use crate::core::app::{ActiveBlock, App, DialogContext, PlaylistPickerRow, RouteId};
+use crate::core::app::{ActiveBlock, App, DialogContext};
 use crate::tui::event::Key;
 
 pub fn handler(key: Key, app: &mut App) {
@@ -12,16 +12,13 @@ pub fn handler(key: Key, app: &mut App) {
 
   match dialog_context {
     DialogContext::AddTrackToPlaylistPicker => handle_add_to_playlist_picker(key, app),
-    DialogContext::PlaylistSyncPicker => handle_playlist_sync_picker(key, app),
     DialogContext::DeleteCrossPlaylistConfirm => handle_delete_cross_playlist(key, app),
     DialogContext::RemoveCrossEntryConfirm => handle_remove_cross_entry(key, app),
     DialogContext::OfflineOffConfirm => handle_offline_off(key, app),
     DialogContext::ClearPlayQueueConfirm => handle_clear_play_queue(key, app),
     DialogContext::SavePlayQueueConfirm => handle_save_play_queue(key, app),
-    DialogContext::PlaylistSearch
-    | DialogContext::RemoveTrackFromPlaylistConfirm
+    DialogContext::RemoveTrackFromPlaylistConfirm
     | DialogContext::PersistKeybindingFallback
-    | DialogContext::RemovePlaylistSyncLinkConfirm
     | DialogContext::YouTubePlaylistWindow => handle_confirmation_dialog(key, app, dialog_context),
   }
 }
@@ -88,7 +85,6 @@ fn handle_confirmation_dialog(key: Key, app: &mut App, dialog_context: DialogCon
     Key::Enter => {
       if app.view.confirm {
         match dialog_context {
-          DialogContext::PlaylistSearch => handle_playlist_search_dialog(app),
           DialogContext::RemoveTrackFromPlaylistConfirm => {
             handle_remove_track_from_playlist_confirm(app);
           }
@@ -96,16 +92,12 @@ fn handle_confirmation_dialog(key: Key, app: &mut App, dialog_context: DialogCon
             app.persist_open_settings_fallback();
           }
           DialogContext::YouTubePlaylistWindow => handle_youtube_playlist_dialog(app),
-          DialogContext::RemovePlaylistSyncLinkConfirm => {
-            handle_remove_playlist_sync_link_dialog(app);
-          }
           DialogContext::AddTrackToPlaylistPicker => {}
           DialogContext::DeleteCrossPlaylistConfirm => {}
           DialogContext::OfflineOffConfirm => {}
           DialogContext::RemoveCrossEntryConfirm => {}
           DialogContext::ClearPlayQueueConfirm => {}
           DialogContext::SavePlayQueueConfirm => {}
-          DialogContext::PlaylistSyncPicker => {}
         }
       } else if dialog_context == DialogContext::PersistKeybindingFallback {
         app.set_status_message(app.strings().popups.fallback_session_only, 4);
@@ -192,8 +184,7 @@ fn handle_add_to_playlist_picker(key: Key, app: &mut App) {
     return;
   }
 
-  // Rows follow the active source: local YouTube playlists under YouTube,
-  // editable Spotify playlists plus navigable folder rows otherwise.
+  // The rows are the local YouTube playlists.
   let picker_rows = app.playlist_picker_items();
   let row_count = picker_rows.len();
   match key {
@@ -224,15 +215,7 @@ fn handle_add_to_playlist_picker(key: Key, app: &mut App) {
         .playlist_picker_selected_index
         .min(row_count.saturating_sub(1));
       match picker_rows.get(selected) {
-        // Descend into (or back out of) the folder; the dialog stays open,
-        // same semantics as Enter in the sidebar (handlers/playlist.rs).
-        Some(PlaylistPickerRow::Folder(folder)) => {
-          let target_id = folder.target_id;
-          app.view.playlist_picker_folder_id = target_id;
-          app.view.playlist_picker_selected_index = 0;
-        }
-        Some(PlaylistPickerRow::Playlist(playlist)) => {
-          // `id` stays the presence guard; the payload is the URI, which carries the source.
+        Some(playlist) => {
           let playlist_uri = playlist.id.is_some().then(|| playlist.uri.clone());
           let track = app
             .pending_playlist_track_add
@@ -251,56 +234,6 @@ fn handle_add_to_playlist_picker(key: Key, app: &mut App) {
       close_dialog(app);
     }
     _ => {}
-  }
-}
-
-/// The mirror picker: pick the source the highlighted playlist is mirrored onto.
-fn handle_playlist_sync_picker(key: Key, app: &mut App) {
-  let rows = app.playlist_sync_picker_sources();
-  let row_count = rows.len();
-  match key {
-    k if common_key_events::down_event(k, &app.user_config.keys) && row_count > 0 => {
-      app.view.playlist_sync_picker_index =
-        common_key_events::on_down_press_handler(&rows, Some(app.view.playlist_sync_picker_index));
-    }
-    k if common_key_events::up_event(k, &app.user_config.keys) && row_count > 0 => {
-      app.view.playlist_sync_picker_index =
-        common_key_events::on_up_press_handler(&rows, Some(app.view.playlist_sync_picker_index));
-    }
-    k if common_key_events::high_event(k) && row_count > 0 => {
-      app.view.playlist_sync_picker_index = common_key_events::on_high_press_handler();
-    }
-    k if common_key_events::low_event(k) && row_count > 0 => {
-      app.view.playlist_sync_picker_index = common_key_events::on_low_press_handler(&rows);
-    }
-    Key::Enter => {
-      // No clamp: the offered list follows live state, so a stale cursor picks nothing.
-      let source = rows.get(app.view.playlist_sync_picker_index).copied();
-      if let Some(source) = source {
-        app.apply(Action::LinkPlaylistTo(source));
-      }
-      close_dialog(app);
-      // The run's progress shows on the sync screen, so open it.
-      if source.is_some() {
-        app.push_navigation_stack(RouteId::PlaylistSync, ActiveBlock::PlaylistSync);
-      }
-    }
-    Key::Char('q') => close_dialog(app),
-    _ => {}
-  }
-}
-
-/// Confirmed removal of the highlighted playlist-sync link.
-fn handle_remove_playlist_sync_link_dialog(app: &mut App) {
-  let id = app.pending_playlist_sync_remove().map(str::to_string);
-  if let Some(id) = id {
-    app.apply(Action::RemovePlaylistSyncLink(id));
-  }
-}
-
-fn handle_playlist_search_dialog(app: &mut App) {
-  if let Some(playlist_id) = app.selected_search_result_playlist_id() {
-    app.apply(Action::UnfollowPlaylist(playlist_id));
   }
 }
 
@@ -334,14 +267,7 @@ fn close_dialog(app: &mut App) {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::core::{
-    app::{PlaylistFolder, PlaylistFolderItem, RouteId},
-    pagination::Paged,
-    test_helpers::{playlist_info, user_info},
-    user_config::UserConfig,
-  };
-  use crate::infra::network::IoEvent;
-  use std::{sync::mpsc::channel, time::SystemTime};
+  use crate::core::app::RouteId;
 
   #[test]
   fn confirmation_dialog_toggles_with_vim_hl() {
@@ -357,33 +283,5 @@ mod tests {
 
     handler(Key::Char('h'), &mut app);
     assert!(!app.view.confirm);
-  }
-
-  #[test]
-  fn confirming_the_remove_dialog_forgets_the_link() {
-    use crate::core::playlist_sync::{Endpoint, Link};
-    use crate::core::source::Source;
-
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.set_playlist_sync_links(vec![Link {
-      id: "aaaaaaaaaaaa".to_string(),
-      master: Endpoint {
-        source: Source::SoundCloud,
-        playlist_uri: "youtube:playlist:9".to_string(),
-        name: "Mine".to_string(),
-      },
-      mirrors: Vec::new(),
-    }]);
-    app.begin_remove_playlist_sync_link();
-    assert_eq!(app.pending_playlist_sync_remove(), Some("aaaaaaaaaaaa"));
-    app.view.confirm = true;
-
-    handler(Key::Enter, &mut app);
-
-    assert_ne!(app.get_current_route().id, RouteId::Dialog);
-    assert!(app.view.dialog.is_none());
-    assert!(app.pending_playlist_sync_remove().is_none());
-    assert!(rx.try_recv().is_ok());
   }
 }

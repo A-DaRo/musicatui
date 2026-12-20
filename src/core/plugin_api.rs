@@ -1,18 +1,17 @@
 //! Plugin-facing domain facade.
 //!
-//! Serde-serializable snapshots with string IDs/URIs only. rspotify types must never leak
-//! through this boundary — that is the compatibility contract for the future scripting API
-//! and multi-source refactor. All conversions from rspotify types happen in the mapping
-//! functions below; callers receive only the plain structs defined here.
+//! Serde-serializable snapshots with string IDs/URIs only. third-party model types must never leak
+//! through this boundary: that is the compatibility contract for the scripting API.
+//! Callers receive only the plain structs defined here.
 
 #![allow(dead_code)]
 
 use crate::core::app::App;
 use crate::infra::media_metadata::current_playback_snapshot;
-use rspotify::model::RepeatState;
+use crate::infra::queue::RepeatMode;
 use serde::{Deserialize, Serialize};
 
-pub const API_VERSION: u32 = 6;
+pub const API_VERSION: u32 = 7;
 
 /// A popup dialog produced by a plugin.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -40,12 +39,12 @@ pub struct TrackInfo {
   /// Display album name. Retained for the scripting contract.
   pub album: String,
   pub duration_ms: u64,
-  // --- Fields below are additive (post-Phase-0). They only ever ADD keys to the
+  // --- Fields below are additive (added after the first release). They only ever ADD keys to the
   // serialized snapshot, so the `api_version = 4` plugin contract is preserved. ---
-  /// Spotify base62 track id (`None` for local/unknown tracks).
+  /// The source's track id (`None` for unknown tracks).
   #[serde(default)]
   pub id: Option<String>,
-  /// Spotify base62 id of the track's album, when known.
+  /// The source's id of the track's album, when known.
   #[serde(default)]
   pub album_id: Option<String>,
   /// Structured, navigable artist references (id + name). Populated when the
@@ -62,15 +61,14 @@ pub struct TrackInfo {
   #[serde(default)]
   pub explicit: bool,
   /// A directly-fetchable cover-art image URL for this track, when the source
-  /// can provide one (Subsonic getCoverArt, YouTube thumbnail, Qobuz or Spotify album art). `None` for
+  /// can provide one (a YouTube thumbnail, for one). `None` for
   /// sources without per-track art. Additive: only adds a key to the serialized
   /// snapshot, preserving the api_version = 4 plugin contract.
   #[serde(default)]
   pub image_url: Option<String>,
   /// Release date of the track's album as the source reports it: `YYYY`,
-  /// `YYYY-MM` or `YYYY-MM-DD` (Spotify), or only the year (Subsonic, local
-  /// file tags). Spotify reports an unknown date as `0000`. `None` when the
-  /// source has no date. Additive: only adds a key to the serialized
+  /// `YYYY-MM` or `YYYY-MM-DD`, or only the year. An unknown date reads as
+  /// `0000`. `None` when the source has no date. Additive: only adds a key to the serialized
   /// snapshot, preserving the api_version = 4 plugin contract.
   #[serde(default)]
   pub release_date: Option<String>,
@@ -120,17 +118,6 @@ pub struct PlaybackState {
   /// One of `"off"`, `"track"`, or `"context"`.
   pub repeat: String,
   pub volume_percent: Option<u8>,
-  pub device: Option<DeviceInfo>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DeviceInfo {
-  pub id: Option<String>,
-  pub name: String,
-  /// Lowercased DeviceType name, e.g. `"computer"`, `"smartphone"`, `"speaker"`.
-  pub kind: String,
-  pub is_active: bool,
-  pub volume_percent: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -143,11 +130,11 @@ pub struct PlaylistInfo {
   /// Owner display name (falls back to the owner id when no display name is set).
   pub owner: String,
   pub track_count: u32,
-  // --- Additive fields (post-Phase-0); see TrackInfo note above. ---
-  /// Spotify base62 playlist id, when known.
+  // --- Additive fields (added after the first release); see TrackInfo note above. ---
+  /// The source's playlist id, when known.
   #[serde(default)]
   pub id: Option<String>,
-  /// Owner's base62 user id, when known. Used for ownership checks (the display
+  /// Owner's user id, when known. Used for ownership checks (the display
   /// `owner` is not stable for comparison).
   #[serde(default)]
   pub owner_id: Option<String>,
@@ -174,7 +161,7 @@ impl PlaylistInfo {
   }
 }
 
-/// A navigable reference to an artist: optional Spotify id plus display name.
+/// A navigable reference to an artist: optional source id plus display name.
 ///
 /// Reused by [`TrackInfo`], [`AlbumInfo`], and [`ArtistInfo`]. `id` is `None`
 /// for local/unknown sources or when the API omits it.
@@ -184,106 +171,6 @@ pub struct ArtistRef {
   pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct ArtistInfo {
-  pub id: Option<String>,
-  pub uri: Option<String>,
-  pub name: String,
-  #[serde(default)]
-  pub image_url: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct AlbumInfo {
-  pub id: Option<String>,
-  pub uri: Option<String>,
-  pub name: String,
-  #[serde(default)]
-  pub artists: Vec<ArtistRef>,
-  /// One of `"album"`, `"single"`, `"compilation"` (lowercased), when known.
-  #[serde(default)]
-  pub album_type: Option<String>,
-  #[serde(default)]
-  pub release_date: Option<String>,
-  #[serde(default)]
-  pub total_tracks: Option<u32>,
-  #[serde(default)]
-  pub image_url: Option<String>,
-  /// Populated when mapped from a full album; empty for simplified albums.
-  #[serde(default)]
-  pub tracks: Vec<TrackInfo>,
-}
-
-/// An album as it appears in the user's saved-albums library: the album itself
-/// plus the saved-relationship metadata (`added_at`). `added_at` is a property
-/// of the *save*, not the album, so it lives here rather than on [`AlbumInfo`]
-/// (which is also reused for search results and discographies). Carried so the
-/// "Date Added" sort on the saved-albums screen keeps working.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct SavedAlbumInfo {
-  pub album: AlbumInfo,
-  /// RFC 3339 UTC timestamp; sorts lexicographically == chronologically.
-  #[serde(default)]
-  pub added_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct ShowInfo {
-  pub id: Option<String>,
-  pub uri: Option<String>,
-  pub name: String,
-  #[serde(default)]
-  pub description: String,
-  /// Show publisher (the "by …" attribution rendered in the podcast list).
-  #[serde(default)]
-  pub publisher: String,
-  #[serde(default)]
-  pub image_url: Option<String>,
-}
-
-/// Where playback of an episode was last left off. Mirrors rspotify's
-/// `ResumePoint`; carried so the episode list can render the "fully played"
-/// marker and resume position.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ResumePointInfo {
-  pub fully_played: bool,
-  pub resume_position_ms: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EpisodeInfo {
-  pub id: Option<String>,
-  pub uri: Option<String>,
-  pub name: String,
-  pub duration_ms: u64,
-  /// Parent show name. Populated from a full episode (e.g. a queue item);
-  /// empty for simplified episodes that are already shown within their show's
-  /// context (the show-episodes list).
-  #[serde(default)]
-  pub show_name: String,
-  #[serde(default)]
-  pub description: String,
-  #[serde(default)]
-  pub release_date: String,
-  #[serde(default = "default_true")]
-  pub is_playable: bool,
-  /// Resume/played state, when the source provides it (e.g. the show-episodes
-  /// list). Drives the "fully played" marker and resume-position display.
-  #[serde(default)]
-  pub resume_point: Option<ResumePointInfo>,
-  #[serde(default)]
-  pub image_url: Option<String>,
-}
-
-/// A playable item in a queue or playlist: either a music track or a podcast
-/// episode. Maps from rspotify's `PlayableItem` (the `Unknown` variant maps to
-/// `None`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum PlayableInfo {
-  Track(TrackInfo),
-  Episode(EpisodeInfo),
-}
-
 /// Aggregated, source-agnostic search results. Sources without a given
 /// capability simply leave the corresponding vector empty.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -291,13 +178,7 @@ pub struct SearchResults {
   #[serde(default)]
   pub tracks: Vec<TrackInfo>,
   #[serde(default)]
-  pub albums: Vec<AlbumInfo>,
-  #[serde(default)]
-  pub artists: Vec<ArtistInfo>,
-  #[serde(default)]
   pub playlists: Vec<PlaylistInfo>,
-  #[serde(default)]
-  pub shows: Vec<ShowInfo>,
 }
 
 /// Retained content of a plugin custom screen. Screens are retained-mode by
@@ -390,32 +271,20 @@ pub enum PluginWidgetKind {
   },
 }
 
-/// A queue item as exposed to plugins. [`PlayableInfo`]'s externally-tagged
-/// serde shape (`{ Track = {...} }`) is hostile to Lua, so queue items are
-/// flattened into an explicit `kind` plus at most one populated payload field.
+/// A queue item as exposed to plugins: an explicit `kind` plus its track.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueueItemSnapshot {
-  /// `"track"` or `"episode"`.
+  /// Always `"track"`.
   pub kind: String,
   #[serde(default)]
   pub track: Option<TrackInfo>,
-  #[serde(default)]
-  pub episode: Option<EpisodeInfo>,
 }
 
 impl QueueItemSnapshot {
-  pub fn from_playable(item: &PlayableInfo) -> Self {
-    match item {
-      PlayableInfo::Track(t) => QueueItemSnapshot {
-        kind: "track".to_string(),
-        track: Some(t.clone()),
-        episode: None,
-      },
-      PlayableInfo::Episode(e) => QueueItemSnapshot {
-        kind: "episode".to_string(),
-        track: None,
-        episode: Some(e.clone()),
-      },
+  pub fn from_track(track: &TrackInfo) -> Self {
+    QueueItemSnapshot {
+      kind: "track".to_string(),
+      track: Some(track.clone()),
     }
   }
 }
@@ -465,11 +334,10 @@ pub struct BehaviorSnapshot {
   pub paused_icon: String,
   pub set_window_title: bool,
   pub shuffle_enabled: bool,
-  pub stop_after_current_track: bool,
   pub sidebar_width_percent: u8,
   pub playbar_height_rows: u16,
   pub library_height_percent: u8,
-  /// Lowercased active source name, e.g. `"spotify"`, `"local"`.
+  /// Lowercased active source name, e.g. `"youtube"`.
   pub active_source: String,
 }
 
@@ -533,7 +401,6 @@ pub fn config_snapshot(
       paused_icon: b.paused_icon.clone(),
       set_window_title: b.set_window_title,
       shuffle_enabled: runtime_state.shuffle_enabled,
-      stop_after_current_track: b.stop_after_current_track,
       sidebar_width_percent: runtime_state.sidebar_width_percent,
       playbar_height_rows: runtime_state.playbar_height_rows,
       library_height_percent: runtime_state.library_height_percent,
@@ -553,125 +420,53 @@ fn default_true() -> bool {
 // ---------------------------------------------------------------------------
 
 impl PlaybackState {
-  pub fn repeat_from(state: RepeatState) -> String {
-    match state {
-      RepeatState::Off => "off".to_string(),
-      RepeatState::Track => "track".to_string(),
-      RepeatState::Context => "context".to_string(),
-    }
-  }
-}
-
-impl DeviceInfo {
-  pub fn from_rspotify(device: &rspotify::model::Device) -> Self {
-    DeviceInfo {
-      id: device.id.clone(),
-      name: device.name.clone(),
-      kind: format!("{:?}", device._type).to_lowercase(),
-      is_active: device.is_active,
-      volume_percent: device.volume_percent.map(|v| v.min(100) as u8),
-    }
-  }
-}
-
-impl PlaylistInfo {
-  pub fn from_simplified(p: &rspotify::model::SimplifiedPlaylist) -> Self {
-    use rspotify::prelude::Id;
-    let owner = p
-      .owner
-      .display_name
-      .clone()
-      .unwrap_or_else(|| p.owner.id.id().to_string());
-    PlaylistInfo {
-      generated_name: None,
-      uri: p.id.uri(),
-      name: p.name.clone(),
-      owner,
-      track_count: p.items.total,
-      id: Some(p.id.id().to_string()),
-      owner_id: Some(p.owner.id.id().to_string()),
-      collaborative: p.collaborative,
-      public: p.public,
-      image_url: p.images.first().map(|img| img.url.clone()),
+  pub fn repeat_from(mode: RepeatMode) -> String {
+    match mode {
+      RepeatMode::Off => "off".to_string(),
+      RepeatMode::Track => "track".to_string(),
+      RepeatMode::Context => "context".to_string(),
     }
   }
 }
 
 /// Build a [`PlaybackState`] from the current [`App`] state.
 ///
-/// Returns `None` only when there is no playback context at all (both
-/// `current_playback_snapshot` and `app.current_playback_context` are absent).
+/// Returns `None` when nothing is playing.
 pub fn playback_state(app: &App) -> Option<PlaybackState> {
-  let snapshot = current_playback_snapshot(app);
-  let context = app.current_playback_context.as_ref();
+  let snapshot = current_playback_snapshot(app)?;
 
-  if snapshot.is_none() && context.is_none() {
-    return None;
-  }
-
-  let track = snapshot.as_ref().map(|s| TrackInfo {
+  let track = TrackInfo {
     generated_name: None,
-    uri: s.item_uri.clone(),
-    name: s.metadata.title.clone(),
-    artists: s.metadata.artists.clone(),
-    album: s.metadata.album.clone(),
-    duration_ms: s.metadata.duration_ms as u64,
-    id: s.item_id.clone(),
+    uri: snapshot.item_uri.clone(),
+    name: snapshot.metadata.title.clone(),
+    artists: snapshot.metadata.artists.clone(),
+    album: snapshot.metadata.album.clone(),
+    duration_ms: snapshot.metadata.duration_ms as u64,
+    id: None,
     album_id: None,
-    // The native-playback snapshot carries a single combined artist display
-    // string (see `media_metadata`), not structured per-artist data, so there
-    // are no navigable refs to populate here.
+    // The snapshot carries a single combined artist display string, not
+    // structured per-artist data, so there are no navigable refs to populate.
     artist_refs: Vec::new(),
     is_playable: true,
     is_local: false,
     track_number: 0,
     explicit: false,
-    image_url: s.metadata.image_url.clone(),
+    image_url: snapshot.metadata.image_url.clone(),
     release_date: None,
-  });
-
-  let (is_playing, shuffle, repeat, device) = if let Some(s) = &snapshot {
-    let repeat_str = s
-      .repeat
-      .map(PlaybackState::repeat_from)
-      .unwrap_or_else(|| "off".to_string());
-    let device = context.map(|ctx| DeviceInfo::from_rspotify(&ctx.device));
-    (s.is_playing, s.shuffle, repeat_str, device)
-  } else {
-    // snapshot is None but context is Some — build from context only
-    let ctx = context.unwrap();
-    let repeat_str = PlaybackState::repeat_from(ctx.repeat_state);
-    let device = Some(DeviceInfo::from_rspotify(&ctx.device));
-    (ctx.is_playing, ctx.shuffle_state, repeat_str, device)
   };
-
-  let volume_percent = device.as_ref().and_then(|d| d.volume_percent);
-
-  let progress_ms = snapshot.as_ref().map(|s| s.progress_ms as u64).unwrap_or(0);
+  let repeat = snapshot
+    .repeat
+    .map(PlaybackState::repeat_from)
+    .unwrap_or_else(|| "off".to_string());
 
   Some(PlaybackState {
-    track,
-    is_playing,
-    progress_ms,
-    shuffle,
+    track: Some(track),
+    is_playing: snapshot.is_playing,
+    progress_ms: snapshot.progress_ms as u64,
+    shuffle: snapshot.shuffle,
     repeat,
-    volume_percent,
-    device,
+    volume_percent: Some(app.runtime_state.volume_percent),
   })
-}
-
-/// Return a list of available devices from [`App`]'s cached device payload.
-pub fn device_list(app: &App) -> Vec<DeviceInfo> {
-  app
-    .devices()
-    .map(|payload| {
-      payload
-        .devices
-        .iter()
-        .map(DeviceInfo::from_rspotify)
-        .collect()
-    })
-    .unwrap_or_default()
 }
 
 /// Stable plugin-facing name of a route. Exhaustive on purpose (no `_` arm):
@@ -680,10 +475,6 @@ pub fn device_list(app: &App) -> Vec<DeviceInfo> {
 pub fn route_name(route: &crate::core::app::Route) -> String {
   use crate::core::app::RouteId;
   match &route.id {
-    RouteId::Analysis => "analysis",
-    RouteId::AlbumTracks => "album_tracks",
-    RouteId::AlbumList => "album_list",
-    RouteId::Artist => "artist",
     RouteId::LyricsView => "lyrics",
     RouteId::CoverArtView => "cover_art",
     RouteId::MiniPlayer => "miniplayer",
@@ -693,29 +484,20 @@ pub fn route_name(route: &crate::core::app::Route) -> String {
     RouteId::PlayQueue => "play_queue",
     RouteId::Player => "player",
     RouteId::Playlists => "playlists",
-    RouteId::RecentlyPlayed => "recently_played",
     RouteId::Search => "search",
     RouteId::SearchCollection => "search_collection",
-    RouteId::SelectedDevice => "devices",
     RouteId::TrackTable => "track_table",
-    RouteId::Discover => "discover",
-    RouteId::Artists => "artists",
-    RouteId::Podcasts => "podcasts",
-    RouteId::PodcastEpisodes => "podcast_episodes",
-    RouteId::Recommendations => "recommendations",
+    RouteId::Analysis => "analysis",
+    RouteId::SourcePicker => "source_picker",
     RouteId::Dialog => "dialog",
     RouteId::AnnouncementPrompt => "announcement",
     RouteId::RecapPrompt => "recap_prompt",
-    RouteId::CommunityPinPrompt => "community_pin_prompt",
     RouteId::ExitPrompt => "exit_prompt",
     RouteId::Settings => "settings",
     RouteId::HelpMenu => "help",
     RouteId::Queue => "queue",
-    RouteId::Party => "party",
-    RouteId::CreatePlaylist => "create_playlist",
     RouteId::Friends => "friends",
     RouteId::Stats => "stats",
-    RouteId::PlaylistSync => "playlist_sync",
     RouteId::PluginScreen(name) => return format!("plugin:{name}"),
   }
   .to_string()
@@ -725,68 +507,19 @@ pub fn route_name(route: &crate::core::app::Route) -> String {
 // Snapshot serializers for plugin data reads
 // ---------------------------------------------------------------------------
 
-/// The user's playlists (full list, folder structure flattened away).
+/// The local YouTube playlists.
 pub fn playlists_snapshot(app: &App) -> Vec<PlaylistInfo> {
-  app.all_playlists().clone()
+  app.youtube_playlists().clone()
 }
 
-/// Saved ("liked") tracks fetched so far, in library order.
-pub fn saved_tracks_snapshot(app: &App) -> Vec<TrackInfo> {
-  app
-    .library()
-    .saved_tracks
-    .pages
-    .iter()
-    .flat_map(|page| page.items.iter().cloned())
-    .collect()
-}
-
-/// Saved albums fetched so far, in library order.
-pub fn saved_albums_snapshot(app: &App) -> Vec<SavedAlbumInfo> {
-  app
-    .library()
-    .saved_albums
-    .pages
-    .iter()
-    .flat_map(|page| page.items.iter().cloned())
-    .collect()
-}
-
-/// Saved shows fetched so far, in library order.
-pub fn saved_shows_snapshot(app: &App) -> Vec<ShowInfo> {
-  app
-    .library()
-    .saved_shows
-    .pages
-    .iter()
-    .flat_map(|page| page.items.iter().cloned())
-    .collect()
-}
-
-/// Recently played tracks (most recent first, as returned by the API).
-pub fn recently_played_snapshot(app: &App) -> Vec<TrackInfo> {
-  app
-    .recently_played
-    .as_ref()
-    .map(|page| page.items.clone())
-    .unwrap_or_default()
-}
-
-/// The Spotify playback queue. An unavailable queue (no active device) maps to
-/// an empty snapshot rather than an error.
+/// The play queue: the playing track and the tracks waiting behind it.
 pub fn queue_snapshot(app: &App) -> QueueSnapshot {
-  let Some(queue) = app.queue.as_ref() else {
-    return QueueSnapshot::default();
-  };
   QueueSnapshot {
-    currently_playing: queue
-      .currently_playing
-      .as_ref()
-      .map(QueueItemSnapshot::from_playable),
-    items: queue
-      .queue
+    currently_playing: app.queue_now_track().map(QueueItemSnapshot::from_track),
+    items: app
+      .native_queue
       .iter()
-      .map(QueueItemSnapshot::from_playable)
+      .map(QueueItemSnapshot::from_track)
       .collect(),
   }
 }
@@ -800,27 +533,9 @@ pub fn search_results_snapshot(app: &App) -> SearchResults {
       .as_ref()
       .map(|p| p.items.clone())
       .unwrap_or_default(),
-    albums: app
-      .search_results()
-      .albums
-      .as_ref()
-      .map(|p| p.items.clone())
-      .unwrap_or_default(),
-    artists: app
-      .search_results()
-      .artists
-      .as_ref()
-      .map(|p| p.items.clone())
-      .unwrap_or_default(),
     playlists: app
       .search_results()
       .playlists
-      .as_ref()
-      .map(|p| p.items.clone())
-      .unwrap_or_default(),
-    shows: app
-      .search_results()
-      .shows
       .as_ref()
       .map(|p| p.items.clone())
       .unwrap_or_default(),
@@ -840,19 +555,13 @@ pub fn search_results_snapshot(app: &App) -> SearchResults {
 /// published lyrics state for, keyed on the tracking snapshot, so comparing it
 /// against the same snapshot detects exactly that window.
 pub fn lyrics_state_is_current(app: &App) -> bool {
-  use crate::infra::media_metadata::{tracking_playback_snapshot, PlaybackItemKind};
-  match tracking_playback_snapshot(app) {
+  match crate::infra::media_metadata::tracking_playback_snapshot(app) {
     // Nothing playing: the detector clears the identity.
     None => app.desired_lyrics_identity.is_none(),
-    Some(snapshot) => match snapshot.item_kind {
-      PlaybackItemKind::Track => {
-        app.desired_lyrics_identity
-          == Some((snapshot.metadata.title.clone(), snapshot.primary_artist()))
-      }
-      // Episodes get no lookup at all; the detector clears the identity and
-      // publishes `NotFound` for them.
-      PlaybackItemKind::Episode => app.desired_lyrics_identity.is_none(),
-    },
+    Some(snapshot) => {
+      app.desired_lyrics_identity
+        == Some((snapshot.metadata.title.clone(), snapshot.primary_artist()))
+    }
   }
 }
 
@@ -890,120 +599,28 @@ pub fn lyrics_snapshot(app: &App) -> LyricsSnapshot {
 mod tests {
   use super::*;
   use crate::core::{source::Source, state::RuntimeState, user_config::UserConfig};
-  use chrono::Utc;
-  use rspotify::model::{
-    context::{Actions, CurrentPlaybackContext},
-    CurrentlyPlayingType, Device, DeviceType, RepeatState,
-  };
-  use std::{sync::mpsc::channel, time::SystemTime};
+  use std::sync::mpsc::channel;
 
   fn make_app() -> App {
     let (tx, _rx) = channel();
-    App::new(
-      tx,
-      crate::core::user_config::UserConfig::new(),
-      Some(SystemTime::now()),
-    )
-  }
-
-  #[allow(deprecated)]
-  fn make_device(volume: u32) -> Device {
-    Device {
-      id: Some("dev-abc".to_string()),
-      is_active: true,
-      is_private_session: false,
-      is_restricted: false,
-      name: "Living Room TV".to_string(),
-      _type: DeviceType::Tv,
-      volume_percent: Some(volume),
-    }
-  }
-
-  #[allow(deprecated)]
-  fn make_playback_context_no_item(
-    is_playing: bool,
-    shuffle: bool,
-    repeat: RepeatState,
-    device: Device,
-  ) -> CurrentPlaybackContext {
-    CurrentPlaybackContext {
-      device,
-      repeat_state: repeat,
-      shuffle_state: shuffle,
-      context: None,
-      timestamp: Utc::now(),
-      progress: None,
-      is_playing,
-      item: None,
-      currently_playing_type: CurrentlyPlayingType::Unknown,
-      actions: Actions::default(),
-    }
-  }
-
-  // --- DeviceInfo::from_rspotify ---
-
-  #[test]
-  fn device_info_maps_all_fields_and_lowercases_kind() {
-    let d = make_device(75);
-    let info = DeviceInfo::from_rspotify(&d);
-    assert_eq!(info.id.as_deref(), Some("dev-abc"));
-    assert_eq!(info.name, "Living Room TV");
-    assert_eq!(info.kind, "tv");
-    assert!(info.is_active);
-    assert_eq!(info.volume_percent, Some(75));
-  }
-
-  #[test]
-  fn device_info_computer_kind() {
-    #[allow(deprecated)]
-    let d = Device {
-      id: None,
-      is_active: false,
-      is_private_session: false,
-      is_restricted: false,
-      name: "Laptop".to_string(),
-      _type: DeviceType::Computer,
-      volume_percent: Some(50),
-    };
-    let info = DeviceInfo::from_rspotify(&d);
-    assert_eq!(info.kind, "computer");
-    assert_eq!(info.volume_percent, Some(50));
-    assert!(info.id.is_none());
-    assert!(!info.is_active);
-  }
-
-  #[test]
-  fn device_info_volume_clamped_to_u8() {
-    // volume_percent is u32; values > 255 should not cause panic (min(100) ensures <= 100).
-    #[allow(deprecated)]
-    let d = Device {
-      id: None,
-      is_active: false,
-      is_private_session: false,
-      is_restricted: false,
-      name: "X".to_string(),
-      _type: DeviceType::Smartphone,
-      volume_percent: Some(100),
-    };
-    let info = DeviceInfo::from_rspotify(&d);
-    assert_eq!(info.volume_percent, Some(100));
+    App::new(tx, UserConfig::new())
   }
 
   // --- repeat_from ---
 
   #[test]
   fn repeat_off_maps_to_string() {
-    assert_eq!(PlaybackState::repeat_from(RepeatState::Off), "off");
+    assert_eq!(PlaybackState::repeat_from(RepeatMode::Off), "off");
   }
 
   #[test]
   fn repeat_track_maps_to_string() {
-    assert_eq!(PlaybackState::repeat_from(RepeatState::Track), "track");
+    assert_eq!(PlaybackState::repeat_from(RepeatMode::Track), "track");
   }
 
   #[test]
   fn repeat_context_maps_to_string() {
-    assert_eq!(PlaybackState::repeat_from(RepeatState::Context), "context");
+    assert_eq!(PlaybackState::repeat_from(RepeatMode::Context), "context");
   }
 
   // --- playback_state ---
@@ -1014,46 +631,7 @@ mod tests {
     assert!(playback_state(&app).is_none());
   }
 
-  #[test]
-  fn playback_state_with_context_no_item_returns_some_with_track_none() {
-    let mut app = make_app();
-    let device = make_device(60);
-    app.current_playback_context = Some(make_playback_context_no_item(
-      true,
-      true,
-      RepeatState::Context,
-      device,
-    ));
-
-    let state = playback_state(&app).expect("should be Some");
-    assert!(state.track.is_none());
-    assert!(state.is_playing);
-    assert!(state.shuffle);
-    assert_eq!(state.repeat, "context");
-    assert_eq!(state.volume_percent, Some(60));
-    let dev = state.device.as_ref().expect("device should be present");
-    assert_eq!(dev.id.as_deref(), Some("dev-abc"));
-    assert_eq!(dev.name, "Living Room TV");
-    assert_eq!(dev.kind, "tv");
-  }
-
-  #[test]
-  fn playback_state_track_carries_the_cover_url() {
-    let mut app = make_app();
-    app.current_playback_context = Some(crate::core::test_helpers::playing_with_art(
-      "id",
-      "https://i.scdn.co/image/x",
-    ));
-    let track = playback_state(&app).and_then(|s| s.track).expect("a track");
-    assert_eq!(
-      track.image_url.as_deref(),
-      Some("https://i.scdn.co/image/x")
-    );
-  }
-
   // --- config_snapshot ---
-
-  // --- PlaylistInfo::from_simplified ---
 
   #[test]
   fn config_snapshot_uses_runtime_state_for_migrated_fields_without_mutating_config() {
@@ -1062,7 +640,6 @@ mod tests {
     config.behavior.sidebar_width_percent = Some(20);
     config.behavior.playbar_height_rows = Some(6);
     config.behavior.library_height_percent = Some(30);
-    config.behavior.stop_after_current_track = true;
 
     let runtime_state = RuntimeState {
       shuffle_enabled: true,
@@ -1080,72 +657,10 @@ mod tests {
     assert_eq!(snapshot.behavior.playbar_height_rows, 12);
     assert_eq!(snapshot.behavior.library_height_percent, 64);
     assert_eq!(snapshot.behavior.active_source, "bandcamp");
-    assert!(snapshot.behavior.stop_after_current_track);
 
     assert_eq!(config.behavior.volume_percent, Some(10));
     assert_eq!(config.behavior.sidebar_width_percent, Some(20));
     assert_eq!(config.behavior.playbar_height_rows, Some(6));
     assert_eq!(config.behavior.library_height_percent, Some(30));
-  }
-
-  #[test]
-  fn playlist_info_maps_all_fields() {
-    let playlist = crate::core::test_helpers::simplified_playlist(
-      "37i9dQZF1DXcBWIGoYBM5M",
-      "Today's Top Hits",
-      "spotify",
-      false,
-    );
-    let info = PlaylistInfo::from_simplified(&playlist);
-    assert_eq!(info.uri, "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M");
-    assert_eq!(info.name, "Today's Top Hits");
-    // test_helpers::simplified_playlist sets owner display_name = owner_id
-    assert_eq!(info.owner, "spotify");
-    assert_eq!(info.owner_id.as_deref(), Some("spotify"));
-    assert_eq!(info.track_count, 5);
-  }
-
-  #[test]
-  fn playlist_info_falls_back_to_owner_id_when_no_display_name() {
-    use rspotify::model::{
-      idtypes::{PlaylistId, UserId},
-      playlist::PlaylistTracksRef,
-      user::PublicUser,
-    };
-    use std::collections::HashMap;
-
-    #[allow(deprecated)]
-    let playlist = rspotify::model::SimplifiedPlaylist {
-      collaborative: false,
-      external_urls: HashMap::new(),
-      href: "https://api.spotify.com/v1/playlists/abc".to_string(),
-      id: PlaylistId::from_id("37i9dQZF1DXcBWIGoYBM5M")
-        .unwrap()
-        .into_static(),
-      images: Vec::new(),
-      name: "Chill Vibes".to_string(),
-      owner: PublicUser {
-        display_name: None,
-        external_urls: HashMap::new(),
-        followers: None,
-        href: "https://api.spotify.com/v1/users/spotifyuser".to_string(),
-        id: UserId::from_id("spotifyuser").unwrap().into_static(),
-        images: Vec::new(),
-      },
-      public: None,
-      snapshot_id: "snap".to_string(),
-      tracks: PlaylistTracksRef {
-        href: "https://api.spotify.com/v1/playlists/abc/tracks".to_string(),
-        total: 10,
-      },
-      items: PlaylistTracksRef {
-        href: "https://api.spotify.com/v1/playlists/abc/tracks".to_string(),
-        total: 10,
-      },
-    };
-    let info = PlaylistInfo::from_simplified(&playlist);
-    assert_eq!(info.owner, "spotifyuser");
-    assert_eq!(info.owner_id.as_deref(), Some("spotifyuser"));
-    assert_eq!(info.track_count, 10);
   }
 }

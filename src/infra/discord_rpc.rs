@@ -118,18 +118,6 @@ fn public_item_link(uri: &str) -> Option<(&'static str, String)> {
       "Open on YouTube",
       format!("https://www.youtube.com/watch?v={id}"),
     )),
-    ("spotify", item) => {
-      let (kind, id) = item.split_once(':')?;
-      (matches!(kind, "track" | "episode")
-        && id.len() == 22
-        && id.bytes().all(|b| b.is_ascii_alphanumeric()))
-      .then(|| {
-        (
-          "Open in Spotify",
-          format!("https://open.spotify.com/{kind}/{id}"),
-        )
-      })
-    }
     _ => None,
   }
 }
@@ -200,21 +188,6 @@ mod tests {
     json["buttons"].clone()
   }
 
-  #[test]
-  fn spotify_buttons_link_to_the_playing_item_and_repo() {
-    for kind in ["track", "episode"] {
-      let id = "4uLU6hMCjMI75M1A2tKUQC";
-      let url = format!("https://open.spotify.com/{kind}/{id}");
-      assert_eq!(
-        buttons_with_links(&format!("spotify:{kind}:{id}"), &url),
-        serde_json::json!([
-          {"label": "Open in Spotify", "url": url},
-          {"label": "spotatui on GitHub", "url": REPO_URL}
-        ])
-      );
-    }
-  }
-
   #[cfg(feature = "youtube")]
   #[test]
   fn youtube_activity_links_to_the_video_and_repo() {
@@ -231,9 +204,8 @@ mod tests {
   #[test]
   fn private_or_invalid_items_only_link_to_the_repo() {
     for uri in [
-      "subsonic:private",
-      "spotify:local:artist:album:title:90",
-      "spotify:track:bad?token=secret",
+      "bandcamp:private",
+      "spotify:track:4uLU6hMCjMI75M1A2tKUQC",
       "youtube:5NV6Rdv1a3I&token=secret",
       "youtube:short",
       "youtube:5NV6Rdv1a3?",

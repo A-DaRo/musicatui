@@ -566,7 +566,7 @@ mod tests {
   #[test]
   fn a_preview_opens_the_player_view_and_closing_it_clears_the_preview() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.open_player_preview(track(Some("youtube:abc"), "Preview me"));
     assert_eq!(app.current_view(), View::Player);
     assert_eq!(
@@ -580,7 +580,7 @@ mod tests {
   #[test]
   fn leaving_the_player_view_clears_the_preview() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.open_player_preview(track(Some("youtube:abc"), "Preview me"));
     app.switch_view(View::Queue);
     assert!(app.player_preview().is_none());
@@ -589,7 +589,7 @@ mod tests {
   #[test]
   fn esc_leaves_the_preview_and_clears_it() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.open_player_preview(track(Some("youtube:abc"), "Preview me"));
     app.go_back();
     assert_eq!(app.current_view(), View::Home);
@@ -599,7 +599,7 @@ mod tests {
   #[test]
   fn a_finished_sample_resumes_nothing_when_a_newer_sample_replaced_it() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.player_sample = Some(PlayerSample {
       id: 2,
       resume_main: false,
@@ -615,7 +615,7 @@ mod tests {
   #[test]
   fn a_track_without_a_page_says_so_without_opening_anything() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.open_track_page(None);
     assert_eq!(
       app.status_message(),
@@ -636,7 +636,7 @@ mod tests {
   #[test]
   fn a_rematch_reports_how_many_copies_matched_when_its_last_playlist_ends() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.player_rematch = Some(rematch(&["Late", "Liked"]));
     assert!(app.note_player_rematch_lookup("Late", "Lone", "Airglow", 2, None));
     assert_eq!(app.status_message(), None);
@@ -649,7 +649,7 @@ mod tests {
   #[test]
   fn a_rematch_whose_searches_all_failed_says_why_as_an_error() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.player_rematch = Some(rematch(&["Late"]));
     assert!(app.note_player_rematch_lookup("Late", "Lone", "Airglow", 0, Some("offline".into())));
     assert_eq!(app.status_message(), Some("Re-match failed: offline"));
@@ -659,7 +659,7 @@ mod tests {
   #[test]
   fn a_lookup_for_another_entry_is_not_a_rematch_step() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.player_rematch = Some(rematch(&["Late"]));
     assert!(!app.note_player_rematch_lookup("Late", "Other", "Song", 1, None));
     assert!(!app.note_player_rematch_lookup("Elsewhere", "Lone", "Airglow", 1, None));
@@ -669,7 +669,7 @@ mod tests {
   #[test]
   fn a_finished_page_opening_shows_its_error_and_its_success() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     let (failed_tx, failed_rx) = std::sync::mpsc::channel();
     failed_tx
       .send(Err("xdg-open: not found".to_string()))
@@ -687,7 +687,7 @@ mod tests {
     assert!(app.web_open_waits.is_empty());
 
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     let (ok_tx, ok_rx) = std::sync::mpsc::channel();
     ok_tx.send(Ok(())).unwrap();
     app.web_open_waits.push(WebOpenWait {
@@ -705,7 +705,7 @@ mod tests {
   #[test]
   fn a_late_cover_answer_for_an_earlier_track_is_ignored() {
     let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     let a = "bandcamp:https://nosdam.bandcamp.com/track/sisters";
     let b = "soundcloud:https://soundcloud.com/forss/flickermood";
     assert!(app.request_track_art(a));
@@ -733,7 +733,7 @@ mod tests {
   #[test]
   fn a_track_without_a_cover_is_not_looked_up_again_this_session() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     let uri = "bandcamp:https://nosdam.bandcamp.com/track/center";
     assert!(app.request_track_art(uri));
     // A second request while the first runs starts nothing.
@@ -745,9 +745,9 @@ mod tests {
   #[test]
   fn only_bandcamp_and_soundcloud_tracks_get_a_lookup() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     assert!(!app.request_track_art("youtube:dQw4w9WgXcQ"));
-    assert!(!app.request_track_art("spotify:track:abc"));
+    assert!(!app.request_track_art("unknown:track:abc"));
     assert!(app.track_art_pending.is_none());
   }
 }

@@ -197,11 +197,6 @@ fn clean_stale_test_roots(parent: &Path, now: std::time::SystemTime) {
   }
 }
 
-/// The Spotify app settings file older releases wrote; read once by the migration.
-pub(crate) fn legacy_client_config_path() -> Option<PathBuf> {
-  app_config_dir().map(|dir| dir.join("client.yml"))
-}
-
 /// The waiting match of the Player's find key, while a copy is picked in a web app.
 pub(crate) fn pending_match_path() -> Option<PathBuf> {
   app_state_dir().map(|dir| dir.join("pending_match.json"))
@@ -411,7 +406,6 @@ mod tests {
       app_log_dir(),
       crate::core::state::default_state_path().unwrap(),
       crate::core::persisted_playback::default_session_path().unwrap(),
-      crate::core::playlist_sync::store::default_path().unwrap(),
       #[cfg(feature = "youtube")]
       crate::infra::youtube::playlists::default_playlists_path().unwrap(),
       #[cfg(feature = "mcp-server")]

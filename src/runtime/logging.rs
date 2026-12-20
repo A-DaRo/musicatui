@@ -55,39 +55,20 @@ fn parse_level(raw: &str) -> Option<LevelFilter> {
   }
 }
 
-/// Our own crates raised at `--debug`. `spotatui_librespot_playback` is
-/// deliberately excluded here — it logs per audio packet and would drown the
-/// file — and only joins the list at `trace`.
-const DEBUG_TARGETS: &[&str] = &[
-  "spotatui",
-  "spotatui_librespot_core",
-  "spotatui_librespot_connect",
-  "spotatui_librespot_oauth",
-  "spotatui_librespot_metadata",
-  "spotatui_librespot_protocol",
-  "spotatui_librespot_audio",
-];
-
-const PLAYBACK_TARGET: &str = "spotatui_librespot_playback";
+/// Our own crate raised at `--debug` and `--trace`.
+const DEBUG_TARGETS: &[&str] = &["spotatui"];
 
 /// The `level_for` overrides to layer on top of the global fern level.
 ///
-/// fern's `level_for` matches on `::` module-path boundaries, so the target
-/// `spotatui` does NOT also cover `spotatui_librespot_core` and friends —
-/// each crate needs its own entry. Dependencies (reqwest, hyper, rustls, h2,
+/// Dependencies (reqwest, hyper, rustls, h2,
 /// ...) are intentionally never listed: the global dispatch level already
 /// covers them, so a new dependency added later can't accidentally get noisy
 /// just because it wasn't added to a pin list here.
 pub(super) fn target_levels(resolved: LevelFilter) -> Vec<(&'static str, LevelFilter)> {
   match resolved {
-    LevelFilter::Trace => DEBUG_TARGETS
+    LevelFilter::Trace | LevelFilter::Debug => DEBUG_TARGETS
       .iter()
-      .chain(std::iter::once(&PLAYBACK_TARGET))
-      .map(|&target| (target, LevelFilter::Trace))
-      .collect(),
-    LevelFilter::Debug => DEBUG_TARGETS
-      .iter()
-      .map(|&target| (target, LevelFilter::Debug))
+      .map(|&target| (target, resolved))
       .collect(),
     _ => Vec::new(),
   }
@@ -314,29 +295,10 @@ mod tests {
   }
 
   #[test]
-  fn target_levels_lists_seven_crates_at_debug_excluding_playback() {
-    let targets = target_levels(LevelFilter::Debug);
-    assert_eq!(targets.len(), 7);
-    assert!(targets
-      .iter()
-      .all(|&(_, level)| level == LevelFilter::Debug));
-    assert!(targets.iter().any(|&(t, _)| t == "spotatui"));
-    assert!(targets.iter().any(|&(t, _)| t == "spotatui_librespot_core"));
-    assert!(!targets
-      .iter()
-      .any(|&(t, _)| t == "spotatui_librespot_playback"));
-  }
-
-  #[test]
-  fn target_levels_lists_all_eight_crates_at_trace_including_playback() {
-    let targets = target_levels(LevelFilter::Trace);
-    assert_eq!(targets.len(), 8);
-    assert!(targets
-      .iter()
-      .all(|&(_, level)| level == LevelFilter::Trace));
-    assert!(targets
-      .iter()
-      .any(|&(t, _)| t == "spotatui_librespot_playback"));
+  fn target_levels_raises_the_own_crate_at_debug_and_trace() {
+    for level in [LevelFilter::Debug, LevelFilter::Trace] {
+      assert_eq!(target_levels(level), vec![("spotatui", level)]);
+    }
   }
 
   #[test]

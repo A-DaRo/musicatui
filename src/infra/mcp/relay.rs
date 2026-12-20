@@ -25,9 +25,8 @@ use tokio::net::TcpStream;
 /// How long a forwarded request may go unanswered before the relay gives up on
 /// the socket.
 ///
-/// Deliberately generous rather than snappy: `queue_tracks(exclude_owned)`
-/// crawls the whole playlist library inline before it answers, and the Spotify
-/// lane it runs on is ordered, so a short deadline would turn a
+/// Deliberately generous rather than snappy: `queue_tracks`
+/// can wait on yt-dlp lookups, so a short deadline would turn a
 /// slow-but-working call into a false failure. It exists only to bound the
 /// unbounded case — a stopped process or a half-open connection, where nothing
 /// is ever coming and the agent's whole MCP session would otherwise hang.

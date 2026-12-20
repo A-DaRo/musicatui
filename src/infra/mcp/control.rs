@@ -15,7 +15,7 @@
 //! another process; only then does it send the secret. Both the port and the secret live in
 //! `~/.config/spotatui/mcp.json`, written `0600` inside a directory that is
 //! already `0700` on unix and carries an auto-written `.gitignore` — the same
-//! protection the Spotify token cache relies on. A local process able to read
+//! protection a credentials cache relies on. A local process able to read
 //! that file is already inside the trust boundary.
 //!
 //! It is **opt-in**: nothing listens unless `behavior.mcp_enabled` is set.

@@ -1,18 +1,10 @@
-mod album_list;
-mod album_tracks;
 mod analysis;
 mod announcement_prompt;
-mod artist;
-mod artists;
 mod common_key_events;
-mod community_pin_prompt;
 #[cfg(feature = "cover-art")]
 mod cover_art_view;
-mod create_playlist;
 mod dialog;
-mod discover;
 mod empty;
-mod episode_table;
 mod error_screen;
 mod filter_input;
 mod friends;
@@ -25,37 +17,28 @@ mod lyrics_view;
 mod miniplayer;
 mod mouse;
 mod panes;
-mod party;
 mod play_queue;
 mod playbar;
 mod player_view;
 mod playlist;
 mod playlist_detail;
-mod playlist_sync;
 mod playlists_view;
 mod plugin_screen;
-mod podcasts;
 mod queue_menu;
 mod recap_prompt;
-mod recently_played;
 pub mod resize;
 mod save_overlay;
 mod search_collection;
 mod search_results;
-mod select_device;
 mod settings;
-mod sort_menu;
+mod source_picker;
 mod stats;
 mod track_table;
 mod view_mouse;
 
 use crate::core::action::{Action, CopyTarget, NavTarget};
-use crate::core::app::{
-  ActiveBlock, App, ArtistBlock, InputContext, PlaybackOwner, RouteId, SearchResultBlock,
-  TrackTableContext, View,
-};
+use crate::core::app::{ActiveBlock, App, InputContext, RouteId, SearchResultBlock, View};
 use crate::core::requirement::{Availability, Capability, Requirement};
-use crate::infra::network::sync::PartyStatus;
 use crate::tui::event::Key;
 
 pub use announcement_prompt::dismiss as dismiss_announcement;
@@ -176,29 +159,9 @@ pub fn handle_app(key: Key, app: &mut App) {
     return;
   }
 
-  // When Party popup is open, all keys go to the party handler first (so 'c' and 'l' aren't stolen by global bindings).
-  if app.get_current_route().active_block == ActiveBlock::Party {
-    handle_block_events(key, app);
-    return;
-  }
-
   // The DJ prompt is a typing surface, so it needs first refusal on every key —
   // otherwise global bindings eat any character that happens to be a shortcut
   // ('d' for devices, space for play/pause, and so on).
-
-  // When Create Playlist form is open, all keys go directly to the form handler
-  // (so typed characters aren't stolen by global bindings like 'd', space, etc.)
-  if app.get_current_route().active_block == ActiveBlock::CreatePlaylistForm {
-    handle_block_events(key, app);
-    return;
-  }
-
-  // The sort menu is a popup whose shortcut letters ('n', 'd', 'a', ...)
-  // collide with global bindings, so it needs the keys before they are claimed.
-  if app.get_current_route().active_block == ActiveBlock::SortMenu {
-    handle_block_events(key, app);
-    return;
-  }
 
   // The recap and announcement popups map keys ('d', 'o', space) that are also
   // global bindings, so they need the keys before the globals claim them.
@@ -274,22 +237,9 @@ pub fn handle_app(key: Key, app: &mut App) {
         handle_escape(app);
       }
     }
-    _ if key == app.user_config.keys.jump_to_album => {
-      app.apply(Action::JumpToAlbum);
-    }
-    _ if key == app.user_config.keys.jump_to_artist_album => {
-      app.apply(Action::JumpToArtist);
-    }
-    _ if key == app.user_config.keys.jump_to_context => {
-      app.apply(Action::JumpToContext);
-    }
     // Reachable from anywhere, without a trip through the sidebar row.
     _ if key == app.user_config.keys.manage_devices => {
       app.apply(Action::Navigate(NavTarget::Devices));
-    }
-    // Unknown is the disabled sentinel; unmapped keys also arrive as Unknown.
-    _ if key != Key::Unknown && key == app.user_config.keys.reconnect_native_streaming => {
-      app.apply(Action::ReconnectNativeStreaming);
     }
     _ if key == app.user_config.keys.decrease_volume => {
       app.apply(Action::VolumeDown);
@@ -329,23 +279,6 @@ pub fn handle_app(key: Key, app: &mut App) {
     _ if key == app.user_config.keys.repeat => {
       app.apply(Action::CycleRepeat);
     }
-    Key::Ctrl('f')
-      if app.get_current_route().active_block == ActiveBlock::TrackTable
-        && (app.is_playlist_track_table_context()
-          || app.track_table.context == Some(TrackTableContext::SavedTracks)) =>
-    {
-      let input_context = if app.is_playlist_track_table_context() {
-        InputContext::PlaylistTrackSearch
-      } else {
-        InputContext::SavedTrackSearch
-      };
-
-      app.view.input.clear();
-      app.view.input_idx = 0;
-      app.view.input_cursor_position = 0;
-      app.view.input_context = input_context;
-      app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
-    }
     // The digits switch between the five views (Home, Search, Queue, Player, Playlists),
     // unless a text input has focus. A switch replaces the view; it never stacks one.
     Key::Char(c)
@@ -360,10 +293,7 @@ pub fn handle_app(key: Key, app: &mut App) {
       open_global_search(app);
     }
     _ if key == app.user_config.keys.copy_song_url => {
-      copy_url(app, Action::CopyUrl(CopyTarget::CurrentSong));
-    }
-    _ if key == app.user_config.keys.copy_album_url => {
-      copy_url(app, Action::CopyUrl(CopyTarget::CurrentAlbum));
+      app.apply(Action::CopyUrl(CopyTarget::CurrentSong));
     }
     _ if key == app.user_config.keys.audio_analysis => {
       app.apply(Action::Navigate(NavTarget::Analysis));
@@ -381,32 +311,6 @@ pub fn handle_app(key: Key, app: &mut App) {
     #[cfg(feature = "cover-art")]
     _ if key == app.user_config.keys.cover_art_view => {
       app.push_navigation_stack(RouteId::CoverArtView, ActiveBlock::CoverArtView);
-    }
-    _ if key == app.user_config.keys.listening_party => {
-      // A running party stays reachable without a session, so it can be left.
-      if app.availability(Requirement::SpotifySession) != Availability::Available
-        && *app.party_status() == PartyStatus::Disconnected
-      {
-        app.set_status_message(app.strings().status.app.party_needs_spotify, 6);
-      } else {
-        app.apply(Action::Navigate(NavTarget::Party));
-      }
-    }
-    _ if key == app.user_config.keys.like_track => {
-      if is_input_mode(app) {
-        handle_block_events(key, app);
-      } else if app.active_source.supports_like() {
-        app.apply(Action::ToggleSaveCurrentItem);
-      } else {
-        app.set_status_message(
-          app
-            .strings()
-            .status
-            .app
-            .like_source_unavailable(app.strings().sidebar.source_label(app.active_source)),
-          4,
-        );
-      }
     }
     #[cfg(feature = "scripting")]
     _ if app.user_config.plugin_command_keys.contains_key(&key) => {
@@ -530,7 +434,7 @@ fn combined_search_answers(app: &App) -> bool {
 /// Focuses the search input, or reports why the key does nothing now.
 pub(super) fn open_global_search(app: &mut App) -> bool {
   // The combined search queries YouTube Music, SoundCloud and Bandcamp, none of which needs
-  // the Spotify session the old per-source search asked for, so it opens from every view.
+  // a login, so it opens from every view.
   if combined_search_answers(app) {
     focus_global_search(app);
     return true;
@@ -539,10 +443,6 @@ pub(super) fn open_global_search(app: &mut App) -> bool {
     Availability::Available => {
       focus_global_search(app);
       true
-    }
-    Availability::NeedsSpotify => {
-      app.set_status_message(app.strings().status.app.search_needs_spotify, 4);
-      false
     }
     Availability::NotForSource(_) => {
       app.set_status_message(
@@ -558,37 +458,12 @@ pub(super) fn open_global_search(app: &mut App) -> bool {
   }
 }
 
-/// The copy keys read the Spotify playback, so Spotify must own it and have an item.
-fn copy_url(app: &mut App, copy: Action) {
-  match app.playback_owner() {
-    PlaybackOwner::Spotify | PlaybackOwner::NativeSpotify => {
-      let has_item = app
-        .current_playback_context
-        .as_ref()
-        .is_some_and(|context| context.item.is_some());
-      if has_item {
-        app.apply(copy);
-      } else {
-        app.set_status_message(app.strings().status.app.nothing_playing, 4);
-      }
-    }
-    PlaybackOwner::None => app.set_status_message(app.strings().status.app.nothing_playing, 4),
-    PlaybackOwner::Queue | PlaybackOwner::Decoded => {
-      app.set_status_message(app.strings().status.app.copy_needs_spotify, 4)
-    }
-  }
-}
-
 /// Whether the screen in front takes `key` for its own action, so the global queue control
-/// (`e` for the engine, `M` for the mode) must not run there: `e` plays a context on the artist
-/// and discover screens, `M` opens the playlist sync picker on the playlist screens.
+/// (`e` for the engine, `M` for the mode) must not run there.
 fn letter_is_local(app: &App, key: Key) -> bool {
   let block = app.get_current_route().active_block;
   match key {
-    Key::Char('e') => matches!(
-      block,
-      ActiveBlock::Home | ActiveBlock::Artists | ActiveBlock::ArtistBlock | ActiveBlock::Discover
-    ),
+    Key::Char('e') => block == ActiveBlock::Home,
     Key::Char('M') => matches!(
       block,
       ActiveBlock::MyPlaylists
@@ -607,9 +482,7 @@ fn is_input_mode(app: &App) -> bool {
       | ActiveBlock::Dialog(_)
       | ActiveBlock::AnnouncementPrompt
       | ActiveBlock::ExitPrompt
-      | ActiveBlock::CreatePlaylistForm
       | ActiveBlock::RecapPrompt
-      | ActiveBlock::CommunityPinPrompt
   ) || {
     {
       false
@@ -624,9 +497,6 @@ fn handle_block_events(key: Key, app: &mut App) {
     ActiveBlock::Analysis => {
       analysis::handler(key, app);
     }
-    ActiveBlock::ArtistBlock => {
-      artist::handler(key, app);
-    }
     ActiveBlock::Input => {
       input::handler(key, app);
     }
@@ -636,17 +506,14 @@ fn handle_block_events(key: Key, app: &mut App) {
     ActiveBlock::TrackTable => {
       track_table::handler(key, app);
     }
-    ActiveBlock::EpisodeTable => {
-      episode_table::handler(key, app);
-    }
     ActiveBlock::HelpMenu => {
       help_menu::handler(key, app);
     }
     ActiveBlock::Error => {
       error_screen::handler(key, app);
     }
-    ActiveBlock::SelectDevice => {
-      select_device::handler(key, app);
+    ActiveBlock::SourcePicker => {
+      source_picker::handler(key, app);
     }
     ActiveBlock::SearchResultBlock => {
       search_results::handler(key, app);
@@ -669,29 +536,11 @@ fn handle_block_events(key: Key, app: &mut App) {
     ActiveBlock::PlaylistDetail => {
       playlist_detail::handler(key, app);
     }
-    ActiveBlock::AlbumList => {
-      album_list::handler(key, app);
-    }
-    ActiveBlock::AlbumTracks => {
-      album_tracks::handler(key, app);
-    }
     ActiveBlock::Library => {
       library::handler(key, app);
     }
     ActiveBlock::Empty => {
       empty::handler(key, app);
-    }
-    ActiveBlock::RecentlyPlayed => {
-      recently_played::handler(key, app);
-    }
-    ActiveBlock::Artists => {
-      artists::handler(key, app);
-    }
-    ActiveBlock::Discover => {
-      discover::handler(key, app);
-    }
-    ActiveBlock::Podcasts => {
-      podcasts::handler(key, app);
     }
     ActiveBlock::PlayBar => {
       playbar::handler(key, app);
@@ -717,17 +566,8 @@ fn handle_block_events(key: Key, app: &mut App) {
     ActiveBlock::Settings => {
       settings::handler(key, app);
     }
-    ActiveBlock::SortMenu => {
-      sort_menu::handler(key, app);
-    }
     ActiveBlock::Queue => {
       queue_menu::handler(key, app);
-    }
-    ActiveBlock::Party => {
-      party::handler(key, app);
-    }
-    ActiveBlock::CreatePlaylistForm => {
-      create_playlist::handler(key, app);
     }
     ActiveBlock::Friends => {
       friends::handler(key, app);
@@ -735,34 +575,12 @@ fn handle_block_events(key: Key, app: &mut App) {
     ActiveBlock::Stats => {
       stats::handler(key, app);
     }
-    ActiveBlock::PlaylistSync => {
-      playlist_sync::handler(key, app);
-    }
     ActiveBlock::RecapPrompt => {
       recap_prompt::handler(key, app);
-    }
-    ActiveBlock::CommunityPinPrompt => {
-      community_pin_prompt::handler(key, app);
     }
     ActiveBlock::PluginScreen => {
       plugin_screen::handler(key, app);
     }
-  }
-}
-
-/// Unified Back/Esc handler to clear active track filters before exiting.
-///
-/// Handles playlist filters first (saved tracks are subsumed).
-/// Returns `true` if a filter was cleared.
-pub(crate) fn clear_active_track_filter(app: &mut App) -> bool {
-  if app.is_playlist_track_filter_active() {
-    app.clear_playlist_track_filter();
-    true
-  } else if app.is_saved_track_filter_active() {
-    app.clear_saved_track_filter();
-    true
-  } else {
-    false
   }
 }
 
@@ -816,11 +634,6 @@ fn handle_escape(app: &mut App) {
     ActiveBlock::Home | ActiveBlock::Player | ActiveBlock::Playlists => {
       app.go_back();
     }
-    ActiveBlock::ArtistBlock => {
-      if let Some(artist) = &mut app.artist {
-        artist.artist_selected_block = ArtistBlock::Empty;
-      }
-    }
     ActiveBlock::PlayQueue => {
       app.go_back();
     }
@@ -840,14 +653,9 @@ fn handle_escape(app: &mut App) {
       }
     }
     ActiveBlock::TrackTable => {
-      if !clear_active_track_filter(app) {
-        app.set_current_route_state(Some(ActiveBlock::Empty), None);
-      }
+      app.set_current_route_state(Some(ActiveBlock::Empty), None);
     }
     ActiveBlock::Queue => {
-      app.pop_navigation_stack();
-    }
-    ActiveBlock::Party => {
       app.pop_navigation_stack();
     }
     ActiveBlock::LyricsView => {
@@ -858,7 +666,7 @@ fn handle_escape(app: &mut App) {
         app.pop_navigation_stack();
       }
     }
-    ActiveBlock::SelectDevice
+    ActiveBlock::SourcePicker
     | ActiveBlock::CoverArtView
     | ActiveBlock::MiniPlayer
     | ActiveBlock::PluginScreen
@@ -871,15 +679,6 @@ fn handle_escape(app: &mut App) {
       announcement_prompt::handler(Key::Esc, app);
     }
     ActiveBlock::ExitPrompt => {}
-    // Sort menu closes on escape
-    ActiveBlock::SortMenu => {
-      app.view.sort_menu_visible = false;
-      app.view.sort_context = None;
-      app.set_current_route_state(Some(ActiveBlock::Empty), None);
-    }
-    ActiveBlock::CreatePlaylistForm => {
-      create_playlist::handler(Key::Esc, app);
-    }
     ActiveBlock::Friends => {
       friends::handler(Key::Esc, app);
     }
@@ -887,100 +686,18 @@ fn handle_escape(app: &mut App) {
     ActiveBlock::RecapPrompt => {
       app.apply(Action::DismissRecapPrompt);
     }
-    // Esc keeps the pin but still marks the prompt shown so it never re-nags.
-    ActiveBlock::CommunityPinPrompt => {
-      community_pin_prompt::handler(Key::Esc, app);
-    }
     _ => {
       app.set_current_route_state(Some(ActiveBlock::Empty), None);
     }
   }
 }
 
-/// Test fixture: a track table for an open playlist with its sort menu open.
-/// Shared by the issue #660 routing tests below.
-#[cfg(test)]
-fn app_with_open_playlist_sort_menu() -> App {
-  use crate::core::app::TrackTableContext;
-  use crate::core::sort::SortContext;
-
-  let mut app = App::default();
-  app.set_track_table(Vec::new(), TrackTableContext::MyPlaylists);
-  app.push_navigation_stack(RouteId::TrackTable, ActiveBlock::TrackTable);
-  sort_menu::open_sort_menu(&mut app, SortContext::PlaylistTracks);
-  app
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
   use crate::core::app::TrackTableContext;
-  use crate::core::sort::{SortContext, SortField, SortOrder};
-  use crate::core::source::Source;
-  use crate::core::test_helpers::full_track;
   use crate::core::user_config::UserConfig;
-  use crate::infra::network::IoEvent;
-  use chrono::Utc;
-  use rspotify::model::{
-    context::{Actions, CurrentPlaybackContext},
-    device::DevicePayload,
-    enums::{DeviceType, RepeatState},
-    idtypes::PlaylistId,
-    CurrentlyPlayingType, Device, PlayableItem,
-  };
-  use std::{
-    sync::mpsc::{channel, TryRecvError},
-    time::SystemTime,
-  };
-
-  // --- Sort menu shortcut routing (issue #660) ---
-
-  #[test]
-  fn sort_menu_shortcut_letters_reach_the_menu_instead_of_global_bindings() {
-    // 'n' is next_track, 'd' is manage_devices and 'a' is jump_to_album
-    // globally; inside the open sort menu each must sort instead.
-    for (key, field) in [
-      (Key::Char('n'), SortField::Name),
-      (Key::Char('d'), SortField::Default),
-      (Key::Char('a'), SortField::DateAdded),
-    ] {
-      let mut app = app_with_open_playlist_sort_menu();
-
-      handle_app(key, &mut app);
-
-      assert_eq!(app.sort_state(SortContext::PlaylistTracks).field, field);
-      assert!(!app.view.sort_menu_visible);
-    }
-  }
-
-  #[test]
-  fn uppercase_sort_menu_shortcuts_reach_the_menu_too() {
-    // 'R' is generate_recap globally, and the sort shortcut 'r' sorts by
-    // artist: the uppercase letter must reach the menu, not the binding.
-    let mut app = app_with_open_playlist_sort_menu();
-
-    handle_app(Key::Char('R'), &mut app);
-
-    let sort = app.sort_state(SortContext::PlaylistTracks);
-    assert_eq!(sort.field, SortField::Artist);
-    assert_eq!(sort.order, SortOrder::Descending);
-    assert!(!app.view.sort_menu_visible);
-  }
-
-  #[test]
-  fn sort_menu_letters_without_a_shortcut_keep_the_menu_open() {
-    // 'x' is not a sort shortcut; the menu must stay open and not trigger
-    // any global binding either.
-    let mut app = app_with_open_playlist_sort_menu();
-
-    handle_app(Key::Char('x'), &mut app);
-
-    assert!(app.view.sort_menu_visible);
-    assert_eq!(
-      app.sort_state(SortContext::PlaylistTracks).field,
-      SortField::Default
-    );
-  }
+  use std::sync::mpsc::{channel, TryRecvError};
 
   fn friends_app() -> App {
     let mut app = App::default();
@@ -988,53 +705,10 @@ mod tests {
     app
   }
 
-  fn seed_desk_speaker(app: &mut App) {
-    app.set_devices(DevicePayload {
-      devices: vec![Device {
-        id: Some("device-1".to_string()),
-        is_active: false,
-        is_private_session: false,
-        is_restricted: false,
-        name: "Desk Speaker".to_string(),
-        _type: DeviceType::Computer,
-        volume_percent: Some(42),
-      }],
-    });
-    app.view.selected_device_index = Some(0);
-    app.push_navigation_stack(RouteId::SelectedDevice, ActiveBlock::SelectDevice);
-  }
-
-  #[test]
-  fn keys_on_the_playlist_sync_block_reach_its_handler() {
-    use crate::core::playlist_sync::{Endpoint, Link};
-    let mut app = App::default_connected();
-    app.set_playlist_sync_links(vec![Link {
-      id: "aaaaaaaaaaaa".to_string(),
-      master: Endpoint {
-        source: crate::core::source::Source::SoundCloud,
-        playlist_uri: "spotify:playlist:1".to_string(),
-        name: "Road Trip".to_string(),
-      },
-      mirrors: Vec::new(),
-    }]);
-    app.push_navigation_stack(RouteId::PlaylistSync, ActiveBlock::PlaylistSync);
-
-    handle_block_events(Key::Char('D'), &mut app);
-
-    assert_eq!(
-      app.get_current_route().active_block,
-      ActiveBlock::Dialog(crate::core::app::DialogContext::RemovePlaylistSyncLinkConfirm)
-    );
-  }
-
   #[test]
   fn digit_two_opens_the_search_screen_outside_text_input() {
     let (tx, _rx) = std::sync::mpsc::channel();
-    let mut app = App::new(
-      tx,
-      crate::core::user_config::UserConfig::new(),
-      Some(std::time::SystemTime::now()),
-    );
+    let mut app = App::new(tx, crate::core::user_config::UserConfig::new());
 
     handle_app(Key::Char('2'), &mut app);
 
@@ -1046,11 +720,7 @@ mod tests {
   #[test]
   fn digit_two_is_typed_into_the_search_input() {
     let (tx, _rx) = std::sync::mpsc::channel();
-    let mut app = App::new(
-      tx,
-      crate::core::user_config::UserConfig::new(),
-      Some(std::time::SystemTime::now()),
-    );
+    let mut app = App::new(tx, crate::core::user_config::UserConfig::new());
     app.push_navigation_stack(RouteId::Search, ActiveBlock::Input);
     app.view.input_context = InputContext::GlobalSearch;
 
@@ -1061,7 +731,7 @@ mod tests {
 
   #[test]
   fn search_key_on_the_error_page_dismisses_the_error_first() {
-    let mut app = App::default_connected();
+    let mut app = App::default();
     app.handle_error(anyhow::anyhow!("boom"));
     assert_eq!(app.get_current_route().id, RouteId::Error);
 
@@ -1117,96 +787,6 @@ mod tests {
   }
 
   #[test]
-  fn f8_reconnects_native_streaming_from_anywhere() {
-    let mut app = App::default();
-    app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
-
-    handle_app(Key::F8, &mut app);
-
-    // No recovery supervisor in this app: the action explains instead of waiting.
-    assert_eq!(
-      app.status_message(),
-      Some("Native streaming isn't running in this session, so there is nothing to reconnect.")
-    );
-  }
-
-  #[test]
-  fn a_disabled_reconnect_binding_never_fires_on_unknown_keys() {
-    use crate::core::user_config::KeyBindingsString;
-
-    let mut app = App::default();
-    app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
-    // Exhaust every fallback key so the binding is disabled.
-    let keybindings: KeyBindingsString = serde_yaml::from_str(
-      "help: f8\naudio_analysis: f9\nlyrics_view: f10\nminiplayer_view: f11\n\
-       cover_art_view: f12\nadd_item_to_queue: f7\nshow_queue: f6\n\
-       remove_from_queue: f5\nopen_settings: f4\nsave_settings: f3\n\
-       listening_party: f2\nlike_track: f1\n",
-    )
-    .unwrap();
-    app.user_config.load_keybindings(keybindings).unwrap();
-    assert_eq!(
-      app.user_config.keys.reconnect_native_streaming,
-      Key::Unknown
-    );
-
-    handle_app(Key::Unknown, &mut app);
-
-    assert!(app.status_message().is_none());
-  }
-
-  #[test]
-  fn escape_exits_device_selector() {
-    let mut app = App::default();
-    app.push_navigation_stack(RouteId::SelectedDevice, ActiveBlock::SelectDevice);
-
-    handle_app(Key::Esc, &mut app);
-
-    assert_ne!(
-      app.get_current_route().active_block,
-      ActiveBlock::SelectDevice
-    );
-  }
-
-  #[test]
-  fn enter_on_device_selector_dispatches_transfer_and_exits() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    seed_desk_speaker(&mut app);
-
-    handle_app(Key::Enter, &mut app);
-
-    match rx.recv().unwrap() {
-      IoEvent::TransferPlaybackToDevice(device_id, persist_device_id) => {
-        assert_eq!(device_id, "device-1");
-        assert!(persist_device_id);
-      }
-      _ => panic!("unexpected event"),
-    }
-    assert_ne!(
-      app.get_current_route().active_block,
-      ActiveBlock::SelectDevice
-    );
-    assert_eq!(
-      app.status_message(),
-      Some("Switching playback to Desk Speaker")
-    );
-  }
-
-  #[test]
-  fn enter_on_device_selector_under_a_decoded_owner_refuses_the_transfer() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    seed_desk_speaker(&mut app);
-    app.claim_decoded_sink(crate::core::source::Source::YouTube);
-
-    handle_app(Key::Enter, &mut app);
-
-    assert!(rx.try_recv().is_err());
-    assert_eq!(app.status_message(), Some("Another source owns playback"));
-  }
-
-  #[test]
   fn global_shift_f_is_not_intercepted_in_input_mode() {
     let mut app = App::default();
     app.set_current_route_state(Some(ActiveBlock::Input), Some(ActiveBlock::Input));
@@ -1218,30 +798,9 @@ mod tests {
   }
 
   #[test]
-  fn friends_a_opens_add_dialog_before_global_album_jump() {
+  fn friends_a_opens_add_dialog_before_the_global_queue_key() {
     let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    let track = full_track("0000000000000000000001", "Track 1");
-    app.current_playback_context = Some(CurrentPlaybackContext {
-      device: Device {
-        id: Some("device-1".to_string()),
-        is_active: true,
-        is_private_session: false,
-        is_restricted: false,
-        name: "Desk Speaker".to_string(),
-        _type: DeviceType::Computer,
-        volume_percent: Some(42),
-      },
-      repeat_state: RepeatState::Off,
-      shuffle_state: false,
-      context: None,
-      timestamp: Utc::now(),
-      progress: None,
-      is_playing: false,
-      item: Some(PlayableItem::Track(track)),
-      currently_playing_type: CurrentlyPlayingType::Track,
-      actions: Actions::default(),
-    });
+    let mut app = App::new(tx, UserConfig::new());
     app.push_navigation_stack(RouteId::Friends, ActiveBlock::Friends);
 
     handle_app(Key::Char('a'), &mut app);
@@ -1279,15 +838,17 @@ mod tests {
   #[test]
   fn friends_without_local_state_still_allows_non_conflicting_globals() {
     let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.push_navigation_stack(RouteId::Friends, ActiveBlock::Friends);
 
     handle_app(app.user_config.keys.next_track, &mut app);
 
-    match rx.recv().unwrap() {
-      IoEvent::NextTrack => {}
-      _ => panic!("unexpected event"),
-    }
+    // With nothing playing the key answers with a status instead of an event.
+    assert!(rx.try_recv().is_err());
+    assert_eq!(
+      app.status_message(),
+      Some(app.strings().status.app.nothing_playing)
+    );
     assert!(app.view.friend_search_input.is_empty());
     assert!(!app.view.friend_add_dialog_visible);
   }
@@ -1305,68 +866,9 @@ mod tests {
   }
 
   #[test]
-  fn ctrl_f_in_playlist_track_table_opens_playlist_search_input() {
-    let mut app = App::default();
-    let playlist_id = PlaylistId::from_id("37i9dQZF1DX4WYpdgoIcn6")
-      .unwrap()
-      .into_static();
-    app.track_table.context = Some(TrackTableContext::MyPlaylists);
-    app.playlist_track_table_id = Some(playlist_id);
-    app.push_navigation_stack(RouteId::TrackTable, ActiveBlock::TrackTable);
-
-    handle_app(Key::Ctrl('f'), &mut app);
-
-    assert_eq!(app.view.input_context, InputContext::PlaylistTrackSearch);
-    assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
-  }
-
-  #[test]
-  fn ctrl_f_in_saved_track_table_opens_saved_track_search_input() {
-    let mut app = App::default();
-    // The continuous saved-tracks table is what names the context.
-    app.set_saved_tracks_to_table_continuous();
-    app.push_navigation_stack(RouteId::TrackTable, ActiveBlock::TrackTable);
-
-    handle_app(Key::Ctrl('f'), &mut app);
-
-    assert_eq!(app.view.input_context, InputContext::SavedTrackSearch);
-    assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
-  }
-
-  #[test]
-  fn ctrl_f_off_a_track_table_leaves_the_input_context_alone() {
-    let mut app = App::default();
-    app.push_navigation_stack(RouteId::TrackTable, ActiveBlock::TrackTable);
-
-    handle_app(Key::Ctrl('f'), &mut app);
-
-    assert_eq!(app.view.input_context, InputContext::GlobalSearch);
-    assert_eq!(
-      app.get_current_route().active_block,
-      ActiveBlock::TrackTable
-    );
-  }
-
-  #[test]
-  fn search_key_in_playlist_track_table_opens_global_search_input() {
-    let mut app = App::default_connected();
-    let playlist_id = PlaylistId::from_id("37i9dQZF1DX4WYpdgoIcn6")
-      .unwrap()
-      .into_static();
-    app.track_table.context = Some(TrackTableContext::MyPlaylists);
-    app.playlist_track_table_id = Some(playlist_id);
-    app.push_navigation_stack(RouteId::TrackTable, ActiveBlock::TrackTable);
-
-    handle_app(app.user_config.keys.search, &mut app);
-
-    assert_eq!(app.view.input_context, InputContext::GlobalSearch);
-    assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
-  }
-
-  #[test]
   fn search_key_outside_playlist_track_table_opens_global_search_input() {
-    let mut app = App::default_connected();
-    app.track_table.context = Some(TrackTableContext::SavedTracks);
+    let mut app = App::default();
+    app.track_table.context = Some(TrackTableContext::YouTubePlaylist);
     app.push_navigation_stack(RouteId::TrackTable, ActiveBlock::TrackTable);
 
     handle_app(app.user_config.keys.search, &mut app);
@@ -1378,7 +880,7 @@ mod tests {
   #[test]
   fn slash_opens_the_combined_search_screen_from_other_screens() {
     for route in [RouteId::Home, RouteId::PlayQueue, RouteId::PlaylistDetail] {
-      let mut app = App::default_connected();
+      let mut app = App::default();
       app.push_navigation_stack(route.clone(), ActiveBlock::Empty);
 
       handle_app(Key::Char('/'), &mut app);
@@ -1396,7 +898,7 @@ mod tests {
   #[test]
   fn slash_from_home_shows_the_three_source_columns_before_any_query() {
     use ratatui::{backend::TestBackend, Terminal};
-    let mut app = App::default_connected();
+    let mut app = App::default();
     app.set_active_source(crate::core::source::Source::YouTube);
     app.view.size = crate::core::geometry::Viewport {
       width: 120,
@@ -1444,166 +946,25 @@ mod tests {
     assert!(app.status_message().is_some());
   }
 
-  #[cfg(target_os = "macos")]
   #[test]
-  fn plain_comma_does_not_override_track_table_sort_menu() {
-    let mut app = App::default();
-    app.user_config.keys.open_settings = Key::Ctrl(',');
-    app.track_table.context = Some(TrackTableContext::MyPlaylists);
-    app.push_navigation_stack(RouteId::TrackTable, ActiveBlock::TrackTable);
-
-    handle_app(Key::Char(','), &mut app);
-
-    assert_eq!(app.get_current_route().active_block, ActiveBlock::SortMenu);
-  }
-
-  // --- U5: source-gate tests ---
-
-  #[test]
-  fn like_track_shows_hint_when_the_source_has_no_library() {
-    let mut app = App::default();
-    app.active_source = Source::YouTube;
-    app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
-
-    // Default like_track key is 'F' (Shift+F)
-    handle_app(app.user_config.keys.like_track, &mut app);
-
-    assert_eq!(
-      app.status_message(),
-      Some("Like isn't available for YouTube")
-    );
-  }
-
-  fn spotify_track_context() -> CurrentPlaybackContext {
-    CurrentPlaybackContext {
-      device: Device {
-        id: Some("device-1".to_string()),
-        is_active: true,
-        is_private_session: false,
-        is_restricted: false,
-        name: "Desk Speaker".to_string(),
-        _type: DeviceType::Computer,
-        volume_percent: Some(42),
-      },
-      repeat_state: RepeatState::Off,
-      shuffle_state: false,
-      context: None,
-      timestamp: Utc::now(),
-      progress: None,
-      is_playing: true,
-      item: Some(PlayableItem::Track(full_track(
-        "0000000000000000000001",
-        "Track 1",
-      ))),
-      currently_playing_type: CurrentlyPlayingType::Track,
-      actions: Actions::default(),
-    }
-  }
-
-  #[test]
-  fn copy_url_keys_follow_the_playback_owner_not_the_browse_scope() {
-    let mut app = App::default().under_source(Source::YouTube);
+  fn the_copy_key_without_a_clipboard_says_the_clipboard_is_not_available() {
+    let mut app = App::default().without_clipboard();
     app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
 
     handle_app(app.user_config.keys.copy_song_url, &mut app);
-    assert_eq!(app.status_message(), Some("Nothing is playing"));
 
-    app.set_status_message("cleared", 1);
-    handle_app(app.user_config.keys.copy_album_url, &mut app);
-    assert_eq!(app.status_message(), Some("Nothing is playing"));
-
-    // An idle session is not a playing track.
-    let mut app = App::default_connected().under_source(Source::YouTube);
-    app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
-    handle_app(app.user_config.keys.copy_album_url, &mut app);
-    assert_eq!(app.status_message(), Some("Nothing is playing"));
-
-    // A Spotify track playing under the Local scope still copies; with no
-    // clipboard the copy says the clipboard is not available.
-    let mut app = App::default_connected()
-      .under_source(Source::YouTube)
-      .with_playback(spotify_track_context())
-      .without_clipboard();
-    app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
-    handle_app(app.user_config.keys.copy_album_url, &mut app);
-    assert_eq!(app.status_message(), Some("Clipboard not available"));
-  }
-
-  #[test]
-  fn copy_url_keys_without_a_clipboard_say_the_clipboard_is_not_available() {
-    let mut app = App::default_connected()
-      .under_source(Source::YouTube)
-      .with_playback(spotify_track_context())
-      .without_clipboard();
-    app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
-
-    handle_app(app.user_config.keys.copy_song_url, &mut app);
-    assert_eq!(app.status_message(), Some("Clipboard not available"));
-
-    app.set_status_message("cleared", 1);
-    handle_app(app.user_config.keys.copy_album_url, &mut app);
     assert_eq!(app.status_message(), Some("Clipboard not available"));
   }
 
   #[cfg(feature = "youtube")]
-  /// Without the YouTube sources the only search is Spotify's, which needs its session. With them,
-  /// the combined search (YouTube Music, SoundCloud, Bandcamp) needs none and the input opens.
   #[test]
-  fn the_search_key_without_a_session_opens_the_combined_search_or_says_why_not() {
+  fn the_search_key_opens_the_combined_search_without_any_login() {
     let mut app = App::default();
     app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
 
     handle_app(app.user_config.keys.search, &mut app);
 
-    if cfg!(feature = "youtube") {
-      assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
-    } else {
-      assert_ne!(app.get_current_route().active_block, ActiveBlock::Input);
-      assert_eq!(app.status_message(), Some("Search needs a Spotify session"));
-    }
-  }
-
-  #[test]
-  fn party_key_without_a_spotify_session_shows_a_hint_instead_of_the_popup() {
-    let mut app = App::default();
-    app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
-
-    handle_app(app.user_config.keys.listening_party, &mut app);
-
-    assert_ne!(app.get_current_route().id, RouteId::Party);
-    assert_eq!(
-      app.status_message(),
-      Some(app.strings().status.app.party_needs_spotify)
-    );
-  }
-
-  #[test]
-  fn party_key_with_a_spotify_session_opens_the_popup() {
-    let mut app = App::default_connected();
-    app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
-
-    handle_app(app.user_config.keys.listening_party, &mut app);
-
-    assert_eq!(app.get_current_route().id, RouteId::Party);
-    assert!(app.status_message().is_none());
-  }
-
-  #[test]
-  fn party_key_opens_a_running_party_without_a_session() {
-    for status in [
-      PartyStatus::Connecting,
-      PartyStatus::Hosting,
-      PartyStatus::Joined,
-    ] {
-      let mut app = App::default();
-      app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
-      app.set_party_status(status);
-
-      handle_app(app.user_config.keys.listening_party, &mut app);
-
-      assert_eq!(app.get_current_route().id, RouteId::Party);
-      assert!(app.status_message().is_none());
-    }
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
   }
 
   fn app_with_recap_prompt() -> App {
@@ -1654,7 +1015,6 @@ mod tests {
       crate::core::user_config::UserConfig::new(),
       crate::core::state::RuntimeState::default(),
       Some(dir.path().join("state.yml")),
-      false,
       crate::core::i18n::Language::En,
     );
     app.enqueue_announcements(vec![Announcement {
@@ -1686,7 +1046,6 @@ mod tests {
       crate::core::user_config::UserConfig::new(),
       crate::core::state::RuntimeState::default(),
       Some(dir.path().join("state.yml")),
-      false,
       crate::core::i18n::Language::En,
     );
     let announcement = |id: &str| Announcement {
@@ -1738,7 +1097,7 @@ mod search_banner_focus_tests {
 
   #[test]
   fn slash_from_the_results_returns_focus_to_the_banner_and_keeps_the_query() {
-    let mut app = App::default_connected();
+    let mut app = App::default();
     app.view.input = "kygo".chars().collect();
     app.view.input_idx = 4;
     app.view.input_cursor_position = 4;

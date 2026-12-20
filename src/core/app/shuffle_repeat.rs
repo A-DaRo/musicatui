@@ -46,42 +46,25 @@ impl App {
     }
   }
 
-  /// Store a Spotify `RepeatState` as the decoded repeat mode. Used by the
-  /// source routers to honor an explicit `IoEvent::Repeat` (e.g. a plugin's
-  /// `set_repeat`) while a queueable decoded source owns playback, so it updates
-  /// `decoded_repeat` instead of falling through to the Spotify context. The
-  /// keyboard / MPRIS / `cycle_repeat` paths already update it directly.
-  ///
-  /// Returns whether it consumed the event: `false` (leaving it to the Spotify
-  /// handler) when the native queue owns playback or no queueable decoded source
-  /// is active — the same ownership gate as the MPRIS mode setters, so a
-  /// suspended context under the queue is never touched.
+  /// Store `mode` as the decoded repeat mode. Used by the source routers to
+  /// honor an explicit `IoEvent::Repeat` (e.g. a plugin's `set_repeat`) while a
+  /// queueable decoded source owns playback. Returns whether it consumed the
+  /// event.
   #[cfg(feature = "audio-decode-queue")]
-  pub(crate) fn set_decoded_repeat_from_state(
-    &mut self,
-    state: rspotify::model::enums::RepeatState,
-  ) -> bool {
-    // `RepeatState` is only imported under `streaming`, but this method compiles
-    // for decoded-only builds too, so refer to it via a local alias.
-    use rspotify::model::enums::RepeatState as Rs;
+  pub(crate) fn set_decoded_repeat_from_state(&mut self, mode: RepeatMode) -> bool {
     if !self.active_queueable_decoded_source() {
       return false;
     }
-    self.decoded_repeat = match state {
-      Rs::Off => RepeatMode::Off,
-      Rs::Context => RepeatMode::Context,
-      Rs::Track => RepeatMode::Track,
-    };
+    self.decoded_repeat = mode;
     true
   }
 
   /// Set the decoded shuffle to an explicit value from an external media
   /// controller (MPRIS), reordering the active source's queue. Returns whether a
-  /// queueable decoded source consumed it. A `false` return does **not** mean
-  /// "hand this to Spotify": the caller rejects the request and corrects the
-  /// client's property instead, because reaching this method at all means a
-  /// decoded source (radio, or the queue slot) owns playback and the Spotify
-  /// context is not what the user is listening to.
+  /// queueable decoded source consumed it. A `false` return means the caller
+  /// rejects the request and corrects the client's property instead, because
+  /// reaching this method at all means a decoded source (or the queue slot)
+  /// owns playback.
   #[cfg(all(feature = "mpris", target_os = "linux", feature = "audio-decode"))]
   pub fn set_decoded_shuffle(&mut self, on: bool) -> bool {
     if !self.active_queueable_decoded_source() {
@@ -107,7 +90,7 @@ impl App {
   }
 
   pub fn shuffle(&mut self) {
-    // Decoded (non-Spotify) sources: toggle the player-global decoded shuffle and
+    // Decoded sources: toggle the player-global decoded shuffle and
     // reorder the owning source's queue in place (the current track stays at the
     // front, so playback continues uninterrupted).
     if self.active_queueable_decoded_source() {
@@ -122,38 +105,17 @@ impl App {
       return;
     }
 
-    // A decoded source owns playback but has no queue to shuffle: internet radio
-    // is an endless stream, and the native queue slot plays an explicit list over
-    // a suspended context. Both hide the shuffle button and blank shuffle in the
-    // MPRIS snapshot, so the key must no-op to match. Falling through would flip
-    // shuffle on the user's real Spotify device for a source they are not
-    // listening to, invisibly: the playbar on screen is the decoded one, so
-    // nothing would reflect the change.
+    // A decoded source owns playback but has no queue to shuffle, or the native
+    // queue slot plays an explicit list over a suspended context. Both hide the
+    // shuffle button and blank shuffle in the MPRIS snapshot, so the key must
+    // no-op to match.
     if self.active_decoded_source() || self.queue_owns_playback() {
       self.set_status_message(self.strings().status.app.shuffle_unsupported, 2);
-      return;
     }
-
-    if let Some(shuffle_state) = self
-      .current_playback_context
-      .as_ref()
-      .map(|context| context.shuffle_state)
-    {
-      let new_shuffle_state = !shuffle_state;
-      info!("toggling shuffle: {}", new_shuffle_state);
-
-      // Native streaming: the network handler reorders the client-side shuffle
-      // session and reloads it (building one mid-playback when it can); it
-      // falls back to Spirc shuffle for contexts the session doesn't cover.
-
-      // Fallback to API-based shuffle for external devices
-      self.dispatch_spotify_fallback(IoEvent::Shuffle(new_shuffle_state));
-    };
   }
 
   pub fn repeat(&mut self) {
-    // Decoded (non-Spotify) sources have no `current_playback_context`; cycle the
-    // player-global decoded repeat instead, mirroring Spotify's
+    // Cycle the player-global decoded repeat:
     // Off -> Repeat All -> Repeat One -> Off.
     if self.active_queueable_decoded_source() {
       self.decoded_repeat = self.decoded_repeat.next();
@@ -166,31 +128,9 @@ impl App {
       return;
     }
 
-    // See `shuffle`: radio and the queue slot have no repeat of their own, and
-    // falling through would cycle repeat on the user's real Spotify device with
-    // nothing on screen to show for it.
+    // See `shuffle`: the queue slot has no repeat of its own.
     if self.active_decoded_source() || self.queue_owns_playback() {
       self.set_status_message(self.strings().status.app.repeat_unsupported, 2);
-      return;
-    }
-
-    if let Some(current_repeat_state) = self
-      .current_playback_context
-      .as_ref()
-      .map(|context| context.repeat_state)
-    {
-      info!("toggling repeat mode: {:?}", current_repeat_state);
-      use rspotify::model::enums::RepeatState as Rs;
-      let next_repeat_state = match current_repeat_state {
-        Rs::Off => Rs::Context,
-        Rs::Context => Rs::Track,
-        Rs::Track => Rs::Off,
-      };
-
-      // Use native streaming player for instant control (bypasses event channel latency)
-
-      // Fallback to API-based repeat for external devices
-      self.dispatch_spotify_fallback(IoEvent::Repeat(next_repeat_state));
     }
   }
 }

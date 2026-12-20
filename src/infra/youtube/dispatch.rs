@@ -1,18 +1,17 @@
 //! YouTube search/playback routing.
 //!
 //! [`route_youtube_event`] is called from the runtime IoEvent pump *after* the
-//! local/Subsonic/radio dispatches and *before* `handle_network_event`. When an
+//! queue router and *before* `handle_network_event`. When an
 //! event targets the YouTube source (a search request, or a `youtube:` playback
 //! URI) it is handled here and consumed; otherwise it falls through to the
-//! normal Spotify dispatch.
+//! network handler.
 //!
 //! ## Decoupling & device ownership
 //!
-//! YouTube playback owns a single piece of state, [`App::youtube_playback`],
-//! and never writes Spotify/librespot fields — the playbar reads progress/pause
-//! live from the player. Only one backend holds the audio device at a time:
-//! starting YouTube pauses or parks librespot **and** tears down any local/Subsonic/
-//! radio session; the reciprocal teardowns live in those sources' start paths.
+//! YouTube playback owns a single piece of state, [`App::youtube_playback`];
+//! the playbar reads progress/pause live from the player. Only one backend
+//! holds the audio device at a time: starting YouTube tears down any other
+//! session.
 //!
 //! ## Streaming
 //!
@@ -53,7 +52,7 @@ enum Direction {
 /// Intercept events that target the YouTube source.
 ///
 /// Returns `true` if the event was handled (and must **not** be forwarded to
-/// the Spotify network), `false` to let the normal dispatch run.
+/// the network handler), `false` to let the normal dispatch run.
 pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool {
   match event {
     IoEvent::GetYouTubeSearchResults(query, source_rev, generation) => {
@@ -116,10 +115,6 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       load_playlist_tracks(app, uri, *epoch).await;
       true
     }
-    IoEvent::CreateYouTubePlaylist(name) => {
-      create_playlist(app, name).await;
-      true
-    }
     IoEvent::DeleteYouTubePlaylist(uri) => {
       delete_playlist(app, uri).await;
       true
@@ -159,7 +154,7 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
     }
     // Bandcamp and SoundCloud tracks play through the native queue, the same
     // decoded path as a queued item. Handled here so a direct start never
-    // reaches the Spotify fallback.
+    // reaches the network handler.
     IoEvent::StartPlayback(Some(uri), _, _) if is_direct_only_site_uri(uri) => {
       super::cross::play_direct_site(app, std::slice::from_ref(uri), 0).await;
       true
@@ -257,7 +252,7 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
     }
     // Bare "resume current" — ours only while YouTube owns the session.
     IoEvent::StartPlayback(None, None, None) => set_paused(app, false).await,
-    // Any other start is a local/Subsonic/radio/Spotify play: relinquish the
+    // Any other start belongs to another source: relinquish the
     // device, then let the normal dispatch run.
     IoEvent::StartPlayback(..) => {
       teardown_youtube(app).await;
@@ -291,7 +286,7 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
     // Explicit repeat-mode set (e.g. a plugin's `set_repeat`): store it as the
     // decoded repeat mode while a queueable decoded source owns playback (the
     // method's ownership gate excludes a context suspended under the native
-    // queue), so it never reaches the Spotify context.
+    // queue).
     IoEvent::Repeat(state) => app.lock().await.set_decoded_repeat_from_state(*state),
     _ => false,
   }
@@ -693,37 +688,6 @@ async fn load_playlist_tracks(app: &Arc<Mutex<App>>, uri: &str, epoch: u64) {
   app.set_error_status_message(message, 6);
 }
 
-/// Create a playlist and refresh the sidebar.
-async fn create_playlist(app: &Arc<Mutex<App>>, name: &str) {
-  let name_owned = name.to_string();
-  let result = with_playlists_file(move |file| {
-    super::playlists::create_playlist(file, &name_owned)?;
-    Ok(file.clone())
-  })
-  .await;
-  match result {
-    Ok(file) => {
-      publish_playlists(app, &file).await;
-      let mut guard = app.lock().await;
-      {
-        let strings = guard.strings();
-        guard.set_status_message(strings.status.infra.youtube_created(name.trim()), 4)
-      };
-    }
-    Err(e) => {
-      set_error(
-        app,
-        crate::infra::app_strings(app)
-          .await
-          .status
-          .infra
-          .youtube_create_failed(&e.to_string()),
-      )
-      .await
-    }
-  }
-}
-
 /// Delete a playlist and refresh the sidebar.
 async fn delete_playlist(app: &Arc<Mutex<App>>, uri: &str) {
   let uri_owned = uri.to_string();
@@ -933,7 +897,7 @@ async fn set_paused(app: &Arc<Mutex<App>>, paused: bool) -> bool {
 
 /// Release the other backends so only YouTube holds the output device.
 async fn release_other_backends(app: &Arc<Mutex<App>>) {
-  // Take the sink from native Spotify so no rebuild resumes it under this
+  // Take the sink from the other players so nothing resumes under this
   // source.
   let players = app
     .lock()
@@ -1627,7 +1591,6 @@ mod tests {
   use crate::core::pagination::Paged;
   use crate::core::user_config::UserConfig;
   use std::sync::mpsc::channel;
-  use std::time::SystemTime;
 
   #[test]
   fn a_missing_audio_file_reports_the_download_failure_in_each_language() {
@@ -1653,7 +1616,7 @@ mod tests {
 
   fn test_app() -> App {
     let (tx, _rx) = channel();
-    App::new(tx, UserConfig::new(), Some(SystemTime::now()))
+    App::new(tx, UserConfig::new())
   }
 
   fn video(uri: &str, name: &str) -> TrackInfo {
@@ -1685,11 +1648,11 @@ mod tests {
     assert!(!route_youtube_event(&app, &IoEvent::NextTrack).await);
     assert!(!route_youtube_event(&app, &IoEvent::Seek(1000)).await);
     assert!(!route_youtube_event(&app, &IoEvent::StartPlayback(None, None, None)).await);
-    // A Spotify start falls through (and there is nothing to tear down).
+    // A start for an unknown scheme falls through (and there is nothing to tear down).
     assert!(
       !route_youtube_event(
         &app,
-        &IoEvent::StartPlayback(Some("spotify:track:x".to_string()), None, None)
+        &IoEvent::StartPlayback(Some("unknown:track:x".to_string()), None, None)
       )
       .await
     );
@@ -1780,14 +1743,20 @@ mod tests {
     let path = super::super::playlists::default_playlists_path().unwrap();
 
     let (tx, rx) = channel();
-    let app = Arc::new(Mutex::new(App::new(tx, UserConfig::new(), None)));
+    let app = Arc::new(Mutex::new(App::new(tx, UserConfig::new())));
 
     // Empty file → empty sidebar list.
     assert!(route_youtube_event(&app, &IoEvent::GetYouTubePlaylists).await);
     assert!(app.lock().await.youtube_playlists().is_empty());
 
     // Create a playlist; the sidebar refreshes.
-    assert!(route_youtube_event(&app, &IoEvent::CreateYouTubePlaylist("Focus".to_string())).await);
+    let file = with_playlists_file(|file| {
+      super::super::playlists::create_playlist(file, "Focus")?;
+      Ok(file.clone())
+    })
+    .await
+    .unwrap();
+    publish_playlists(&app, &file).await;
     let playlist_uri = {
       let guard = app.lock().await;
       assert_eq!(guard.youtube_playlists().len(), 1);
@@ -1975,11 +1944,11 @@ mod tests {
       .as_ref()
       .is_some_and(|s| s.file_is_current() && s.index == 1));
 
-    // A foreign (Spotify) start tears the session down and falls through.
+    // A foreign start tears the session down and falls through.
     assert!(
       !route_youtube_event(
         &app,
-        &IoEvent::StartPlayback(Some("spotify:track:x".to_string()), None, None)
+        &IoEvent::StartPlayback(Some("unknown:track:x".to_string()), None, None)
       )
       .await,
       "a non-youtube start must fall through to the network"
@@ -1988,30 +1957,6 @@ mod tests {
       app.lock().await.youtube_playback.is_none(),
       "a foreign start must tear down the YouTube session (device handoff)"
     );
-  }
-
-  #[tokio::test]
-  async fn missing_playlist_tracks_marks_status_as_error() {
-    let (tx, rx) = channel();
-    let app = Arc::new(Mutex::new(App::new(
-      tx,
-      UserConfig::new(),
-      Some(SystemTime::now()),
-    )));
-    app
-      .lock()
-      .await
-      .open_source_playlist_tracks("youtube:playlist:missing-test-1204".into());
-    let event = rx
-      .try_recv()
-      .expect("opening a youtube playlist dispatches its load");
-
-    assert!(route_youtube_event(&app, &event).await);
-
-    let app = app.lock().await;
-    assert!(app.track_table.tracks.is_empty());
-    assert!(app.status_message().is_some());
-    assert!(app.status_message_is_error());
   }
 
   #[tokio::test]
@@ -2069,7 +2014,7 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let (_tx, _rx) = std::sync::mpsc::channel();
     let (generation, stale_rev) = {
-      let mut guard = App::new(_tx, crate::core::user_config::UserConfig::new(), None);
+      let mut guard = App::new(_tx, crate::core::user_config::UserConfig::new());
       guard.state_path = Some(dir.path().join("state.yml"));
       guard.user_config.behavior.ytdlp_path =
         Some(dir.path().join("missing-yt-dlp").display().to_string());
@@ -2121,20 +2066,6 @@ mod tests {
       dropped_rx.try_recv().is_ok(),
       "the stale search was dropped unrun"
     );
-  }
-
-  #[tokio::test]
-  async fn a_spotify_search_supersedes_the_running_youtube_search() {
-    let app = Arc::new(Mutex::new(test_app()));
-    let (generation, rev) = submit(&app).await;
-
-    app
-      .lock()
-      .await
-      .apply(crate::core::action::Action::Search("b".into()));
-
-    run_youtube_search_with(&app, rev, generation, "a", async { one_result() }).await;
-    assert!(app.lock().await.search_results().tracks.is_none());
   }
 
   struct SignalOnDrop(Option<tokio::sync::oneshot::Sender<()>>);
@@ -2306,5 +2237,25 @@ mod tests {
     })
     .await
     .expect("the search stops showing as running once it ends");
+  }
+
+  #[tokio::test]
+  async fn missing_playlist_tracks_marks_status_as_error() {
+    let (tx, rx) = channel();
+    let app = Arc::new(Mutex::new(App::new(tx, UserConfig::new())));
+    app
+      .lock()
+      .await
+      .open_source_playlist_tracks("youtube:playlist:missing-test-1204".into());
+    let event = rx
+      .try_recv()
+      .expect("opening a youtube playlist dispatches its load");
+
+    assert!(route_youtube_event(&app, &event).await);
+
+    let app = app.lock().await;
+    assert!(app.track_table.tracks.is_empty());
+    assert!(app.status_message().is_some());
+    assert!(app.status_message_is_error());
   }
 }

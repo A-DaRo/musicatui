@@ -33,190 +33,63 @@ impl App {
 }
 
 impl App {
-  /// Coalesced Web API volume for an external device.
-  fn queue_api_volume(&mut self, volume: u8) {
+  /// Sets the sink gain through the owner's dispatcher and records the value
+  /// in the runtime state, which is the one volume the UI shows. With nothing
+  /// playing there is no sink to set, so the change is refused.
+  fn set_sink_volume(&mut self, volume: u8) {
     if self.playback_owner() == PlaybackOwner::None {
       self.set_status_message(self.strings().status.app.nothing_playing, 4);
       return;
     }
-    if self.native_parked_here() {
-      self.refuse_parked_gesture();
-      return;
-    }
-    self.pending_volume = Some(volume);
-    if !self.is_volume_change_in_flight {
-      self.is_volume_change_in_flight = true;
-      self.dispatch(IoEvent::ChangeVolume(volume));
-    }
+    self.dispatch(IoEvent::ChangeVolume(volume));
+    self.runtime_state.volume_percent = volume;
+    self.schedule_state_save(PersistedRuntimeState::volume_percent(volume));
   }
 
-  /// A volume change never reached Spotify (a failed request, a replay the
-  /// owner change dropped): release the latches so the next one can go.
-  pub(crate) fn cancel_volume_change(&mut self) {
-    self.is_volume_change_in_flight = false;
-    self.pending_volume = None;
-    self.last_dispatched_volume = None;
-  }
-
-  pub fn flush_pending_volume(&mut self) {
-    // Music has its own coalescing state; discard any Spotify volume request.
-    if self.pending_volume.is_some() && self.playback_owner() == PlaybackOwner::None {
-      self.pending_volume = None;
-      return;
-    }
-    // A decoded source took the value in its own branch; a Web API call here
-    // would only latch `is_volume_change_in_flight` with no Spotify reply to
-    // clear it. Drop the latch so the value does not replay at Spotify when
-    // the sink changes hands; `desired_volume` reads the decoded volume from
-    // the runtime state meanwhile.
-    if self.active_decoded_source() {
-      self.pending_volume = None;
-      self.last_dispatched_volume = None;
-      return;
-    }
-    if self.is_volume_change_in_flight {
-      return; // previous request still processing
-    }
-    if let Some(volume) = self.pending_volume {
-      if self.last_dispatched_volume == Some(volume) {
-        return; // already dispatched this value, waiting for API to confirm
-      }
-      self.is_volume_change_in_flight = true;
-      self.last_dispatched_volume = Some(volume);
-      self.dispatch(IoEvent::ChangeVolume(volume));
-    }
-  }
-
-  /// Returns the volume the UI should show and volume-up/down should use as a base.
-  ///
-  /// If the user just pressed a volume key, we show their input (not what the API
-  /// says) because Spotify can be slow to reflect the change. Without this, you'd
-  /// see the percentage jump back to the old value for a split second before
-  /// correcting — especially noticeable when spamming volume up/down.
+  /// The volume the UI shows and volume-up/down use as a base.
   pub fn desired_volume(&self) -> u32 {
-    // The system volume is the one volume: nothing pending or device-side applies.
-    if system_volume::active() {
-      return self.runtime_state.volume_percent as u32;
-    }
-    // A decoded owner's volume is the one its setters wrote; the pending value
-    // and the Spotify device volume both describe the other player.
-    if self.active_decoded_source() {
-      return self.runtime_state.volume_percent as u32;
-    }
-    if let Some(pending) = self.pending_volume {
-      return pending as u32;
-    }
-    self
-      .current_playback_context
-      .as_ref()
-      .and_then(|c| c.device.volume_percent)
-      // No Spotify device volume (e.g. a decoded source is playing, or the slim
-      // build has no context): fall back to the configured volume, not 0, so the
-      // playbar and volume-up/down base math stay correct for every source.
-      .unwrap_or(self.runtime_state.volume_percent as u32)
+    self.runtime_state.volume_percent as u32
   }
 
-  /// Set volume to an absolute percentage (0-100). Routes through the same
-  /// native-streaming fast path and API coalescing logic as the keyboard
-  /// volume keys, so Lua actions behave identically to keypresses.
+  /// Set volume to an absolute percentage (0-100), the way the volume keys do,
+  /// so Lua actions behave identically to keypresses.
   #[cfg_attr(not(feature = "scripting"), allow(dead_code))]
   pub fn set_volume_percent(&mut self, volume: u8) {
     let next_volume = volume.min(100);
-    let current_volume = self.desired_volume() as u8;
-
-    if system_volume::active() {
-      if next_volume != current_volume {
-        self.follow_system_volume(next_volume);
-      }
-      return;
-    }
-    if next_volume != current_volume {
-      info!("setting volume to {}", next_volume);
-      // A decoded source owns the sink: route the volume change to its
-      // dispatcher (which sets the rodio sink's gain), never to the paused
-      // librespot. The dispatcher converts the u8 percentage to a float.
-      if self.active_decoded_source() {
-        self.dispatch(IoEvent::ChangeVolume(next_volume));
-        self.runtime_state.volume_percent = next_volume;
-        self.schedule_state_save(PersistedRuntimeState::volume_percent(next_volume));
-        self.pending_volume = Some(next_volume);
-        return;
-      }
-      // Use native streaming player for instant control (bypasses event channel latency)
-
-      self.queue_api_volume(next_volume);
-    }
+    self.change_volume(next_volume);
   }
 
-  /// Bump volume up. Uses `desired_volume()` as the base so rapid presses
-  /// don't accidentally calculate from a stale API value.
+  /// Bump volume up by the configured increment.
   pub fn increase_volume(&mut self) {
     let current_volume = self.desired_volume() as u8;
     let next_volume = min(
-      current_volume + self.user_config.behavior.volume_increment,
+      current_volume.saturating_add(self.user_config.behavior.volume_increment),
       100,
     );
-
-    if system_volume::active() {
-      if next_volume != current_volume {
-        self.follow_system_volume(next_volume);
-      }
-      return;
-    }
-    if next_volume != current_volume {
-      info!("increasing volume: {} -> {}", current_volume, next_volume);
-      // A decoded source owns the sink: route the volume change to its
-      // dispatcher (which sets the rodio sink's gain), never to the paused
-      // librespot. The dispatcher converts the u8 percentage to a float.
-      if self.active_decoded_source() {
-        self.dispatch(IoEvent::ChangeVolume(next_volume));
-        self.runtime_state.volume_percent = next_volume;
-        self.schedule_state_save(PersistedRuntimeState::volume_percent(next_volume));
-        self.pending_volume = Some(next_volume);
-        return;
-      }
-      // Use native streaming player for instant control (bypasses event channel latency)
-
-      self.queue_api_volume(next_volume);
-    }
+    self.change_volume(next_volume);
   }
 
-  /// Bump volume down. Uses `desired_volume()` as the base so rapid presses
-  /// don't accidentally calculate from a stale API value.
+  /// Bump volume down by the configured increment.
   pub fn decrease_volume(&mut self) {
-    let current_volume = self.desired_volume() as i8;
+    let current_volume = self.desired_volume() as i16;
     let next_volume = max(
-      current_volume - self.user_config.behavior.volume_increment as i8,
+      current_volume - self.user_config.behavior.volume_increment as i16,
       0,
     );
+    self.change_volume(next_volume as u8);
+  }
 
-    if system_volume::active() {
-      if next_volume != current_volume {
-        self.follow_system_volume(next_volume as u8);
-      }
+  fn change_volume(&mut self, next_volume: u8) {
+    let current_volume = self.desired_volume() as u8;
+    if next_volume == current_volume {
       return;
     }
-    if next_volume != current_volume {
-      let next_volume_u8 = next_volume as u8;
-      info!(
-        "decreasing volume: {} -> {}",
-        current_volume, next_volume_u8
-      );
-
-      // A decoded source owns the sink: route the volume change to its
-      // dispatcher (which sets the rodio sink's gain), never to the paused
-      // librespot. The dispatcher converts the u8 percentage to a float.
-      if self.active_decoded_source() {
-        self.dispatch(IoEvent::ChangeVolume(next_volume_u8));
-        self.runtime_state.volume_percent = next_volume_u8;
-        self.schedule_state_save(PersistedRuntimeState::volume_percent(next_volume_u8));
-        self.pending_volume = Some(next_volume_u8);
-        return;
-      }
-      // Use native streaming player for instant control (bypasses event channel latency)
-
-      self.queue_api_volume(next_volume_u8);
+    if system_volume::active() {
+      self.follow_system_volume(next_volume);
+      return;
     }
+    info!("setting volume: {} -> {}", current_volume, next_volume);
+    self.set_sink_volume(next_volume);
   }
 }
 
@@ -224,43 +97,39 @@ impl App {
 mod tests {
   use crate::core::app::test_support::*;
 
-  // Regression for transport-4: with no Spotify device volume and no pending
-  // volume (the state while a decoded source plays, and the whole slim build),
-  // `desired_volume` must fall back to the configured volume, not 0. The old
-  // `.unwrap_or(0)` made volume-down a dead no-op and the first volume-up snap
-  // to the increment. This is the only hardware-free guard for that fix — a
-  // source-active transport test needs a real audio device (see report).
   #[test]
-  fn desired_volume_falls_back_to_config_when_no_context() {
+  fn desired_volume_is_the_configured_volume() {
     let mut app = make_app_simple();
-    app.current_playback_context = None;
-    app.pending_volume = None;
     app.runtime_state.volume_percent = 42;
 
-    assert_eq!(
-      app.desired_volume(),
-      42,
-      "with no device volume and no pending volume, base volume must come from config, not 0"
-    );
+    assert_eq!(app.desired_volume(), 42);
+  }
+
+  #[test]
+  fn a_volume_change_with_nothing_playing_is_refused() {
+    use super::*;
+    let (tx, rx) = channel();
+    let mut app = App::new(tx, UserConfig::new());
+    app.runtime_state.volume_percent = 60;
+
+    app.set_volume_percent(30);
+
+    assert_eq!(app.desired_volume(), 60);
+    assert!(rx.try_recv().is_err());
   }
 
   #[cfg(feature = "youtube")]
   #[test]
-  fn a_volume_set_under_a_decoded_owner_does_not_replay_at_spotify() {
+  fn a_volume_change_under_a_decoded_owner_sets_the_sink_and_the_state() {
     use super::*;
     let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.claim_decoded_sink(Source::YouTube);
-    app.current_playback_context = Some(make_external_context());
     app.runtime_state.volume_percent = 60;
-    app.pending_volume = Some(60);
 
-    app.flush_pending_volume();
-    assert_eq!(app.desired_volume(), 60);
-    assert!(app.pending_volume.is_none());
+    app.set_volume_percent(80);
 
-    app.release_decoded_sink_claim();
-    app.flush_pending_volume();
-    assert!(rx.try_recv().is_err());
+    assert_eq!(app.desired_volume(), 80);
+    assert!(matches!(rx.try_recv(), Ok(IoEvent::ChangeVolume(80))));
   }
 }

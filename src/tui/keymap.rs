@@ -11,7 +11,6 @@ use crate::core::action::{Action, CopyTarget, LibraryTarget, NavTarget};
 use crate::core::app::App;
 use crate::core::input::Key;
 use crate::core::requirement::{Capability, Requirement};
-use crate::core::sort::SortContext;
 use crate::core::user_config::KeyBindings;
 
 /// How a help row names its key.
@@ -58,12 +57,8 @@ impl HelpEntry {
   }
 }
 
-const SPOTIFY: Requirement = Requirement::SpotifySession;
-const SESSION: Requirement = Requirement::SpotifySession;
-const LIKE: Requirement = Requirement::Capability(Capability::Like);
 const PLAYLIST_WRITE: Requirement = Requirement::Capability(Capability::PlaylistWrite);
 const SEARCH: Requirement = Requirement::Capability(Capability::Search);
-const PLAYLIST_SYNC: Requirement = Requirement::Capability(Capability::PlaylistSync);
 
 /// Every help row using the selected language, before the availability filter.
 pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> {
@@ -90,24 +85,6 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       Binding(|k| k.jump_to_end),
       help.context_pagination,
     ),
-    row(
-      help.current_album,
-      Binding(|k| k.jump_to_album),
-      help.context_general,
-    )
-    .needs(SESSION),
-    row(
-      help.current_artist_albums,
-      Binding(|k| k.jump_to_artist_album),
-      help.context_general,
-    )
-    .needs(SESSION),
-    row(
-      help.current_context,
-      Binding(|k| k.jump_to_context),
-      help.context_general,
-    )
-    .needs(SESSION),
     row(
       help.volume_up,
       Binding(|k| k.increase_volume),
@@ -152,14 +129,7 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       help.copy_song_url,
       Binding(|k| k.copy_song_url),
       help.context_general,
-    )
-    .needs(SESSION),
-    row(
-      help.copy_album_url,
-      Binding(|k| k.copy_album_url),
-      help.context_general,
-    )
-    .needs(SESSION),
+    ),
     row(
       help.cycle_repeat,
       Binding(|k| k.repeat),
@@ -224,7 +194,7 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       Binding(|k| k.search),
       help.context_playlist_picker,
     )
-    .needs(Requirement::AnyOf(&[PLAYLIST_WRITE, SESSION])),
+    .needs(PLAYLIST_WRITE),
     row(
       help.toggle_playback,
       Binding(|k| k.toggle_playback),
@@ -311,7 +281,6 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       Literal("<Esc>"),
       help.context_selected_block,
     ),
-    row(help.save_track, Literal("s"), help.context_selected_block).needs(LIKE),
     row(
       help.add_selected_to_playlist,
       Literal("w"),
@@ -323,13 +292,13 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       Literal("w"),
       help.context_playbar,
     )
-    .needs(SESSION),
+    .needs(PLAYLIST_WRITE),
     row(
       help.now_playing_panel,
       Literal("<Enter>"),
       help.context_playbar,
     ),
-    row(help.quick_add_playing, Literal("W"), help.context_global).needs(SESSION),
+    row(help.quick_add_playing, Literal("W"), help.context_global).needs(PLAYLIST_WRITE),
     row(help.sidebar_narrower, Literal("{"), help.context_layout),
     row(help.sidebar_wider, Literal("}"), help.context_layout),
     row(help.panels_shorter, Literal("("), help.context_layout),
@@ -433,34 +402,10 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
     )
     .needs(PLAYLIST_WRITE),
     row(
-      help.search_playlist,
-      Literal("<Ctrl+f>"),
-      help.context_playlist_tracks,
-    )
-    .needs(SPOTIFY),
-    row(
-      help.clear_playlist_filter,
-      Binding(|k| k.back),
-      help.context_filtered_playlist_tracks,
-    )
-    .needs(SPOTIFY),
-    row(
       help.play_selection,
       Binding(|k| k.submit),
       help.context_selected_block,
     ),
-    row(
-      help.recommendations,
-      Literal("r"),
-      help.context_selected_block,
-    )
-    .needs(SPOTIFY),
-    row(
-      help.artist_tracks,
-      Literal("e"),
-      help.context_library_artists,
-    )
-    .needs(SPOTIFY),
     row(
       help.search_submit,
       Literal("<Enter>"),
@@ -512,36 +457,12 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       Literal("<Esc>"),
       help.context_search_input,
     ),
-    row(help.album_delete, Literal("D"), help.context_library_albums).needs(SPOTIFY),
-    row(
-      help.artist_unfollow,
-      Literal("D"),
-      help.context_artist_unfollow,
-    )
-    .needs(SPOTIFY),
-    row(
-      help.show_remove,
-      Literal("D"),
-      help.context_library_podcasts,
-    )
-    .needs(SPOTIFY),
     row(help.playlist_delete, Literal("D"), help.context_playlist).needs(PLAYLIST_WRITE),
-    row(help.playlist_mirror, Literal("M"), help.context_playlist).needs(PLAYLIST_SYNC),
-    row(
-      help.follow_artist_playlist,
-      Literal("w"),
-      help.context_search_results,
-    )
-    .needs(SPOTIFY),
-    row(help.album_save, Literal("w"), help.context_save_album).needs(SPOTIFY),
     row(
       help.playlist_random,
       Literal("S"),
       help.context_selected_playlist,
     ),
-    row(help.episode_sort, Literal("S"), help.context_selected_show).needs(SPOTIFY),
-    row(help.show_follow, Literal("s"), help.context_selected_show).needs(SPOTIFY),
-    row(help.show_unfollow, Literal("D"), help.context_selected_show).needs(SPOTIFY),
     row(
       help.queue_add,
       Binding(|k| k.add_item_to_queue),
@@ -560,12 +481,6 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
     row(help.queue_move, Literal("J / K"), help.context_queue),
     row(help.queue_play, Literal("<Enter>"), help.context_queue),
     row(
-      help.toggle_saved,
-      Binding(|k| k.like_track),
-      help.context_general,
-    )
-    .needs(LIKE),
-    row(
       help.listening_recap,
       Binding(|k| k.generate_recap),
       help.context_general,
@@ -576,43 +491,9 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       help.context_stats,
     ),
     row(help.stats_period, Literal("[ / ]"), help.context_stats),
-    row(help.stats_play, Literal("<Enter>"), help.context_stats).needs(SESSION),
-    row(
-      help.playlist_sync_open,
-      Literal(help.library_sidebar),
-      help.context_playlist_sync,
-    ),
-    row(
-      help.playlist_sync_run,
-      Literal("s"),
-      help.context_playlist_sync,
-    ),
-    row(
-      help.playlist_sync_remove,
-      Literal("D"),
-      help.context_playlist_sync,
-    ),
-    row(help.sort_open, Literal(","), help.context_sortable_lists),
-    row(
-      help.party_open,
-      Binding(|k| k.listening_party),
-      help.context_general,
-    )
-    .needs(SESSION),
+    row(help.stats_play, Literal("<Enter>"), help.context_stats),
     // Append new rows here so the pinned English table keeps its indices.
     row(help.settings_button, Literal("o"), help.context_settings),
-    row(help.sort_open, Literal(","), help.context_sidebar_playlists).needs(SPOTIFY),
-    row(
-      help.playlist_pin,
-      Binding(|k| k.pin_playlist),
-      help.context_sidebar_playlists,
-    )
-    .needs(Requirement::SpotifySession),
-    row(
-      help.reconnect_streaming,
-      Binding(|k| k.reconnect_native_streaming),
-      help.context_general,
-    ),
     row(help.search_screen, Literal("2"), help.context_general),
     row(help.play_queue_screen, Literal("3"), help.context_general),
     row(help.player_view_screen, Literal("4"), help.context_general),
@@ -839,24 +720,6 @@ const EXTRAS: &[PageExtra] = &[
   extra("Search", "w | P", "Add the selected track to a playlist"),
   extra("Search", "Tab | l", "Switch to the next results column"),
   extra("Search", "h", "Switch to the previous results column"),
-  PageExtra {
-    group: "Search",
-    key: "r",
-    what: "Recommended tracks from the selected result",
-    needs: SESSION,
-  },
-  PageExtra {
-    group: "Search",
-    key: "s",
-    what: "Save the selected track to your library",
-    needs: SESSION,
-  },
-  PageExtra {
-    group: "Search",
-    key: "D",
-    what: "Remove the selected album, artist or playlist from your library",
-    needs: SESSION,
-  },
   extra("Queue", "Enter", "Play the selected row"),
   extra("Queue", "C", "Clear the queue"),
   extra("Queue", "S", "Save the queue as a playlist"),
@@ -1119,47 +982,16 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
       ENTER,
       "Track table / search songs / artist top tracks / recently played",
     ),
-    Action::PlayContext { .. } => literal(ENTER, "Album tracks"),
-    Action::PlayTrackInContext { .. } => literal(ENTER, "Track table (playlist views)"),
-    Action::TransferPlayback { .. } => literal(ENTER, "Source and device picker"),
-    Action::AddToQueue(_) => {
-      Unbound("the queue key feeds the native queue through QueueTrack, not the Web API queue")
-    }
     Action::QueueTrack(_) => binding(|k| k.add_item_to_queue),
     Action::PlayQueueItem { .. } => literal(ENTER, "Queue"),
     Action::PlayCrossPlaylist { .. } => literal(ENTER, "Play cross playlist"),
     Action::RemoveFromQueue { .. } => binding(|k| k.remove_from_queue),
     Action::MoveQueueItem { .. } => literal("J / K", "Queue"),
     Action::ClearQueue => Unbound("the terminal queue removes one item at a time"),
-    Action::RefreshQueue => Unbound("the terminal refreshes the queue by opening it"),
-    Action::RefreshDevices => Unbound("the terminal fetches devices by opening the device picker"),
-    Action::ReconnectNativeStreaming => binding(|k| k.reconnect_native_streaming),
-    Action::Search(_) => Unbound("the search box is source-scoped and produces SearchActiveSource"),
     Action::SearchActiveSource(_) => literal(ENTER, "Search input"),
-    Action::SearchPlaylistTracks { .. } => {
-      literal("<Ctrl+f>, then <Enter>", "Track table (playlist views)")
-    }
-    Action::CreatePlaylist { .. } => literal(ENTER, "Create playlist form"),
-    Action::CreateYouTubePlaylist(_) => literal(ENTER, "Create playlist form"),
-    Action::SearchTracksForPlaylist(_) => literal(ENTER, "Create playlist form"),
     Action::AddTrackToPlaylist { .. } => literal(ENTER, "Add to playlist picker"),
     Action::RemoveTrackFromPlaylist { .. } => literal(ENTER, "Remove track confirmation"),
-    Action::FollowPlaylist(_) => literal("w", "Search result"),
-    Action::UnfollowPlaylist(_) => literal("D", "Playlist"),
     Action::DeletePlaylist(_) => literal("D", "Playlist"),
-    Action::SetPlaylistPinned { .. } => binding(|k| k.pin_playlist),
-    Action::OpenPlaylistSyncPicker => literal("M", "Playlist"),
-    Action::LinkPlaylistTo(_) => literal(ENTER, "Mirror playlist picker"),
-    Action::RunPlaylistSync => literal("s", "Playlist sync"),
-    Action::RemovePlaylistSyncLink(_) => literal(ENTER, "Remove link confirmation"),
-    Action::ToggleSaveTrack(_) => literal("s", "Selected block"),
-    Action::ToggleSaveCurrentItem => binding(|k| k.like_track),
-    Action::SaveAlbum(_) => literal("w", "Search result"),
-    Action::UnsaveAlbum(_) => literal("D", "Library -> Albums"),
-    Action::SaveShow(_) => literal("w", "Search result"),
-    Action::UnsaveShow(_) => literal("D", "Library -> Podcasts"),
-    Action::FollowArtist(_) => literal("w", "Search result"),
-    Action::UnfollowArtist(_) => literal("D", "Library -> Artists"),
     Action::AddFriendByCode(_) => literal(ENTER, "Add friend dialog"),
     Action::AddFriendById(_) => literal(ENTER, "Add friend dialog"),
     Action::UnfollowFriend(_) => literal("u", "Friends"),
@@ -1174,47 +1006,16 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
     Action::Navigate(NavTarget::Devices) => binding(|k| k.manage_devices),
     Action::Navigate(NavTarget::Help) => binding(|k| k.help),
     Action::Navigate(NavTarget::Lyrics) => binding(|k| k.lyrics_view),
-    Action::Navigate(NavTarget::RecentlyPlayed) => {
-      Unbound("the sidebar opens Recently Played through OpenLibrary")
-    }
-    Action::Navigate(NavTarget::Party) => binding(|k| k.listening_party),
     Action::Navigate(NavTarget::Analysis) => binding(|k| k.audio_analysis),
     Action::Navigate(NavTarget::MiniPlayer) => binding(|k| k.miniplayer_view),
     Action::Back => Unbound(
       "the back key runs the runner's richer path: filter clear, settings prompt, announcement dismissal, search double-pop, exit prompt",
     ),
-    Action::LoadMore(_) => binding(|k| k.next_page),
-    Action::Sort {
-      context: SortContext::SidebarPlaylists | SortContext::PlaylistTracks | SortContext::SavedAlbums | SortContext::SavedArtists,
-      ..
-    } => literal(ENTER, "Sort menu"),
-    Action::Sort {
-      context: SortContext::RecentlyPlayed,
-      ..
-    } => Unbound("no sort menu opens on Recently Played"),
-    Action::ToggleSortOrder(
-      SortContext::SidebarPlaylists | SortContext::PlaylistTracks | SortContext::SavedAlbums | SortContext::SavedArtists,
-    ) => literal("uppercase field shortcut", "Sort menu"),
-    Action::ToggleSortOrder(SortContext::RecentlyPlayed) => {
-      Unbound("no sort menu opens on Recently Played")
-    }
     Action::Open(_) => literal(ENTER, "Selected block"),
-    Action::OpenShowEpisodes(_) => literal(ENTER, "Library -> Podcasts"),
-    Action::OpenLibrary(
-      LibraryTarget::Discover
-      | LibraryTarget::RecentlyPlayed
-      | LibraryTarget::Friends
-      | LibraryTarget::Stats
-      | LibraryTarget::PlaylistSync
-      | LibraryTarget::LikedSongs
-      | LibraryTarget::Albums
-      | LibraryTarget::Artists
-      | LibraryTarget::Podcasts,
-    ) => literal(ENTER, "Library sidebar"),
-    Action::FetchBrowseCategories | Action::OpenBrowsePage { .. } => {
-      Unbound("the terminal has no Browse page")
+    Action::OpenLibrary(LibraryTarget::Friends | LibraryTarget::Stats) => {
+      literal(ENTER, "Library sidebar")
     }
-    Action::SelectSource(_) => literal(ENTER, "Source and device picker"),
+    Action::SelectSource(_) => literal(ENTER, "Source picker"),
     Action::OpenAddTrackDialog => literal("w", "Track table"),
     Action::OpenAddTrackDialogFor { .. } => literal(
       "w",
@@ -1222,21 +1023,10 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
     ),
     Action::OpenAddPlayingTrackDialog => literal("W", "Global"),
     Action::OpenRemoveTrackDialog => literal("x", "Track table (playlist views)"),
-    Action::JumpToAlbum => binding(|k| k.jump_to_album),
-    Action::JumpToArtist => binding(|k| k.jump_to_artist_album),
-    Action::JumpToContext => binding(|k| k.jump_to_context),
     Action::CopyUrl(CopyTarget::CurrentSong) => binding(|k| k.copy_song_url),
-    Action::CopyUrl(CopyTarget::CurrentAlbum) => binding(|k| k.copy_album_url),
     Action::GenerateRecap => binding(|k| k.generate_recap),
     Action::GenerateStatsRecap => Unbound("the terminal's recap key reads the Stats route"),
     Action::CycleStatsPeriod { .. } => literal("[ / ]", "Stats"),
-    Action::RecommendFromTrack(_) => literal("r", "Selected block"),
-    Action::RecommendFromArtist { .. } => literal("r", "Selected block"),
-    Action::RecommendFromTrackId { .. } => literal("r", "Selected block"),
-    Action::StartParty => literal("h", "Listening Party menu"),
-    Action::JoinParty { .. } => literal(ENTER, "Listening Party menu"),
-    Action::LeaveParty => literal("l", "Listening Party menu"),
-    Action::TogglePartyControlMode => literal("c", "Listening Party menu"),
     Action::SetPlaybarSegment { .. } => Unbound(PLUGIN_ONLY),
     Action::ShowPopup(_) => Unbound(PLUGIN_ONLY),
     Action::ClosePopup => literal("<Esc>", "Plugin popup"),
@@ -1284,8 +1074,6 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
         NO_AI_DJ
       }
     }
-    Action::AnswerCommunityPinPrompt { keep: false } => literal("h", "Community pin prompt"),
-    Action::AnswerCommunityPinPrompt { keep: true } => literal(ENTER, "Community pin prompt"),
     Action::OpenRecap => literal(ENTER, "Recap prompt"),
     Action::DismissRecapPrompt => literal(ESC, "Recap prompt"),
     Action::DisableRecapPrompt => literal("d", "Recap prompt"),
@@ -1317,66 +1105,10 @@ mod tests {
   use std::collections::BTreeSet;
   use std::path::{Path, PathBuf};
 
-  /// The English rows for the combined search, the play queue, the preview, the playlist detail
-  /// and the Save overlay keys, as `[description, key, context]`.
-  fn queue_screen_and_home_rows() -> Vec<Vec<String>> {
-    [
-      ("Combined search screen", "2", "General"),
-      ("Play queue screen", "3", "General"),
-      ("Player view", "4", "General"),
-      ("Playlists view", "5", "General"),
-      ("Preview the highlighted playlist or mix", "v", "General"),
-      (
-        "Start a playlist shuffled; mixes keep recommendation order",
-        "s",
-        "General",
-      ),
-      ("Cycle the mix engine", "e", "General"),
-      ("Read the autoplay mixes again", "Ctrl+r", "General"),
-      (
-        "Queue: mode, engine, reroll, drop, move, save",
-        "a / e / c / d / J K / w",
-        "Queue",
-      ),
-      (
-        "Queue: play now, promote, clear picks, save as playlist, repeat",
-        "Enter / + / C / S / R",
-        "Queue",
-      ),
-      ("Cycle the queue mode", "M", "General"),
-      (
-        "Preview: play, reroll, drop, engine, discard",
-        "Enter / c / d / e / Esc",
-        "Queue",
-      ),
-      (
-        "Playlist detail: play, shuffle, remove, save entry",
-        "Enter / s / d / w",
-        "Playlist",
-      ),
-      (
-        "Save overlay: save to the playlist picked",
-        "Enter / Esc",
-        "Add-to-playlist picker",
-      ),
-    ]
-    .into_iter()
-    .map(|(description, key, context)| {
-      vec![
-        description.to_string(),
-        key.to_string(),
-        context.to_string(),
-      ]
-    })
-    .collect()
-  }
-
   use super::*;
-  use crate::core::action::{ListTarget, OpenTarget, RepeatSetting, SettingInput};
-  use crate::core::plugin_api::{PluginPopup, PluginScreenContent, ShowInfo, TrackInfo};
-  use crate::core::sort::SortField;
+  use crate::core::action::{OpenTarget, RepeatSetting, SettingInput};
+  use crate::core::plugin_api::{PluginPopup, PluginScreenContent};
   use crate::core::source::Source;
-  use crate::core::test_helpers::full_track;
   use crate::core::theme::{Color, ThemeField};
 
   fn descriptions(app: &App) -> Vec<String> {
@@ -1384,268 +1116,6 @@ mod tests {
       .into_iter()
       .map(|mut row| row.swap_remove(0))
       .collect()
-  }
-
-  #[test]
-  fn every_english_help_event_and_description_matches_the_pre_localization_table() {
-    // Captured by running help_entries/help_rows at 5d66123b with cover-art + ai-dj.
-    // Keep all source/session views as well as rows hidden by availability.
-    let baseline: serde_json::Value =
-      serde_json::from_str(include_str!("help_english_5d66123b.json")).unwrap();
-    let mut entries: Vec<Vec<String>> =
-      serde_json::from_value(baseline["entries"].clone()).unwrap();
-    // The fixture was captured on macOS; Open settings defaults to Alt+, elsewhere.
-    let open_settings = crate::core::user_config::UserConfig::new()
-      .keys
-      .open_settings
-      .to_string();
-    for row in entries.iter_mut().filter(|row| row[0] == "Open settings") {
-      row[1] = open_settings.clone();
-    }
-    for row in entries
-      .iter_mut()
-      .filter(|row| row[0] == "Mirror playlist onto another source")
-    {
-      row[1] = "M".to_string();
-    }
-    // The recap key is unbound by default: the table shows the raw key, as for every binding.
-    for row in entries
-      .iter_mut()
-      .filter(|row| row[0] == crate::core::i18n::EN.help.listening_recap)
-    {
-      row[1] = crate::tui::event::Key::Unknown.to_string();
-    }
-    // New rows append to the historical table so its indexed views stay valid.
-    let sidebar_sort = vec![
-      "Open sort menu".to_string(),
-      ",".to_string(),
-      "Spotify playlists sidebar".to_string(),
-    ];
-    entries.push(sidebar_sort.clone());
-    let playlist_pin = vec![
-      "Pin or unpin playlist".to_string(),
-      "t".to_string(),
-      "Spotify playlists sidebar".to_string(),
-    ];
-    entries.push(playlist_pin.clone());
-    let reconnect = vec![
-      "Reconnect native streaming".to_string(),
-      "F8".to_string(),
-      crate::core::i18n::EN.help.context_general.to_string(),
-    ];
-    entries.push(reconnect.clone());
-    entries.extend(queue_screen_and_home_rows());
-    let cross_delete = vec![
-      "Delete saved playlist".to_string(),
-      "D".to_string(),
-      crate::core::i18n::EN
-        .help
-        .context_cross_playlists
-        .to_string(),
-    ];
-    entries.push(cross_delete.clone());
-    let cross_list = vec![
-      "Playlists view: new, rename, re-scan copies".to_string(),
-      "N / r / x".to_string(),
-      crate::core::i18n::EN
-        .help
-        .context_playlists_view
-        .to_string(),
-    ];
-    entries.push(cross_list.clone());
-    let cross_offline = vec![
-      "Playlists view: keep offline (downloads copies)".to_string(),
-      "O".to_string(),
-      crate::core::i18n::EN
-        .help
-        .context_playlists_view
-        .to_string(),
-    ];
-    let cross_import = vec![
-      "Import a playlist from a URL or your playlists".to_string(),
-      "I".to_string(),
-      crate::core::i18n::EN
-        .help
-        .context_playlists_view
-        .to_string(),
-    ];
-    entries.push(cross_offline.clone());
-    entries.push(cross_import.clone());
-    let cross_detail = vec![
-      "Playlist detail: move, remove, add playing track, re-scan, queue".to_string(),
-      "J / K / d / + / x / a".to_string(),
-      crate::core::i18n::EN.help.context_playlist.to_string(),
-    ];
-    entries.push(cross_detail.clone());
-    let en = &crate::core::i18n::EN.help;
-    let mut player_rows = Vec::new();
-    for (description, key, context) in [
-      (en.player_preview_open, "i", en.context_queue),
-      (en.player_keys, "w / o / r / v", en.context_player),
-      (
-        en.player_preview_keys,
-        "Enter / a / v / w / o",
-        en.context_player,
-      ),
-      (en.player_find, "f", en.context_player),
-      (en.player_like, "L", en.context_player),
-      (en.player_like, "L", en.context_playlist),
-    ] {
-      player_rows.push(vec![
-        description.to_string(),
-        key.to_string(),
-        context.to_string(),
-      ]);
-    }
-    entries.extend(player_rows.iter().cloned());
-    let home_rows: Vec<Vec<String>> = [
-      (en.home_cards, "Tab / h / l"),
-      (en.home_now_playing, "Enter"),
-      (en.home_top_playlists, "Enter / s / i / D"),
-      (en.home_recent, "Enter / a / w / i"),
-    ]
-    .into_iter()
-    .map(|(description, key)| {
-      vec![
-        description.to_string(),
-        key.to_string(),
-        en.context_general.to_string(),
-      ]
-    })
-    .collect();
-    entries.extend(home_rows.iter().cloned());
-    // The Ctrl+h row is the table's last row: the page that lists every command.
-    entries.push(vec![
-      crate::core::i18n::EN.help.keys_help_page.to_string(),
-      "Ctrl+h".to_string(),
-      crate::core::i18n::EN.help.context_general.to_string(),
-    ]);
-    let enabled = |row: &Vec<String>| {
-      row[0] != "Move selection to middle of list"
-        && (cfg!(feature = "cover-art") || row[0] != "Go to cover art view")
-        && row[2] != "AI DJ"
-        && row[2] != "Radio"
-    };
-    let app = App::default_connected();
-    let actual: Vec<Vec<String>> = help_entries_for(&crate::core::i18n::EN)
-      .into_iter()
-      .map(|entry| {
-        let event = match entry.key {
-          HelpKey::Binding(read) => read(&app.user_config.keys).to_string(),
-          HelpKey::Literal(text) => text.to_string(),
-          HelpKey::Custom(build) => build(&app),
-        };
-        vec![
-          entry.description.to_string(),
-          event,
-          entry.context.to_string(),
-        ]
-      })
-      .collect();
-    assert_eq!(
-      actual,
-      entries
-        .iter()
-        .filter(|row| enabled(row))
-        .cloned()
-        .collect::<Vec<_>>()
-    );
-    for view in baseline["views"].as_array().unwrap() {
-      let mut app = if view[1].as_bool().unwrap() {
-        App::default_connected()
-      } else {
-        App::default()
-      };
-      app.active_source = serde_json::from_value(view[0].clone()).unwrap();
-      let mut expected = view[2]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|item| {
-          let index = item.as_u64().unwrap_or_else(|| item[0].as_u64().unwrap()) as usize;
-          if !enabled(&entries[index]) {
-            return None;
-          }
-          let mut row = entries[index].clone();
-          if item.is_array() {
-            row[0] = item[1].as_str().unwrap().to_string();
-          }
-          Some(row)
-        })
-        .collect::<Vec<_>>();
-      if app.availability(SPOTIFY).is_available() {
-        expected.push(sidebar_sort.clone());
-      }
-      let mut pin_row = playlist_pin.clone();
-      if let Some(hint) = app
-        .availability(Requirement::SpotifySession)
-        .localized_hint(app.strings())
-      {
-        pin_row[0] = app
-          .strings()
-          .help
-          .unavailable_description(&pin_row[0], &hint);
-      }
-      expected.push(pin_row);
-      expected.push(reconnect.clone());
-      expected.extend(queue_screen_and_home_rows());
-      expected.push(cross_delete.clone());
-      expected.push(cross_list.clone());
-      expected.push(cross_offline.clone());
-      expected.push(cross_import.clone());
-      expected.push(cross_detail.clone());
-      expected.extend(player_rows.iter().cloned());
-      expected.extend(home_rows.iter().cloned());
-      expected.push(vec![
-        crate::core::i18n::EN.help.keys_help_page.to_string(),
-        "Ctrl+h".to_string(),
-        crate::core::i18n::EN.help.context_general.to_string(),
-      ]);
-      // Per-screen rows show a disabled binding as "disabled"; the raw table above shows its key.
-      for row in expected
-        .iter_mut()
-        .filter(|row| row[0] == crate::core::i18n::EN.help.listening_recap)
-      {
-        row[1] = crate::core::i18n::EN.help.key_disabled.to_string();
-      }
-      assert_eq!(
-        help_rows(&app),
-        expected,
-        "{} connected={}",
-        view[0],
-        view[1]
-      );
-      use ratatui::{backend::TestBackend, Terminal};
-      let width = 600u16;
-      let height = expected.len() as u16 + 12;
-      app.view.size = crate::core::geometry::Viewport { width, height };
-      crate::tui::ui::popups::ensure_help_menu_model(&mut app);
-      let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-      terminal
-        .draw(|frame| crate::tui::ui::popups::draw_help_menu(frame, &app))
-        .unwrap();
-      let buffer = terminal.backend().buffer();
-      let description_width = ((width - 4) as f32 * 0.40) as u16;
-      let event_width = ((width - 4) as f32 * 0.30) as u16;
-      for (index, row) in expected.iter().enumerate() {
-        let y = index as u16 + 4;
-        let cell_text = |x, length| {
-          (x..x + length)
-            .map(|x| buffer[(x, y)].symbol())
-            .collect::<String>()
-        };
-        assert_eq!(
-          cell_text(3, description_width).trim_end(),
-          row[0],
-          "rendered description {index}"
-        );
-        assert_eq!(
-          cell_text(3 + description_width + 2, event_width).trim_end(),
-          row[1],
-          "rendered Event {index}"
-        );
-      }
-    }
   }
 
   #[test]
@@ -1699,37 +1169,16 @@ mod tests {
   }
 
   #[test]
-  fn a_connected_spotify_session_lists_every_row_it_can_serve_unmarked() {
-    let app = App::default_connected();
-    let rows = descriptions(&app);
-    for entry in help_entries_for(&crate::core::i18n::EN) {
-      if app.availability(entry.needs).is_available() {
-        assert!(
-          rows.contains(&entry.description.to_string()),
-          "{} is missing",
-          entry.description
-        );
-      }
-    }
-    assert!(!rows.iter().any(|row| row.ends_with("(needs Spotify)")));
-  }
-
-  #[test]
-  fn a_free_source_names_the_source_in_the_hint() {
-    let mut app = App::default_connected();
+  fn the_help_page_lists_random_play_for_a_source_without_likes() {
+    let mut app = App::default();
     app.active_source = Source::YouTube;
     let rows = descriptions(&app);
-    assert!(rows.contains(
-      &"Toggle saved state for currently playing track/episode (not for YouTube)".to_string()
-    ));
-    // The copy keys read the Spotify playback, whatever the browse scope.
-    assert!(rows.contains(&"Copy url to currently playing song/episode".to_string()));
     assert!(rows.contains(&"Play random song in playlist".to_string()));
   }
 
   #[test]
   fn the_key_column_follows_the_configured_binding() {
-    let mut app = App::default_connected();
+    let mut app = App::default();
     app.user_config.keys.next_track = Key::Char('N');
     let row = help_rows(&app)
       .into_iter()
@@ -1739,68 +1188,19 @@ mod tests {
     assert_eq!(row[2], "General");
   }
 
-  #[test]
-  fn a_disabled_reconnect_binding_shows_as_disabled_in_help() {
-    let bindings: crate::core::user_config::KeyBindingsString = serde_yaml::from_str(
-      "help: f8\naudio_analysis: f9\nlyrics_view: f10\nminiplayer_view: f11\n\
-       cover_art_view: f12\nadd_item_to_queue: f7\nshow_queue: f6\n\
-       remove_from_queue: f5\nopen_settings: f4\nsave_settings: f3\n\
-       listening_party: f2\nlike_track: f1\n",
-    )
-    .unwrap();
-    let mut app = App::default_connected();
-    app.user_config.load_keybindings(bindings).unwrap();
-
-    let row = help_rows(&app)
-      .into_iter()
-      .find(|row| row[0] == "Reconnect native streaming")
-      .expect("the reconnect row");
-    assert_eq!(row[1], "disabled");
-  }
-
-  #[test]
-  fn the_move_up_row_does_not_offer_the_listening_party_key() {
-    let app = App::default_connected();
-    let party = app.user_config.keys.listening_party.to_string();
-    let row = help_rows(&app)
-      .into_iter()
-      .find(|row| row[0] == "Move selection up")
-      .expect("the move-up row");
-    assert!(!row[1].contains(&party), "{}", row[1]);
-    assert!(row[1].contains("<Up Arrow Key>"));
-  }
-
-  #[test]
-  fn the_lyrics_scroll_row_does_not_offer_the_listening_party_key() {
-    let app = App::default_connected();
-    let party = app.user_config.keys.listening_party.to_string();
-    let row = help_rows(&app)
-      .into_iter()
-      .find(|row| row[0] == "Scroll lyrics (pauses auto-follow)")
-      .expect("the lyrics scroll row");
-    assert!(!row[1].contains(&party), "{}", row[1]);
-    assert!(row[1].contains("<Ctrl+n>"));
-  }
-
   /// The variants no terminal gesture produces, in every build.
   const UNBOUND: &[&str] = &[
-    "AddToQueue",
     "Back",
     "ClearQueue",
     "CloseScreen",
-    "FetchBrowseCategories",
     "GenerateStatsRecap",
     "Notify",
     "NotifyError",
     "OpenAnnouncementUrl",
-    "OpenBrowsePage",
     "OpenChangelogLink",
     "Pause",
     "Play",
     "QueueTracks",
-    "RefreshDevices",
-    "RefreshQueue",
-    "Search",
     "SetDjVibe",
     "SetPlaybarSegment",
     "SetRepeat",
@@ -1951,7 +1351,7 @@ mod tests {
   /// registry answers per payload.
   fn sample_actions() -> Vec<Action> {
     let text = String::new;
-    let track = || TrackInfo::from(&full_track("4uLU6hMCjMI75M1A2tKUQC", "T"));
+    let track = || crate::core::test_helpers::track_info("4uLU6hMCjMI75M1A2tKUQC", "T");
     vec![
       Action::Play,
       Action::Pause,
@@ -1973,19 +1373,6 @@ mod tests {
         uris: vec![],
         offset: None,
       },
-      Action::PlayContext {
-        uri: text(),
-        offset: None,
-      },
-      Action::PlayTrackInContext {
-        context: text(),
-        track: text(),
-      },
-      Action::TransferPlayback {
-        device_id: text(),
-        persist: false,
-      },
-      Action::AddToQueue(text()),
       Action::QueueTrack(track()),
       Action::PlayQueueItem {
         uri: text(),
@@ -2006,21 +1393,7 @@ mod tests {
         to: 0,
       },
       Action::ClearQueue,
-      Action::RefreshQueue,
-      Action::RefreshDevices,
-      Action::ReconnectNativeStreaming,
-      Action::Search(text()),
       Action::SearchActiveSource(text()),
-      Action::SearchPlaylistTracks {
-        playlist_id: text(),
-        query: text(),
-      },
-      Action::CreatePlaylist {
-        name: text(),
-        track_uris: vec![],
-      },
-      Action::CreateYouTubePlaylist(text()),
-      Action::SearchTracksForPlaylist(text()),
       Action::AddTrackToPlaylist {
         playlist: text(),
         track: text(),
@@ -2030,25 +1403,7 @@ mod tests {
         track: text(),
         position: 0,
       },
-      Action::FollowPlaylist(text()),
-      Action::UnfollowPlaylist(text()),
       Action::DeletePlaylist(text()),
-      Action::SetPlaylistPinned {
-        uri: text(),
-        pinned: true,
-      },
-      Action::OpenPlaylistSyncPicker,
-      Action::LinkPlaylistTo(Source::SoundCloud),
-      Action::RunPlaylistSync,
-      Action::RemovePlaylistSyncLink(text()),
-      Action::ToggleSaveTrack(text()),
-      Action::ToggleSaveCurrentItem,
-      Action::SaveAlbum(text()),
-      Action::UnsaveAlbum(text()),
-      Action::SaveShow(text()),
-      Action::UnsaveShow(text()),
-      Action::FollowArtist(text()),
-      Action::UnfollowArtist(text()),
       Action::AddFriendByCode(text()),
       Action::AddFriendById(text()),
       Action::UnfollowFriend(text()),
@@ -2057,17 +1412,8 @@ mod tests {
       Action::NotifyError(text(), 0),
       Action::Navigate(NavTarget::Queue),
       Action::Back,
-      Action::LoadMore(ListTarget::PlaylistTracks),
-      Action::Sort {
-        context: SortContext::PlaylistTracks,
-        field: SortField::default(),
-      },
-      Action::ToggleSortOrder(SortContext::PlaylistTracks),
-      Action::Open(OpenTarget::SavedAlbum(text())),
-      Action::OpenShowEpisodes(ShowInfo::default()),
-      Action::OpenLibrary(LibraryTarget::Discover),
-      Action::FetchBrowseCategories,
-      Action::OpenBrowsePage { uri: text() },
+      Action::Open(OpenTarget::SourcePlaylist(text())),
+      Action::OpenLibrary(LibraryTarget::Stats),
       Action::SelectSource(Source::YouTube),
       Action::OpenAddTrackDialog,
       Action::OpenAddTrackDialogFor {
@@ -2076,29 +1422,10 @@ mod tests {
       },
       Action::OpenAddPlayingTrackDialog,
       Action::OpenRemoveTrackDialog,
-      Action::JumpToAlbum,
-      Action::JumpToArtist,
-      Action::JumpToContext,
       Action::CopyUrl(CopyTarget::CurrentSong),
       Action::GenerateRecap,
       Action::GenerateStatsRecap,
       Action::CycleStatsPeriod { forward: true },
-      Action::RecommendFromTrack(track()),
-      Action::RecommendFromArtist {
-        id: text(),
-        name: text(),
-      },
-      Action::RecommendFromTrackId {
-        id: text(),
-        name: text(),
-      },
-      Action::StartParty,
-      Action::JoinParty {
-        code: text(),
-        name: text(),
-      },
-      Action::LeaveParty,
-      Action::TogglePartyControlMode,
       Action::SetPlaybarSegment {
         plugin: text(),
         text: None,
@@ -2115,7 +1442,6 @@ mod tests {
         value: SettingInput::Bool(true),
       },
       Action::CycleVisualizerStyle,
-      Action::AnswerCommunityPinPrompt { keep: false },
       Action::OpenRecap,
       Action::DismissRecapPrompt,
       Action::DisableRecapPrompt,
@@ -2187,15 +1513,7 @@ mod tests {
 
   #[test]
   fn the_payloads_no_gesture_reaches_are_pinned_by_hand() {
-    let unreached = [
-      Action::Navigate(NavTarget::Home),
-      Action::Navigate(NavTarget::RecentlyPlayed),
-      Action::Sort {
-        context: SortContext::RecentlyPlayed,
-        field: SortField::default(),
-      },
-      Action::ToggleSortOrder(SortContext::RecentlyPlayed),
-    ];
+    let unreached = [Action::Navigate(NavTarget::Home)];
     for action in &unreached {
       assert!(
         matches!(default_binding(action), Exposure::Unbound(_)),
@@ -2203,7 +1521,7 @@ mod tests {
       );
     }
     for target in NavTarget::ALL {
-      if target != NavTarget::Home && target != NavTarget::RecentlyPlayed {
+      if target != NavTarget::Home {
         assert!(
           matches!(
             default_binding(&Action::Navigate(target)),

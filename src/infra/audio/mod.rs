@@ -37,8 +37,8 @@ pub use player::Reopen;
 #[cfg(any(feature = "audio-viz", feature = "audio-viz-cpal"))]
 mod analyzer;
 
-/// The gain for a volume percent: librespot's `VolumeCtrl::Log` mapping over
-/// a 60 dB range (`1000^(p/100 - 1)`), which the native player uses by default.
+/// The gain for a volume percent: a logarithmic mapping over a 60 dB range
+/// (`1000^(p/100 - 1)`).
 /// 0% is silence, 100% is the file level, and 80% is about -12 dB.
 #[cfg(feature = "audio-decode")]
 pub fn volume_gain(percent: u8) -> f32 {

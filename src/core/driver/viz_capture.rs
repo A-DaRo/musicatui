@@ -181,7 +181,7 @@ mod tests {
 
   fn app() -> App {
     let (tx, _rx) = channel();
-    App::new(tx, UserConfig::new(), None)
+    App::new(tx, UserConfig::new())
   }
 
   /// An opener that counts its runs and answers `result`.

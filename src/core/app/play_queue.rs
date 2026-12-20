@@ -500,7 +500,7 @@ mod tests {
   #[test]
   fn a_track_played_earlier_is_not_recommended_again() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.play_queue_mut().enqueue(item("a", "1"));
     app.play_queue_mut().enqueue(item("b", "2"));
     app.play_queue_mut().advance(); // plays "1"
@@ -532,7 +532,7 @@ mod tests {
   /// An app with two picks and one suggestion, and the cross playlists file in a temp dir.
   fn app_with_picks_and_a_suggestion(dir: &tempfile::TempDir) -> App {
     let (tx, _rx) = std::sync::mpsc::channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     crate::core::cross_playlists::store::set_test_path(dir.path().join("cross.yml"));
     app.play_queue_mut().set_mode(AlgoMode::Partial);
     app.play_queue_mut().enqueue(item("a", "1"));
@@ -552,7 +552,7 @@ mod tests {
   #[test]
   fn playing_a_pick_from_the_queue_starts_the_queue_from_the_network_side() {
     let (tx, rx) = std::sync::mpsc::channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.play_queue_mut().set_mode(AlgoMode::Zero);
     app.play_queue_mut().enqueue(item("a", "1"));
     app.play_queue_mut().enqueue(item("b", "2"));
@@ -620,7 +620,7 @@ mod tests {
   #[test]
   fn clearing_with_no_picks_says_so_and_opens_no_confirmation() {
     let (tx, _rx) = std::sync::mpsc::channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.begin_clear_play_queue();
     assert_ne!(
       app.get_current_route().active_block,

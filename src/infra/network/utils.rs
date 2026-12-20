@@ -43,13 +43,7 @@ struct AnnouncementRecord {
 }
 
 pub trait UtilsNetwork {
-  async fn get_lyrics(
-    &mut self,
-    track: String,
-    artists: Vec<String>,
-    duration: f64,
-    spotify_id: Option<String>,
-  );
+  async fn get_lyrics(&mut self, track: String, artists: Vec<String>, duration: f64);
   async fn fetch_announcements(&mut self);
 }
 
@@ -85,28 +79,13 @@ fn publish_lyrics(app: &mut App, found: Option<(Vec<(u128, String)>, bool)>) {
     .bump(crate::core::app::PluginDataKind::Lyrics);
 }
 
-/// Spotify's lyrics for a Spotify track; `None` sends the lookup to LRCLIB.
-async fn spotify_lyrics(
-  spotify_id: Option<&str>,
-  duration: f64,
-) -> Option<(Vec<(u128, String)>, bool)> {
-  let _ = (spotify_id, duration);
-  None
-}
-
 impl UtilsNetwork for Network {
-  async fn get_lyrics(
-    &mut self,
-    track: String,
-    artists: Vec<String>,
-    duration: f64,
-    spotify_id: Option<String>,
-  ) {
+  async fn get_lyrics(&mut self, track: String, artists: Vec<String>, duration: f64) {
     // The identity latch and the plugin-facing `lyrics_state_is_current` gate
     // both key on the joined display credit (`primary_artist()`), so build the
     // identity from the same join here.
     let request_identity = (track.clone(), artists.join(", "));
-    let client = super::requests::shared_http_client();
+    let client = super::shared_http_client();
 
     // Update state to loading
     {
@@ -115,14 +94,6 @@ impl UtilsNetwork for Network {
         return;
       }
       app.set_lyrics(LyricsStatus::Loading, None, false);
-    }
-
-    if let Some(found) = spotify_lyrics(spotify_id.as_deref(), duration).await {
-      let mut app = self.app.lock().await;
-      if app.desired_lyrics_identity.as_ref() == Some(&request_identity) {
-        publish_lyrics(&mut app, Some(found));
-      }
-      return;
     }
 
     let lrc_resp = fetch_lrclib_lyrics(client, &track, &artists, duration).await;
@@ -166,7 +137,7 @@ impl UtilsNetwork for Network {
       return;
     }
 
-    let client = super::requests::shared_http_client();
+    let client = super::shared_http_client();
 
     let response = match client
       .get(&resolved_url)

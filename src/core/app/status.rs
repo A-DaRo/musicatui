@@ -27,9 +27,8 @@ const API_ERROR_TTL: Duration = Duration::from_secs(60);
 /// `status_message_ttl_percent` scaling.
 const API_ERROR_HANDOFF_TTL_SECS: u64 = 8;
 
-/// Bound status deadlines while keeping the Spotify login prompt visible for
-/// the full wait at the default scale.
-const MAX_STATUS_TTL_SECS: u64 = crate::core::auth::LOGIN_TIMEOUT.as_secs();
+/// The longest a status message may stay up, in seconds, at the default scale.
+const MAX_STATUS_TTL_SECS: u64 = 300;
 
 impl App {
   #[allow(dead_code)]
@@ -236,6 +235,7 @@ impl App {
   /// state: another frontend may render [`Self::api_error`] however it likes.
   /// Every frontend dismisses through [`Self::clear_api_error`], and one that
   /// never dismisses gets the [`API_ERROR_TTL`] backstop on the tick.
+  #[cfg(test)]
   pub fn handle_error(&mut self, e: anyhow::Error) {
     let message = e.to_string();
     self.handle_error_with_message(e, message);
@@ -293,7 +293,7 @@ mod tests {
   #[test]
   fn status_ttls_round_to_nearest_second_and_clamp_after_scaling() {
     let mut app = make_app_simple();
-    let limit = crate::core::auth::LOGIN_TIMEOUT.as_secs();
+    let limit = MAX_STATUS_TTL_SECS;
     for (ttl, percent, expected) in [
       (0, 100, 1),
       (1, 10, 1),
@@ -320,7 +320,7 @@ mod tests {
   fn notification_actions_cap_overflowing_status_lifetimes() {
     use crate::core::action::Action;
 
-    let limit = crate::core::auth::LOGIN_TIMEOUT;
+    let limit = Duration::from_secs(MAX_STATUS_TTL_SECS);
     for (action, is_error) in [
       (Action::Notify("message".into(), u64::MAX), false),
       (Action::NotifyError("message".into(), u64::MAX), true),
@@ -401,13 +401,13 @@ mod tests {
   }
 
   // The error page's own hint tells the user to press `d`. Coming back from
-  // the device picker must still show the message, which is why the clear is
+  // the source picker must still show the message, which is why the clear is
   // keyed on the frame that was popped rather than on the new top.
   #[test]
   fn popping_a_screen_opened_from_the_error_route_keeps_the_message() {
     let mut app = make_app_simple();
     app.handle_error(anyhow!("boom"));
-    app.push_navigation_stack(RouteId::SelectedDevice, ActiveBlock::SelectDevice);
+    app.push_navigation_stack(RouteId::SourcePicker, ActiveBlock::SourcePicker);
 
     app.pop_navigation_stack();
 
@@ -419,14 +419,14 @@ mod tests {
   fn dismissing_an_error_drops_a_duplicate_error_frame_left_lower_in_the_stack() {
     let mut app = make_app_simple();
     app.handle_error(anyhow!("first"));
-    app.push_navigation_stack(RouteId::SelectedDevice, ActiveBlock::SelectDevice);
+    app.push_navigation_stack(RouteId::SourcePicker, ActiveBlock::SourcePicker);
     // Pushes a SECOND error frame: pushes dedupe only against the top frame.
     app.handle_error(anyhow!("second"));
 
     app.pop_navigation_stack();
 
     assert!(app.api_error.is_empty());
-    assert_eq!(app.get_current_route().id, RouteId::SelectedDevice);
+    assert_eq!(app.get_current_route().id, RouteId::SourcePicker);
   }
 
   #[test]

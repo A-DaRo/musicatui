@@ -1,6 +1,6 @@
 ### Lua plugins (feature `scripting`)
 
-Plugins never see `&mut App` or rspotify types: reads are cached serde snapshots
+Plugins never see `&mut App`: reads are cached serde snapshots
 from `src/core/plugin_api.rs`; writes are shared-vocabulary `Action`s
 (`src/core/action/`) the engine drains through `App::apply` while holding
 `&mut App`, each routed through the same `App` method the equivalent keybinding

@@ -12,7 +12,6 @@ use crate::infra::network::IoEvent;
 use crate::tui::event::Key;
 use crate::tui::runner::dispatch_key;
 use std::sync::mpsc::{channel, Receiver};
-use std::time::SystemTime;
 
 fn press(app: &mut App, key: Key) {
   dispatch_key(key, app);
@@ -82,7 +81,7 @@ fn playlists_file(dir: &tempfile::TempDir) {
 fn search_app(dir: &tempfile::TempDir) -> (App, Receiver<IoEvent>) {
   playlists_file(dir);
   let (tx, rx) = channel();
-  let mut app = App::new(tx, config(), Some(SystemTime::now()));
+  let mut app = App::new(tx, config());
   // The source a real profile uses; the test default (Local Files) has a catalog of its own and no
   // combined search.
   app.active_source = crate::core::source::Source::YouTube;

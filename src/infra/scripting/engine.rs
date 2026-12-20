@@ -50,8 +50,6 @@ pub struct ScriptEngine {
   last_playback: Option<crate::core::plugin_api::PlaybackState>,
   /// Previous queue item uris, for diffing on tick.
   last_queue: Option<Vec<String>>,
-  /// Previous device list, for diffing on tick.
-  last_devices: Vec<plugin_api::DeviceInfo>,
   /// Previous route name, for `route_change` diffing.
   last_route: String,
   /// Search generation at the last tick, independent of read-cache refreshes.
@@ -147,7 +145,6 @@ impl ScriptEngine {
       shared,
       last_playback: None,
       last_queue: None,
-      last_devices: Vec::new(),
       last_route: String::new(),
       last_search_generation: None,
       pending_data: Vec::new(),
@@ -282,7 +279,6 @@ impl ScriptEngine {
     self.refresh_caches(app);
     self.last_playback = self.shared.playback.borrow().clone();
     self.last_queue = Some(queue_uris(app));
-    self.last_devices = self.shared.devices.borrow().clone();
     self.last_route = self.shared.current_route.borrow().clone();
     self.last_search_generation = Some(app.plugin_data_generations.get(PluginDataKind::Search));
     self.emit(ScriptEvent::Start);
@@ -304,8 +300,6 @@ impl ScriptEngine {
       self.shared.playback.borrow().clone(),
     );
     let last_queue = self.last_queue.replace(queue_uris(app));
-    let last_devices =
-      std::mem::replace(&mut self.last_devices, self.shared.devices.borrow().clone());
     let search_generation = app.plugin_data_generations.get(PluginDataKind::Search);
     let search_gen_advanced = self
       .last_search_generation
@@ -333,8 +327,6 @@ impl ScriptEngine {
     events.extend(diff_state_events(
       &self.last_route,
       &new_route,
-      &last_devices,
-      &self.last_devices,
       search_gen_advanced,
     ));
     if self.last_route != new_route {
@@ -364,7 +356,6 @@ impl ScriptEngine {
   /// Update what Lua reads without consuming changes for the tick's events.
   fn refresh_caches(&mut self, app: &App) {
     *self.shared.playback.borrow_mut() = plugin_api::playback_state(app);
-    *self.shared.devices.borrow_mut() = plugin_api::device_list(app);
     *self.shared.current_route.borrow_mut() = plugin_api::route_name(app.get_current_route());
     self.refresh_data_caches(app);
   }
@@ -633,22 +624,14 @@ impl ScriptEngine {
 
       let requested_gen = app.plugin_data_generations.get(req.kind);
       let event = match req.kind {
-        PluginDataKind::Playlists => Some(IoEvent::GetPlaylists),
-        PluginDataKind::Queue => Some(IoEvent::GetQueue),
+        PluginDataKind::Playlists => Some(IoEvent::GetYouTubePlaylists),
+        PluginDataKind::Queue => None,
         PluginDataKind::Search => {
-          // A YouTube search writes the same results, so it must not publish after this one.
-          app.begin_youtube_search();
-          Some(IoEvent::GetSearchResults(
+          app.apply(crate::core::action::Action::SearchActiveSource(
             req.arg.clone().unwrap_or_default(),
-            app.get_user_country(),
-            app.source_revision(),
-          ))
+          ));
+          None
         }
-        PluginDataKind::SavedTracks => Some(IoEvent::GetCurrentSavedTracks(None)),
-        PluginDataKind::SavedAlbums => Some(IoEvent::GetCurrentUserSavedAlbums(None)),
-        PluginDataKind::SavedShows => Some(IoEvent::GetCurrentUserSavedShows(None)),
-        PluginDataKind::RecentlyPlayed => Some(IoEvent::GetRecentlyPlayedSilent),
-        PluginDataKind::Devices => Some(IoEvent::GetDevicesSilent),
         PluginDataKind::Lyrics => None,
       };
       if let Some(event) = event {
@@ -1114,13 +1097,6 @@ fn data_value_for(lua: &Lua, kind: PluginDataKind, app: &App) -> mlua::Result<Va
     PluginDataKind::Playlists => snapshot_to_lua(lua, &plugin_api::playlists_snapshot(app)),
     PluginDataKind::Queue => snapshot_to_lua(lua, &plugin_api::queue_snapshot(app)),
     PluginDataKind::Search => snapshot_to_lua(lua, &plugin_api::search_results_snapshot(app)),
-    PluginDataKind::SavedTracks => snapshot_to_lua(lua, &plugin_api::saved_tracks_snapshot(app)),
-    PluginDataKind::SavedAlbums => snapshot_to_lua(lua, &plugin_api::saved_albums_snapshot(app)),
-    PluginDataKind::SavedShows => snapshot_to_lua(lua, &plugin_api::saved_shows_snapshot(app)),
-    PluginDataKind::RecentlyPlayed => {
-      snapshot_to_lua(lua, &plugin_api::recently_played_snapshot(app))
-    }
-    PluginDataKind::Devices => snapshot_to_lua(lua, &plugin_api::device_list(app)),
     PluginDataKind::Lyrics => snapshot_to_lua(lua, &plugin_api::lyrics_snapshot(app)),
   }
 }

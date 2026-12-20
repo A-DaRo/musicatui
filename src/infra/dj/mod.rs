@@ -9,9 +9,9 @@
 //!   API key, or a local model, and which uses the same tools internally.
 //!
 //! The split that matters for anyone extending this: [`brief`] and [`tools`]
-//! only ever touch `App`, while [`resolve`] needs the real Spotify client. That
-//! is why the DJ's IoEvents land on two different lanes — see
-//! `crate::infra::network::mod` (`runs_on_service_lane`).
+//! only ever touch `App`, while [`resolve`] searches through yt-dlp. See
+//! `crate::infra::network::mod` (`runs_on_service_lane`) for the lane the DJ's
+//! IoEvents run on.
 
 // `dj-core` is an implementation feature with no consumer of its own — it exists
 // to be pulled in by `mcp-server`. Enabled on its own, everything here is
@@ -26,59 +26,12 @@ pub mod brief;
 /// `dj-core` does not compile.
 #[cfg(feature = "mcp-server")]
 pub mod exec;
-/// The avoid-library filter's two lookups. Shared: the in-TUI DJ filters with it
-/// by default, and the MCP front door uses it to mark `search_tracks` results as
-/// owned and to honour `queue_tracks(exclude_owned)`.
-pub mod library;
 pub mod resolve;
 /// The tool surface, shared by both front doors: the MCP server publishes it
 /// verbatim, and the in-TUI DJ's agent loop drives the same table.
 pub mod tools;
 
-pub use brief::{dedupe_key, library_key};
-
-/// Cap on the avoid-library crawl. A listener with more saved tracks than this
-/// gets a partial index rather than an unbounded startup cost, and is told so —
-/// silently filtering against half a library would look like the filter is
-/// broken.
-pub const MAX_LIBRARY_TRACKS: usize = 20_000;
-
-/// What the listener already has, for the avoid-library filter.
-///
-/// Playlists only. Liked Songs are deliberately absent: `me/library/contains`
-/// answers that question exactly, for a whole batch in one call, so caching it
-/// would add staleness for nothing. See [`library`].
-#[derive(Clone, Debug, Default)]
-pub struct DjLibrary {
-  /// [`library_key`] per track, so a suggestion can be rejected before it costs a
-  /// catalogue search.
-  pub keys: std::collections::HashSet<String>,
-  /// Spotify track IDs, for the exact gate after a suggestion resolves. Catches
-  /// the case the key set misses: the model named the track differently enough to
-  /// normalise apart, but search landed on the copy they own.
-  pub ids: std::collections::HashSet<String>,
-  pub playlists: usize,
-  pub tracks: usize,
-  /// Whether the index is incomplete: the crawl stopped at
-  /// [`MAX_LIBRARY_TRACKS`], or a playlist could not be read. `tracks` tells the
-  /// two apart, since only the cap brings it to the limit.
-  pub truncated: bool,
-}
-
-impl DjLibrary {
-  /// One line for the transcript, so the cost of the crawl is visible.
-  pub fn summary_with(&self, strings: &crate::core::i18n::Strings) -> String {
-    let mut text = strings.status.infra.dj_indexed(self.tracks, self.playlists);
-    if self.truncated {
-      if self.tracks >= MAX_LIBRARY_TRACKS {
-        text.push_str(&strings.status.infra.dj_index_capped(MAX_LIBRARY_TRACKS));
-      } else {
-        text.push_str(strings.status.infra.dj_index_incomplete);
-      }
-    }
-    text
-  }
-}
+pub use brief::dedupe_key;
 
 /// `"Title — Artist"` for whatever is loaded, across every source.
 ///
@@ -153,9 +106,7 @@ impl DjLine {
 
 /// How many tracks the DJ asks for, and will accept, per round.
 ///
-/// Capped for three converging reasons: on an external Connect device each
-/// queued Spotify track costs its own Web API call
-/// (`App::add_track_to_native_queue`); a deep queue cannot respond to a vibe
+/// Capped for two converging reasons: a deep queue cannot respond to a vibe
 /// shift; and one model invocation per batch (rather than per track) is what
 /// keeps latency and subscription usage sane.
 #[allow(dead_code)]
@@ -204,7 +155,7 @@ impl DjTurn {
     dj.thinking
       && dj.generation == self.generation
       && dj.turn_seq == self.seq
-      && (dj.turn_kind == TurnKind::Ask || (dj.auto_queue && !app.dj_refill_paused()))
+      && (dj.turn_kind == TurnKind::Ask || dj.auto_queue)
   }
 }
 
@@ -262,19 +213,6 @@ pub struct DjState {
   /// from the queue screen — and truncating by count in either state drops the
   /// wrong tracks.
   pub queued_uris: std::collections::HashSet<String>,
-  /// Reject anything the listener already has, rather than recommending it.
-  ///
-  /// Seeded from `behavior.dj_avoid_library` and toggleable at runtime, because
-  /// which mode you want depends on the ask: "more like this" wants their
-  /// favourites in scope, "find me something new" does not.
-  pub avoid_library: bool,
-  /// The playlist snapshot behind [`Self::avoid_library`]. `None` until the crawl
-  /// has run; built lazily, since it costs one API call per 100 playlist tracks
-  /// and a listener who never turns the filter on should never pay it.
-  pub library: Option<DjLibrary>,
-  /// A crawl is in flight. Guards against a second one being dispatched behind it
-  /// (the toggle and the first turn can both ask).
-  pub library_indexing: bool,
   /// What the turn holding [`Self::thinking`] is, so the auto-queue toggle can
   /// abandon a refill without abandoning a question the listener asked.
   pub turn_kind: TurnKind,

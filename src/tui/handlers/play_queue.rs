@@ -168,7 +168,7 @@ mod tests {
   #[test]
   fn d_on_an_algo_row_drops_it_and_asks_for_a_refill() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     set_up_algo_rows(&mut app);
     app.view.play_queue_cursor = 1; // row 0 is the user pick, row 1 the first recommendation
     handler(Key::Char('d'), &mut app);
@@ -179,7 +179,7 @@ mod tests {
   #[test]
   fn esc_in_a_preview_leaves_the_play_queue_unchanged() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     set_up_algo_rows(&mut app);
     let before = queue_titles(&app);
     app.install_preview(
@@ -201,7 +201,7 @@ mod tests {
   #[test]
   fn enter_in_a_preview_commits_it_and_starts_the_queue() {
     let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     set_up_algo_rows(&mut app);
     while rx.try_recv().is_ok() {}
     let before = queue_titles(&app);
@@ -240,7 +240,7 @@ mod tests {
     std::sync::mpsc::Receiver<crate::infra::network::IoEvent>,
   ) {
     let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.play_queue_mut().set_mode(AlgoMode::Partial);
     app
       .play_queue_mut()

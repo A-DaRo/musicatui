@@ -288,6 +288,6 @@ mod tests {
     ] {
       assert_eq!(site_from_id(site_id(site)), Some(site));
     }
-    assert_eq!(site_from_id("spotify"), None);
+    assert_eq!(site_from_id("unknown"), None);
   }
 }

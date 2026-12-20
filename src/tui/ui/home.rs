@@ -479,7 +479,6 @@ pub(crate) mod snapshot_tests {
     for row in rows {
       let lower = row.to_lowercase();
       assert!(!lower.contains("cross"), "forbidden word in: {row}");
-      assert!(!lower.contains("spotify"), "forbidden word in: {row}");
       assert!(!lower.contains("welcome"), "forbidden word in: {row}");
     }
   }

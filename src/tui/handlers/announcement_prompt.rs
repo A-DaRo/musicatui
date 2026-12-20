@@ -34,7 +34,6 @@ mod tests {
       crate::core::user_config::UserConfig::new(),
       crate::core::state::RuntimeState::default(),
       Some(dir.path().join("state.yml")),
-      false,
       crate::core::i18n::Language::En,
     );
     let announcement = |id: &str| Announcement {

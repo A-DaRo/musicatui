@@ -49,23 +49,15 @@ impl App {
       Action::ToggleShuffle => self.shuffle(),
       Action::CycleRepeat => self.repeat(),
       Action::SetRepeat(setting) => {
-        use rspotify::model::RepeatState;
-        let state = match setting {
-          RepeatSetting::Off => RepeatState::Off,
-          RepeatSetting::Track => RepeatState::Track,
-          RepeatSetting::Context => RepeatState::Context,
+        use crate::infra::queue::RepeatMode;
+        let mode = match setting {
+          RepeatSetting::Off => RepeatMode::Off,
+          RepeatSetting::Track => RepeatMode::Track,
+          RepeatSetting::Context => RepeatMode::Context,
         };
-        self.dispatch_spotify_fallback(IoEvent::Repeat(state));
+        self.dispatch_transport(IoEvent::Repeat(mode));
       }
       Action::PlayUris { uris, offset } => self.start_playback_uris(uris, offset),
-      Action::PlayContext { uri, offset } => self.start_playback_context(uri, offset),
-      Action::PlayTrackInContext { context, track } => {
-        self.start_playback_track_in_context(context, track);
-      }
-      Action::TransferPlayback { device_id, persist } => {
-        self.transfer_playback_to_device(device_id, persist);
-      }
-      Action::AddToQueue(uri) => self.add_to_spotify_queue(uri),
       Action::QueueTrack(track) => {
         self.add_track_to_native_queue(track);
       }
@@ -84,17 +76,6 @@ impl App {
         self.move_queue_item(&uri, from, to);
       }
       Action::ClearQueue => self.clear_native_queue(),
-      Action::RefreshQueue => self.dispatch_without_spinner(IoEvent::GetQueue),
-      Action::RefreshDevices => self.dispatch_without_spinner(IoEvent::GetDevicesSilent),
-      Action::ReconnectNativeStreaming => self.reconnect_native_streaming(),
-      Action::Search(query) => {
-        self.clear_multi_source_search();
-        let country = self.get_user_country();
-        let source_rev = self.source_revision();
-        // A YouTube search writes the same results, so it must not publish after this one.
-        self.begin_youtube_search();
-        self.dispatch(IoEvent::GetSearchResults(query, country, source_rev));
-      }
       Action::SearchActiveSource(query) => {
         self.clear_multi_source_search();
         let source_rev = self.source_revision();
@@ -112,23 +93,8 @@ impl App {
             self.dispatch(IoEvent::GetYouTubeSearchResults(
               query, source_rev, generation,
             ));
-          } // Spotify and Local both land on the Web API search, exactly like
-            // the search input's if-chain (which has no Local branch).
+          }
         }
-      }
-      Action::SearchPlaylistTracks { playlist_id, query } => {
-        self.pending_playlist_track_search = Some(query.clone());
-        self.set_status_message(self.strings().status.app.playlist_searching(&query), 60);
-        self.dispatch(IoEvent::SearchPlaylistTracks(playlist_id, query));
-      }
-      Action::CreatePlaylist { name, track_uris } => {
-        self.dispatch(IoEvent::CreateNewPlaylist(name, track_uris));
-      }
-      Action::CreateYouTubePlaylist(name) => {
-        self.dispatch(IoEvent::CreateYouTubePlaylist(name));
-      }
-      Action::SearchTracksForPlaylist(query) => {
-        self.dispatch(IoEvent::SearchTracksForPlaylist(query));
       }
       Action::AddTrackToPlaylist { playlist, track } => {
         self.add_track_to_playlist(playlist, track);
@@ -138,47 +104,7 @@ impl App {
         track,
         position,
       } => self.remove_track_from_playlist(playlist, track, position),
-      Action::FollowPlaylist(playlist) => {
-        // The network handler ignores the owner-id parameter; "unknown"
-        // mirrors the fallback the built-in follow flow uses.
-        self.dispatch(IoEvent::UserFollowPlaylist(
-          "unknown".to_string(),
-          playlist,
-          None,
-        ));
-      }
-      Action::UnfollowPlaylist(playlist_id) => {
-        let user_id = self.user().as_ref().map(|u| u.id.clone());
-        if let Some(user_id) = user_id {
-          self.dispatch(IoEvent::UserUnfollowPlaylist(user_id, playlist_id));
-        } else {
-          self.set_error_status_message(
-            self
-              .strings()
-              .status
-              .app
-              .unfollow_profile_loading
-              .to_string(),
-            4,
-          );
-        }
-      }
       Action::DeletePlaylist(uri) => self.dispatch(IoEvent::DeleteYouTubePlaylist(uri)),
-      Action::SetPlaylistPinned { uri, pinned } => self.set_playlist_pinned(&uri, pinned),
-      Action::OpenPlaylistSyncPicker => self.begin_playlist_sync_picker(),
-      Action::LinkPlaylistTo(source) => self.link_playlist_to(source),
-      Action::RunPlaylistSync => self.dispatch(IoEvent::RunPlaylistSync {
-        retry_unmatched: true,
-      }),
-      Action::RemovePlaylistSyncLink(id) => self.dispatch(IoEvent::RemovePlaylistSyncLink(id)),
-      Action::ToggleSaveTrack(uri) => self.dispatch(IoEvent::ToggleSaveTrack(uri)),
-      Action::ToggleSaveCurrentItem => self.toggle_save_current_item(),
-      Action::SaveAlbum(id) => self.dispatch(IoEvent::CurrentUserSavedAlbumAdd(id)),
-      Action::UnsaveAlbum(id) => self.dispatch(IoEvent::CurrentUserSavedAlbumDelete(id)),
-      Action::SaveShow(id) => self.dispatch(IoEvent::CurrentUserSavedShowAdd(id)),
-      Action::UnsaveShow(id) => self.dispatch(IoEvent::CurrentUserSavedShowDelete(id)),
-      Action::FollowArtist(id) => self.dispatch(IoEvent::UserFollowArtists(vec![id])),
-      Action::UnfollowArtist(id) => self.dispatch(IoEvent::UserUnfollowArtists(vec![id])),
       Action::AddFriendByCode(code) => self.dispatch(IoEvent::AddFriendByCode(code)),
       Action::AddFriendById(user_id) => self.dispatch(IoEvent::AddFriendById(user_id)),
       Action::UnfollowFriend(user_id) => self.dispatch(IoEvent::UnfollowFriend(user_id)),
@@ -189,56 +115,10 @@ impl App {
       Action::Back => {
         self.pop_navigation_stack();
       }
-      Action::LoadMore(target) => match target {
-        super::ListTarget::PlaylistTracks => self.get_playlist_tracks_next(),
-        super::ListTarget::SavedTracks => self.get_current_user_saved_tracks_next(),
-        super::ListTarget::SavedAlbums => self.get_current_user_saved_albums_next(),
-        super::ListTarget::SavedShows => self.get_current_user_saved_shows_next(),
-        super::ListTarget::SavedArtists => self.get_current_user_saved_artists_next(),
-        super::ListTarget::ShowEpisodes => self.get_episode_table_next(),
-      },
-      Action::Sort { context, field } => self.apply_sort_field(context, field),
-      Action::ToggleSortOrder(context) => self.toggle_sort_order(context),
       Action::Open(target) => match target {
-        super::OpenTarget::Album { id, from_search } => {
-          if from_search {
-            self.track_table.context = Some(crate::core::app::TrackTableContext::AlbumSearch);
-          }
-          self.dispatch(IoEvent::GetAlbum(id));
-        }
-        super::OpenTarget::SavedAlbum(id) => self.open_saved_album(id),
-        super::OpenTarget::Artist { id, name } => self.get_artist(id, name),
-        super::OpenTarget::Playlist { id, from_search } => {
-          // Same silent no-op on an unparseable id as today's opening paths.
-          if let Some(playlist_id) = crate::infra::network::ids::playlist_id(&id) {
-            let context = if from_search {
-              crate::core::app::TrackTableContext::PlaylistSearch
-            } else {
-              crate::core::app::TrackTableContext::MyPlaylists
-            };
-            self.open_playlist_tracks(playlist_id, context);
-          }
-        }
         super::OpenTarget::SourcePlaylist(uri) => self.open_source_playlist_tracks(uri),
-        super::OpenTarget::PlaylistFolder(target_id) => {
-          self.open_playlist_folder(target_id);
-        }
-        super::OpenTarget::Show(id) => self.dispatch(IoEvent::GetShow(id)),
-        super::OpenTarget::TrackAlbum(track_id) => {
-          self.dispatch(IoEvent::GetAlbumForTrack(track_id));
-        }
       },
-      Action::OpenShowEpisodes(show) => {
-        self.dispatch(IoEvent::GetShowEpisodes(Box::new(show)));
-      }
       Action::OpenLibrary(target) => self.open_library_section(target),
-      Action::FetchBrowseCategories => self.fetch_browse_categories(),
-      Action::OpenBrowsePage { uri } => {
-        let id = uri.strip_prefix("spotify:page:");
-        if id.is_some_and(|id| !id.is_empty() && !id.contains('/')) {
-          self.open_browse_page(uri);
-        }
-      }
       Action::SelectSource(source) => {
         self.set_active_source(source);
         self.load_source_sidebar(source);
@@ -250,25 +130,12 @@ impl App {
       } => self.begin_add_track_to_playlist_flow(track_id, track_name),
       Action::OpenAddPlayingTrackDialog => self.begin_add_playing_track_to_playlist_flow(),
       Action::OpenRemoveTrackDialog => self.begin_remove_track_from_playlist_flow(),
-      Action::JumpToAlbum => self.jump_to_album(),
-      Action::JumpToArtist => self.jump_to_artist_album(),
-      Action::JumpToContext => self.jump_to_context(),
       Action::CopyUrl(target) => match target {
         super::CopyTarget::CurrentSong => self.copy_song_url(),
-        super::CopyTarget::CurrentAlbum => self.copy_album_url(),
       },
       Action::GenerateRecap => self.generate_recap(),
       Action::GenerateStatsRecap => self.generate_stats_recap(),
       Action::CycleStatsPeriod { forward } => self.cycle_stats_period(forward),
-      Action::RecommendFromTrack(track) => self.load_recommendations_for_track(track),
-      Action::RecommendFromArtist { id, name } => self.load_recommendations_for_artist(id, name),
-      Action::RecommendFromTrackId { id, name } => {
-        self.load_recommendations_for_track_id(id, name);
-      }
-      Action::StartParty => self.start_party(),
-      Action::JoinParty { code, name } => self.join_party(code, name),
-      Action::LeaveParty => self.dispatch(IoEvent::LeaveParty),
-      Action::TogglePartyControlMode => self.toggle_party_control_mode(),
       Action::SetPlaybarSegment { plugin, text } => match text {
         Some(t) => {
           self.plugin_playbar_segments.insert(plugin, t);
@@ -291,7 +158,6 @@ impl App {
         };
       }
       Action::CycleVisualizerStyle => self.cycle_visualizer_style(),
-      Action::AnswerCommunityPinPrompt { keep } => self.answer_community_pin_prompt(keep),
       Action::OpenRecap => self.open_recap(),
       Action::DismissRecapPrompt => self.dismiss_recap_prompt(),
       Action::DisableRecapPrompt => self.disable_recap_prompt(),
@@ -361,19 +227,14 @@ fn apply_navigate(app: &mut App, target: NavTarget) {
   match target {
     NavTarget::Home => app.push_navigation_stack(RouteId::Home, ActiveBlock::Empty),
     NavTarget::Queue => {
-      app.dispatch(IoEvent::GetQueue);
       app.push_navigation_stack(RouteId::Queue, ActiveBlock::Queue);
     }
     NavTarget::Settings => app.open_settings_screen(),
-    NavTarget::Devices => app.open_source_device_picker(),
+    NavTarget::Devices => app.open_source_picker(),
     // The help KEY also clears the help filter first (`help_menu::open`); that
     // reset needs the TUI's filtered-docs count, so it cannot live here.
     NavTarget::Help => app.push_navigation_stack(RouteId::HelpMenu, ActiveBlock::HelpMenu),
     NavTarget::Lyrics => app.push_navigation_stack(RouteId::LyricsView, ActiveBlock::LyricsView),
-    // The network handler pushes the route once the data arrives, exactly like
-    // the keybinding.
-    NavTarget::RecentlyPlayed => app.dispatch(IoEvent::GetRecentlyPlayed),
-    NavTarget::Party => app.push_navigation_stack(RouteId::Party, ActiveBlock::Party),
     NavTarget::Analysis => app.get_audio_analysis(),
     NavTarget::MiniPlayer => {
       if app.get_current_route().id == RouteId::MiniPlayer {

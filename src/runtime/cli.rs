@@ -1,22 +1,17 @@
 //! The command-line surface: clap assembly, the self-update plumbing, and
 //! CLI-mode dispatch of one subcommand against the network layer.
 
-use super::bootstrap::{Boot, BootOptions};
+use super::bootstrap::BootOptions;
 use crate::cli;
 use crate::core::banner::BANNER;
-use crate::infra::network::Network;
-use anyhow::{anyhow, Context, Result};
 use clap::{builder::PossibleValue, Arg, ArgMatches, Command as ClapApp};
 use std::path::PathBuf;
-use std::sync::Arc;
 
 pub(super) fn boot_options(matches: &ArgMatches) -> BootOptions {
   BootOptions {
     system_language: None,
     config_path: matches.get_one::<String>("config").map(PathBuf::from),
     tick_rate: matches.get_one::<u64>("tick-rate").copied(),
-    subcommand: matches.subcommand_name().map(str::to_owned),
-    reconfigure_auth: matches.get_flag("reconfigure-auth"),
     play_file: matches.get_one::<String>("play-file").cloned(),
   }
 }
@@ -30,9 +25,6 @@ pub(super) fn build_clap_app() -> ClapApp {
     .about(env!("CARGO_PKG_DESCRIPTION"))
     .override_usage("Press `?` while running the app to see keybindings")
     .before_help(BANNER)
-    .after_help(
-      "The Spotify login is cached in the spotatui cache directory (use --reconfigure-auth to log in again)",
-    )
     .arg(
       Arg::new("tick-rate")
         .short('t')
@@ -49,12 +41,6 @@ screens more often and cost more CPU. Animation-heavy views keep their separate 
         .short('c')
         .long("config")
         .help("Specify configuration file path."),
-    )
-    .arg(
-      Arg::new("reconfigure-auth")
-        .long("reconfigure-auth")
-        .action(clap::ArgAction::SetTrue)
-        .help("Forget the cached Spotify login and log in again"),
     )
     .arg(
       Arg::new("foreground")
@@ -101,21 +87,14 @@ screens more often and cost more CPU. Animation-heavy views keep their separate 
         .action(clap::ArgAction::SetTrue)
         .help("Enable verbose debug logging for bug reports (also SPOTATUI_LOG=debug)")
         .long_help(
-          "Enable verbose debug logging for spotatui and the native streaming crates it embeds \
-(equivalent to SPOTATUI_LOG=debug). At this level the log records identifying details such as \
-your Spotify user id and playlist ids. SPOTATUI_LOG=trace goes further and adds raw audio packet \
-activity and full API response bodies, which include your country. Access \
-tokens and request headers are never logged, but read through the file before posting it \
+          "Enable verbose debug logging for spotatui (equivalent to SPOTATUI_LOG=debug). At \
+this level the log records details such as the pages you play. SPOTATUI_LOG=trace goes \
+further and adds full response bodies, which can include your country. Access tokens \
+and request headers are never logged, but read through the file before posting it \
 publicly.",
         ),
     )
-    // Control spotify from the command line
-    .subcommand(cli::playback_subcommand())
-    .subcommand(cli::play_subcommand())
-    .subcommand(cli::list_subcommand())
-    .subcommand(cli::history_subcommand())
-    .subcommand(cli::search_subcommand())
-    .subcommand(cli::sync_subcommand());
+    .subcommand(cli::history_subcommand());
 
   #[cfg(feature = "scripting")]
   {
@@ -134,41 +113,6 @@ publicly.",
   }
 
   clap_app
-}
-
-/// CLI mode: run one subcommand against the network layer and print its
-/// result.
-pub(super) async fn run_subcommand(boot: Boot, cmd: &str, matches: &ArgMatches) -> Result<()> {
-  if cmd == "sync" {
-    return run_sync(boot, matches).await;
-  }
-  let app = boot.app;
-  // Held (unread) for the length of the command; see the field doc on `Boot`.
-  let _sync_io_rx = boot.sync_io_rx;
-  let network = Network::new(boot.spotify, &app);
-  let cli_result = cli::handle_matches(matches, cmd.to_string(), network, boot.user_config).await;
-  app.lock().await.flush_state_save(true);
-  println!("{}", cli_result?);
-  Ok(())
-}
-
-/// The `sync` subcommand: no device probe, no Spotify requirement, its own exit signal.
-async fn run_sync(boot: Boot, matches: &ArgMatches) -> Result<()> {
-  let app = boot.app;
-  // Held (unread) for the length of the command; see the field doc on `Boot`.
-  let _sync_io_rx = boot.sync_io_rx;
-  let args = cli::sync_args(matches);
-  let ctx = crate::infra::playlist_sync::SyncContext::new(Arc::clone(&app));
-  let run = crate::infra::playlist_sync::run_guarded(ctx, args.link, args.dry_run, true);
-  let report = tokio::spawn(run)
-    .await
-    .context("playlist sync task failed")?;
-  app.lock().await.flush_state_save(true);
-  println!("{}", report.printable());
-  if report.failed() {
-    return Err(anyhow!("playlist sync failed"));
-  }
-  Ok(())
 }
 
 #[cfg(test)]
@@ -195,7 +139,7 @@ mod tests {
   }
 
   /// `--debug` needs `global(true)` to parse after a subcommand
-  /// (`spotatui playback --status --debug`), not just before one. `run_cli`
+  /// (`spotatui history --debug`), not just before one. `run_cli`
   /// reads it off the root `ArgMatches` (`matches.get_flag("debug")` in
   /// `runtime/mod.rs`), and clap copies a global flag's value back up to
   /// every parent level it was propagated through, so that read keeps working
@@ -203,7 +147,7 @@ mod tests {
   #[test]
   fn debug_flag_parses_after_a_subcommand() {
     let matches = build_clap_app()
-      .try_get_matches_from(["spotatui", "playback", "--status", "--debug"])
+      .try_get_matches_from(["spotatui", "history", "recap", "--debug"])
       .expect("--debug after a subcommand must parse");
     assert!(matches.get_flag("debug"));
   }
@@ -288,7 +232,6 @@ mod tests {
         "x.yml",
         "-t",
         "100",
-        "--reconfigure-auth",
         "--play-file",
         "a.mp3",
       ])
@@ -296,13 +239,6 @@ mod tests {
     let options = boot_options(&matches);
     assert_eq!(options.config_path, Some(PathBuf::from("x.yml")));
     assert_eq!(options.tick_rate, Some(100));
-    assert_eq!(options.subcommand, None);
-    assert!(options.reconfigure_auth);
     assert_eq!(options.play_file.as_deref(), Some("a.mp3"));
-
-    let matches = build_clap_app()
-      .try_get_matches_from(["spotatui", "sync"])
-      .unwrap();
-    assert_eq!(boot_options(&matches).subcommand.as_deref(), Some("sync"));
   }
 }

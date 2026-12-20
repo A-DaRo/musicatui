@@ -76,7 +76,6 @@ mod tests {
   use crate::core::plugin_api::TrackInfo;
   use crate::core::user_config::UserConfig;
   use std::sync::mpsc::channel;
-  use std::time::SystemTime;
 
   #[test]
   fn the_cursor_wraps_at_both_ends() {
@@ -110,7 +109,7 @@ mod tests {
   /// An app whose detail is open on a collection of two tracks, with the tracks listed.
   fn detail_app() -> App {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.switch_view(View::Search);
     app.start_multi_source_search("kygo".to_string());
     app.open_search_collection(SearchCollection {

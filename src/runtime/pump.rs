@@ -1,8 +1,5 @@
-//! The serial IoEvent pump: source routing by URI scheme, the service lane,
-//! and the party-relay drain. Every frontend drives `App` through this.
+//! The serial IoEvent pump: source routing by URI scheme and the service lane. Every frontend drives `App` through this.
 
-#[cfg(test)]
-use crate::core::app::SPOTIFY_NOT_CONNECTED_STATUS;
 use crate::core::queue::{missing_source_feature, queue_item_source, source_available};
 use crate::infra::network::{IoEvent, Network};
 
@@ -27,46 +24,30 @@ fn start_playback_uri(event: &IoEvent) -> Option<&str> {
   }
 }
 
-/// Whether some router or the Spotify session will start `event`; a start
-/// nobody takes must not reach the routers, whose foreign-start arms tear the
-/// audible player down.
+/// Whether some router will start `event`; a start nobody takes must not
+/// reach the routers, whose foreign-start arms tear the audible player down.
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
-fn start_playback_has_taker(event: &IoEvent, spotify_session: bool) -> bool {
+fn start_playback_has_taker(event: &IoEvent) -> bool {
   match event {
     IoEvent::StartPlayback(None, None, None) => true,
-    IoEvent::StartPlayback(..) => match start_playback_uri(event) {
-      Some(uri) => source_available(queue_item_source(uri)),
-      None => spotify_session,
-    },
+    IoEvent::StartPlayback(..) => start_playback_uri(event)
+      .map(|uri| source_available(queue_item_source(uri)))
+      .unwrap_or(false),
     _ => true,
   }
 }
 
 /// Why the gate dropped a start: the source feature this build lacks, else
-/// the missing Spotify session.
+/// there was nothing to start.
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 fn dropped_start_status(event: &IoEvent, strings: &crate::core::i18n::Strings) -> String {
   let missing_feature = start_playback_uri(event).and_then(missing_source_feature);
   match missing_feature {
     Some(feature) => strings.status.runtime.feature_missing(feature),
-    None => strings.status.app.spotify_not_connected.to_string(),
+    None => strings.status.app.nothing_playing.to_string(),
   }
 }
 
-/// The Spotify lane: one ordered worker, so a tool call behind a library crawl
-/// finds the index built, beside the pump instead of on it.
-#[cfg_attr(not(feature = "tui"), allow(dead_code))]
-async fn run_spotify_lane(mut lane_rx: tokio::sync::mpsc::UnboundedReceiver<(IoEvent, Network)>) {
-  while let Some((io_event, mut lane)) = lane_rx.recv().await {
-    lane.handle_network_event(io_event).await;
-    events_handled().notify_one();
-    // A window that opened on the way: the pump holds these back and flushes
-    // them to this lane again when it ends.
-    lane.flush_deferred().await;
-  }
-}
-
-// CLI mode never starts the pump; only a frontend launch does.
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub(super) async fn start_tokio(
   io_rx: std::sync::mpsc::Receiver<IoEvent>,
@@ -91,35 +72,12 @@ pub(super) async fn start_tokio(
     }
   });
 
-  // Party relay messages used to piggyback on the 5ms poll loop; with the pump
-  // parked on recv(), drain them on an interval instead.
-  let mut party_poll = tokio::time::interval(std::time::Duration::from_millis(25));
-  party_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-
-  // Spotify-bound events that meet a rate limit are held back on the
-  // `Network` and flushed here when the window ends, so the pump never sleeps.
-  network.defers_rate_limited = true;
-  // Music commands run on this router's own worker, never on the pump.
-  let (lane_tx, lane_rx) = tokio::sync::mpsc::unbounded_channel();
-  tokio::spawn(run_spotify_lane(lane_rx));
-
   loop {
-    let deferred_deadline = network.deferred_deadline();
     let io_event = tokio::select! {
       maybe_event = bridge_rx.recv() => match maybe_event {
         Some(io_event) => io_event,
         None => break,
       },
-      _ = party_poll.tick(), if network.party_incoming_rx.is_some() => {
-        network.process_party_messages().await;
-        continue;
-      }
-      _ = tokio::time::sleep_until(tokio::time::Instant::from_std(
-        deferred_deadline.unwrap_or_else(std::time::Instant::now)
-      )), if deferred_deadline.is_some() => {
-        network.flush_deferred().await;
-        continue;
-      }
       restored = radio_restore.join_next(), if !radio_restore.is_empty() => {
         let _ = restored;
         continue;
@@ -144,21 +102,12 @@ pub(super) async fn start_tokio(
       event => event,
     };
 
-    // Source-agnostic service events (lyrics, cover art,
-    // announcements, friends, stats/recap) only touch `App` and their own HTTP
-    // clients — never the Spotify login or `Network` state — so they
-    // run concurrently on a detached task instead of queueing behind
-    // rate-limited Spotify calls on this serial pump (and vice versa). The one
-    // Spotify call here, the lyrics of a Spotify track, goes through the free
-    // request funnel, so it keeps the shared rate window and the deadline.
-    // Resolve the YouTube fallback using the pump's current login before
-    // moving its read-only search to the lane that has no Spotify client.
-    let use_service_lane = Network::runs_on_service_lane(&io_event);
-    #[cfg(all(feature = "youtube", feature = "mcp-server"))]
-    let use_service_lane = use_service_lane
-      || matches!(&io_event, IoEvent::DjToolCall(request) if network.uses_youtube_tool_search(&request.call));
-    if use_service_lane {
-      let mut service_network = Network::new(None, &network.app);
+    // Source-agnostic service events (lyrics, cover art, announcements,
+    // friends, stats/recap, tool calls) only touch `App` and their own HTTP
+    // clients, so they run concurrently on a detached task instead of queueing
+    // behind the serial pump.
+    if Network::runs_on_service_lane(&io_event) {
+      let mut service_network = Network::new(&network.app);
       tokio::spawn(async move {
         service_network.handle_network_event(io_event).await;
         events_handled().notify_one();
@@ -166,85 +115,35 @@ pub(super) async fn start_tokio(
       continue;
     }
 
-    // Slow Spotify work that needs no order against transport events: a crawl
-    // or a catalogue lookup must not hold a Qobuz skip or a seek behind it. A
-    // rate-limit window holds it back here, so one flusher keeps the order.
-    if Network::runs_on_spotify_lane(&io_event) {
-      if let Some(io_event) = network.hold_back_if_rate_limited(io_event).await {
-        let _ = lane_tx.send((io_event, network.spotify_lane_network()));
-      }
+    if !start_playback_has_taker(&io_event) {
+      let mut app = network.app.lock().await;
+      let message = dropped_start_status(&io_event, app.strings());
+      app.set_status_message(message, 6);
+      app.is_loading = false;
       continue;
     }
-
-    {
-      if !start_playback_has_taker(&io_event, network.spotify.is_some()) {
-        let mut app = network.app.lock().await;
-        let message = dropped_start_status(&io_event, app.strings());
-        app.set_status_message(message, 6);
-        app.is_loading = false;
-        continue;
+    // The queue handles its slot's transport controls and relinquishes it on
+    // unrelated starts.
+    let handled_by_queue =
+      crate::infra::queue::dispatch::route_queue_event(&network.app, &io_event).await;
+    // A `youtube:`, `soundcloud:` or `bandcamp:` URI is caught here (see
+    // infra::youtube::dispatch). Skipped when the queue already consumed the event.
+    #[cfg(feature = "youtube")]
+    let handled_youtube = !handled_by_queue
+      && crate::infra::youtube::dispatch::route_youtube_event(&network.app, &io_event).await;
+    #[cfg(not(feature = "youtube"))]
+    let handled_youtube = false;
+    if !handled_by_queue && !handled_youtube {
+      network.handle_network_event(io_event).await;
+    } else {
+      // A routed event skips the network handler's spinner cleanup.
+      let mut app = network.app.lock().await;
+      match Network::source_track_table_load_epoch(&io_event) {
+        Some(epoch) => app.finish_source_track_table_load(epoch),
+        None => app.is_loading = false,
       }
-      // A new explicit start can overtake a local startup restore off the pump.
-      // The Apple Music router runs before every other router: while Music owns
-      // playback it takes the transport events, and it holds a start for
-      // another player back until Music acknowledges a pause or a failure
-      // proves that its Apple Event was not delivered. That start
-      // comes back here as `AppleMusicHandoff` and meets the claim gate again.
-      let handled_handoff = false;
-      // The queue handles its slot's transport controls and relinquishes it on
-      // unrelated starts, except when the destination handles its own handoff.
-      let handled_before_sources = handled_handoff
-        || crate::infra::queue::dispatch::route_queue_event(&network.app, &io_event).await;
-      // Local-file playback is intercepted before the Spotify network so the
-      // network stays Spotify-only (see infra::local::dispatch).
-      let handled_locally = !handled_before_sources && {
-        {
-          false
-        }
-      };
-      // Subsonic is intercepted after local and before the Spotify network. A
-      // `subsonic:` URI falls through the local dispatch (its `is_file_uri` is
-      // false) and is caught here (see infra::subsonic::dispatch). Skipped when
-      // local already consumed the event.
-      let handled_subsonic = false;
-      // Qobuz is intercepted after Subsonic. A `qobuz:` URI falls through the
-      // earlier dispatches and is caught here (see infra::qobuz::dispatch).
-      let handled_qobuz = false;
-      // Internet radio is intercepted last before the Spotify network. A
-      // `radio:` URI falls through both earlier dispatches and is caught here
-      // (see infra::radio::dispatch). Skipped when already consumed.
-      let handled_radio = false;
-      // YouTube is intercepted last before the Spotify network. A `youtube:`
-      // URI falls through the three earlier dispatches and is caught here
-      // (see infra::youtube::dispatch). Skipped when already consumed.
-      #[cfg(feature = "youtube")]
-      let handled_youtube = !handled_before_sources
-        && !handled_locally
-        && !handled_subsonic
-        && !handled_qobuz
-        && !handled_radio
-        && crate::infra::youtube::dispatch::route_youtube_event(&network.app, &io_event).await;
-      #[cfg(not(feature = "youtube"))]
-      let handled_youtube = false;
-      if !handled_before_sources
-        && !handled_locally
-        && !handled_subsonic
-        && !handled_qobuz
-        && !handled_radio
-        && !handled_youtube
-      {
-        network.handle_network_event(io_event).await;
-      } else {
-        // A routed event skips the network handler's spinner cleanup.
-        let mut app = network.app.lock().await;
-        match Network::source_track_table_load_epoch(&io_event) {
-          Some(epoch) => app.finish_source_track_table_load(epoch),
-          None => app.is_loading = false,
-        }
-        app.note_display_changes();
-      }
+      app.note_display_changes();
     }
-    network.process_party_messages().await;
     events_handled().notify_one();
   }
 }
@@ -290,7 +189,7 @@ mod tests {
       let (tx, rx) = mpsc::channel();
       let executor = AppExecutor::silent(Arc::clone(&app), tx.clone());
       let pump = tokio::spawn(async move {
-        start_tokio(rx, &mut Network::new(None, &app), RadioRestore::new()).await;
+        start_tokio(rx, &mut Network::new(&app), RadioRestore::new()).await;
       });
       (executor, tx, pump)
     }
@@ -319,7 +218,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_search_without_spotify_uses_youtube_through_the_pump() {
+    async fn a_search_uses_youtube_through_the_pump() {
       let dir = tempfile::tempdir().unwrap();
       let probe = fake_ytdlp(
         dir.path(),
@@ -342,44 +241,9 @@ printf '%s\n' '{"id":"MV_3Dpw-BRY","title":"Nightcall","channel":"Kavinsky","dur
       assert!(!outcome.is_error, "{}", outcome.text);
       let structured = outcome.structured.unwrap();
       assert_eq!(structured["source"], "youtube");
-      assert_eq!(structured["ownership"], "unknown");
       assert_eq!(structured["tracks"].as_array().unwrap().len(), 1);
       assert_eq!(structured["tracks"][0]["uri"], "youtube:MV_3Dpw-BRY");
       assert!(structured["tracks"][0].get("owned").is_none());
-    }
-
-    #[tokio::test]
-    async fn a_slow_youtube_search_leaves_the_spotify_lane_free() {
-      let dir = tempfile::tempdir().unwrap();
-      let probe = fake_ytdlp(
-        dir.path(),
-        r#"printf '%s\n' "$$" > "$0.started"
-exec sleep 30"#,
-      );
-      let (executor, tx, pump) = tool_pump(&probe);
-      let executor = Arc::new(executor);
-      let searching = Arc::clone(&executor);
-      let search = tokio::spawn(async move { searching.call(search_call()).await });
-      started_pid(&probe).await;
-
-      let spotify = tokio::time::timeout(
-        Duration::from_secs(2),
-        executor.call(DjToolCall::ListDevices),
-      )
-      .await;
-      let search_pending = !search.is_finished();
-      search.abort();
-      let _ = search.await;
-      drop(executor);
-      drop(tx);
-      pump.await.unwrap();
-
-      assert!(search_pending);
-      assert!(
-        spotify
-          .expect("Spotify lane must answer while YouTube is running")
-          .is_error
-      );
     }
 
     #[tokio::test]
@@ -449,18 +313,17 @@ exec sleep 30"#,
   }
 
   #[test]
-  fn a_bare_resume_always_has_a_taker() {
-    let resume = IoEvent::StartPlayback(None, None, None);
+  fn an_empty_start_has_no_taker() {
+    let empty = IoEvent::StartPlayback(None, Some(vec![]), Some(0));
 
-    assert!(start_playback_has_taker(&resume, false));
-    assert!(start_playback_has_taker(&resume, true));
+    assert!(!start_playback_has_taker(&empty));
   }
 
   #[test]
-  fn an_empty_start_has_no_taker_without_a_session() {
-    let empty = IoEvent::StartPlayback(None, Some(vec![]), Some(0));
+  fn a_bare_resume_always_has_a_taker() {
+    let resume = IoEvent::StartPlayback(None, None, None);
 
-    assert!(!start_playback_has_taker(&empty, false));
+    assert!(start_playback_has_taker(&resume));
   }
 
   #[cfg(not(feature = "youtube"))]
@@ -468,13 +331,13 @@ exec sleep 30"#,
   fn a_compiled_out_source_has_no_taker_and_names_the_feature() {
     let start = IoEvent::StartPlayback(None, Some(vec!["youtube:abc".to_string()]), Some(0));
 
-    assert!(!start_playback_has_taker(&start, true));
+    assert!(!start_playback_has_taker(&start));
     assert!(dropped_start_status(&start, &crate::core::i18n::EN).contains("`youtube`"));
   }
 
   #[test]
   fn a_non_start_event_always_has_a_taker() {
-    assert!(start_playback_has_taker(&IoEvent::NextTrack, false));
+    assert!(start_playback_has_taker(&IoEvent::NextTrack));
   }
 
   #[tokio::test]
@@ -485,10 +348,10 @@ exec sleep 30"#,
     use tokio::sync::Mutex;
 
     let (app_tx, app_rx) = channel();
-    let mut app = App::new(app_tx, UserConfig::new(), None);
+    let mut app = App::new(app_tx, UserConfig::new());
     app.open_source_playlist_tracks("youtube:playlist:1".into());
     assert!(!app.is_loading);
-    app.set_track_table(Vec::new(), TrackTableContext::SavedTracks);
+    app.set_track_table(Vec::new(), TrackTableContext::CrossPlaylist("x".into()));
     let rev = app.source_revision();
     app.dispatch(IoEvent::GetYouTubeSearchResults(
       "new search".into(),
@@ -497,7 +360,7 @@ exec sleep 30"#,
     ));
 
     let app = Arc::new(Mutex::new(app));
-    let mut network = Network::new(None, &app);
+    let mut network = Network::new(&app);
     let (pump_tx, pump_rx) = channel();
     pump_tx.send(app_rx.try_recv().unwrap()).unwrap();
     drop(pump_tx);
@@ -515,12 +378,12 @@ exec sleep 30"#,
     use tokio::sync::Mutex;
 
     let (app_tx, app_rx) = channel();
-    let mut app = App::new(app_tx, UserConfig::new(), None);
+    let mut app = App::new(app_tx, UserConfig::new());
     app.open_source_playlist_tracks("youtube:playlist:1".into());
     assert!(app.is_source_track_table_loading());
 
     let app = Arc::new(Mutex::new(app));
-    let mut network = Network::new(None, &app);
+    let mut network = Network::new(&app);
     let (pump_tx, pump_rx) = channel();
     pump_tx.send(app_rx.try_recv().unwrap()).unwrap();
     drop(pump_tx);
@@ -528,45 +391,5 @@ exec sleep 30"#,
     start_tokio(pump_rx, &mut network, RadioRestore::new()).await;
 
     assert!(!app.lock().await.is_source_track_table_loading());
-  }
-
-  #[tokio::test]
-  async fn a_routed_event_that_returns_the_sink_moves_the_playback_revision() {
-    use crate::core::app::{App, DisplayDomain, NativeTrackInfo};
-    use crate::core::user_config::UserConfig;
-    use std::sync::Arc;
-    use tokio::sync::Mutex;
-
-    let (app_tx, _app_rx) = std::sync::mpsc::channel();
-    let mut app = App::new(
-      app_tx,
-      UserConfig::new(),
-      Some(std::time::SystemTime::now()),
-    );
-    app.is_streaming_active = true;
-    app.native_track_info = Some(NativeTrackInfo {
-      name: "Suspended".to_string(),
-      ..Default::default()
-    });
-    app.claim_decoded_sink(crate::core::source::Source::SoundCloud);
-    app.note_display_changes();
-    let seen = app.display_revisions().get(DisplayDomain::Playback);
-    let app = Arc::new(Mutex::new(app));
-    let mut network = Network::new(None, &app);
-    let (pump_tx, pump_rx) = std::sync::mpsc::channel();
-    pump_tx.send(IoEvent::FinishNativeQueue).unwrap();
-    drop(pump_tx);
-
-    start_tokio(pump_rx, &mut network, RadioRestore::new()).await;
-
-    let app = app.lock().await;
-    assert_eq!(
-      app.display_revisions().get(DisplayDomain::Playback),
-      seen + 1
-    );
-    assert_eq!(
-      crate::infra::media_metadata::current_playback_snapshot(&app).map(|s| s.metadata.title),
-      Some("Suspended".to_string())
-    );
   }
 }

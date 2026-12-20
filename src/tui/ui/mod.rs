@@ -1,9 +1,6 @@
-pub mod artist;
 pub mod audio_analysis;
 pub mod click_regions;
 pub mod columns;
-pub mod create_playlist;
-pub mod discover;
 pub mod friends;
 pub mod head_unit;
 pub mod help;
@@ -18,7 +15,6 @@ pub mod playback_marks;
 pub mod player;
 pub mod player_view;
 pub mod playlist_detail;
-pub mod playlist_sync;
 pub mod playlists_view;
 pub mod plugin_screen;
 pub mod popups;
@@ -36,9 +32,6 @@ use crate::core::app::{App, RouteId};
 use crate::tui::layout::{compute_main_layout, main_hidden};
 use ratatui::{layout::Rect, Frame};
 
-pub use self::artist::draw_artist_albums;
-pub use self::create_playlist::draw_create_playlist_form;
-pub use self::discover::draw_discover;
 pub use self::friends::draw_friends;
 pub use self::home::draw_home;
 pub use self::library::draw_user_block;
@@ -46,20 +39,15 @@ pub use self::lyrics::draw_lyrics_view;
 #[cfg(feature = "cover-art")]
 pub use self::player::draw_cover_art_view;
 pub use self::player::draw_miniplayer;
-pub use self::player::{draw_device_list, draw_playbar};
-pub use self::playlist_sync::draw_playlist_sync;
+pub use self::player::{draw_playbar, draw_source_picker};
 pub use self::plugin_screen::draw_plugin_screen;
 pub use self::popups::{
-  draw_announcement_prompt, draw_community_pin_prompt, draw_dialog, draw_error_screen,
-  draw_exit_prompt, draw_help_menu, draw_party, draw_plugin_popup, draw_queue, draw_recap_prompt,
-  draw_sort_menu, ensure_help_menu_model,
+  draw_announcement_prompt, draw_dialog, draw_error_screen, draw_exit_prompt, draw_help_menu,
+  draw_plugin_popup, draw_queue, draw_recap_prompt, ensure_help_menu_model,
 };
 pub use self::search::draw_search_results;
 pub use self::stats::draw_stats;
-pub use self::tables::{
-  draw_album_list, draw_album_table, draw_artist_table, draw_podcast_table,
-  draw_recently_played_table, draw_recommendations_table, draw_show_episodes, draw_song_table,
-};
+pub use self::tables::draw_song_table;
 pub fn draw_main_layout(f: &mut Frame<'_>, app: &App) {
   click_regions::clear(app);
   if let Some(areas) = compute_main_layout(app) {
@@ -84,9 +72,6 @@ pub fn draw_main_layout(f: &mut Frame<'_>, app: &App) {
   // The Save overlay sits over everything else.
   save_overlay::draw_save_overlay(f, app);
   link_overlay::draw_link_overlay(f, app);
-
-  // Possibly draw sort menu
-  draw_sort_menu(f, app);
 }
 
 fn draw_route_content(f: &mut Frame<'_>, app: &App, content_area: Rect) {
@@ -101,21 +86,6 @@ fn draw_route_content(f: &mut Frame<'_>, app: &App, content_area: Rect) {
     }
     RouteId::TrackTable => {
       draw_song_table(f, app, content_area);
-    }
-    RouteId::AlbumTracks => {
-      draw_album_table(f, app, content_area);
-    }
-    RouteId::RecentlyPlayed => {
-      draw_recently_played_table(f, app, content_area);
-    }
-    RouteId::Artist => {
-      draw_artist_albums(f, app, content_area);
-    }
-    RouteId::AlbumList => {
-      draw_album_list(f, app, content_area);
-    }
-    RouteId::PodcastEpisodes => {
-      draw_show_episodes(f, app, content_area);
     }
     RouteId::Home => {
       draw_home(f, app, content_area);
@@ -132,44 +102,26 @@ fn draw_route_content(f: &mut Frame<'_>, app: &App, content_area: Rect) {
     RouteId::Playlists => {
       playlists_view::draw_playlists_view(f, app, content_area);
     }
-    RouteId::Discover => {
-      draw_discover(f, app, content_area);
-    }
     RouteId::Friends => {
       draw_friends(f, app, content_area);
     }
     RouteId::Stats => {
       draw_stats(f, app, content_area);
     }
-    RouteId::PlaylistSync => {
-      draw_playlist_sync(f, app, content_area);
-    }
-    RouteId::Artists => {
-      draw_artist_table(f, app, content_area);
-    }
-    RouteId::Podcasts => {
-      draw_podcast_table(f, app, content_area);
-    }
-    RouteId::Recommendations => {
-      draw_recommendations_table(f, app, content_area);
-    }
     RouteId::Error
-    | RouteId::SelectedDevice
+    | RouteId::SourcePicker
     | RouteId::Analysis
     | RouteId::LyricsView
     | RouteId::CoverArtView
     | RouteId::MiniPlayer
     | RouteId::AnnouncementPrompt
     | RouteId::RecapPrompt
-    | RouteId::CommunityPinPrompt
     | RouteId::ExitPrompt
     | RouteId::Settings
     | RouteId::HelpMenu
     | RouteId::Queue
-    | RouteId::Party
     | RouteId::PluginScreen(_) => {} // These are drawn outside the main routed content area.
-    RouteId::Dialog => {}         // This is handled in draw_dialog.
-    RouteId::CreatePlaylist => {} // This is drawn as an overlay via draw_create_playlist_form.
+    RouteId::Dialog => {} // This is handled in draw_dialog.
   };
 }
 
@@ -180,45 +132,6 @@ mod tests {
   use crate::core::geometry::Viewport;
   use crate::core::pane::Pane;
   use ratatui::{backend::TestBackend, buffer::Buffer, Terminal};
-  /// Every text cell of a rendered frame, one row per line.
-  fn frame_text(buffer: &Buffer) -> String {
-    let area = buffer.area;
-    (0..area.height)
-      .map(|y| row_text(buffer, area.y + y))
-      .collect::<Vec<_>>()
-      .join("\n")
-  }
-
-  /// A build without Spotify opens on the Home screen at 120x40, with no
-  /// Spotify, Welcome or DJ text anywhere on the screen.
-  #[test]
-  fn a_build_without_spotify_opens_on_home_without_removed_screens() {
-    let (width, height) = (120, 40);
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let mut app = App::new(
-      tx,
-      crate::core::user_config::UserConfig::new(),
-      Some(std::time::SystemTime::now()),
-    );
-    app.view.size = Viewport { width, height };
-    // Boot starts on the first source this build compiles in (see `boot_source_fallback`).
-    let first = crate::core::first_run::compiled_in_sources()
-      .first()
-      .copied()
-      .unwrap_or_default();
-    app.set_active_source(first);
-    assert_eq!(app.get_current_route().id, RouteId::Home);
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal.draw(|f| draw_main_layout(f, &app)).unwrap();
-    let text = frame_text(terminal.backend().buffer());
-    // The top bar (Help and Settings boxes) and the playback bar are not drawn.
-    for word in ["Spotify", "Welcome", "DJ", "Type ?", "Type Alt+,"] {
-      assert!(
-        !text.contains(word),
-        "{word} is on the first screen:\n{text}"
-      );
-    }
-  }
 
   #[test]
   fn the_now_playing_panel_draws_beside_the_content_with_nothing_playing() {

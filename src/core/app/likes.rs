@@ -224,7 +224,7 @@ mod tests {
     cross_store::save(&path, &CrossFile::default()).unwrap();
     cross_store::set_test_path(path);
     let (tx, rx) = channel();
-    (App::new(tx, UserConfig::new(), None), rx)
+    (App::new(tx, UserConfig::new()), rx)
   }
 
   #[test]

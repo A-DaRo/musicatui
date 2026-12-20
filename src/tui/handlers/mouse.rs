@@ -527,7 +527,6 @@ fn is_main_layout_mouse_interactive(active_block: ActiveBlock) -> bool {
     ActiveBlock::HelpMenu
       | ActiveBlock::Queue
       | ActiveBlock::Error
-      | ActiveBlock::SelectDevice
       | ActiveBlock::Analysis
       | ActiveBlock::LyricsView
       | ActiveBlock::CoverArtView
@@ -536,10 +535,7 @@ fn is_main_layout_mouse_interactive(active_block: ActiveBlock) -> bool {
       | ActiveBlock::ExitPrompt
       | ActiveBlock::Settings
       | ActiveBlock::Dialog(_)
-      | ActiveBlock::SortMenu
-      | ActiveBlock::Party
       | ActiveBlock::RecapPrompt
-      | ActiveBlock::CommunityPinPrompt
   )
 }
 
@@ -613,8 +609,7 @@ fn select_clicked_library_item(mouse_row: u16, list_area: Rect, app: &mut App) {
 }
 
 fn select_clicked_playlist(mouse_row: u16, list_area: Rect, app: &mut App) {
-  // The rendered row count, including the leading "+ Add Playlist" row under
-  // Spotify (and the trailing "+ New Playlist" row under YouTube).
+  // The rendered row count.
   let item_count = playlist::total_display_count(app);
   if item_count == 0 {
     return;
@@ -682,90 +677,21 @@ fn select_clicked_content_table_item(
 
 fn content_table_item_count(active_block: ActiveBlock, app: &App) -> usize {
   match active_block {
-    ActiveBlock::AlbumList => app
-      .library()
-      .saved_albums
-      .get_results(None)
-      .map(|albums| albums.items.len())
-      .unwrap_or(0),
     ActiveBlock::TrackTable => app.track_table.tracks.len(),
-    ActiveBlock::AlbumTracks => match app.album_table_context {
-      crate::core::app::AlbumTableContext::Full => app
-        .selected_album_full
-        .as_ref()
-        .map(|album| album.album.tracks.len())
-        .unwrap_or(0),
-      crate::core::app::AlbumTableContext::Simplified => app
-        .selected_album_simplified
-        .as_ref()
-        .map(|album| album.tracks.items.len())
-        .unwrap_or(0),
-    },
-    ActiveBlock::RecentlyPlayed => app
-      .recently_played
-      .as_ref()
-      .map(|recently_played| recently_played.items.len())
-      .unwrap_or(0),
-    ActiveBlock::Artists => app.artists.len(),
-    ActiveBlock::Podcasts => app
-      .library()
-      .saved_shows
-      .get_results(None)
-      .map(|shows| shows.items.len())
-      .unwrap_or(0),
-    ActiveBlock::EpisodeTable => app
-      .library()
-      .show_episodes
-      .get_results(None)
-      .map(|episodes| episodes.items.len())
-      .unwrap_or(0),
     _ => 0,
   }
 }
 
 fn content_table_selected_index(active_block: ActiveBlock, app: &App) -> usize {
   match active_block {
-    ActiveBlock::AlbumList => app.view.album_list_index,
     ActiveBlock::TrackTable => app.view.track_table_index,
-    ActiveBlock::AlbumTracks => match app.album_table_context {
-      crate::core::app::AlbumTableContext::Full => app.view.saved_album_tracks_index,
-      crate::core::app::AlbumTableContext::Simplified => app
-        .selected_album_simplified
-        .as_ref()
-        .map(|album| album.selected_index)
-        .unwrap_or(0),
-    },
-    ActiveBlock::RecentlyPlayed => app.view.recently_played_index,
-    ActiveBlock::Artists => app.view.artists_list_index,
-    ActiveBlock::Podcasts => app.view.shows_list_index,
-    ActiveBlock::EpisodeTable => app.view.episode_list_index,
     _ => 0,
   }
 }
 
 fn set_content_table_selected_index(active_block: ActiveBlock, index: usize, app: &mut App) {
-  match active_block {
-    ActiveBlock::AlbumList => app.view.album_list_index = index,
-    ActiveBlock::TrackTable => {
-      app.forget_pending_row_selection();
-      app.view.track_table_index = index;
-    }
-    ActiveBlock::AlbumTracks => match app.album_table_context {
-      crate::core::app::AlbumTableContext::Full => app.view.saved_album_tracks_index = index,
-      crate::core::app::AlbumTableContext::Simplified => {
-        if let Some(album) = &mut app.selected_album_simplified {
-          album.selected_index = index;
-        }
-      }
-    },
-    ActiveBlock::RecentlyPlayed => app.view.recently_played_index = index,
-    ActiveBlock::Artists => {
-      app.forget_pending_artist_selection();
-      app.view.artists_list_index = index;
-    }
-    ActiveBlock::Podcasts => app.view.shows_list_index = index,
-    ActiveBlock::EpisodeTable => app.view.episode_list_index = index,
-    _ => {}
+  if active_block == ActiveBlock::TrackTable {
+    app.view.track_table_index = index;
   }
 }
 
@@ -1005,22 +931,10 @@ fn rect_contains(rect: Rect, x: u16, y: u16) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::core::app::{
-    AlbumTableContext, PlaylistFolderItem, RouteId, SelectedAlbum, SettingValue, SettingsCategory,
-    TrackTableContext,
-  };
+  use crate::core::app::{RouteId, SettingValue, SettingsCategory};
   use crate::core::geometry::Viewport;
-  use crate::core::test_helpers::{app_with_playbar, full_track};
-  use crate::tui::ui::player::PlaybarControl;
-  use chrono::{Duration, Utc};
+  use crate::core::test_helpers::app_with_playbar;
   use crossterm::event::{KeyModifiers, MouseEvent};
-  use rspotify::model::context::{Actions, CurrentPlaybackContext};
-  use rspotify::model::enums::{DeviceType, RepeatState};
-  use rspotify::model::{
-    AlbumId, AlbumType, CurrentlyPlayingType, DatePrecision, Device, FullAlbum, FullTrack, Page,
-    PlayableItem, SavedAlbum, SimplifiedAlbum, SimplifiedArtist, SimplifiedTrack,
-  };
-  use std::collections::HashMap;
 
   fn mouse_event(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
     MouseEvent {
@@ -1029,80 +943,6 @@ mod tests {
       row,
       modifiers: KeyModifiers::NONE,
     }
-  }
-
-  fn with_playlist_items(app: &mut App) {
-    // Keep these row-index assertions about real playlists; the community pin
-    // is exercised in dedicated tests.
-    app.user_config.behavior.pin_community_playlist = false;
-    *app.playlist_folder_items_mut() = vec![
-      PlaylistFolderItem::Playlist {
-        index: 0,
-        current_id: 0,
-      },
-      PlaylistFolderItem::Playlist {
-        index: 1,
-        current_id: 0,
-      },
-      PlaylistFolderItem::Playlist {
-        index: 2,
-        current_id: 0,
-      },
-    ];
-  }
-
-  #[allow(deprecated)]
-  fn saved_album(index: usize) -> SavedAlbum {
-    let id = format!("{index:0>22}");
-    SavedAlbum {
-      added_at: Utc::now(),
-      album: FullAlbum {
-        artists: vec![SimplifiedArtist {
-          name: format!("Artist {index}"),
-          ..Default::default()
-        }],
-        album_type: AlbumType::Album,
-        available_markets: None,
-        copyrights: vec![],
-        external_ids: HashMap::new(),
-        external_urls: HashMap::new(),
-        genres: vec![],
-        href: format!("https://example.com/albums/{id}"),
-        id: AlbumId::from_id(&id).expect("valid album id").into_static(),
-        images: vec![],
-        name: format!("Album {index}"),
-        popularity: 0,
-        release_date: "2026-01-01".to_string(),
-        release_date_precision: DatePrecision::Day,
-        tracks: Page {
-          href: format!("https://example.com/albums/{id}/tracks"),
-          items: Vec::<SimplifiedTrack>::new(),
-          limit: 0,
-          next: None,
-          offset: 0,
-          previous: None,
-          total: 0,
-        },
-        label: None,
-      },
-    }
-  }
-
-  fn with_saved_albums(app: &mut App, count: usize) {
-    let page = Page {
-      href: "https://example.com/me/albums".to_string(),
-      items: (0..count).map(saved_album).collect(),
-      limit: count as u32,
-      next: None,
-      offset: 0,
-      previous: None,
-      total: count as u32,
-    };
-    let domain_page = crate::infra::network::mapping::map_page(
-      &page,
-      crate::infra::network::mapping::saved_album_info,
-    );
-    app.library_mut().saved_albums.add_pages(domain_page);
   }
 
   fn open_settings(app: &mut App) {
@@ -1126,77 +966,6 @@ mod tests {
       crate::tui::handlers::handle_app(Key::Char(character), &mut app);
     }
     app
-  }
-
-  #[allow(deprecated)]
-  fn with_playbar_context(app: &mut App) {
-    let item = PlayableItem::Track(FullTrack {
-      album: SimplifiedAlbum {
-        name: "Test Album".to_string(),
-        ..Default::default()
-      },
-      artists: vec![SimplifiedArtist {
-        name: "Test Artist".to_string(),
-        ..Default::default()
-      }],
-      available_markets: Vec::new(),
-      disc_number: 1,
-      duration: Duration::milliseconds(180_000),
-      explicit: false,
-      external_ids: HashMap::new(),
-      external_urls: HashMap::new(),
-      href: None,
-      id: None,
-      is_local: false,
-      is_playable: Some(true),
-      linked_from: None,
-      restrictions: None,
-      name: "Test Track".to_string(),
-      popularity: 50,
-      preview_url: None,
-      track_number: 1,
-      r#type: rspotify::model::Type::Track,
-    });
-
-    app.current_playback_context = Some(CurrentPlaybackContext {
-      device: Device {
-        id: Some("device-1".to_string()),
-        is_active: true,
-        is_private_session: false,
-        is_restricted: false,
-        name: "Desk Speaker".to_string(),
-        _type: DeviceType::Computer,
-        volume_percent: Some(42),
-      },
-      repeat_state: RepeatState::Off,
-      shuffle_state: false,
-      context: None,
-      timestamp: Utc::now(),
-      progress: None,
-      is_playing: false,
-      item: Some(item),
-      currently_playing_type: CurrentlyPlayingType::Track,
-      actions: Actions::default(),
-    });
-  }
-
-  fn find_playbar_control_click(
-    app: &App,
-    playbar_area: Rect,
-    target: PlaybarControl,
-  ) -> (u16, u16) {
-    let max_x = playbar_area.x.saturating_add(playbar_area.width);
-    let max_y = playbar_area.y.saturating_add(playbar_area.height);
-
-    for y in playbar_area.y..max_y {
-      for x in playbar_area.x..max_x {
-        if playbar_control_at(app, playbar_area, x, y) == Some(target) {
-          return (x, y);
-        }
-      }
-    }
-
-    panic!("expected to find click point for {:?}", target);
   }
 
   #[test]
@@ -1245,58 +1014,6 @@ mod tests {
   // from `playbar_progress_line`, so a wrong `start`/`width` would cancel out. This
   // renders the real playbar and asserts the computed line start matches the column
   // where the actual gauge symbols begin in the rendered buffer.
-  #[test]
-  fn click_lyrics_view_playbar_control_triggers_action() {
-    let mut app = App::default_connected();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::LyricsView, ActiveBlock::LyricsView);
-    with_playbar_context(&mut app);
-
-    let playbar_area = fullscreen_view_playbar_area(&app).expect("lyrics view playbar area");
-    let (x, y) = find_playbar_control_click(&app, playbar_area, PlaybarControl::PlayPause);
-    assert!(!app.is_loading);
-
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), x, y),
-      &mut app,
-    );
-
-    assert!(app.is_loading);
-    let route = app.get_current_route();
-    assert_eq!(route.id, RouteId::LyricsView);
-    assert_eq!(route.active_block, ActiveBlock::LyricsView);
-    assert_eq!(route.hovered_block, ActiveBlock::LyricsView);
-  }
-
-  #[test]
-  fn click_miniplayer_control_triggers_action_and_keeps_miniplayer_focus() {
-    let mut app = App::default_connected();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::MiniPlayer, ActiveBlock::MiniPlayer);
-    with_playbar_context(&mut app);
-
-    let playbar_area =
-      miniplayer_playbar_area(Rect::new(0, 0, app.view.size.width, app.view.size.height));
-    let (x, y) = find_playbar_control_click(&app, playbar_area, PlaybarControl::PlayPause);
-    assert!(!app.is_loading);
-
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), x, y),
-      &mut app,
-    );
-
-    assert!(app.is_loading);
-    let route = app.get_current_route();
-    assert_eq!(route.id, RouteId::MiniPlayer);
-    assert_eq!(route.active_block, ActiveBlock::MiniPlayer);
-    assert_eq!(route.hovered_block, ActiveBlock::MiniPlayer);
-  }
 
   #[test]
   fn fullscreen_view_playbar_area_uses_runtime_state_height() {
@@ -1322,34 +1039,6 @@ mod tests {
     app.runtime_state.playbar_height_rows = 0;
 
     assert!(fullscreen_view_playbar_area(&app).is_none());
-  }
-
-  #[test]
-  fn click_hidden_lyrics_view_playbar_area_does_nothing() {
-    let mut app = App::default_connected();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.runtime_state.playbar_height_rows = 0;
-    app.push_navigation_stack(RouteId::LyricsView, ActiveBlock::LyricsView);
-    with_playbar_context(&mut app);
-
-    let (initial_route_id, initial_active_block, initial_hovered_block) = {
-      let route = app.get_current_route();
-      (route.id.clone(), route.active_block, route.hovered_block)
-    };
-
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), 80, 49),
-      &mut app,
-    );
-
-    assert!(!app.is_loading);
-    let route = app.get_current_route();
-    assert_eq!(route.id, initial_route_id);
-    assert_eq!(route.active_block, initial_active_block);
-    assert_eq!(route.hovered_block, initial_hovered_block);
   }
 
   #[test]
@@ -1497,9 +1186,9 @@ mod tests {
   #[test]
   fn clicking_a_filtered_row_closes_the_filter_and_selects_the_row_that_was_drawn() {
     // No Enter: the filter input is still open when the click lands.
-    let mut app = filtered_settings_app("sort");
+    let mut app = filtered_settings_app("icon");
     let visible = filtered_setting_indices(&app);
-    assert!(visible.len() > 1, "expected several sort rows");
+    assert!(visible.len() > 1, "expected several icon rows");
 
     // Second drawn row, which is not the second row of `settings_items`.
     let areas = settings_layout_areas(&app).expect("settings layout areas");
@@ -1514,7 +1203,7 @@ mod tests {
 
     assert!(!app.view.settings_filter_editing);
     // Applying is not clearing: the rows stay filtered after the click.
-    assert_eq!(app.view.settings_filter, "sort");
+    assert_eq!(app.view.settings_filter, "icon");
     assert_eq!(app.view.settings_selected_index, visible[1]);
     assert_ne!(visible[1], 1);
   }
@@ -1670,218 +1359,6 @@ mod tests {
   }
 
   #[test]
-  fn double_click_add_row_opens_create_form() {
-    // Row 0 is "+ Add Playlist"; clicking an already-selected row opens it.
-    let mut app = App::default();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    with_playlist_items(&mut app);
-    app.view.selected_playlist_index = Some(0);
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let x = areas.playlists.x + 1;
-    let y = areas.playlists.y + 1; // title border + row index 0
-
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), x, y),
-      &mut app,
-    );
-
-    assert_eq!(app.get_current_route().id, RouteId::CreatePlaylist);
-  }
-
-  #[test]
-  fn click_in_saved_albums_selects_row() {
-    let mut app = App::default();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::AlbumList, ActiveBlock::AlbumList);
-    with_saved_albums(&mut app, 3);
-    app.view.album_list_index = 0;
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let x = areas.content.x + 1;
-    let y = areas.content.y + 3;
-
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), x, y),
-      &mut app,
-    );
-
-    assert_eq!(app.view.album_list_index, 1);
-    let current_route = app.get_current_route();
-    assert_eq!(current_route.active_block, ActiveBlock::AlbumList);
-  }
-
-  #[test]
-  fn click_in_song_table_first_highlights_second_plays() {
-    let mut app = App::default();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::TrackTable, ActiveBlock::TrackTable);
-    app.track_table.context = Some(TrackTableContext::RecommendedTracks);
-    app.track_table.tracks = vec![
-      crate::core::plugin_api::TrackInfo::from(&full_track("0000000000000000000001", "Track 1")),
-      crate::core::plugin_api::TrackInfo::from(&full_track("0000000000000000000002", "Track 2")),
-    ];
-    app.view.track_table_index = 0;
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let x = areas.content.x + 1;
-    let y = areas.content.y + 3;
-
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), x, y),
-      &mut app,
-    );
-
-    assert_eq!(app.view.track_table_index, 1);
-    assert!(!app.is_loading);
-
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), x, y),
-      &mut app,
-    );
-
-    assert_eq!(app.view.track_table_index, 1);
-    assert!(app.is_loading);
-  }
-
-  #[test]
-  fn scroll_over_saved_albums_changes_selection() {
-    let mut app = App::default();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::AlbumList, ActiveBlock::AlbumList);
-    with_saved_albums(&mut app, 3);
-    app.view.album_list_index = 0;
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let x = areas.content.x + 1;
-    let y = areas.content.y + 2;
-
-    handler(mouse_event(MouseEventKind::ScrollDown, x, y), &mut app);
-    assert_eq!(app.view.album_list_index, 1);
-
-    handler(mouse_event(MouseEventKind::ScrollUp, x, y), &mut app);
-    assert_eq!(app.view.album_list_index, 0);
-
-    let current_route = app.get_current_route();
-    assert_eq!(current_route.active_block, ActiveBlock::AlbumList);
-  }
-
-  #[test]
-  fn content_table_selection_helpers_cover_supported_blocks() {
-    let mut app = App::default();
-    app.view.album_list_index = 2;
-    app.view.saved_album_tracks_index = 3;
-    app.view.recently_played_index = 4;
-    app.view.artists_list_index = 5;
-    app.view.shows_list_index = 6;
-    app.view.episode_list_index = 7;
-
-    assert_eq!(
-      content_table_selected_index(ActiveBlock::AlbumList, &app),
-      2
-    );
-    assert_eq!(
-      content_table_selected_index(ActiveBlock::AlbumTracks, &app),
-      3
-    );
-    assert_eq!(
-      content_table_selected_index(ActiveBlock::RecentlyPlayed, &app),
-      4
-    );
-    assert_eq!(content_table_selected_index(ActiveBlock::Artists, &app), 5);
-    assert_eq!(content_table_selected_index(ActiveBlock::Podcasts, &app), 6);
-    assert_eq!(
-      content_table_selected_index(ActiveBlock::EpisodeTable, &app),
-      7
-    );
-
-    set_content_table_selected_index(ActiveBlock::AlbumList, 8, &mut app);
-    set_content_table_selected_index(ActiveBlock::AlbumTracks, 9, &mut app);
-    set_content_table_selected_index(ActiveBlock::RecentlyPlayed, 10, &mut app);
-    set_content_table_selected_index(ActiveBlock::Artists, 11, &mut app);
-    set_content_table_selected_index(ActiveBlock::Podcasts, 12, &mut app);
-    set_content_table_selected_index(ActiveBlock::EpisodeTable, 13, &mut app);
-
-    assert_eq!(app.view.album_list_index, 8);
-    assert_eq!(app.view.saved_album_tracks_index, 9);
-    assert_eq!(app.view.recently_played_index, 10);
-    assert_eq!(app.view.artists_list_index, 11);
-    assert_eq!(app.view.shows_list_index, 12);
-    assert_eq!(app.view.episode_list_index, 13);
-  }
-
-  #[test]
-  fn clicking_a_track_row_cancels_a_row_parked_for_a_loading_page() {
-    let mut app = App::default();
-    app.select_row_when_next_page_lands(10);
-
-    set_content_table_selected_index(ActiveBlock::TrackTable, 1, &mut app);
-
-    assert_eq!(app.view.track_table_index, 1);
-    assert_eq!(app.pending_track_table_selection(), None);
-  }
-
-  #[test]
-  fn content_table_selection_helpers_update_simplified_album_tracks() {
-    let mut app = App::default();
-    app.album_table_context = AlbumTableContext::Simplified;
-    app.selected_album_simplified = Some(SelectedAlbum {
-      album: crate::core::plugin_api::AlbumInfo {
-        name: "Album".to_string(),
-        ..Default::default()
-      },
-      tracks: crate::core::pagination::Paged::default(),
-      selected_index: 1,
-    });
-
-    assert_eq!(
-      content_table_selected_index(ActiveBlock::AlbumTracks, &app),
-      1
-    );
-
-    set_content_table_selected_index(ActiveBlock::AlbumTracks, 2, &mut app);
-
-    assert_eq!(
-      app
-        .selected_album_simplified
-        .as_ref()
-        .map(|album| album.selected_index),
-      Some(2)
-    );
-  }
-
-  #[test]
-  fn click_outside_playlist_is_ignored() {
-    let mut app = App::default();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    with_playlist_items(&mut app);
-    app.view.selected_playlist_index = Some(1);
-
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), 0, 0),
-      &mut app,
-    );
-
-    assert_eq!(app.view.selected_playlist_index, Some(1));
-  }
-
-  #[test]
   fn clicked_index_respects_list_scroll_offset() {
     let area = Rect::new(0, 0, 20, 8); // Inner height = 6 rows
     let selected_index = 8;
@@ -1896,30 +1373,6 @@ mod tests {
     // Anchored offset
     let anchored_first = list_item_index_from_click(area, 1, selected_index, Some(5), total_items);
     assert_eq!(anchored_first, Some(5));
-  }
-
-  #[test]
-  fn scroll_over_library_changes_selection() {
-    let mut app = App::default();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    assert_eq!(app.library_cursor(), 0);
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let x = areas.library.x + 1;
-    let y = areas.library.y + 1;
-
-    handler(mouse_event(MouseEventKind::ScrollDown, x, y), &mut app);
-    assert_eq!(app.library_cursor(), 1);
-
-    handler(mouse_event(MouseEventKind::ScrollUp, x, y), &mut app);
-    assert_eq!(app.library_cursor(), 0);
-
-    let current_route = app.get_current_route();
-    assert_eq!(current_route.active_block, ActiveBlock::Library);
   }
 
   #[test]

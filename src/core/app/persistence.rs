@@ -5,11 +5,10 @@ use super::*;
 const STATE_SAVE_DEBOUNCE_MS: u64 = 500;
 
 impl App {
-  /// Snapshot the currently-playing non-Spotify session for persistence, or
-  /// `None` when Spotify (or nothing) owns playback. Reads the live position and
+  /// Snapshot the currently-playing session for persistence, or
+  /// `None` when nothing owns playback. Reads the live position and
   /// pause state straight from whichever source's player is active, mirroring
-  /// the source-ownership order the runner tick uses. Spotify playback is not
-  /// persisted here — its resume is handled by `startup_behavior` device logic.
+  /// the source-ownership order the runner tick uses.
   /// The resume point (`resume_index`, `resume_position_ms`) recorded when the
   /// active decoded context was suspended under the native queue, or `None` when
   /// no decoded context is suspended. Only one context is ever active, so this
@@ -71,7 +70,7 @@ impl App {
     None
   }
 
-  /// Snapshot the full session to persist: the active non-Spotify playback (if
+  /// Snapshot the full session to persist: the active playback (if
   /// any) plus the native queue. Returns `None` only when there is nothing to
   /// save (no active source *and* an empty queue), so the caller clears the
   /// session file — preserving the existing Some→None clear semantics.
@@ -185,19 +184,6 @@ impl App {
     self.state_save_due = Some(Instant::now() + Duration::from_millis(STATE_SAVE_DEBOUNCE_MS));
   }
 
-  /// The Spotify Connect device playback goes to by default.
-  pub fn saved_spotify_device_id(&self) -> Option<String> {
-    self.runtime_state.spotify_device_id.clone()
-  }
-
-  pub fn remember_spotify_device(&mut self, device_id: &str) {
-    let patch = PersistedRuntimeState::spotify_device_id(device_id);
-    if let Some(device_id) = patch.spotify_device_id.clone() {
-      self.runtime_state.spotify_device_id = Some(device_id);
-      self.schedule_state_save(patch);
-    }
-  }
-
   pub fn save_runtime_state(&self, patch: &PersistedRuntimeState) -> anyhow::Result<()> {
     self.save_runtime_state_with_lock(patch, true)
   }
@@ -215,26 +201,6 @@ impl App {
       None => crate::core::state::default_state_path()?,
     };
     crate::core::state::save_with_lock(&path, patch, wait_for_lock)
-  }
-
-  pub(super) fn save_removed_pinned_playlist(&self, uri: &str) -> anyhow::Result<()> {
-    let path = match &self.state_path {
-      Some(path) => path.clone(),
-      None => crate::core::state::default_state_path()?,
-    };
-    crate::core::state::save_removing_pinned_playlist(&path, uri)
-  }
-
-  pub(super) fn save_pruned_playlist_pins(
-    &self,
-    uris: &[String],
-    account: &str,
-  ) -> anyhow::Result<()> {
-    let path = match &self.state_path {
-      Some(path) => path.clone(),
-      None => crate::core::state::default_state_path()?,
-    };
-    crate::core::state::save_removing_pinned_playlists(&path, uris, Some(account))
   }
 
   /// Flush a scheduled state save once its debounce window has passed, or
@@ -466,7 +432,7 @@ mod tests {
 
     fn app() -> App {
       let (tx, _rx) = std::sync::mpsc::channel();
-      App::new(tx, crate::core::user_config::UserConfig::new(), None)
+      App::new(tx, crate::core::user_config::UserConfig::new())
     }
 
     #[test]

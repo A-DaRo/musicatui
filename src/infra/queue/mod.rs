@@ -13,7 +13,7 @@
 //! touches the per-source `*_playback` structs — those are the context to
 //! resume, recorded in `App::queue_suspended`. When the suspended context is a
 //! decoded source, the queue slot **reuses that context's `Arc<LocalPlayer>`**
-//! (the sink is reloaded with the queued track); only when Spotify or nothing is
+//! (the sink is reloaded with the queued track); only when nothing is
 //! suspended does it open a fresh player. This keeps the "never two live players
 //! on one output device" invariant.
 
@@ -139,12 +139,11 @@ pub enum Decision {
   RepeatTrack,
 }
 
-/// Repeat mode for a decoded (non-Spotify) source's auto-advance / skip logic.
+/// Repeat mode for a decoded source's auto-advance / skip logic.
 ///
 /// The canonical repeat state for the decoded sources (`App::decoded_repeat`),
-/// kept source-neutral here so the pure queue/source modules never name an
-/// rspotify type (translated to `RepeatState` only at the Spotify-shaped edges,
-/// e.g. the media-metadata snapshot). `#[allow(dead_code)]` for the same reason
+/// kept source-neutral here so the pure queue/source modules stay free of
+/// player types. `#[allow(dead_code)]` for the same reason
 /// as [`Decision`]: a slim build never constructs it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[allow(dead_code)]
@@ -159,7 +158,7 @@ pub enum RepeatMode {
 }
 
 impl RepeatMode {
-  /// The next mode in the user-facing cycle, mirroring Spotify's
+  /// The next mode in the user-facing cycle:
   /// Off -> Repeat All -> Repeat One -> Off.
   #[allow(dead_code)]
   pub fn next(self) -> Self {
@@ -619,7 +618,7 @@ mod tests {
     fn snapshot_falls_back_to_search_results_for_search_to_play() {
       // The track table holds a browsed playlist while the played uris come
       // from the search results: both views must be consulted.
-      let table = vec![track("spotify:track:x", "Browsed")];
+      let table = vec![track("unknown:track:x", "Browsed")];
       let search = vec![track("youtube:searched", "Searched")];
       let snap = snapshot_tracks(&table, Some(&search), &["youtube:searched".to_string()]);
       assert_eq!(snap.len(), 1);
@@ -854,7 +853,7 @@ mod tests {
   }
 
   #[test]
-  fn repeat_mode_cycles_like_spotify() {
+  fn repeat_mode_cycles_off_all_one() {
     // Off -> Repeat All -> Repeat One -> Off.
     assert_eq!(RepeatMode::Off.next(), RepeatMode::Context);
     assert_eq!(RepeatMode::Context.next(), RepeatMode::Track);

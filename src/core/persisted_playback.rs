@@ -1,4 +1,4 @@
-//! Persist the last non-Spotify playback session so it survives restarts.
+//! Persist the last playback session so it survives restarts.
 //!
 //! The browse-scope [`Source`](crate::core::source::Source) is already persisted
 //! in `state.yml` (see [`RuntimeState::active_source`](crate::core::state::RuntimeState::active_source)).
@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 
 const FILE_NAME: &str = "last_session.yml";
 
-/// The full persisted session: the active non-Spotify playback (if any) plus the
+/// The full persisted session: the active playback (if any) plus the
 /// native cross-source queue. Wraps [`PersistedPlayback`] so the queue can be
 /// persisted independently of whichever source (if any) owns playback.
 ///
@@ -95,7 +95,7 @@ pub struct PersistedPlayQueue {
 /// Ignored in tests, which pass temporary paths directly.
 pub const PATH_ENV: &str = "SPOTATUI_LAST_SESSION_PATH";
 
-/// A snapshot of the non-Spotify playback session, enough to resume it on the
+/// A snapshot of the playback session, enough to resume it on the
 /// next launch. One variant per source; the discriminant doubles as the source
 /// marker (see [`PersistedPlayback::source`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -327,7 +327,7 @@ mod tests {
         shuffle: None,
       }),
       vec![
-        track("spotify:track:xyz", "Queued A"),
+        track("youtube:xyz", "Queued A"),
         track("file:///b.mp3", "Queued B"),
       ],
     );
@@ -340,7 +340,7 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("last_session.yml");
     // No active playback source, but the native queue has items to persist.
-    let s = session(None, vec![track("spotify:track:only", "Just Queued")]);
+    let s = session(None, vec![track("youtube:only", "Just Queued")]);
     save(&path, &s).unwrap();
     let loaded = load(&path).unwrap().expect("should load");
     assert!(loaded.playback.is_none());
@@ -352,8 +352,8 @@ mod tests {
   fn concurrent_session_saves_both_write_complete_snapshots() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("last_session.yml");
-    let first = session(None, vec![track("spotify:track:first", "First"); 256]);
-    let second = session(None, vec![track("spotify:track:second", "Second"); 256]);
+    let first = session(None, vec![track("youtube:first", "First"); 256]);
+    let second = session(None, vec![track("youtube:second", "Second"); 256]);
     let start = std::sync::Barrier::new(2);
 
     for _ in 0..32 {
@@ -383,7 +383,7 @@ mod tests {
     let alias = dir.path().join("last_session.yml");
     save(&target, &PersistedSession::default()).unwrap();
     std::os::unix::fs::symlink("actual.yml", &alias).unwrap();
-    let updated = session(None, vec![track("spotify:track:queued", "Queued")]);
+    let updated = session(None, vec![track("youtube:queued", "Queued")]);
 
     save(&alias, &updated).unwrap();
 

@@ -2,17 +2,7 @@
 
 #[cfg(feature = "tui")]
 use crate::core::app::App;
-use crate::core::app::{DiscoverPlaylist, DiscoverShelf, UserInfo};
-use crate::core::plugin_api::PlaylistInfo;
-use chrono::Duration;
-use rspotify::model::{
-  idtypes::{PlaylistId, UserId},
-  playlist::PlaylistTracksRef,
-  track::FullTrack,
-  user::{PrivateUser, PublicUser},
-  SimplifiedAlbum, SimplifiedArtist, SimplifiedPlaylist, TrackId,
-};
-use std::collections::HashMap;
+use crate::core::plugin_api::{PlaylistInfo, TrackInfo};
 
 /// Run one test in a child with a temporary HOME and XDG directories. Returns
 /// true in the child; the parent verifies its result and returns false.
@@ -52,44 +42,11 @@ pub fn in_isolated_process(test_name: &str, config_home: &str) -> bool {
   false
 }
 
-/// Domain [`UserInfo`] for tests. `display_name` mirrors `private_user`.
-/// Two Made For You shelves: "Daily" with Daily Mix 1 and 2, "New" with Release Radar.
-pub fn discover_shelves() -> Vec<DiscoverShelf> {
-  let playlist = |id: &str, name: &str| DiscoverPlaylist {
-    uri: format!("spotify:playlist:{id}"),
-    name: name.to_string(),
-    description: Some(format!("{name} for you")),
-    image_url: None,
-  };
-  vec![
-    DiscoverShelf {
-      title: "Daily".to_string(),
-      playlists: vec![
-        playlist("37i9dQZF1E000000000001", "Daily Mix 1"),
-        playlist("37i9dQZF1E000000000002", "Daily Mix 2"),
-      ],
-    },
-    DiscoverShelf {
-      title: "New".to_string(),
-      playlists: vec![playlist("37i9dQZEVXb00000000003", "Release Radar")],
-    },
-  ]
-}
-
-pub fn user_info(id: &str) -> UserInfo {
-  UserInfo {
-    id: id.to_string(),
-    display_name: Some("Test User".to_string()),
-    country: None,
-  }
-}
-
-/// Domain [`PlaylistInfo`] mirroring [`simplified_playlist`] (owner display name
-/// equals the owner id, matching `PlaylistInfo::from_simplified` on that fixture).
+/// A playlist with the given owner, addressed as a YouTube playlist.
 pub fn playlist_info(id: &str, name: &str, owner_id: &str, collaborative: bool) -> PlaylistInfo {
   PlaylistInfo {
     generated_name: None,
-    uri: format!("spotify:playlist:{id}"),
+    uri: format!("youtube:playlist:{id}"),
     name: name.to_string(),
     owner: owner_id.to_string(),
     track_count: 5,
@@ -101,90 +58,24 @@ pub fn playlist_info(id: &str, name: &str, owner_id: &str, collaborative: bool) 
   }
 }
 
-// Superseded by `user_info` after the playlist slice migrated `App.user` to the
-// domain `UserInfo`; kept until the remaining slices that may still reference it land.
-#[allow(deprecated, dead_code)]
-pub fn private_user(id: &str) -> PrivateUser {
-  PrivateUser {
-    country: None,
-    display_name: Some("Test User".to_string()),
-    email: None,
-    explicit_content: None,
-    external_urls: HashMap::new(),
-    followers: None,
-    href: "https://api.spotify.com/v1/me".to_string(),
-    id: UserId::from_id(id).unwrap().into_static(),
-    images: None,
-    product: None,
-  }
-}
-
-#[allow(deprecated)]
-pub fn public_user(id: &str, display_name: &str) -> PublicUser {
-  PublicUser {
-    display_name: Some(display_name.to_string()),
-    external_urls: HashMap::new(),
-    followers: None,
-    href: format!("https://api.spotify.com/v1/users/{id}"),
-    id: UserId::from_id(id).unwrap().into_static(),
-    images: Vec::new(),
-  }
-}
-
-#[allow(deprecated)]
-pub fn simplified_playlist(
-  id: &str,
-  name: &str,
-  owner_id: &str,
-  collaborative: bool,
-) -> SimplifiedPlaylist {
-  let tracks = PlaylistTracksRef {
-    href: format!("https://api.spotify.com/v1/playlists/{id}/tracks"),
-    total: 5,
-  };
-  SimplifiedPlaylist {
-    collaborative,
-    external_urls: HashMap::new(),
-    href: format!("https://api.spotify.com/v1/playlists/{id}"),
-    id: PlaylistId::from_id(id).unwrap().into_static(),
-    images: Vec::new(),
+/// A three-minute track by "Test Artist" on "Test Album", addressed as a YouTube track.
+pub fn track_info(id: &str, name: &str) -> TrackInfo {
+  TrackInfo {
+    uri: Some(format!("youtube:track:{id}")),
     name: name.to_string(),
-    owner: public_user(owner_id, owner_id),
-    public: Some(false),
-    snapshot_id: "snapshot".to_string(),
-    tracks: tracks.clone(),
-    items: tracks,
-  }
-}
-
-#[allow(deprecated)]
-pub fn full_track(id: &str, name: &str) -> FullTrack {
-  FullTrack {
-    album: SimplifiedAlbum {
-      name: "Test Album".to_string(),
-      ..Default::default()
-    },
-    artists: vec![SimplifiedArtist {
-      name: "Test Artist".to_string(),
-      ..Default::default()
-    }],
-    available_markets: Vec::new(),
-    disc_number: 1,
-    duration: Duration::milliseconds(180_000),
-    explicit: false,
-    external_ids: HashMap::new(),
-    external_urls: HashMap::new(),
-    href: None,
-    id: Some(TrackId::from_id(id).unwrap().into_static()),
+    artists: vec!["Test Artist".to_string()],
+    album: "Test Album".to_string(),
+    duration_ms: 180_000,
+    id: Some(id.to_string()),
+    album_id: None,
+    artist_refs: Vec::new(),
+    is_playable: true,
     is_local: false,
-    is_playable: Some(true),
-    linked_from: None,
-    restrictions: None,
-    name: name.to_string(),
-    popularity: 50,
-    preview_url: None,
     track_number: 1,
-    r#type: rspotify::model::Type::Track,
+    explicit: false,
+    image_url: None,
+    release_date: None,
+    generated_name: None,
   }
 }
 
@@ -200,49 +91,6 @@ pub fn app_with_playbar(position: &str) -> App {
   let mut app = App::default();
   app.user_config.behavior.playbar_position = position.to_string();
   app
-}
-
-/// Play on another device, with `queue` as the Spotify queue mirror.
-#[cfg(feature = "tui")]
-pub fn play_elsewhere_with_queue(app: &mut App, queue: Vec<crate::core::plugin_api::PlayableInfo>) {
-  app.current_playback_context = Some(playing_with_art("a", "u"));
-  app.queue = Some(crate::core::app::QueueState {
-    currently_playing: None,
-    queue,
-  });
-}
-
-/// A Spotify track playing on another device, its album art at `image_url`.
-pub fn playing_with_art(id: &str, image_url: &str) -> rspotify::model::CurrentPlaybackContext {
-  use rspotify::model::{
-    context::Actions, CurrentlyPlayingType, Device, DeviceType, Image, PlayableItem, RepeatState,
-  };
-  let mut track = full_track(id, "Cover Song");
-  track.album.images = vec![Image {
-    url: image_url.to_string(),
-    height: None,
-    width: None,
-  }];
-  rspotify::model::CurrentPlaybackContext {
-    device: Device {
-      id: Some("external".to_string()),
-      is_active: true,
-      is_private_session: false,
-      is_restricted: false,
-      name: "Phone".to_string(),
-      _type: DeviceType::Smartphone,
-      volume_percent: Some(50),
-    },
-    repeat_state: RepeatState::Off,
-    shuffle_state: false,
-    context: None,
-    timestamp: chrono::Utc::now(),
-    progress: None,
-    is_playing: true,
-    item: Some(PlayableItem::Track(track)),
-    currently_playing_type: CurrentlyPlayingType::Track,
-    actions: Actions::default(),
-  }
 }
 
 /// Scripted [`Onboarding`] double: hands out canned prompt answers in order

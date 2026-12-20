@@ -69,29 +69,14 @@ pub async fn route_queue_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool {
 
   // Repeat has no meaning for the queue slot, which plays an explicit list over
   // a suspended context. Consume it so a plugin's request never cycles repeat
-  // on the user's real Spotify device with nothing on screen to show for it;
-  // the keyboard and MPRIS paths already refuse (#376).
+  // with nothing on screen to show for it; the keyboard and MPRIS paths
+  // already refuse.
   if let IoEvent::Repeat(_) = event {
     let mut guard = app.lock().await;
     if guard.queue_owns_playback() {
       {
         let strings = guard.strings();
         guard.set_status_message(strings.status.infra.queue_repeat_unsupported, 2)
-      };
-      return true;
-    }
-  }
-
-  // Shuffle likewise. The keyboard and the Action path refuse inside
-  // `App::shuffle`, but the deferred streaming startup and the MPRIS fallback
-  // dispatch this straight at the pump, where it would reach spirc over the
-  // suspended context.
-  if let IoEvent::Shuffle(_) = event {
-    let mut guard = app.lock().await;
-    if guard.queue_owns_playback() {
-      {
-        let strings = guard.strings();
-        guard.set_status_message(strings.status.infra.queue_shuffle_unsupported, 2)
       };
       return true;
     }
@@ -143,7 +128,7 @@ async fn route_queue_transport(app: &Arc<Mutex<App>>, event: &IoEvent) -> Option
       Some(true)
     }
     // A replay of a bare resume is the same press: it resumes the slot too.
-    // A dead replay leaves the slot as it is, like the Spotify arm below.
+    // A dead replay leaves the slot as it is.
     IoEvent::Seek(position_ms) => {
       let _ = player.seek(Duration::from_millis(*position_ms as u64));
       Some(true)
@@ -158,7 +143,7 @@ async fn route_queue_transport(app: &Arc<Mutex<App>>, event: &IoEvent) -> Option
       Some(true)
     }
     // Skip the queued track: advance to the next queued item (or resume). A
-    // skip while paused plays the next item, like the Spotify slot.
+    // skip while paused plays the next item.
     IoEvent::NextTrack => {
       drop(player);
       let mut guard = app.lock().await;
@@ -334,7 +319,7 @@ async fn play_queued_offline(
   path: std::path::PathBuf,
   source: Source,
 ) -> bool {
-  release_librespot(app, source).await;
+  claim_sink(app, source).await;
   let Some(player) = acquire_queue_player(app).await else {
     return false;
   };
@@ -373,7 +358,7 @@ async fn play_queued_ytdlp(
   uri: &str,
   source: Source,
 ) -> bool {
-  release_librespot(app, source).await;
+  claim_sink(app, source).await;
   let Some(player) = acquire_queue_player(app).await else {
     return false;
   };
@@ -642,8 +627,8 @@ async fn publish_decoded(
 /// 2. reuse the suspended decoded context's player (device-handoff-free);
 /// 3. open a fresh device.
 ///
-/// Callers must [`release_librespot`] *before* acquiring, not just on the
-/// fresh-device path: the outgoing queue slot can be a still-playing Spotify
+/// Callers must [`claim_sink`] *before* acquiring, not just on the
+/// fresh-device path: the outgoing queue slot can be a still-playing
 /// track (mid-track skip / Enter-jump), and on the reuse paths nothing else
 /// silences it — it would keep playing under the whole download window.
 #[cfg(feature = "audio-decode-queue")]
@@ -719,16 +704,10 @@ async fn attach_abort_handle(
   abort_handle.abort();
 }
 
-/// Hand the sink to `source` before a decoded queue item takes over: claim it,
-/// drop a Spotify slot that is being skipped mid-play, then pause librespot and
-/// its play intent so no rebuild resumes Spotify under the queued track.
+/// Hand the sink to `source` before a decoded queue item takes over.
 #[cfg(feature = "audio-decode-queue")]
-async fn release_librespot(app: &Arc<Mutex<App>>, source: Source) {
-  let mut guard = app.lock().await;
-  guard.claim_decoded_sink(source);
-  if guard.queue_now_is_spotify() {
-    guard.queue_now = None;
-  }
+async fn claim_sink(app: &Arc<Mutex<App>>, source: Source) {
+  app.lock().await.claim_decoded_sink(source);
 }
 
 #[cfg(feature = "youtube")]
@@ -759,7 +738,7 @@ async fn resume_or_finish(app: &Arc<Mutex<App>>, end: QueueEnd) {
   #[allow(unused_variables)]
   let playing = true;
 
-  // A drain into a decoded context abandons librespot, whether the Spotify
+  // A drain into a decoded context hands the sink over, whether the
   // slot was skipped mid-play or already ended at EndOfTrack. Any other drain
   // only silences a slot that is still playing (a mid-play skip with only
   // unplayable items left).
@@ -914,7 +893,6 @@ mod tests {
   use super::*;
   use crate::core::user_config::UserConfig;
   use std::sync::mpsc::channel;
-  use std::time::SystemTime;
 
   #[cfg(feature = "queue-download")]
   #[test]
@@ -963,11 +941,7 @@ mod tests {
 
   fn test_app() -> Arc<Mutex<App>> {
     let (tx, _rx) = channel();
-    Arc::new(Mutex::new(App::new(
-      tx,
-      UserConfig::new(),
-      Some(SystemTime::now()),
-    )))
+    Arc::new(Mutex::new(App::new(tx, UserConfig::new())))
   }
 
   /// An empty queue with nothing suspended is a no-op advance: it must not

@@ -1,8 +1,6 @@
 //! First-run source picker.
 //!
-//! First launch asks which sources to set up. Picking Spotify makes boot log
-//! in right after the picker; picking only free sources starts the app with
-//! the first one, and Spotify can still be added later with the in-app login.
+//! First launch asks which sources to set up; the app starts with the first one chosen.
 //!
 //! Only sources whose Cargo feature is compiled in are offered. A build with one
 //! source shows no picker, and a build with none (the slim build) asks nothing.
@@ -47,17 +45,15 @@ fn save_config_or_warn(user_config: &UserConfig, onboarding: &dyn Onboarding) ->
 }
 
 /// Explicit completion wins. Only an absent marker uses the upgrade rule: a
-/// state file, its recovery backup or an old `client.yml` means setup is done.
+/// state file or its recovery backup means setup is done.
 /// A state file written before the picker carries an explicit `false` instead.
-pub(crate) fn is_first_run(state_path: &Path, legacy_client_path: Option<&Path>) -> bool {
+pub(crate) fn is_first_run(state_path: &Path) -> bool {
   let Ok(state) = crate::core::state::load(state_path) else {
     return false;
   };
-  !state.first_run_complete.unwrap_or_else(|| {
-    state_path.exists()
-      || state_path.with_extension("yml.bak").exists()
-      || legacy_client_path.is_some_and(Path::exists)
-  })
+  !state
+    .first_run_complete
+    .unwrap_or_else(|| state_path.exists() || state_path.with_extension("yml.bak").exists())
 }
 
 pub(crate) fn complete_first_run(
@@ -83,8 +79,8 @@ pub(crate) fn complete_first_run(
 
 /// The source a UI launch starts on, given the one the saved state or config names.
 ///
-/// A source this build does not compile in (Spotify without `spotify-session`, Local
-/// without `local-files`, and so on) cannot play, so the launch starts on the first
+/// A source this build does not compile in (the sources need the `youtube`
+/// feature) cannot play, so the launch starts on the first
 /// compiled-in source instead. Returns the replacement only when one is needed.
 pub(crate) fn boot_source_fallback(saved: Source, compiled: &[Source]) -> Option<Source> {
   if compiled.contains(&saved) {
@@ -140,7 +136,7 @@ mod tests {
     .unwrap();
 
     assert!(runtime_state.first_run_complete);
-    assert!(!is_first_run(&state_path, None));
+    assert!(!is_first_run(&state_path));
   }
 
   #[test]
@@ -150,23 +146,21 @@ mod tests {
 
     crate::core::state::save(&state, &RuntimeState::default().to_persisted()).unwrap();
 
-    assert!(is_first_run(&state, None));
+    assert!(is_first_run(&state));
   }
 
   #[test]
   fn an_incomplete_first_run_marker_takes_precedence_over_a_saved_source() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("state.yml");
-    let client = dir.path().join("client.yml");
-    std::fs::write(&client, "client_id: old\n").unwrap();
     std::fs::write(state.with_extension("yml.bak"), "old state\n").unwrap();
     std::fs::write(
       &state,
-      "active_source: Spotify\nfirst_run_complete: false\n",
+      "active_source: Bandcamp\nfirst_run_complete: false\n",
     )
     .unwrap();
 
-    assert!(is_first_run(&state, Some(&client)));
+    assert!(is_first_run(&state));
   }
 
   #[test]
@@ -175,10 +169,10 @@ mod tests {
     let state = dir.path().join("state.yml");
     for contents in ["", "volume_percent: 42\n"] {
       std::fs::write(&state, contents).unwrap();
-      assert!(!is_first_run(&state, None));
+      assert!(!is_first_run(&state));
     }
     std::fs::write(&state, "first_run_complete: true\n").unwrap();
-    assert!(!is_first_run(&state, None));
+    assert!(!is_first_run(&state));
   }
 
   #[test]
@@ -188,7 +182,7 @@ mod tests {
     let corrupt = "volume_percent: 300\n";
     std::fs::write(&state, corrupt).unwrap();
 
-    assert!(!is_first_run(&state, None));
+    assert!(!is_first_run(&state));
     crate::core::state::save(&state, &PersistedRuntimeState::volume_percent(42)).unwrap();
 
     assert_eq!(
@@ -199,7 +193,7 @@ mod tests {
       crate::core::state::load(&state).unwrap(),
       PersistedRuntimeState::volume_percent(42)
     );
-    assert!(!is_first_run(&state, None));
+    assert!(!is_first_run(&state));
   }
 
   #[test]
@@ -209,21 +203,7 @@ mod tests {
     std::fs::write(state.with_extension("yml.bak"), "volume_percent: 300\n").unwrap();
 
     assert!(!state.exists());
-    assert!(!is_first_run(&state, None));
-  }
-
-  #[test]
-  fn legacy_installs_with_a_client_or_saved_source_keep_their_completed_setup() {
-    let dir = tempfile::tempdir().unwrap();
-    let state = dir.path().join("state.yml");
-    let client = dir.path().join("client.yml");
-
-    assert!(is_first_run(&state, Some(&client)));
-    assert!(is_first_run(&state, None));
-    std::fs::write(&client, "client_id: x\n").unwrap();
-    assert!(!is_first_run(&state, Some(&client)));
-    std::fs::write(&state, "active_source: Spotify\n").unwrap();
-    assert!(!is_first_run(&state, None));
+    assert!(!is_first_run(&state));
   }
 
   #[test]

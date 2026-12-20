@@ -1,8 +1,6 @@
 use crate::core::app::{ActiveBlock, App, RecapPromptState, SessionPlay};
 use crate::core::source::Source;
-use crate::infra::media_metadata::{
-  tracking_playback_snapshot, PlaybackItemKind, PlaybackSnapshot, PlaybackSource,
-};
+use crate::infra::media_metadata::{tracking_playback_snapshot, PlaybackSnapshot};
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone, Timelike, Utc};
 use serde::{Deserialize, Serialize};
@@ -41,7 +39,9 @@ const REPLAY_MIN_LISTENED_MS: u64 = 10_000;
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum HistoryPlaybackSource {
+  /// Written by older releases; read back so old history files still load.
   NativeContext,
+  /// Written by older releases; read back so old history files still load.
   NativeRawList,
   #[serde(alias = "apple_music")]
   ExternalDevice,
@@ -190,8 +190,7 @@ impl NowPlayingTracker {
     snapshot: Option<&PlaybackSnapshot>,
     now: Instant,
   ) -> Option<NowPlayingAction> {
-    let snap = snapshot.filter(|s| s.item_kind == PlaybackItemKind::Track);
-    let Some(snap) = snap else {
+    let Some(snap) = snapshot else {
       return self.pushed.take().map(|_| NowPlayingAction::Clear);
     };
 
@@ -589,7 +588,7 @@ pub fn spawn_history_collector(app: Arc<Mutex<App>>) -> HistoryCollectorHandle {
     let mut collector = HistoryCollector::default();
     let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(1));
     let mut last_auto_check = Instant::now();
-    let http_client = crate::infra::network::requests::shared_http_client().clone();
+    let http_client = crate::infra::network::shared_http_client().clone();
     let mut network_tasks = JoinSet::new();
 
     // Check on startup
@@ -600,17 +599,12 @@ pub fn spawn_history_collector(app: Arc<Mutex<App>>) -> HistoryCollectorHandle {
     // re-reading the ever-growing listens file after every track).
     let mut day_totals: Option<BTreeMap<NaiveDate, u64>> = match tokio::task::spawn_blocking(|| {
       let listens = load_listens()?;
-      Ok::<_, anyhow::Error>((
-        qualified_day_totals(&listens),
-        latest_playlist_listens(&listens),
-        listens,
-      ))
+      Ok::<_, anyhow::Error>((qualified_day_totals(&listens), listens))
     })
     .await
     {
-      Ok(Ok((totals, playlist_listens, listens))) => {
+      Ok(Ok((totals, listens))) => {
         let mut app = app.lock().await;
-        app.set_playlist_last_listens(playlist_listens);
         app.set_home_listens(listens);
         Some(totals)
       }
@@ -728,7 +722,6 @@ pub fn spawn_history_collector(app: Arc<Mutex<App>>) -> HistoryCollectorHandle {
         Ok(Some(record)) => {
           {
             let mut app = app.lock().await;
-            app.record_playlist_listen(&record);
             app.record_home_listen(&record);
             app.record_session_play(session_play(&record));
           }
@@ -1004,28 +997,12 @@ pub fn load_listens() -> Result<Vec<ListenRecord>> {
   Ok(listens)
 }
 
-fn latest_playlist_listens(listens: &[ListenRecord]) -> crate::core::sort::PlaylistLastListens {
-  let mut latest = crate::core::sort::PlaylistLastListens::new();
-  for record in listens {
-    if let Some(uri) = record
-      .context_uri
-      .as_deref()
-      .filter(|uri| uri.starts_with("spotify:playlist:"))
-    {
-      let last = latest.entry(uri.to_string()).or_insert(record.ended_at);
-      *last = (*last).max(record.ended_at);
-    }
-  }
-  latest
-}
-
 impl HistoryCollector {
   /// Returns the listen record appended to the history file, if any.
   fn observe(&mut self, snapshot: Option<PlaybackSnapshot>) -> Result<Option<ListenRecord>> {
     let mut appended = None;
     let now_utc = Utc::now();
 
-    let snapshot = snapshot.filter(|snapshot| snapshot.item_kind == PlaybackItemKind::Track);
     match snapshot {
       Some(snapshot) => {
         let identity = SessionIdentity::from_snapshot(&snapshot);
@@ -1128,10 +1105,10 @@ impl SessionIdentity {
       title: snapshot.metadata.title.clone(),
       artists: snapshot.metadata.artists.clone(),
       album: snapshot.metadata.album.clone(),
-      item_id: snapshot.item_id.clone(),
+      item_id: None,
       item_uri: snapshot.item_uri.clone(),
-      context_uri: snapshot.context_uri.clone(),
-      source: history_source_from_snapshot(snapshot),
+      context_uri: None,
+      source: HistoryPlaybackSource::ExternalDevice,
     }
   }
 
@@ -1164,14 +1141,11 @@ impl ActiveListenSession {
   }
 
   fn from_snapshot(snapshot: PlaybackSnapshot, started_at: DateTime<Utc>) -> Self {
-    let source = history_source_from_snapshot(&snapshot);
+    let source = HistoryPlaybackSource::ExternalDevice;
     let identity = SessionIdentity::from_snapshot(&snapshot);
     let PlaybackSnapshot {
       metadata,
-      item_id,
       item_uri,
-      context_uri,
-      source: _,
       progress_ms,
       is_live,
       ..
@@ -1188,9 +1162,9 @@ impl ActiveListenSession {
       artists,
       album,
       item_kind: HistoryItemKind::Track,
-      item_id,
+      item_id: None,
       item_uri,
-      context_uri,
+      context_uri: None,
       source,
       duration_ms,
       live: is_live,
@@ -1276,14 +1250,6 @@ fn qualifies_listen(duration_ms: u32, listened_ms: u64) -> bool {
 
   let threshold_ms = u64::from(duration_ms / 2).min(LISTEN_CAP_MS);
   listened_ms >= threshold_ms
-}
-
-fn history_source_from_snapshot(snapshot: &PlaybackSnapshot) -> HistoryPlaybackSource {
-  match snapshot.source {
-    PlaybackSource::NativeContext => HistoryPlaybackSource::NativeContext,
-    PlaybackSource::NativeRawList => HistoryPlaybackSource::NativeRawList,
-    PlaybackSource::ExternalDevice => HistoryPlaybackSource::ExternalDevice,
-  }
 }
 
 pub fn filter_listens_for_period(
@@ -1435,7 +1401,7 @@ fn listen_source(record: &ListenRecord) -> Option<Source> {
   })
 }
 
-/// The three services with the most listens and their share, such as "Spotify 79% · Qobuz 21%".
+/// The three services with the most listens and their share, such as "YouTube 79% · SoundCloud 21%".
 fn source_shares(listens: &[ListenRecord], strings: &crate::core::i18n::Strings) -> String {
   let mut counts: Vec<(Source, usize)> = Vec::new();
   for source in listens.iter().filter_map(listen_source) {
@@ -2602,8 +2568,9 @@ pub fn aggregate_top_artists_with(
 ) -> Vec<RankedEntry> {
   let mut totals: BTreeMap<String, (u64, u64)> = BTreeMap::new();
   for record in listens {
-    // Spotify credits one artist per entry, so a name such as "Mumford & Sons"
-    // stays whole. Other sources arrive as one joined string and are split.
+    // Records written by older releases from a service that credits one artist
+    // per entry keep a name such as "Mumford & Sons" whole. Other sources arrive
+    // as one joined string and are split.
     let credited_separately = record
       .item_uri
       .as_deref()
@@ -3065,11 +3032,7 @@ async fn clear_now_playing_with_client(client: &reqwest::Client, sync_token: &st
 
 /// Clear the now-playing status when the TUI exits.
 pub async fn clear_now_playing_from_cloud(sync_token: &str) -> Result<()> {
-  clear_now_playing_with_client(
-    crate::infra::network::requests::shared_http_client(),
-    sync_token,
-  )
-  .await
+  clear_now_playing_with_client(crate::infra::network::shared_http_client(), sync_token).await
 }
 
 /// Sync new listen records to the cloud using the given HTTP client.
@@ -3141,11 +3104,7 @@ fn without_local_paths(mut record: ListenRecord) -> ListenRecord {
 }
 
 pub async fn sync_history_to_cloud(sync_token: &str) -> Result<()> {
-  sync_history_to_cloud_with_client(
-    crate::infra::network::requests::shared_http_client(),
-    sync_token,
-  )
-  .await
+  sync_history_to_cloud_with_client(crate::infra::network::shared_http_client(), sync_token).await
 }
 
 #[cfg(test)]
@@ -3188,65 +3147,6 @@ mod tests {
       source: HistoryPlaybackSource::NativeContext,
       image_url: None,
     }
-  }
-
-  #[test]
-  fn sidebar_playlist_order_uses_latest_listen_context_and_keeps_unplayed_rootlist_tail() {
-    use crate::core::sort::{sort_playlist_slots, SidebarPlaylistOrder};
-    use crate::core::test_helpers::playlist_info;
-    let record = |day, context: Option<&str>| ListenRecord {
-      context_uri: context.map(str::to_string),
-      ..record_at(day, 1_000, false)
-    };
-    // File order and track identity are irrelevant; only playlist contexts count.
-    let listens = vec![
-      record(23, Some("spotify:playlist:p2")),
-      record(21, Some("spotify:playlist:p1")),
-      record(20, Some("spotify:playlist:p2")),
-      record(29, Some("spotify:album:p0")),
-      record(30, None),
-    ];
-    let latest = latest_playlist_listens(&listens);
-    assert_eq!(latest.len(), 2);
-    assert_eq!(latest["spotify:playlist:p2"], listens[0].ended_at);
-    let playlists: Vec<_> = (0..5)
-      .map(|i| playlist_info(&format!("p{i}"), &format!("P{i}"), "me", false))
-      .collect();
-    let mut rootlist: Vec<_> = playlists.iter().collect();
-    sort_playlist_slots(
-      &mut rootlist,
-      SidebarPlaylistOrder::RecentlyPlayed,
-      &latest,
-      |playlist| Some(*playlist),
-    );
-    assert_eq!(
-      rootlist.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
-      ["P2", "P1", "P0", "P3", "P4"]
-    );
-
-    let mut app = App::default();
-    app.set_playlist_last_listens(latest);
-    let newest = record(28, Some("spotify:playlist:p1"));
-    app.record_playlist_listen(&newest);
-    // An older incremental record never replaces the latest timestamp.
-    app.record_playlist_listen(&listens[1]);
-    app.record_playlist_listen(&listens[3]);
-    // Exercise the collector-to-display path as well as the pure function.
-    *app.all_playlists_mut() = playlists;
-    *app.playlist_folder_items_mut() = (0..5)
-      .map(|index| crate::core::app::PlaylistFolderItem::Playlist {
-        index,
-        current_id: 0,
-      })
-      .collect();
-    app.apply(crate::core::action::Action::Sort {
-      context: crate::core::sort::SortContext::SidebarPlaylists,
-      field: crate::core::sort::SortField::RecentlyPlayed,
-    });
-    assert!(matches!(
-      app.get_playlist_display_item_at(1),
-      Some(crate::core::app::PlaylistFolderItem::Playlist { index: 1, .. })
-    ));
   }
 
   #[test]
@@ -3565,11 +3465,7 @@ mod tests {
         image_url: Some("https://i.scdn.co/image/abc".to_string()),
         duration_ms: 200_000,
       },
-      item_kind: PlaybackItemKind::Track,
-      item_id: None,
       item_uri: None,
-      context_uri: None,
-      source: PlaybackSource::ExternalDevice,
       progress_ms: 10_000,
       is_playing,
       is_live: false,

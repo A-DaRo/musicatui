@@ -3,22 +3,8 @@
   allow(dead_code)
 )]
 
-use crate::core::app::{App, NativePlaybackOrigin, NativeTrackInfo, NativeTrackKind};
-use rspotify::model::{PlayableItem, RepeatState};
-use rspotify::prelude::Id;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlaybackItemKind {
-  Track,
-  Episode,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlaybackSource {
-  NativeContext,
-  NativeRawList,
-  ExternalDevice,
-}
+use crate::core::app::App;
+use crate::infra::queue::RepeatMode;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaybackMetadata {
@@ -32,17 +18,13 @@ pub struct PlaybackMetadata {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaybackSnapshot {
   pub metadata: PlaybackMetadata,
-  pub item_kind: PlaybackItemKind,
-  pub item_id: Option<String>,
   pub item_uri: Option<String>,
-  pub context_uri: Option<String>,
-  pub source: PlaybackSource,
   pub progress_ms: u128,
   pub is_playing: bool,
   /// True only for internet-radio live streams (no track duration, ICY metadata).
   pub is_live: bool,
   pub shuffle: bool,
-  pub repeat: Option<RepeatState>,
+  pub repeat: Option<RepeatMode>,
 }
 
 impl PlaybackSnapshot {
@@ -61,124 +43,19 @@ pub fn tracking_playback_snapshot(app: &App) -> Option<PlaybackSnapshot> {
   playback_snapshot_with(app, None)
 }
 
+#[cfg_attr(not(feature = "audio-decode"), allow(unused_variables))]
 fn playback_snapshot_with(
   app: &App,
   _strings: Option<&crate::core::i18n::Strings>,
 ) -> Option<PlaybackSnapshot> {
-  // A non-Spotify decoded source (local / subsonic / internet-radio / youtube)
-  // owns the audio sink while its `*_playback` field is `Some`. Starting such a
-  // source pauses or parks librespot and never clears the Spotify context, so
-  // without this branch the snapshot (window title, Discord RPC, and the
-  // MPRIS/macOS fallback path) would keep showing the stale paused Spotify
-  // track. Progress and play-state are read live from the owning source's
-  // player, so they stay correct regardless of librespot's frozen position.
+  // A decoded source owns the audio sink while its `*_playback` field is
+  // `Some`. Progress and play-state are read live from the owning source's
+  // player.
   #[cfg(feature = "audio-decode")]
   if let Some(snapshot) = source_playback_snapshot(app, _strings) {
     return Some(snapshot);
   }
-  // A decoded source owns the sink with no session to describe yet.
-  if app.active_decoded_source() {
-    return None;
-  }
-
-  let context = app.current_playback_context.as_ref();
-  let use_native_metadata = app.is_streaming_active && app.native_track_info.is_some();
-
-  let (metadata, item_kind, item_id, item_uri) = if use_native_metadata {
-    let native_info = app.native_track_info.as_ref()?;
-    let item_kind = match native_info.kind {
-      NativeTrackKind::Track => PlaybackItemKind::Track,
-      NativeTrackKind::Episode => PlaybackItemKind::Episode,
-    };
-    let item_id = app.last_track_id.clone();
-    let item_uri = item_id
-      .as_deref()
-      .map(|id| playback_uri_for_item_kind(item_kind, id));
-    (
-      PlaybackMetadata {
-        title: native_info.name.clone(),
-        artists: native_info.artists.clone(),
-        album: native_info.album.clone(),
-        // Prefer the art librespot handed us with this very track. The polled
-        // context is a per-track race: after a skip it still holds the previous
-        // item for seconds, and for a natively queued track it never reports the
-        // right one at all, so reading art from it pinned the *previous* album's
-        // cover (#402). Fall back to the context item only when librespot gave
-        // us no covers AND the context item actually matches the playing track,
-        // so a stale item after a skip never lends its cover to the next track.
-        image_url: native_info.image_url.clone().or_else(|| {
-          matching_context_image_url(
-            native_info,
-            item_kind,
-            item_id.as_deref(),
-            context.and_then(|ctx| ctx.item.as_ref()),
-          )
-        }),
-        duration_ms: native_info.duration_ms,
-      },
-      item_kind,
-      item_id,
-      item_uri,
-    )
-  } else {
-    metadata_and_identity_from_context_item(context.and_then(|ctx| ctx.item.as_ref()))?
-  };
-
-  let is_playing = if use_native_metadata {
-    app
-      .native_is_playing
-      .unwrap_or_else(|| context.map(|context| context.is_playing).unwrap_or(false))
-  } else {
-    context.map(|context| context.is_playing).unwrap_or(false)
-  };
-  // The native queue slot has no shuffle/repeat of its own: it plays an explicit
-  // list over a *suspended* context, and the playbar hides both indicators. A
-  // queued *decoded* track is blanked in `source_playback_snapshot`; a queued
-  // *Spotify* track reaches this path instead (a suspended Spotify context sets
-  // no `*_playback`), so blank it here too. Otherwise MPRIS would advertise — and
-  // let a client change — the suspended context's modes for a track the user has
-  // no shuffle/repeat control over, disagreeing with the keyboard, which no-ops.
-  let queue_owns_playback = app.queue_owns_playback();
-  let shuffle = !queue_owns_playback
-    && context
-      .map(|context| context.shuffle_state)
-      .unwrap_or(app.runtime_state.shuffle_enabled);
-  let repeat = if queue_owns_playback {
-    None
-  } else {
-    context.map(|context| context.repeat_state)
-  };
-  let context_uri = context
-    .and_then(|ctx| ctx.context.as_ref())
-    .map(|context| context.uri.clone());
-  let source = if app.is_streaming_active {
-    match app.native_playback_origin.unwrap_or_else(|| {
-      if context_uri.is_some() {
-        NativePlaybackOrigin::Context
-      } else {
-        NativePlaybackOrigin::RawList
-      }
-    }) {
-      NativePlaybackOrigin::Context => PlaybackSource::NativeContext,
-      NativePlaybackOrigin::RawList => PlaybackSource::NativeRawList,
-    }
-  } else {
-    PlaybackSource::ExternalDevice
-  };
-
-  Some(PlaybackSnapshot {
-    metadata,
-    item_kind,
-    item_id,
-    item_uri,
-    context_uri,
-    source,
-    progress_ms: app.song_progress_ms,
-    is_playing,
-    is_live: false,
-    shuffle,
-    repeat,
-  })
+  None
 }
 
 #[cfg(any(feature = "audio-decode", test))]
@@ -198,7 +75,7 @@ fn snapshot_track_title(
   .to_owned()
 }
 
-/// Build a [`PlaybackSnapshot`] for whichever non-Spotify decoded source
+/// Build a [`PlaybackSnapshot`] for whichever decoded source
 /// currently owns playback (at most one `*_playback` is `Some`). Metadata comes
 /// from the source's stored track info; progress and play-state are read live
 /// from its player. Returns `None` when no such source is active.
@@ -232,16 +109,6 @@ fn source_playback_snapshot(
     snapshot.shuffle = false;
     snapshot.repeat = None;
     return Some(snapshot);
-  }
-
-  // A queued *Spotify* track owns the sink (a decoded one returned above): every
-  // `*_playback` below is then a suspended context, not what is audible, so
-  // reporting one would publish the wrong track *and* its stale shuffle/repeat.
-  // Fall through to the Spotify snapshot, which describes the queued track and
-  // blanks the modes for a queue slot. Mirrors the same filter the runner applies
-  // to its dedicated local-playback path.
-  if app.queue_owns_playback() {
-    return None;
   }
 
   #[cfg(feature = "youtube")]
@@ -308,11 +175,10 @@ fn duration_or_reported(catalogue_ms: u64, reported: Option<std::time::Duration>
 }
 
 /// Assemble a [`PlaybackSnapshot`] from a decoded source's fields. `image_url`
-/// is a directly-fetchable cover-art URL when the source provides one (Subsonic
-/// getCoverArt, YouTube thumbnail) and `None` otherwise (local files carry
-/// embedded art fetched separately; radio has none). Sources are always treated
-/// as a single track; shuffle/repeat come from the player-global decoded state
-/// (the radio caller overrides them since a live stream has no queue).
+/// is a directly-fetchable cover-art URL when the source provides one (a
+/// YouTube thumbnail, a SoundCloud or Bandcamp cover). Sources are always
+/// treated as a single track; shuffle/repeat come from the player-global
+/// decoded state.
 #[cfg(feature = "audio-decode")]
 #[allow(clippy::too_many_arguments)]
 fn source_snapshot(
@@ -326,14 +192,6 @@ fn source_snapshot(
   is_playing: bool,
   app: &App,
 ) -> PlaybackSnapshot {
-  // The decoded repeat is source-neutral; translate to the Spotify-shaped
-  // `RepeatState` here at the snapshot boundary.
-  use crate::infra::queue::RepeatMode;
-  let repeat = match app.decoded_repeat {
-    RepeatMode::Off => RepeatState::Off,
-    RepeatMode::Context => RepeatState::Context,
-    RepeatMode::Track => RepeatState::Track,
-  };
   PlaybackSnapshot {
     metadata: PlaybackMetadata {
       title,
@@ -342,96 +200,25 @@ fn source_snapshot(
       image_url,
       duration_ms,
     },
-    item_kind: PlaybackItemKind::Track,
-    item_id: None,
     item_uri,
-    context_uri: None,
-    source: PlaybackSource::ExternalDevice,
     progress_ms,
     is_playing,
     is_live: false,
     shuffle: app.decoded_shuffle,
-    repeat: Some(repeat),
+    repeat: Some(app.decoded_repeat),
   }
-}
-
-fn metadata_and_identity_from_context_item(
-  item: Option<&PlayableItem>,
-) -> Option<(
-  PlaybackMetadata,
-  PlaybackItemKind,
-  Option<String>,
-  Option<String>,
-)> {
-  match item? {
-    PlayableItem::Track(track) => {
-      let item_id = track.id.as_ref().map(|id| id.id().to_string());
-      Some((
-        PlaybackMetadata {
-          title: track.name.clone(),
-          artists: track.artists.iter().map(|a| a.name.clone()).collect(),
-          album: track.album.name.clone(),
-          image_url: track.album.images.first().map(|image| image.url.clone()),
-          duration_ms: track.duration.num_milliseconds() as u32,
-        },
-        PlaybackItemKind::Track,
-        item_id.clone(),
-        item_id
-          .as_deref()
-          .map(|id| playback_uri_for_item_kind(PlaybackItemKind::Track, id)),
-      ))
-    }
-    PlayableItem::Episode(episode) => {
-      let item_id = Some(episode.id.id().to_string());
-      Some((
-        PlaybackMetadata {
-          title: episode.name.clone(),
-          artists: vec![episode.show.name.clone()],
-          album: String::new(),
-          image_url: episode.images.first().map(|image| image.url.clone()),
-          duration_ms: episode.duration.num_milliseconds() as u32,
-        },
-        PlaybackItemKind::Episode,
-        item_id.clone(),
-        item_id
-          .as_deref()
-          .map(|id| playback_uri_for_item_kind(PlaybackItemKind::Episode, id)),
-      ))
-    }
-    PlayableItem::Unknown(_) => None,
-  }
-}
-
-fn playback_uri_for_item_kind(item_kind: PlaybackItemKind, id: &str) -> String {
-  match item_kind {
-    PlaybackItemKind::Track => format!("spotify:track:{id}"),
-    PlaybackItemKind::Episode => format!("spotify:episode:{id}"),
-  }
-}
-
-fn matching_context_image_url(
-  native_info: &NativeTrackInfo,
-  item_kind: PlaybackItemKind,
-  item_id: Option<&str>,
-  item: Option<&PlayableItem>,
-) -> Option<String> {
-  let (ctx_meta, ctx_kind, ctx_id, _) = metadata_and_identity_from_context_item(item)?;
-  if ctx_kind != item_kind {
-    return None;
-  }
-  let same_item = match (item_id, ctx_id.as_deref()) {
-    (Some(native_id), Some(context_id)) => native_id == context_id,
-    _ => {
-      ctx_meta.title == native_info.name
-        && ctx_meta.artists == native_info.artists
-        && (ctx_kind != PlaybackItemKind::Track || ctx_meta.album == native_info.album)
-    }
-  };
-  same_item.then_some(ctx_meta.image_url).flatten()
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
+  use super::*;
+  use std::sync::mpsc::channel;
+
+  fn app() -> App {
+    let (tx, _rx) = channel();
+    App::new(tx, crate::core::user_config::UserConfig::new())
+  }
+
   #[cfg(feature = "youtube")]
   #[test]
   fn a_track_without_a_catalogue_length_takes_the_length_mpv_reports() {
@@ -464,28 +251,6 @@ pub(crate) mod tests {
     assert_eq!(snapshot_track_title(stored, None, Some(&alternate)), stored);
   }
 
-  use super::*;
-  use crate::core::app::{NativePlaybackOrigin, NativeTrackInfo, NativeTrackKind};
-  use chrono::{Duration, Utc};
-  use rspotify::model::{
-    context::{Actions, CurrentPlaybackContext},
-    idtypes::{EpisodeId, ShowId},
-    show::{FullEpisode, SimplifiedShow},
-    track::FullTrack,
-    CurrentlyPlayingType, Device, DeviceType, Image, PlayableItem, RepeatState, SimplifiedAlbum,
-    SimplifiedArtist, Type,
-  };
-  use std::{collections::HashMap, sync::mpsc::channel, time::SystemTime};
-
-  fn app() -> App {
-    let (tx, _rx) = channel();
-    App::new(
-      tx,
-      crate::core::user_config::UserConfig::new(),
-      Some(SystemTime::now()),
-    )
-  }
-
   #[cfg(feature = "audio-decode")]
   #[test]
   fn decoded_snapshot_of_another_source_keeps_its_cover_url() {
@@ -506,358 +271,6 @@ pub(crate) mod tests {
     );
   }
 
-  #[allow(deprecated)]
-  fn playback_context(item: PlayableItem, is_playing: bool) -> CurrentPlaybackContext {
-    CurrentPlaybackContext {
-      device: Device {
-        id: Some("device-1".to_string()),
-        is_active: true,
-        is_private_session: false,
-        is_restricted: false,
-        name: "Desk Speaker".to_string(),
-        _type: DeviceType::Computer,
-        volume_percent: Some(42),
-      },
-      repeat_state: RepeatState::Off,
-      shuffle_state: true,
-      context: None,
-      timestamp: Utc::now(),
-      progress: None,
-      is_playing,
-      item: Some(item),
-      currently_playing_type: CurrentlyPlayingType::Track,
-      actions: Actions::default(),
-    }
-  }
-
-  #[allow(deprecated)]
-  fn track() -> FullTrack {
-    FullTrack {
-      album: SimplifiedAlbum {
-        name: "Album".to_string(),
-        images: vec![Image {
-          height: Some(640),
-          url: "https://example.com/cover.jpg".to_string(),
-          width: Some(640),
-        }],
-        ..Default::default()
-      },
-      artists: vec![SimplifiedArtist {
-        name: "Artist".to_string(),
-        ..Default::default()
-      }],
-      available_markets: Vec::new(),
-      disc_number: 1,
-      duration: Duration::milliseconds(181_000),
-      explicit: false,
-      external_ids: HashMap::new(),
-      external_urls: HashMap::new(),
-      href: None,
-      id: None,
-      is_local: false,
-      is_playable: Some(true),
-      linked_from: None,
-      restrictions: None,
-      name: "Track".to_string(),
-      popularity: 50,
-      preview_url: None,
-      track_number: 1,
-      r#type: Type::Track,
-    }
-  }
-
-  #[allow(deprecated)]
-  pub(crate) fn episode() -> FullEpisode {
-    FullEpisode {
-      audio_preview_url: None,
-      description: "Description".to_string(),
-      duration: Duration::milliseconds(2_400_000),
-      explicit: false,
-      external_urls: HashMap::new(),
-      href: "https://example.com/episode".to_string(),
-      id: EpisodeId::from_id("0zTOsY4qQhZQ6JcZx7aG4P")
-        .unwrap()
-        .into_static(),
-      images: vec![Image {
-        height: Some(640),
-        url: "https://example.com/episode.jpg".to_string(),
-        width: Some(640),
-      }],
-      is_externally_hosted: false,
-      is_playable: true,
-      language: "en".to_string(),
-      languages: vec!["en".to_string()],
-      name: "Episode".to_string(),
-      release_date: "2024-01-01".to_string(),
-      release_date_precision: rspotify::model::DatePrecision::Day,
-      resume_point: None,
-      show: SimplifiedShow {
-        available_markets: Vec::new(),
-        copyrights: Vec::new(),
-        description: "Show description".to_string(),
-        explicit: false,
-        external_urls: HashMap::new(),
-        href: "https://example.com/show".to_string(),
-        id: ShowId::from_id("6mD5pBAZpHeQOdT0bFvB1V")
-          .unwrap()
-          .into_static(),
-        images: Vec::new(),
-        is_externally_hosted: None,
-        languages: vec!["en".to_string()],
-        media_type: "audio".to_string(),
-        name: "Show".to_string(),
-        publisher: "Publisher".to_string(),
-      },
-      r#type: Type::Episode,
-    }
-  }
-
-  #[test]
-  fn extracts_native_track_info() {
-    let mut app = app();
-    app.song_progress_ms = 12_000;
-    app.is_streaming_active = true;
-    app.native_is_playing = Some(true);
-    app.native_track_info = Some(NativeTrackInfo {
-      name: "Native Track".to_string(),
-      artists: vec!["Native Artist".to_string()],
-      album: "Native Album".to_string(),
-      duration_ms: 123_000,
-      kind: NativeTrackKind::Track,
-      image_url: None,
-    });
-    app.native_playback_origin = Some(NativePlaybackOrigin::RawList);
-
-    let snapshot = current_playback_snapshot(&app).unwrap();
-
-    assert_eq!(snapshot.metadata.title, "Native Track");
-    assert_eq!(snapshot.metadata.artists, vec!["Native Artist"]);
-    assert_eq!(snapshot.metadata.album, "Native Album");
-    assert_eq!(snapshot.metadata.duration_ms, 123_000);
-    assert_eq!(snapshot.item_kind, PlaybackItemKind::Track);
-    assert_eq!(snapshot.source, PlaybackSource::NativeRawList);
-    assert_eq!(snapshot.progress_ms, 12_000);
-    assert!(snapshot.is_playing);
-  }
-
-  /// #410: a native collaboration must reach the snapshot as a *structured*
-  /// artist list, not a single joined string, so the LRCLIB lookup can fall back
-  /// to the primary artist. `primary_artist()` still joins it for display, so the
-  /// playbar/window title are unchanged.
-  #[test]
-  fn native_collaboration_keeps_structured_artist_list() {
-    let mut app = app();
-    app.is_streaming_active = true;
-    app.native_is_playing = Some(true);
-    app.native_track_info = Some(NativeTrackInfo {
-      name: "Take Me Back".to_string(),
-      artists: vec!["Kygo".to_string(), "Max McNown".to_string()],
-      album: "Take Me Back".to_string(),
-      duration_ms: 201_000,
-      kind: NativeTrackKind::Track,
-      image_url: None,
-    });
-    app.native_playback_origin = Some(NativePlaybackOrigin::RawList);
-
-    let snapshot = current_playback_snapshot(&app).unwrap();
-
-    assert_eq!(snapshot.metadata.artists, vec!["Kygo", "Max McNown"]);
-    assert_eq!(snapshot.primary_artist(), "Kygo, Max McNown");
-  }
-
-  /// #402: after a skip (and for the whole of a natively queued track) the
-  /// polled context still holds the *previous* item, so its cover art belongs to
-  /// the previous album. librespot's own `TrackChanged` art must win.
-  #[test]
-  fn native_track_art_wins_over_a_stale_context_item() {
-    let mut app = app();
-    app.is_streaming_active = true;
-    app.native_track_info = Some(NativeTrackInfo {
-      name: "Native Track".to_string(),
-      artists: vec!["Native Artist".to_string()],
-      album: "Native Album".to_string(),
-      duration_ms: 123_000,
-      kind: NativeTrackKind::Track,
-      image_url: Some("https://i.scdn.co/image/current".to_string()),
-    });
-    // The context lags on the previous track, whose art is a different album's.
-    app.current_playback_context = Some(playback_context(PlayableItem::Track(track()), true));
-
-    let snapshot = current_playback_snapshot(&app).unwrap();
-
-    assert_eq!(
-      snapshot.metadata.image_url.as_deref(),
-      Some("https://i.scdn.co/image/current"),
-      "the stale context item's art must not override librespot's"
-    );
-  }
-
-  /// Some payloads carry no covers at all (notably local files, whose art is
-  /// embedded in the file rather than on the CDN). The context item then stays
-  /// the only art source, so the pre-#402 fallback must survive. The context
-  /// here describes the *same* track that is playing, which is the only case
-  /// where trusting it is right.
-  #[test]
-  fn native_track_falls_back_to_context_art_without_librespot_covers() {
-    let mut app = app();
-    app.is_streaming_active = true;
-    app.native_track_info = Some(NativeTrackInfo {
-      name: "Track".to_string(),
-      artists: vec!["Artist".to_string()],
-      album: "Album".to_string(),
-      duration_ms: 123_000,
-      kind: NativeTrackKind::Track,
-      image_url: None,
-    });
-    app.current_playback_context = Some(playback_context(PlayableItem::Track(track()), true));
-
-    let snapshot = current_playback_snapshot(&app).unwrap();
-
-    assert_eq!(
-      snapshot.metadata.image_url.as_deref(),
-      Some("https://example.com/cover.jpg")
-    );
-  }
-
-  #[test]
-  fn a_native_track_without_art_does_not_borrow_another_tracks_cover() {
-    let mut app = app();
-    app.is_streaming_active = true;
-    app.last_track_id = Some("new2".into());
-    app.native_track_info = Some(NativeTrackInfo {
-      name: "New Track".into(),
-      artists: vec!["New Artist".into()],
-      album: "New Album".into(),
-      duration_ms: 123_000,
-      kind: NativeTrackKind::Track,
-      image_url: None,
-    });
-    let mut previous = track();
-    previous.id = Some(rspotify::model::TrackId::from_id("old1").unwrap());
-    app.current_playback_context = Some(playback_context(PlayableItem::Track(previous), true));
-
-    let snapshot = current_playback_snapshot(&app).unwrap();
-    assert_eq!(snapshot.item_id.as_deref(), Some("new2"));
-    assert_eq!(snapshot.metadata.image_url, None);
-  }
-
-  #[test]
-  fn a_native_track_without_art_uses_cover_when_context_item_id_matches() {
-    let mut app = app();
-    app.is_streaming_active = true;
-    app.last_track_id = Some("same1".into());
-    app.native_track_info = Some(NativeTrackInfo {
-      name: "Current Track".into(),
-      artists: vec!["Current Artist".into()],
-      album: "Current Album".into(),
-      duration_ms: 123_000,
-      kind: NativeTrackKind::Track,
-      image_url: None,
-    });
-    let mut current = track();
-    current.id = Some(rspotify::model::TrackId::from_id("same1").unwrap());
-    app.current_playback_context = Some(playback_context(PlayableItem::Track(current), true));
-
-    let snapshot = current_playback_snapshot(&app).unwrap();
-    assert_eq!(snapshot.item_id.as_deref(), Some("same1"));
-    assert_eq!(
-      snapshot.metadata.image_url.as_deref(),
-      Some("https://example.com/cover.jpg")
-    );
-  }
-
-  /// Boundary of the #402 fix: the librespot art is only consulted while native
-  /// metadata is authoritative. Once `get_current_playback` decides the API has
-  /// caught up it clears `native_track_info`, and the snapshot goes back to the
-  /// context item wholesale. That handoff is correct when the API really did
-  /// catch up, but note that `api_confirms_native_info_is_current` accepts a
-  /// bare *title* match (see `playback.rs`), so two consecutive same-titled
-  /// tracks still hand over early and show the previous album's art.
-  #[test]
-  fn context_art_is_used_once_native_info_is_cleared() {
-    let mut app = app();
-    app.is_streaming_active = true;
-    app.native_track_info = None;
-    app.current_playback_context = Some(playback_context(PlayableItem::Track(track()), true));
-
-    let snapshot = current_playback_snapshot(&app).unwrap();
-
-    assert_eq!(
-      snapshot.metadata.image_url.as_deref(),
-      Some("https://example.com/cover.jpg")
-    );
-  }
-
-  #[test]
-  fn ignores_stale_native_play_state_for_api_metadata() {
-    let mut app = app();
-    app.native_is_playing = Some(false);
-    app.current_playback_context = Some(playback_context(PlayableItem::Track(track()), true));
-
-    let snapshot = current_playback_snapshot(&app).unwrap();
-
-    assert_eq!(snapshot.metadata.title, "Track");
-    assert!(snapshot.is_playing);
-  }
-
-  #[test]
-  fn ignores_stale_native_metadata_when_streaming_is_inactive() {
-    let mut app = app();
-    app.native_is_playing = Some(false);
-    app.native_track_info = Some(NativeTrackInfo {
-      name: "Native Track".to_string(),
-      artists: vec!["Native Artist".to_string()],
-      album: "Native Album".to_string(),
-      duration_ms: 123_000,
-      kind: NativeTrackKind::Track,
-      image_url: None,
-    });
-    app.current_playback_context = Some(playback_context(PlayableItem::Track(track()), true));
-
-    let snapshot = current_playback_snapshot(&app).unwrap();
-
-    assert_eq!(snapshot.metadata.title, "Track");
-    assert!(snapshot.is_playing);
-  }
-
-  #[test]
-  fn extracts_spotify_track() {
-    let mut app = app();
-    app.song_progress_ms = 32_000;
-    app.current_playback_context = Some(playback_context(PlayableItem::Track(track()), true));
-
-    let snapshot = current_playback_snapshot(&app).unwrap();
-
-    assert_eq!(snapshot.metadata.title, "Track");
-    assert_eq!(snapshot.metadata.artists, vec!["Artist"]);
-    assert_eq!(snapshot.metadata.album, "Album");
-    assert_eq!(
-      snapshot.metadata.image_url.as_deref(),
-      Some("https://example.com/cover.jpg")
-    );
-    assert_eq!(snapshot.metadata.duration_ms, 181_000);
-    assert!(snapshot.shuffle);
-    assert!(!snapshot.is_live);
-  }
-
-  #[test]
-  fn extracts_spotify_episode() {
-    let mut app = app();
-    app.current_playback_context = Some(playback_context(PlayableItem::Episode(episode()), false));
-
-    let snapshot = current_playback_snapshot(&app).unwrap();
-
-    assert_eq!(snapshot.metadata.title, "Episode");
-    assert_eq!(snapshot.metadata.artists, vec!["Show"]);
-    assert_eq!(snapshot.metadata.album, "");
-    assert_eq!(
-      snapshot.metadata.image_url.as_deref(),
-      Some("https://example.com/episode.jpg")
-    );
-    assert_eq!(snapshot.metadata.duration_ms, 2_400_000);
-    assert!(!snapshot.is_playing);
-  }
-
   #[test]
   fn empty_playback_has_no_snapshot() {
     let app = app();
@@ -866,9 +279,8 @@ pub(crate) mod tests {
   }
 
   #[test]
-  fn a_decoded_claim_with_no_session_hides_the_suspended_spotify_track() {
+  fn a_decoded_claim_with_no_session_has_no_snapshot() {
     let mut app = app();
-    app.current_playback_context = Some(playback_context(PlayableItem::Track(track()), true));
     app.claim_decoded_sink(crate::core::source::Source::YouTube);
 
     assert_eq!(current_playback_snapshot(&app), None);

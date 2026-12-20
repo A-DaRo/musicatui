@@ -11,29 +11,6 @@ const _: () = assert!(
   STALE_TICK_AFTER.as_millis() >= 2 * crate::core::user_config::MAX_TICK_RATE_MILLISECONDS as u128
 );
 
-/// How long Spotify takes to report a change made on another device.
-const REMOTE_SETTLE: Duration = Duration::from_secs(1);
-
-/// Next poll: the interval, or just after the track ends if that is sooner.
-fn playback_poll_after_ms(interval_ms: u128, ms_left_on_other_device: Option<u128>) -> u128 {
-  ms_left_on_other_device
-    .filter(|&left| left > 0)
-    .map_or(interval_ms, |left| {
-      interval_ms.min(left + REMOTE_SETTLE.as_millis())
-    })
-}
-
-/// Whether the machine must stay awake. The audible player answers first: a
-/// decoded source that owns the sink overrides the suspended librespot flag and
-/// the stale Spotify context it left behind.
-fn playing_for_keepawake(
-  decoded: Option<bool>,
-  native: Option<bool>,
-  spotify: Option<bool>,
-) -> bool {
-  decoded.or(native).or(spotify).unwrap_or(false)
-}
-
 impl App {
   /// Milliseconds into the current track, or `None` when no tick has run for
   /// over [`STALE_TICK_AFTER`]. A frontend that stops driving
@@ -42,59 +19,6 @@ impl App {
   /// rendered as an explicit stall by the playbar.
   pub fn playback_position_ms(&self) -> Option<u128> {
     (self.last_tick_at.elapsed() <= STALE_TICK_AFTER).then_some(self.song_progress_ms)
-  }
-
-  /// Poll [`REMOTE_SETTLE`] from now, after a Web API command.
-  /// Its own deadline, so the regular and the track-end poll keep their timing.
-  pub(crate) fn poll_playback_soon(&mut self) {
-    self.command_poll_at = Some(Instant::now() + REMOTE_SETTLE);
-  }
-
-  /// When the poll after a Web API command is due, for tests outside `core::app`.
-  #[cfg(test)]
-  pub(crate) fn command_poll_at(&self) -> Option<Instant> {
-    self.command_poll_at
-  }
-
-  fn poll_current_playback(&mut self) {
-    // No Spotify session (free-source launch): the poll would hit the auth gate
-    // and re-flash a "connect Spotify" status message every interval. Free
-    // sources drive their own playback state, so skip the Spotify poll entirely.
-    // A decoded source that owns the sink has paused Spotify: the poll would
-    // only spend rate limit and pump time on a context nothing renders.
-    if !self.spotify_connected || self.active_decoded_source() {
-      return;
-    }
-
-    // Another device sends no track-change events: poll once more at its track end.
-    let interval_ms = self.user_config.behavior.playback_poll_seconds as u128 * 1000;
-    let poll_interval_ms = if self.is_streaming_active {
-      interval_ms
-    } else {
-      playback_poll_after_ms(interval_ms, self.ms_left_for_track_end_poll())
-    };
-
-    let elapsed = self
-      .instant_since_last_current_playback_poll
-      .elapsed()
-      .as_millis();
-
-    let command_due = self.command_poll_at.is_some_and(|at| Instant::now() >= at);
-
-    if !self.is_fetching_current_playback && (elapsed >= poll_interval_ms || command_due) {
-      self.is_fetching_current_playback = true;
-      if command_due {
-        self.command_poll_at = None;
-      }
-      if poll_interval_ms < interval_ms && elapsed >= poll_interval_ms {
-        self.spend_track_end_poll();
-      }
-      // Trigger the seek if the user has set a new position
-      match self.seek_ms {
-        Some(seek_ms) => self.apply_seek(seek_ms as u32),
-        None => self.dispatch(IoEvent::GetCurrentPlayback),
-      }
-    }
   }
 
   pub fn update_on_tick(&mut self, elapsed: Duration) {
@@ -128,15 +52,6 @@ impl App {
       }
     }
 
-    // Periodic party sync: host broadcasts state about every 2 seconds.
-    // Keep this before early-return paths so sync still happens during native-streaming fast paths.
-    if *self.party_status() == PartyStatus::Hosting
-      && self.last_party_sync_at.elapsed() >= Duration::from_secs(2)
-    {
-      self.last_party_sync_at = Instant::now();
-      self.dispatch(IoEvent::SyncPlayback);
-    }
-
     // Periodic friends refresh: re-fetch when the Friends screen is active, every 30 seconds.
     if self.get_current_route().id == RouteId::Friends
       && self.last_friends_refresh_at.elapsed() >= Duration::from_secs(30)
@@ -157,93 +72,13 @@ impl App {
     // would silently stop running during playback.
     self.expire_api_error();
 
-    if let Some(frame) = self.view.liked_song_animation_frame {
-      if frame > 0 {
-        self.view.liked_song_animation_frame = Some(frame - 1);
-      } else {
-        self.view.liked_song_animation_frame = None;
-      }
-    }
-
     self.advance_lyrics_scroll(elapsed);
 
-    // Load watchdog: a native load that produces no Playing/TrackChanged
-    // event within the window means the session is a zombie (passes
-    // `is_connected`, drops Spirc commands) — force recovery; the parked
-    // request replays once the new session is up.
-
-    self.poll_current_playback();
     #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(unused_variables))]
-    let playing_now = self.user_config.behavior.keepawake_enabled && {
-      playing_for_keepawake(
-        self.decoded_playing_state(),
-        self.native_is_playing,
-        self.current_playback_context.as_ref().map(|c| c.is_playing),
-      )
-    };
+    let playing_now =
+      self.user_config.behavior.keepawake_enabled && self.decoded_playing_state().unwrap_or(false);
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     self.keepawake.request(playing_now);
-
-    // Music's last reported position, advanced while it plays.
-
-    if let Some(CurrentPlaybackContext {
-      item: Some(item),
-      progress,
-      is_playing,
-      ..
-    }) = &self.current_playback_context
-    {
-      // When native streaming is active, skip API-based progress calculation
-      // The native player's PositionChanged events update song_progress_ms directly
-      if self.is_streaming_active {
-        let ms_since_poll = self
-          .instant_since_last_current_playback_poll
-          .elapsed()
-          .as_millis();
-        if ms_since_poll < 2000 {
-          return; // Recent native update - don't overwrite
-        }
-        // No recent native update - fall through to API-based calculation as fallback
-      }
-
-      let ms_since_poll = self
-        .instant_since_last_current_playback_poll
-        .elapsed()
-        .as_millis();
-
-      // Skip position updates if we recently seeked (let UI show our target position)
-      let recently_seeked = self
-        .last_api_seek
-        .is_some_and(|t| t.elapsed().as_millis() < SEEK_POSITION_IGNORE_MS);
-
-      if recently_seeked {
-        return; // Don't overwrite our seek target
-      }
-
-      let duration_ms = match item {
-        PlayableItem::Track(track) => track.duration.num_milliseconds() as u128,
-        PlayableItem::Episode(episode) => episode.duration.num_milliseconds() as u128,
-        _ => return,
-      };
-
-      // Resync from fresh API data (within 300ms of poll) to correct drift
-      if ms_since_poll < 300 {
-        let polled_ms = progress
-          .as_ref()
-          .map(|p| p.num_milliseconds() as u128)
-          .unwrap_or(0);
-        self.song_progress_ms = if *is_playing {
-          (polled_ms + ms_since_poll).min(duration_ms)
-        } else {
-          polled_ms
-        };
-      } else if *is_playing {
-        // Smooth incremental updates between API polls
-        let elapsed_ms = elapsed.as_millis();
-        self.song_progress_ms = (self.song_progress_ms + elapsed_ms).min(duration_ms);
-      }
-      // When paused, keep song_progress_ms unchanged
-    }
   }
 }
 
@@ -251,264 +86,10 @@ impl App {
 mod tests {
   use super::*;
 
-  /// A 180 s track playing on another device, `progress_ms` in at the last poll.
-  fn elsewhere_context(progress_ms: i64) -> CurrentPlaybackContext {
-    let mut context = crate::core::app::test_support::make_external_context();
-    context.is_playing = true;
-    context.progress = Some(chrono::TimeDelta::milliseconds(progress_ms));
-    context.item = Some(PlayableItem::Track(crate::core::test_helpers::full_track(
-      "4uLU6hMCjMI75M1A2tKUQC",
-      "Elsewhere",
-    )));
-    context
-  }
-
-  fn app_playing_elsewhere(
-    progress_ms: i64,
-    polled_ago: Duration,
-  ) -> (App, std::sync::mpsc::Receiver<IoEvent>) {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(std::time::SystemTime::now()));
-    app.current_playback_context = Some(elsewhere_context(progress_ms));
-    app.is_streaming_active = false;
-    app.instant_since_last_current_playback_poll = Instant::now() - polled_ago;
-    (app, rx)
-  }
-
-  #[test]
-  fn the_next_poll_is_the_interval_or_the_track_end() {
-    assert_eq!(playback_poll_after_ms(5_000, None), 5_000);
-    assert_eq!(playback_poll_after_ms(5_000, Some(60_000)), 5_000);
-    assert_eq!(playback_poll_after_ms(5_000, Some(2_000)), 3_000);
-    // A track Spotify still reports at its end gets the regular interval.
-    assert_eq!(playback_poll_after_ms(5_000, Some(0)), 5_000);
-  }
-
-  #[test]
-  fn another_device_is_polled_at_the_configured_interval() {
-    let (mut app, rx) = app_playing_elsewhere(60_000, Duration::from_millis(1_500));
-    app.poll_current_playback();
-    assert!(rx.try_recv().is_err(), "no 1 s poll for another device");
-
-    app.instant_since_last_current_playback_poll = Instant::now() - Duration::from_millis(5_100);
-    app.poll_current_playback();
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetCurrentPlayback)));
-  }
-
-  #[test]
-  fn another_device_is_polled_once_more_at_its_track_end() {
-    // 2 s left: the extra poll comes 1 s after the end, before the 5 s one.
-    let (mut app, rx) = app_playing_elsewhere(178_000, Duration::from_millis(2_500));
-    app.poll_current_playback();
-    assert!(rx.try_recv().is_err(), "the track has not ended yet");
-
-    app.instant_since_last_current_playback_poll = Instant::now() - Duration::from_millis(3_100);
-    app.poll_current_playback();
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetCurrentPlayback)));
-  }
-
-  #[test]
-  fn an_empty_poll_does_not_earn_a_second_track_end_poll() {
-    let (mut app, rx) = app_playing_elsewhere(179_500, Duration::from_millis(1_600));
-    app.poll_current_playback();
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetCurrentPlayback)));
-
-    // Spotify answered 204: the stale context stays, only the poll time moves.
-    app.is_fetching_current_playback = false;
-    app.instant_since_last_current_playback_poll = Instant::now() - Duration::from_millis(1_600);
-    app.poll_current_playback();
-    assert!(rx.try_recv().is_err(), "back to the regular interval");
-  }
-
-  #[test]
-  fn a_paused_device_gets_no_track_end_poll() {
-    let (mut app, rx) = app_playing_elsewhere(179_000, Duration::from_millis(2_100));
-    let mut paused = elsewhere_context(179_000);
-    paused.is_playing = false;
-    app.current_playback_context = Some(paused);
-    app.poll_current_playback();
-    assert!(rx.try_recv().is_err());
-  }
-
-  #[test]
-  fn native_streaming_gets_no_track_end_poll() {
-    let (mut app, rx) = app_playing_elsewhere(179_000, Duration::from_millis(2_100));
-    app.is_streaming_active = true;
-    app.poll_current_playback();
-    assert!(
-      rx.try_recv().is_err(),
-      "native track changes arrive as events"
-    );
-  }
-
-  #[test]
-  fn the_next_track_earns_its_own_track_end_poll() {
-    let (mut app, rx) = app_playing_elsewhere(179_500, Duration::from_millis(1_600));
-    app.poll_current_playback();
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetCurrentPlayback)));
-
-    // The poll brought a new state near its end: Spotify's timestamp moved.
-    app.is_fetching_current_playback = false;
-    let mut next = elsewhere_context(179_500);
-    next.timestamp += chrono::TimeDelta::seconds(180);
-    app.current_playback_context = Some(next);
-    app.instant_since_last_current_playback_poll = Instant::now() - Duration::from_millis(1_600);
-    app.poll_current_playback();
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetCurrentPlayback)));
-  }
-
-  /// Let `by` pass for both poll deadlines.
-  fn let_time_pass(app: &mut App, by: Duration) {
-    app.instant_since_last_current_playback_poll -= by;
-    if let Some(at) = app.command_poll_at.as_mut() {
-      *at -= by;
-    }
-  }
-
-  #[test]
-  fn a_command_never_delays_a_poll_that_is_already_due() {
-    let (mut app, rx) = app_playing_elsewhere(60_000, Duration::from_secs(10));
-    app.poll_playback_soon();
-    app.poll_current_playback();
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetCurrentPlayback)));
-  }
-
-  #[test]
-  fn a_second_command_moves_the_poll_to_a_second_after_it() {
-    let (mut app, rx) = app_playing_elsewhere(60_000, Duration::ZERO);
-    app.poll_playback_soon();
-    let_time_pass(&mut app, Duration::from_millis(500));
-    app.poll_playback_soon();
-
-    let_time_pass(&mut app, Duration::from_millis(600));
-    app.poll_current_playback();
-    assert!(
-      rx.try_recv().is_err(),
-      "1.1 s after the first, 0.6 s after the second"
-    );
-
-    let_time_pass(&mut app, Duration::from_millis(500));
-    app.poll_current_playback();
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetCurrentPlayback)));
-  }
-
-  #[test]
-  fn a_web_api_command_polls_a_second_later() {
-    let (mut app, rx) = app_playing_elsewhere(60_000, Duration::ZERO);
-    app.poll_playback_soon();
-    app.poll_current_playback();
-    assert!(
-      rx.try_recv().is_err(),
-      "Spotify needs a moment to report it"
-    );
-
-    let_time_pass(&mut app, Duration::from_millis(1_100));
-    app.poll_current_playback();
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetCurrentPlayback)));
-  }
-
-  #[test]
-  fn a_command_during_a_poll_in_flight_still_polls_after_it() {
-    let (mut app, rx) = app_playing_elsewhere(60_000, Duration::ZERO);
-    app.is_fetching_current_playback = true;
-    app.poll_playback_soon();
-
-    // The poll in flight answers with the state from before the command.
-    app.is_fetching_current_playback = false;
-    let_time_pass(&mut app, Duration::from_millis(1_100));
-    app.instant_since_last_current_playback_poll = Instant::now();
-    app.poll_current_playback();
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetCurrentPlayback)));
-  }
-
-  #[test]
-  fn a_podcast_episode_on_another_device_gets_its_track_end_poll() {
-    let (mut app, rx) = app_playing_elsewhere(0, Duration::from_millis(2_500));
-    let mut episode = elsewhere_context(2_398_000);
-    episode.item = Some(PlayableItem::Episode(
-      crate::infra::media_metadata::tests::episode(),
-    ));
-    app.current_playback_context = Some(episode);
-    app.poll_current_playback();
-    assert!(rx.try_recv().is_err(), "the episode has not ended yet");
-
-    app.instant_since_last_current_playback_poll = Instant::now() - Duration::from_millis(3_100);
-    app.poll_current_playback();
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetCurrentPlayback)));
-  }
-
-  #[test]
-  fn an_item_without_a_duration_gets_the_regular_interval() {
-    let (mut app, rx) = app_playing_elsewhere(0, Duration::from_millis(3_100));
-    let mut unknown = elsewhere_context(0);
-    unknown.item = Some(PlayableItem::Unknown(serde_json::json!({})));
-    app.current_playback_context = Some(unknown);
-    app.poll_current_playback();
-    assert!(rx.try_recv().is_err());
-  }
-
-  #[test]
-  fn a_command_poll_before_the_track_end_poll_keeps_it() {
-    let (mut app, rx) = app_playing_elsewhere(177_000, Duration::ZERO);
-    let state = elsewhere_context(177_000);
-    app.current_playback_context = Some(state.clone());
-    app.poll_playback_soon();
-    let_time_pass(&mut app, Duration::from_millis(1_100));
-    app.poll_current_playback();
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetCurrentPlayback)));
-
-    // Same timestamp, 2 s left: the track-end poll is still owed.
-    app.is_fetching_current_playback = false;
-    let mut near_end = state;
-    near_end.progress = Some(chrono::TimeDelta::milliseconds(178_000));
-    app.current_playback_context = Some(near_end);
-    app.instant_since_last_current_playback_poll = Instant::now() - Duration::from_millis(3_100);
-    app.poll_current_playback();
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetCurrentPlayback)));
-  }
-
-  #[test]
-  fn a_command_early_in_the_track_keeps_its_end_poll() {
-    // Volume, shuffle and repeat leave Spotify's timestamp alone: the follow-up
-    // poll brings back the same state, so the timestamp must stay fixed here.
-    let (mut app, rx) = app_playing_elsewhere(120_000, Duration::ZERO);
-    let state = elsewhere_context(120_000);
-    app.current_playback_context = Some(state.clone());
-    app.poll_playback_soon();
-    let_time_pass(&mut app, Duration::from_millis(1_100));
-    app.poll_current_playback();
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetCurrentPlayback)));
-
-    // The follow-up poll answered: same timestamp, 2 s left.
-    app.is_fetching_current_playback = false;
-    let mut near_end = state;
-    near_end.progress = Some(chrono::TimeDelta::milliseconds(178_000));
-    app.current_playback_context = Some(near_end);
-    app.instant_since_last_current_playback_poll = Instant::now() - Duration::from_millis(3_100);
-    app.poll_current_playback();
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetCurrentPlayback)));
-  }
-
-  #[test]
-  fn poll_current_playback_skips_when_spotify_disconnected() {
-    let (tx, rx) = channel();
-    // No Spotify session (free-source launch): spotify_connected == false.
-    let mut app = App::new(tx, UserConfig::new(), None);
-    assert!(!app.spotify_connected);
-    // Force the poll interval to have elapsed so only the connection gate matters.
-    app.instant_since_last_current_playback_poll = Instant::now() - Duration::from_secs(10);
-
-    app.poll_current_playback();
-
-    // Nothing dispatched: no per-tick "connect Spotify" auth-spam for free sources.
-    assert!(rx.try_recv().is_err());
-    assert!(!app.is_fetching_current_playback);
-  }
-
   #[test]
   fn playback_position_goes_stale_without_ticks_and_recovers_on_one() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.song_progress_ms = 1234;
     assert_eq!(app.playback_position_ms(), Some(1234));
 
@@ -520,23 +101,10 @@ mod tests {
     app.update_on_tick(Duration::from_millis(500));
     assert!(app.playback_position_ms().is_some());
   }
-
-  #[test]
-  fn a_resync_after_a_remote_poll_counts_the_time_since_the_poll() {
-    let (mut app, _rx) = app_playing_elsewhere(60_000, Duration::from_millis(100));
-    app.user_config.behavior.keepawake_enabled = false;
-    app.update_on_tick(Duration::from_millis(250));
-    assert!(
-      (60_100..60_300).contains(&app.song_progress_ms),
-      "{}",
-      app.song_progress_ms
-    );
-  }
-
   #[test]
   fn a_live_error_survives_a_tick() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.handle_error(anyhow!("boom"));
 
     app.update_on_tick(Duration::from_millis(500));
@@ -548,7 +116,7 @@ mod tests {
   #[test]
   fn an_expired_error_is_retired_by_the_tick_and_handed_to_the_status_bar() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.handle_error(anyhow!("boom"));
     app.api_error_expires_at = Some(Instant::now() - Duration::from_secs(1));
 
@@ -568,60 +136,18 @@ mod tests {
   #[test]
   fn expiring_an_error_removes_an_error_route_left_under_another_screen() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.handle_error(anyhow!("boom"));
-    app.push_navigation_stack(RouteId::SelectedDevice, ActiveBlock::SelectDevice);
+    app.push_navigation_stack(RouteId::Stats, ActiveBlock::Stats);
     app.api_error_expires_at = Some(Instant::now() - Duration::from_secs(1));
 
     app.update_on_tick(Duration::from_millis(500));
 
     assert!(app.api_error.is_empty());
-    assert_eq!(app.get_current_route().id, RouteId::SelectedDevice);
+    assert_eq!(app.get_current_route().id, RouteId::Stats);
     assert!(app.status_message.is_none());
 
     app.pop_navigation_stack();
     assert_eq!(app.get_current_route().id, RouteId::Home);
-  }
-
-  #[test]
-  fn poll_current_playback_dispatches_when_spotify_connected() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    assert!(app.spotify_connected);
-    app.instant_since_last_current_playback_poll = Instant::now() - Duration::from_secs(10);
-
-    app.poll_current_playback();
-
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetCurrentPlayback)));
-    assert!(app.is_fetching_current_playback);
-  }
-
-  #[test]
-  fn a_paused_decoded_source_overrides_the_suspended_spotify_state() {
-    // A handoff that only pauses librespot (a queue slot) can leave both the
-    // native flag and the context it left behind reading as playing.
-    assert!(!playing_for_keepawake(Some(false), Some(true), Some(true)));
-  }
-
-  #[test]
-  fn a_playing_decoded_source_keeps_the_machine_awake() {
-    assert!(playing_for_keepawake(Some(true), Some(false), Some(false)));
-  }
-
-  #[test]
-  fn without_a_decoded_owner_the_native_flag_decides() {
-    assert!(playing_for_keepawake(None, Some(true), Some(false)));
-    assert!(!playing_for_keepawake(None, Some(false), Some(true)));
-  }
-
-  #[test]
-  fn without_a_decoded_owner_or_a_native_flag_spotify_decides() {
-    assert!(playing_for_keepawake(None, None, Some(true)));
-    assert!(!playing_for_keepawake(None, None, Some(false)));
-  }
-
-  #[test]
-  fn nothing_playing_lets_the_machine_sleep() {
-    assert!(!playing_for_keepawake(None, None, None));
   }
 }

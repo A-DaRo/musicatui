@@ -15,7 +15,7 @@ use crate::core::theme::{source_accent, Color};
 
 /// The dim colour: nothing plays, or playback is paused.
 const IDLE_COLOR: Color = Color::Rgb(0x6e, 0x76, 0x81);
-/// The colour of a track from a source without an accent (Spotify, local files, radio).
+/// The colour of a loading track, or one from a source without an accent.
 const OTHER_COLOR: Color = Color::Rgb(0xc9, 0xd1, 0xd9);
 const CONTROLS_HINT: &str = "[Click: expand | Middle: pause]";
 

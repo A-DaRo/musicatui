@@ -1,19 +1,7 @@
 use super::*;
 
 impl App {
-  pub(crate) fn devices(&self) -> Option<&DevicePayload> {
-    self.devices.as_ref()
-  }
-
-  pub(crate) fn set_devices(&mut self, payload: DevicePayload) {
-    self.devices = Some(payload);
-    self.display_revisions.bump(DisplayDomain::Devices);
-  }
-
   pub fn toggle_playback(&mut self) {
-    if self.relay_party_toggle() {
-      return;
-    }
     // The native queue slot owns the sink: toggle its player directly (covers the
     // idle-app case where no per-source context is set).
     #[cfg(feature = "audio-decode-queue")]
@@ -22,21 +10,6 @@ impl App {
         player.resume();
       } else {
         player.pause();
-      }
-      return;
-    }
-
-    // Spotify queue playback has no item in `current_playback_context`; route
-    // the intended transport action using the librespot state instead. Flip the
-    // state optimistically so rapid toggles alternate instead of both reading
-    // the stale pre-router value and dispatching the same action twice.
-    if self.queue_now_is_spotify() {
-      let is_playing = self.native_is_playing.unwrap_or(false);
-      self.native_is_playing = Some(!is_playing);
-      if is_playing {
-        self.dispatch(IoEvent::PausePlayback);
-      } else {
-        self.dispatch(IoEvent::StartPlayback(None, None, None));
       }
       return;
     }
@@ -63,40 +36,13 @@ impl App {
     // never pause it.
 
     // A decoded start in flight, or a source that lost its sink: nothing to
-    // toggle, and the paused librespot underneath is not the player the user
-    // means.
+    // toggle.
     if self.decoded_sink_claimed() {
       self.set_status_message(self.strings().status.app.nothing_playing, 4);
       return;
     }
 
-    // A pulled-back playback plays before Spotify confirms this device (#693).
-
-    // Use native streaming player for instant control (bypasses event channel latency)
-
-    // Fallback to API-based playback control for external devices. A parked
-    // backend plays nothing, whatever a stale poll says.
-    let is_playing = if self.native_parked_here() {
-      false
-    } else if self.is_streaming_active {
-      self
-        .native_is_playing
-        .or_else(|| self.current_playback_context.as_ref().map(|c| c.is_playing))
-        .unwrap_or(false)
-    } else {
-      self
-        .current_playback_context
-        .as_ref()
-        .map(|c| c.is_playing)
-        .unwrap_or(false)
-    };
-
-    if is_playing {
-      self.dispatch_spotify_fallback(IoEvent::PausePlayback);
-    } else {
-      // When no offset or uris are passed, spotify will resume current playback
-      self.dispatch_spotify_fallback(IoEvent::StartPlayback(None, None, None));
-    }
+    self.set_status_message(self.strings().status.app.nothing_playing, 4);
   }
 
   /// A YouTube track change downloads: the playing track is about to go.
@@ -115,23 +61,19 @@ impl App {
   }
 
   pub fn previous_track(&mut self) {
-    if self.relay_party_transport(PlaybackAction::PrevTrack) {
-      return;
-    }
     info!("playing previous track or restarting current track");
     // A skip drops a waiting start, except one that waits for the rebuild of
     // a parked backend: the skip is refused there.
     // The native queue owns playback: a forward-only queue has no "previous",
     // so restart the current queued track. The queue router intercepts the
-    // dispatched event for both decoded and Spotify queue slots.
+    // dispatched event.
     if self.queue_owns_playback() {
       self.song_progress_ms = 0;
       self.dispatch(IoEvent::PreviousTrack);
       return;
     }
-    // A decoded source owns the session: route to its dispatcher, never to the
-    // paused librespot. Preserve the ">= 3s restarts current, else previous"
-    // semantics (radio no-ops both Seek and PreviousTrack).
+    // A decoded source owns the session: route to its dispatcher. Preserve the
+    // ">= 3s restarts current, else previous" semantics.
     if self.active_decoded_source() {
       if self.song_progress_ms >= 3_000 && !self.youtube_change_pending() {
         self.dispatch(IoEvent::Seek(0));
@@ -139,25 +81,10 @@ impl App {
         self.dispatch(IoEvent::PreviousTrack);
       }
       self.song_progress_ms = 0;
-      return;
-    }
-    if self.song_progress_ms >= 3_000 {
-      // If more than 3 seconds into the song, restart from beginning
-
-      // Fallback for external devices
-      self.dispatch_spotify_fallback(IoEvent::Seek(0));
-    } else {
-      // If less than 3 seconds in, go to previous track
-
-      // Fallback for external devices
-      self.dispatch_spotify_fallback(IoEvent::PreviousTrack);
     }
   }
 
   pub fn force_previous_track(&mut self) {
-    if self.relay_party_transport(PlaybackAction::ForcePrevTrack) {
-      return;
-    }
     info!("force skipping to previous track");
     // A skip drops a waiting start, except one that waits for the rebuild of
     // a parked backend: the skip is refused there.
@@ -168,22 +95,15 @@ impl App {
       self.dispatch(IoEvent::ForcePreviousTrack);
       return;
     }
-    // A decoded source owns the session: route to its dispatcher, never to the
-    // paused librespot. The source handles or no-ops ForcePreviousTrack.
+    // A decoded source owns the session: route to its dispatcher. The source
+    // handles or no-ops ForcePreviousTrack.
     if self.active_decoded_source() {
       self.song_progress_ms = 0;
       self.dispatch(IoEvent::ForcePreviousTrack);
-      return;
     }
-
-    self.song_progress_ms = 0;
-    self.dispatch_spotify_fallback(IoEvent::ForcePreviousTrack);
   }
 
   pub fn next_track(&mut self) {
-    if self.relay_party_transport(PlaybackAction::NextTrack) {
-      return;
-    }
     info!("skipping to next track");
     // A skip drops a waiting start, except one that waits for the rebuild of
     // a parked backend: the skip is refused there, unless queued items take
@@ -219,22 +139,14 @@ impl App {
       self.dispatch(IoEvent::AdvanceNativeQueue);
       return;
     }
-    // A decoded source (local/subsonic/radio/youtube) owns the session: route to
-    // its dispatcher, never to the paused librespot. The source handles or
-    // no-ops NextTrack (radio has no queue).
+    // A decoded source owns the session: route to its dispatcher. The source
+    // handles or no-ops NextTrack.
     if self.active_decoded_source() {
       self.song_progress_ms = 0;
       self.dispatch(IoEvent::NextTrack);
       return;
     }
-    // A native-Spotify context, live or parked, with items waiting in the
-    // queue: suspend it (skip semantics) and hand the sink to the queue instead
-    // of Spirc-advancing the context. (`queue_owns_playback` is already handled
-    // above, so here the context, not a queued track, is playing.)
-    // Use native streaming player for instant control (bypasses event channel latency)
-
-    // Fallback for external devices
-    self.dispatch_spotify_fallback(IoEvent::NextTrack);
+    self.set_status_message(self.strings().status.app.nothing_playing, 4);
   }
 
   /// Start playback of an explicit list of playable URIs, optionally from an
@@ -250,176 +162,51 @@ impl App {
     self.dispatch(IoEvent::StartPlayback(None, Some(uris), offset));
   }
 
-  /// Start playback of a Spotify context URI, optionally from a 0-based track
-  /// offset. The context twin of [`Self::start_playback_uris`].
-  #[cfg_attr(not(feature = "scripting"), allow(dead_code))]
-  pub(crate) fn start_playback_context(&mut self, context_uri: String, offset: Option<usize>) {
-    self.dispatch(IoEvent::StartPlayback(Some(context_uri), None, offset));
-  }
-
-  /// Start playback of one track URI as the first track inside a Spotify
-  /// context URI. The third start shape beside the two twins above: the
-  /// network layer deliberately does not trim the uri list when a context is
-  /// present, which is what keeps the selected track first under shuffle.
-  #[cfg_attr(not(feature = "scripting"), allow(dead_code))]
-  pub(crate) fn start_playback_track_in_context(&mut self, context_uri: String, track_uri: String) {
-    self.dispatch(IoEvent::StartPlayback(
-      Some(context_uri),
-      Some(vec![track_uri]),
-      Some(0),
-    ));
-  }
-
-  /// Transfer Spotify playback to a Connect device, refused while another
-  /// source owns the sink.
-  pub(crate) fn transfer_playback_to_device(&mut self, device_id: String, persist: bool) {
-    if self.active_decoded_source() {
-      self.set_status_message(self.strings().status.app.another_source_playing, 4);
-      return;
-    }
-    self.dispatch(IoEvent::TransferPlaybackToDevice(device_id, persist));
-  }
-
+  /// Copy the page link of the playing track to the clipboard.
   pub fn copy_song_url(&mut self) {
-    info!("copying song url to clipboard");
-    let Some(clipboard) = &mut self.clipboard else {
+    if self.clipboard.is_none() {
       self.set_status_message(self.strings().status.app.clipboard_unavailable, 3);
       return;
-    };
-
-    if let Some(CurrentPlaybackContext {
-      item: Some(item), ..
-    }) = &self.current_playback_context
-    {
-      match item {
-        PlayableItem::Track(track) => {
-          let track_id = track.id.as_ref().map(|id| id.id().to_string());
-
-          match track_id {
-            Some(id) if !id.is_empty() => {
-              let url = format!("https://open.spotify.com/track/{}", id);
-              match clipboard.set_text(url.clone()) {
-                Ok(()) => self.set_status_message(self.strings().status.app.link_copied(&url), 3),
-                Err(e) => {
-                  self.handle_error_with_message(
-                    anyhow!("failed to set clipboard content: {}", e),
-                    self
-                      .strings()
-                      .status
-                      .app
-                      .clipboard_set_failed(&e.to_string()),
-                  );
-                }
-              }
-            }
-            _ => {
-              self.handle_error_with_message(
-                anyhow!("Track has no ID"),
-                self.strings().status.app.track_no_id.to_string(),
-              );
-            }
-          }
-        }
-        PlayableItem::Episode(episode) => {
-          let episode_id = episode.id.id().to_string();
-          let url = format!("https://open.spotify.com/episode/{}", episode_id);
-          match clipboard.set_text(url.clone()) {
-            Ok(()) => self.set_status_message(self.strings().status.app.link_copied(&url), 3),
-            Err(e) => {
-              self.handle_error_with_message(
-                anyhow!("failed to set clipboard content: {}", e),
-                self
-                  .strings()
-                  .status
-                  .app
-                  .clipboard_set_failed(&e.to_string()),
-              );
-            }
-          }
-        }
-        _ => {}
-      }
     }
-  }
-
-  pub fn copy_album_url(&mut self) {
-    info!("copying album url to clipboard");
-    let Some(clipboard) = &mut self.clipboard else {
-      self.set_status_message(self.strings().status.app.clipboard_unavailable, 3);
+    let url = crate::infra::media_metadata::tracking_playback_snapshot(self)
+      .and_then(|snapshot| snapshot.item_uri)
+      .and_then(|uri| page_url_for_uri(&uri));
+    let Some(url) = url else {
+      self.set_status_message(self.strings().status.app.copy_needs_track, 4);
       return;
     };
-
-    if let Some(CurrentPlaybackContext {
-      item: Some(item), ..
-    }) = &self.current_playback_context
-    {
-      match item {
-        PlayableItem::Track(track) => {
-          let album_id = track.album.id.as_ref().map(|id| id.id().to_string());
-
-          match album_id {
-            Some(id) if !id.is_empty() => {
-              let url = format!("https://open.spotify.com/album/{}", id);
-              match clipboard.set_text(url.clone()) {
-                Ok(()) => self.set_status_message(self.strings().status.app.link_copied(&url), 3),
-                Err(e) => {
-                  self.handle_error_with_message(
-                    anyhow!("failed to set clipboard content: {}", e),
-                    self
-                      .strings()
-                      .status
-                      .app
-                      .clipboard_set_failed(&e.to_string()),
-                  );
-                }
-              }
-            }
-            _ => {
-              self.handle_error_with_message(
-                anyhow!("Album has no ID"),
-                self.strings().status.app.album_no_id.to_string(),
-              );
-            }
-          }
-        }
-        PlayableItem::Episode(episode) => {
-          let show_id = episode.show.id.id().to_string();
-          let url = format!("https://open.spotify.com/show/{}", show_id);
-          match clipboard.set_text(url.clone()) {
-            Ok(()) => self.set_status_message(self.strings().status.app.link_copied(&url), 3),
-            Err(e) => {
-              self.handle_error_with_message(
-                anyhow!("failed to set clipboard content: {}", e),
-                self
-                  .strings()
-                  .status
-                  .app
-                  .clipboard_set_failed(&e.to_string()),
-              );
-            }
-          }
-        }
-        _ => {}
+    let copied = self
+      .clipboard
+      .as_mut()
+      .map(|clipboard| clipboard.set_text(url.clone()));
+    match copied {
+      Some(Ok(())) => self.set_status_message(self.strings().status.app.link_copied(&url), 3),
+      Some(Err(e)) => {
+        let message = self
+          .strings()
+          .status
+          .app
+          .clipboard_set_failed(&e.to_string());
+        self.handle_error_with_message(
+          anyhow::anyhow!("failed to set clipboard content: {e}"),
+          message,
+        );
       }
+      None => {}
     }
   }
 }
 
-#[cfg(test)]
-mod devices_tests {
-  use super::*;
-
-  #[test]
-  fn caching_a_device_list_bumps_the_devices_revision() {
-    let mut app = App::default();
-    let before = app.display_revisions().get(DisplayDomain::Devices);
-
-    app.set_devices(DevicePayload { devices: vec![] });
-
-    assert_eq!(app.devices().map(|p| p.devices.len()), Some(0));
-    assert_eq!(
-      app.display_revisions().get(DisplayDomain::Devices),
-      before + 1
-    );
+/// The public page of a playing item, when its source has one.
+fn page_url_for_uri(uri: &str) -> Option<String> {
+  #[cfg(feature = "youtube")]
+  {
+    let (site, target) = crate::infra::youtube::site::Site::target_from_uri(uri).ok()?;
+    site.watch_url(&target).ok()
+  }
+  #[cfg(not(feature = "youtube"))]
+  {
+    let _ = uri;
+    None
   }
 }

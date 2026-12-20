@@ -11,6 +11,10 @@ use crate::core::user_config::{StartupBehavior, UserConfig};
 use crate::infra::discord_rpc;
 #[cfg(all(feature = "mpris", target_os = "linux"))]
 use crate::infra::mpris;
+#[cfg_attr(
+  not(any(feature = "youtube", feature = "mpris")),
+  allow(unused_imports)
+)]
 use crate::infra::network::{IoEvent, Network};
 #[cfg(feature = "tui")]
 use crate::tui::runner;
@@ -54,31 +58,12 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
   let app = boot.app;
   let sync_io_rx = boot.sync_io_rx;
   let user_config = boot.user_config;
-  let spotify = boot.spotify;
   let restore_playback = boot.restore_playback;
   let restore_queue = boot.restore_queue;
   let restore_play_queue = boot.restore_play_queue;
-  let initial_shuffle_enabled = boot.initial_shuffle_enabled;
   let initial_startup_behavior = boot.initial_startup_behavior;
-  let startup_notice = boot.startup_notice;
-
-  // Never displaces a message something else just set (they are more urgent
-  // than this notice). A Spotify browse scope with no session comes second:
-  // say so once, before the first key press reaches the auth gate.
-  {
-    let mut app_mut = app.lock().await;
-    if app_mut.status_message().is_none() {
-      if let Some(message) = startup_notice {
-        app_mut.set_status_message(message, 15);
-      }
-    }
-  }
 
   let history_collector = crate::infra::history::spawn_history_collector(Arc::clone(&app));
-
-  app.lock().await.dispatch(IoEvent::RunPlaylistSync {
-    retry_unmatched: false,
-  });
 
   // Opt-in MCP control socket. Nothing listens unless the user asked for it;
   // a bind failure is reported and shrugged off rather than blocking startup,
@@ -118,30 +103,6 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
       }
     }
   }
-  // Native streaming needs a Spotify session; when it will be attempted, the
-  // account probe and librespot handshake run in a background task after the
-  // UI is up (see `deferred_streaming_startup`) instead of gating the first
-  // frame for seconds (worst case tens of seconds).
-  // In soloist mode no Spirc device starts: Soloist is the device.
-
-  // Create shared atomic for real-time position updates from native player
-  // This avoids lock contention - the player event handler can update position
-  // without needing to acquire the app mutex
-  #[cfg(all(feature = "mpris", target_os = "linux"))]
-  let shared_position = Arc::new(std::sync::atomic::AtomicU64::new(0));
-
-  // Create shared atomic for playing state (lock-free for MPRIS toggle)
-  #[cfg(all(feature = "mpris", target_os = "linux"))]
-  let shared_is_playing = Arc::new(std::sync::atomic::AtomicBool::new(false));
-  #[cfg(all(feature = "mpris", target_os = "linux"))]
-  let shared_is_playing_for_mpris = Arc::clone(&shared_is_playing);
-  #[cfg(all(feature = "mpris", target_os = "linux"))]
-  let shared_position_for_mpris = Arc::clone(&shared_position);
-  // The supervisor that drains this channel starts below for either engine,
-  // so install the sender on the same condition; otherwise a recovery request
-  // would latch `native_backend_pending` on a channel nobody reads.
-  // Soloist mode keeps the sender aside, for a switch to librespot in Settings.
-
   // Initialize MPRIS D-Bus integration for desktop media control
   // This registers spotatui as a controllable media player on the session bus
   #[cfg(all(feature = "mpris", target_os = "linux"))]
@@ -165,15 +126,6 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
     let mut app_mut = app.lock().await;
     app_mut.mpris_manager = mpris_manager.clone();
   }
-
-  // Initialize macOS Now Playing integration for media key control
-  // This registers with MPRemoteCommandCenter for media key events
-  // Registered without a Spotify session, like MPRIS and SMTC, so decoded
-  // sources get media keys too; the handlers no-op while nothing plays.
-
-  // An Apple Music claim withdraws spotatui's Now Playing entry through it.
-
-  // Registered without a Spotify session, like MPRIS, so decoded sources get media keys too.
 
   #[cfg(feature = "discord-rpc")]
   let discord_rpc_manager: DiscordRpcHandle = if user_config.behavior.enable_discord_rpc {
@@ -203,51 +155,22 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
       let mpris_for_seek = Arc::clone(mpris);
       let app_for_mpris = Arc::clone(&app);
       tokio::spawn(async move {
-        handle_mpris_events(
-          event_rx,
-          shared_is_playing_for_mpris,
-          shared_position_for_mpris,
-          mpris_for_seek,
-          app_for_mpris,
-        )
-        .await;
+        handle_mpris_events(event_rx, mpris_for_seek, app_for_mpris).await;
       });
     }
   }
-
-  // Spawn macOS media event handler to process external control requests (media keys, Control Center)
-
-  // Keep Now Playing metadata (including artwork URL from Web API playback state)
-  // synchronized with Control Center.
-
-  // Clone MPRIS manager for player event handler
-
-  // Clone macOS media manager for player event handler
 
   // Clone MPRIS manager for UI loop (to update status on device changes)
   #[cfg(all(feature = "mpris", target_os = "linux"))]
   let mpris_for_ui = mpris_manager.clone();
 
-  // The recovery supervisor builds every librespot player after the first one,
-  // and under Soloist the first one too, on a switch in Settings.
-  // Kick off the deferred native-streaming startup: account probe, librespot
-  // handshake, player event handler, and saved-device startup decision all
-  // run on a background task while the UI renders (see
-  // `deferred_streaming_startup`).
-
   let cloned_app = Arc::clone(&app);
-  info!("spawning spotify network event handler");
+  info!("spawning the network event handler");
   tokio::spawn(async move {
-    let mut network = Network::new(spotify, &app);
+    let mut network = Network::new(&app);
 
-    // The saved-device startup decision moved into
-    // `deferred_streaming_startup` (it needs the native player's device
-    // name, which now materializes in the background).
-
-    // Resume a persisted non-Spotify session if there is one; it honors the
-    // startup behavior for its own play/pause decision. Otherwise fall back to
-    // the Spotify startup play behavior. Continue is passive and must not
-    // transfer devices, change shuffle, or otherwise activate Spotatui.
+    // Resume a persisted session if there is one; it honors the startup
+    // behavior for its own play/pause decision.
     // Restore the persisted native queue into app state before the runner
     // starts, independent of whether a source playback is resumed.
     if !restore_queue.is_empty() {
@@ -265,30 +188,6 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
       let restore =
         prepare_playback_restore(Arc::clone(&network.app), session, initial_startup_behavior).await;
       tokio::spawn(restore);
-    } else if network.spotify.is_some() {
-      // Spotify startup play/pause only applies with a Spotify session; a
-      // free-source launch has nothing to activate here. When native
-      // streaming init is deferred, `deferred_streaming_startup` fires this
-      // after the device decision instead — running it here would race the
-      // init and 404 with NO_ACTIVE_DEVICE onto the Error screen.
-      let startup_behavior_runs_here = true;
-      // Soloist fires it at its first login.
-      if startup_behavior_runs_here {
-        match initial_startup_behavior {
-          StartupBehavior::Continue => {}
-          StartupBehavior::Play => {
-            network
-              .handle_network_event(IoEvent::Shuffle(initial_shuffle_enabled))
-              .await;
-            network
-              .handle_network_event(IoEvent::StartPlayback(None, None, None))
-              .await;
-          }
-          StartupBehavior::Pause => {
-            network.handle_network_event(IoEvent::PausePlayback).await;
-          }
-        }
-      }
     }
 
     start_tokio(sync_io_rx, &mut network, radio_restore).await;
@@ -360,7 +259,7 @@ pub(super) async fn shutdown_frontend(
   history_collector: crate::infra::history::HistoryCollectorHandle,
   restore_frontend: impl FnOnce(&mut Driver),
 ) {
-  // Capture the exact final position of a non-Spotify session on a graceful
+  // Capture the exact final position of a session on a graceful
   // quit (the throttled in-loop save is up to a few seconds stale). Done
   // synchronously before teardown so the player is still alive to read from.
   {
@@ -452,7 +351,7 @@ pub(super) async fn prepare_playback_restore(
   }
 }
 
-/// Resume a persisted non-Spotify playback session at launch.
+/// Resume a persisted playback session at launch.
 ///
 /// Drives the source's start path and applies the saved position and the
 /// play/pause decision. That decision follows `startup_behavior`:
@@ -527,13 +426,10 @@ fn restore_paused(behavior: StartupBehavior, saved_paused: bool) -> bool {
 }
 
 /// Handle MPRIS events from external clients (media keys, playerctl, etc.)
-/// Routes to native streaming player when available, or dispatches IoEvents as fallback
+/// Transport goes to the audible source; the rest is dispatched as IoEvents
 #[cfg(all(feature = "mpris", target_os = "linux"))]
-#[allow(unused_variables)]
 async fn handle_mpris_events(
   mut event_rx: tokio::sync::mpsc::UnboundedReceiver<mpris::MprisEvent>,
-  shared_is_playing: Arc<std::sync::atomic::AtomicBool>,
-  shared_position: Arc<std::sync::atomic::AtomicU64>,
   mpris_manager: Arc<mpris::MprisManager>,
   app: Arc<Mutex<App>>,
 ) {
@@ -544,51 +440,24 @@ async fn handle_mpris_events(
       continue;
     }
 
-    // A decoded source (local file, Subsonic, radio, or YouTube) owns the
-    // session: route transport through the same IoEvents the keyboard uses
-    // (intercepted by the per-source route_*_event dispatchers before the
-    // Spotify network) so media keys follow the audible source instead of
-    // librespot. This must run *before* the streaming-player branches below,
-    // since librespot is initialized even while a decoded source is playing.
+    // A playing source owns the session: route transport through the same IoEvents the
+    // keyboard uses, so media keys follow the audible source.
     #[cfg(feature = "audio-decode")]
     if route_decoded_mpris_event(&event, &app, &mpris_manager).await {
       continue;
     }
 
-    let play_key = match &event {
-      MprisEvent::PlayPause => Some(None),
-      MprisEvent::Play => Some(Some(true)),
-      MprisEvent::Pause => Some(Some(false)),
-      _ => None,
-    };
-    if let Some(play) = play_key {
-      if app.lock().await.relay_party_play_key(play) {
-        continue;
-      }
-    }
-
-    // Dynamically fetch the current active player so MPRIS can target the correct player
-    // and not the stale player. The old player can be stale on, e.g., native streaming recovery.
-    // While another Spotify device plays, the idle local player would swallow the command
-    // (#797): leave it out, so every arm takes its App fallback like the TUI does.
-
     match event {
       MprisEvent::PlayPause => {
-        // The local player takes the same paths as the TUI's play/pause, so the
-        // App state, the playbar and the MPRIS status follow at once (#985).
-        // Read the App's own play state: librespot's last event can be stale.
-        // Fallback: the same toggle as the TUI's play/pause. It follows the playback
-        // owner; `native_is_playing` still describes the idle local player while
-        // another device plays, so reading it here would resume instead of pause.
         app.lock().await.toggle_playback();
       }
       MprisEvent::Play => {
         let mut app_lock = app.lock().await;
-        app_lock.dispatch_spotify_fallback(IoEvent::StartPlayback(None, None, None));
+        app_lock.dispatch_transport(IoEvent::StartPlayback(None, None, None));
       }
       MprisEvent::Pause => {
         let mut app_lock = app.lock().await;
-        app_lock.dispatch_spotify_fallback(IoEvent::PausePlayback);
+        app_lock.dispatch_transport(IoEvent::PausePlayback);
       }
       MprisEvent::Next => {
         app.lock().await.next_track();
@@ -598,7 +467,7 @@ async fn handle_mpris_events(
       }
       MprisEvent::Stop => {
         let mut app_lock = app.lock().await;
-        app_lock.dispatch_spotify_fallback(IoEvent::PausePlayback);
+        app_lock.dispatch_transport(IoEvent::PausePlayback);
       }
       MprisEvent::Seek(offset_micros) => {
         // MPRIS sends relative offset in microseconds (can be negative for rewind)
@@ -608,7 +477,7 @@ async fn handle_mpris_events(
         let offset_ms = offset_micros / 1000;
         let new_position_ms = (current_ms + offset_ms).max(0) as u32;
         app_lock.song_progress_ms = new_position_ms as u128;
-        app_lock.dispatch_spotify_fallback(IoEvent::Seek(new_position_ms));
+        app_lock.dispatch_transport(IoEvent::Seek(new_position_ms));
         drop(app_lock);
         mpris_manager.emit_seeked(new_position_ms as u64);
       }
@@ -618,40 +487,14 @@ async fn handle_mpris_events(
         // Fallback: dispatch Seek IoEvent
         let mut app_lock = app.lock().await;
         app_lock.song_progress_ms = new_position_ms as u128;
-        app_lock.dispatch_spotify_fallback(IoEvent::Seek(new_position_ms));
+        app_lock.dispatch_transport(IoEvent::Seek(new_position_ms));
         drop(app_lock);
         mpris_manager.emit_seeked(new_position_ms as u64);
       }
-      MprisEvent::SetShuffle(shuffle) => {
-        // Fallback: dispatch Shuffle IoEvent
-        mpris_manager.set_shuffle(shuffle);
-        let mut app_lock = app.lock().await;
-        if let Some(ref mut ctx) = app_lock.current_playback_context {
-          ctx.shuffle_state = shuffle;
-        }
-        app_lock.runtime_state.shuffle_enabled = shuffle;
-        app_lock.schedule_state_save(crate::core::state::PersistedRuntimeState::shuffle_enabled(
-          shuffle,
-        ));
-        app_lock.dispatch_spotify_fallback(IoEvent::Shuffle(shuffle));
-      }
-      MprisEvent::SetLoopStatus(loop_status) => {
-        use mpris::LoopStatusEvent;
-        use rspotify::model::enums::RepeatState;
-
-        let repeat_state = match loop_status {
-          LoopStatusEvent::None => RepeatState::Off,
-          LoopStatusEvent::Track => RepeatState::Track,
-          LoopStatusEvent::Playlist => RepeatState::Context,
-        };
-        // Fallback: dispatch Repeat IoEvent
-        mpris_manager.set_loop_status(loop_status);
-        let mut app_lock = app.lock().await;
-        if let Some(ref mut ctx) = app_lock.current_playback_context {
-          ctx.repeat_state = repeat_state;
-        }
-        app_lock.dispatch_spotify_fallback(IoEvent::Repeat(repeat_state));
-      }
+      // Nothing audible takes shuffle or repeat here: push the true value back so
+      // the client's optimistic flip is corrected.
+      MprisEvent::SetShuffle(_) => mpris_manager.set_shuffle(false),
+      MprisEvent::SetLoopStatus(_) => mpris_manager.set_loop_status(mpris::LoopStatusEvent::None),
       MprisEvent::SetVolume(volume_percent) => {
         let mut app_lock = app.lock().await;
         app_lock.set_volume_percent(volume_percent);
@@ -664,11 +507,9 @@ async fn handle_mpris_events(
 /// decoded source (local file, Subsonic, internet radio, or YouTube) owns the
 /// session.
 ///
-/// Returns `true` if the event was consumed (and the caller must skip the
-/// Spotify/librespot branches). Play/pause/next/previous/stop/seek map onto the
-/// same `IoEvent`s the keyboard uses; the per-source `route_*_event` dispatchers
-/// intercept them before the Spotify network, so the control lands on whichever
-/// source is actually audible instead of the paused librespot session.
+/// Returns `true` if the event was consumed. Play/pause/next/previous/stop/seek map onto the
+/// same `IoEvent`s the keyboard uses, so the control lands on whichever source is
+/// actually audible.
 /// Non-transport events (shuffle/loop) return `false` so existing behaviour is
 /// preserved.
 #[cfg(all(feature = "mpris", target_os = "linux", feature = "audio-decode"))]
@@ -683,10 +524,7 @@ async fn route_decoded_mpris_event(
 
   // The native queue slot owns playback: shuffle/repeat mean nothing over an
   // explicit queue, whatever it suspended, so reject them here rather than in the
-  // match below. A queued *Spotify* track has no decoded player and would
-  // otherwise take the early return underneath and let the Spotify handler mutate
-  // the suspended context — the one state where MPRIS and the keyboard
-  // (`App::shuffle` / `App::repeat`, which no-op) would disagree. The corrective
+  // match below. The corrective
   // push matches what the snapshot reports for a queue slot, so the runner's
   // dedup cache converges instead of stranding the property.
   if app_lock.queue_owns_playback() {
@@ -715,7 +553,7 @@ async fn route_decoded_mpris_event(
   // Read the live source-player state up front, then drop the borrow so the
   // immutable read does not conflict with the `&mut self` dispatch calls below.
   // A decoded claim with no player (a start in flight, a lost output device)
-  // consumes the event: nothing can serve it, and librespot must not. Volume
+  // consumes the event: nothing can serve it. Volume
   // still falls through to `set_volume_percent`, which is owner-aware.
   let Some(player) = app_lock.active_decoded_player() else {
     return !matches!(event, MprisEvent::SetVolume(_)) && app_lock.active_decoded_source();
@@ -764,11 +602,9 @@ async fn route_decoded_mpris_event(
       true
     }
     // Shuffle/repeat drive the player-global decoded state so an external
-    // controller changes the audible decoded source, not the stale Spotify
-    // context. A queueable source (Local/Subsonic/YouTube) consumes them; the
+    // controller changes the audible source. A queueable source consumes them; the
     // sources that cannot honour them reject them (below) rather than falling
-    // through. Only Spotify (no decoded player at all, so this function returned
-    // early) reaches the Spotify handling.
+    // through.
     // Volume is handled by the top-level `set_volume_percent`.
     MprisEvent::SetShuffle(on) => {
       if app_lock.set_decoded_shuffle(*on) {
@@ -777,9 +613,7 @@ async fn route_decoded_mpris_event(
       } else {
         // A decoded source owns playback but has no shuffle of its own: radio is
         // an endless stream, and the queue slot plays an explicit list over a
-        // suspended context. Consume the event instead of falling through to the
-        // Spotify handler, which would flip shuffle on the user's real device for
-        // a source they are not listening to (and persist it to their config).
+        // suspended context. Consume the event instead of falling through.
         // Push the true value back so the client's optimistic flip is corrected:
         // the runner re-pushes only when the snapshot *changes* against its own
         // cache, and it never sees this out-of-band write, so leaving the client

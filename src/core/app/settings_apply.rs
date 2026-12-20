@@ -48,13 +48,6 @@ impl App {
     item.value = match (item.value, input) {
       (SettingValue::Bool(_), SettingInput::Bool(v)) => SettingValue::Bool(v),
       (SettingValue::Number(_), SettingInput::Number(v)) => SettingValue::Number(v),
-      // Match the settings editors' validation before accepting either value.
-      (SettingValue::String(_), SettingInput::Text(v))
-        if id == "behavior.streaming_audio_cache_limit"
-          && crate::core::user_config::parse_audio_cache_limit(&v).is_err() =>
-      {
-        return false;
-      }
       (SettingValue::String(_), SettingInput::Text(v)) => SettingValue::String(v),
       (SettingValue::Cycle(_, options), SettingInput::Text(v)) if options.contains(&v.as_str()) => {
         SettingValue::Cycle(v, options)
@@ -89,20 +82,10 @@ impl App {
 
   /// Cycles through every style in `VisualizerStyle::all()` order (Cava, Bar
   /// Graph, Head Unit, Analog VU, Winamp, Phosphor Scope, Outrun, Rack EQ,
-  /// Cassette Deck), then the Spotify pitch view while a Spotify track plays.
-  /// Both the style and the pitch view choice are saved.
+  /// Cassette Deck) and saves the choice.
   pub(crate) fn cycle_visualizer_style(&mut self) {
     let style = self.user_config.behavior.visualizer_style;
-    let first = VisualizerStyle::all()[0];
-    let next = if self.pitch_view_shows() {
-      first
-    } else if self.pitch_view_available() && style.next() == first {
-      self.choose_pitch_view(true);
-      return;
-    } else {
-      style.next()
-    };
-    self.choose_pitch_view(false);
+    let next = style.next();
     if next != style {
       self.user_config.behavior.visualizer_style = next;
       // Save the config so the preference persists
@@ -184,21 +167,10 @@ impl App {
             self.user_config.behavior.web_open_command = v.trim().to_string();
           }
         }
-        "behavior.playback_poll_seconds" => {
-          if let SettingValue::Number(v) = &setting.value {
-            self.user_config.behavior.playback_poll_seconds = (*v).max(1) as u64;
-          }
-        }
         "behavior.table_scroll_padding" => {
           if let SettingValue::Number(v) = &setting.value {
             self.user_config.behavior.table_scroll_padding =
               (*v).clamp(0, i64::from(u16::MAX)) as u16;
-          }
-        }
-        "behavior.like_animation_frames" => {
-          if let SettingValue::Number(v) = &setting.value {
-            self.user_config.behavior.like_animation_frames =
-              (*v).clamp(1, i64::from(u8::MAX)) as u8;
           }
         }
         "behavior.enable_text_emphasis" => {
@@ -221,11 +193,6 @@ impl App {
             self.user_config.behavior.enforce_wide_search_bar = *v;
           }
         }
-        "behavior.group_folders_first" => {
-          if let SettingValue::Bool(v) = &setting.value {
-            self.user_config.behavior.group_folders_first = *v;
-          }
-        }
         "behavior.disable_mouse_inputs" => {
           if let SettingValue::Bool(v) = &setting.value {
             self.user_config.behavior.disable_mouse_inputs = *v;
@@ -239,11 +206,6 @@ impl App {
         "behavior.enable_discord_rpc" => {
           if let SettingValue::Bool(v) = &setting.value {
             self.user_config.behavior.enable_discord_rpc = *v;
-          }
-        }
-        "behavior.stop_after_current_track" => {
-          if let SettingValue::Bool(v) = &setting.value {
-            self.user_config.behavior.stop_after_current_track = *v;
           }
         }
         "behavior.startup_behavior" => {
@@ -261,26 +223,6 @@ impl App {
         "behavior.startup_route" => {
           if let SettingValue::Cycle(v, _) = &setting.value {
             self.user_config.behavior.startup_route = v.clone();
-          }
-        }
-        "behavior.default_sort_playlist_tracks" => {
-          if let SettingValue::Cycle(v, _) = &setting.value {
-            self.user_config.behavior.default_sort_playlist_tracks = v.clone();
-          }
-        }
-        "behavior.default_sort_saved_albums" => {
-          if let SettingValue::Cycle(v, _) = &setting.value {
-            self.user_config.behavior.default_sort_saved_albums = v.clone();
-          }
-        }
-        "behavior.default_sort_saved_artists" => {
-          if let SettingValue::Cycle(v, _) = &setting.value {
-            self.user_config.behavior.default_sort_saved_artists = v.clone();
-          }
-        }
-        "behavior.default_sort_recently_played" => {
-          if let SettingValue::Cycle(v, _) = &setting.value {
-            self.user_config.behavior.default_sort_recently_played = v.clone();
           }
         }
         "behavior.sidebar_position" => {
@@ -321,40 +263,6 @@ impl App {
             crate::infra::audio::system_volume::set_following(*v);
           }
         }
-        "behavior.enable_streaming" => {
-          if let SettingValue::Bool(v) = &setting.value {
-            self.user_config.behavior.enable_streaming = *v;
-          }
-        }
-        "behavior.streaming_device_name" => {
-          if let SettingValue::String(v) = &setting.value {
-            let name = v.trim();
-            if !name.is_empty() {
-              self.user_config.behavior.streaming_device_name = name.to_string();
-            }
-          }
-        }
-        "behavior.streaming_bitrate" => {
-          if let SettingValue::Cycle(v, _) = &setting.value {
-            self.user_config.behavior.streaming_bitrate =
-              crate::core::user_config::streaming_bitrate_or_default(v.parse().unwrap_or(0));
-          }
-        }
-        "behavior.streaming_audio_cache" => {
-          if let SettingValue::Bool(v) = &setting.value {
-            self.user_config.behavior.streaming_audio_cache = *v;
-          }
-        }
-        "behavior.streaming_audio_cache_limit" => {
-          if let SettingValue::String(v) = &setting.value {
-            self.user_config.behavior.streaming_audio_cache_limit = v.clone();
-          }
-        }
-        "behavior.streaming_autoplay" => {
-          if let SettingValue::Bool(v) = &setting.value {
-            self.user_config.behavior.streaming_autoplay = *v;
-          }
-        }
         "behavior.mix_autoplay" => {
           if let SettingValue::Bool(v) = &setting.value {
             self.user_config.behavior.mix_autoplay = *v;
@@ -373,11 +281,6 @@ impl App {
         "behavior.enable_monthly_recap_prompt" => {
           if let SettingValue::Bool(v) = &setting.value {
             self.user_config.behavior.enable_monthly_recap_prompt = *v;
-          }
-        }
-        "behavior.pin_community_playlist" => {
-          if let SettingValue::Bool(v) = &setting.value {
-            self.user_config.behavior.pin_community_playlist = *v;
           }
         }
         #[cfg(feature = "youtube")]
@@ -452,12 +355,7 @@ impl App {
             self.user_config.behavior.paused_icon = v.clone();
           }
         }
-        "behavior.playing_icon"
-        | "behavior.gauge_filled_icon"
-        | "behavior.gauge_unfilled_icon"
-        | "behavior.episode_played_icon"
-        | "behavior.sort_ascending_icon"
-        | "behavior.sort_descending_icon" => {
+        "behavior.playing_icon" | "behavior.gauge_filled_icon" | "behavior.gauge_unfilled_icon" => {
           if let SettingValue::String(v) = &setting.value {
             let icon = v.trim();
             if UnicodeWidthStr::width(icon) == 1 {
@@ -467,15 +365,6 @@ impl App {
                 }
                 "behavior.gauge_unfilled_icon" => {
                   self.user_config.behavior.gauge_unfilled_icon = icon.to_string()
-                }
-                "behavior.episode_played_icon" => {
-                  self.user_config.behavior.episode_played_icon = icon.to_string()
-                }
-                "behavior.sort_ascending_icon" => {
-                  self.user_config.behavior.sort_ascending_icon = icon.to_string()
-                }
-                "behavior.sort_descending_icon" => {
-                  self.user_config.behavior.sort_descending_icon = icon.to_string()
                 }
                 "behavior.playing_icon" => {
                   self.user_config.behavior.playing_icon = icon.to_string()
@@ -696,45 +585,10 @@ impl App {
             }
           }
         }
-        "keys.jump_to_album" => {
-          if let SettingValue::Key(v) = &setting.value {
-            if let Ok(key) = crate::core::user_config::parse_key_public(v.clone()) {
-              self.user_config.keys.jump_to_album = key;
-            }
-          }
-        }
-        "keys.jump_to_artist_album" => {
-          if let SettingValue::Key(v) = &setting.value {
-            if let Ok(key) = crate::core::user_config::parse_key_public(v.clone()) {
-              self.user_config.keys.jump_to_artist_album = key;
-            }
-          }
-        }
-        "keys.jump_to_context" => {
-          if let SettingValue::Key(v) = &setting.value {
-            if let Ok(key) = crate::core::user_config::parse_key_public(v.clone()) {
-              self.user_config.keys.jump_to_context = key;
-            }
-          }
-        }
         "keys.manage_devices" => {
           if let SettingValue::Key(v) = &setting.value {
             if let Ok(key) = crate::core::user_config::parse_key_public(v.clone()) {
               self.user_config.keys.manage_devices = key;
-            }
-          }
-        }
-        "keys.reconnect_native_streaming" => {
-          if let SettingValue::Key(v) = &setting.value {
-            if let Ok(key) = crate::core::user_config::parse_key_public(v.clone()) {
-              self.user_config.keys.reconnect_native_streaming = key;
-            }
-          }
-        }
-        "keys.listening_party" => {
-          if let SettingValue::Key(v) = &setting.value {
-            if let Ok(key) = crate::core::user_config::parse_key_public(v.clone()) {
-              self.user_config.keys.listening_party = key;
             }
           }
         }
@@ -773,20 +627,6 @@ impl App {
             }
           }
         }
-        "keys.like_track" => {
-          if let SettingValue::Key(v) = &setting.value {
-            if let Ok(key) = crate::core::user_config::parse_key_public(v.clone()) {
-              self.user_config.keys.like_track = key;
-            }
-          }
-        }
-        "keys.pin_playlist" => {
-          if let SettingValue::Key(v) = &setting.value {
-            if let Ok(key) = crate::core::user_config::parse_key_public(v.clone()) {
-              self.user_config.keys.pin_playlist = key;
-            }
-          }
-        }
         "keys.generate_recap" => {
           if let SettingValue::Key(v) = &setting.value {
             if let Ok(key) = crate::core::user_config::parse_key_public(v.clone()) {
@@ -798,13 +638,6 @@ impl App {
           if let SettingValue::Key(v) = &setting.value {
             if let Ok(key) = crate::core::user_config::parse_key_public(v.clone()) {
               self.user_config.keys.copy_song_url = key;
-            }
-          }
-        }
-        "keys.copy_album_url" => {
-          if let SettingValue::Key(v) = &setting.value {
-            if let Ok(key) = crate::core::user_config::parse_key_public(v.clone()) {
-              self.user_config.keys.copy_album_url = key;
             }
           }
         }
@@ -1145,24 +978,6 @@ mod tests {
     )];
     app.apply_settings_changes();
     assert_eq!(app.display_revisions().get(DisplayDomain::Theme), rev + 1);
-  }
-
-  #[test]
-  fn like_animation_frames_above_255_saves_as_255_not_zero() {
-    let mut app = make_app_simple();
-    app.settings_items = vec![setting(
-      "behavior.like_animation_frames",
-      SettingValue::Number(256),
-    )];
-    app.apply_settings_changes();
-    assert_eq!(app.user_config.behavior.like_animation_frames, 255);
-
-    app.settings_items = vec![setting(
-      "behavior.like_animation_frames",
-      SettingValue::Number(0),
-    )];
-    app.apply_settings_changes();
-    assert_eq!(app.user_config.behavior.like_animation_frames, 1);
   }
 
   #[test]

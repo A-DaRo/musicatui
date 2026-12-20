@@ -27,10 +27,8 @@ impl App {
   /// Queue a batch of DJ-chosen tracks, reporting acceptance in input order.
   ///
   /// Routes every track through [`Self::add_track_to_native_queue`] rather than
-  /// pushing into `native_queue` directly, so the no-URI guard, the radio
-  /// rejection, and the external-Connect-device fallback to the Spotify Web API
-  /// queue all still apply. That fallback is also why callers cap the batch:
-  /// on an external device each track costs its own API round trip.
+  /// pushing into `native_queue` directly, so the no-URI guard and the source
+  /// checks all still apply.
   ///
   /// The per-track status messages the single-track path emits are harmless
   /// here: they are set and replaced within one lock, before any draw, and the
@@ -42,9 +40,8 @@ impl App {
     for track in tracks {
       let before = self.native_queue.len();
       accepted.push(self.add_track_to_native_queue(track));
-      // A Spotify track on an external Connect device is dispatched to the Web
-      // API queue instead of pushed locally, so only remember what a vibe shift
-      // would actually be able to drop again. Remembered by URI, not position:
+      // Only remember what a vibe shift would actually be able to drop again.
+      // Remembered by URI, not position:
       // the queue can be reordered, appended to, or pruned by hand before the
       // shift happens.
       if let Some(uri) = self
@@ -78,12 +75,6 @@ impl App {
       .retain(|track| !track.uri.as_ref().is_some_and(|uri| dj_uris.contains(uri)));
     before - self.native_queue.len()
   }
-
-  /// These players have their own queues. The DJ cannot refill them by native queue depth.
-  #[cfg(feature = "dj-core")]
-  pub(crate) fn dj_refill_paused(&self) -> bool {
-    self.spotify_external_device_active()
-  }
 }
 
 #[cfg(all(test, feature = "dj-core"))]
@@ -99,7 +90,7 @@ mod tests {
   #[test]
   fn a_vibe_shift_drops_the_djs_picks_and_keeps_what_the_user_queued_after_them() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
 
     app.extend_native_queue_from_dj(vec![
       queue_track(Some("subsonic:track:dj1"), "DJ Pick 1"),
@@ -126,7 +117,7 @@ mod tests {
   #[test]
   fn a_dj_pick_removed_by_hand_does_not_widen_the_vibe_shift() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
 
     app.add_track_to_native_queue(queue_track(Some("subsonic:track:mine"), "My Track"));
     app.extend_native_queue_from_dj(vec![

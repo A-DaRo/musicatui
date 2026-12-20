@@ -176,7 +176,7 @@ when the key produces an `Action`, that variant's `default_binding` arm.
 ### Requirements
 
 `core/requirement.rs` says what a row or key needs (`Requirement::{None,
-SpotifySession, Capability(_), AnyOf(_)}`) and `App::availability(req)` answers
+Capability(_)}`) and `App::availability(req)` answers
 for the active source. A row with a rebindable key stays visible with the
 `hint()` as a suffix; a row with a fixed key is hidden.
 
@@ -187,7 +187,6 @@ for the active source. A row with a rebindable key stays visible with the
 | `config.yml` (config dir) | `core/user_config.rs` | hand-editable settings, keys, theme |
 | `state.yml` (state dir) | `core/state.rs` | machine-written runtime values |
 | `last_session.yml` (state dir) | `core/persisted_playback.rs` | playback and queue to restore |
-| `playlist_sync.yml` (state dir) | `core/playlist_sync/store.rs` | playlist links and match cache |
 
 - All paths resolve through `core/paths.rs`, never `dirs::` directly.
 - A value that changes as the app runs goes in state, never config.

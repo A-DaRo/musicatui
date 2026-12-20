@@ -5,7 +5,7 @@
 //! One tick advances playback state (`App::update_on_tick` plus the debounced
 //! seek/volume/state flushes), syncs OS presence (Discord, MPRIS, window title), detects track changes (lyrics + cover
 //! art), counts plays for the global song counter, auto-advances the native
-//! queue and the decoded sources, persists the non-Spotify session, and feeds
+//! queue and the decoded sources, persists the session, and feeds
 //! the audio visualizer.
 //!
 //! What stays with the frontend, injected through [`TickEnv`] or kept at the
@@ -61,28 +61,11 @@ fn track_identity(snapshot: &crate::infra::media_metadata::PlaybackSnapshot) -> 
   )
 }
 
-/// The base62 id that gets Spotify's own lyrics; `None` keeps the LRCLIB lookup.
-fn spotify_lyrics_id(item_uri: Option<&str>) -> Option<String> {
-  let id = item_uri?.strip_prefix("spotify:track:")?;
-  (id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| id.to_string())
-}
-
 /// Fetch a track's lyrics, or publish "not found" at once when the user turned lyrics off.
-fn request_track_lyrics(
-  app: &mut App,
-  title: String,
-  artists: Vec<String>,
-  duration_secs: f64,
-  item_uri: Option<&str>,
-) {
+fn request_track_lyrics(app: &mut App, title: String, artists: Vec<String>, duration_secs: f64) {
   app.desired_lyrics_identity = Some((title.clone(), artists.join(", ")));
   if app.user_config.behavior.enable_lyrics {
-    app.dispatch(IoEvent::GetLyrics(
-      title,
-      artists,
-      duration_secs,
-      spotify_lyrics_id(item_uri),
-    ));
+    app.dispatch(IoEvent::GetLyrics(title, artists, duration_secs));
   } else {
     app.set_lyrics(crate::core::app::LyricsStatus::NotFound, None, false);
     app
@@ -93,11 +76,8 @@ fn request_track_lyrics(
 
 /// Resolve what cover art to fetch for the track described by `snapshot`.
 ///
-/// Local files carry embedded artwork read straight from the file (no URL), so
-/// they take a dedicated `LocalFile` request. Every other source that can supply
-/// art (Spotify album art, YouTube thumbnail, Subsonic getCoverArt) surfaces it
-/// through `cover_fetch_url`. `None` means the current track has no art
-/// to show (e.g. internet radio, or a Spotify item without images).
+/// A source that can supply art (a YouTube thumbnail, for one) surfaces it
+/// through `cover_fetch_url`. `None` means the current track has no art to show.
 #[cfg(feature = "art-decode")]
 fn cover_art_request_for(
   app: &App,
@@ -147,10 +127,6 @@ pub struct Driver {
   script_engine: Option<ScriptEngine>,
   #[cfg(any(feature = "audio-viz", feature = "audio-viz-cpal"))]
   audio_capture: viz_capture::VizCapture<audio::AudioCaptureManager>,
-  /// Previous tick's `is_streaming_active`, so a native session that ends can
-  /// push a final stopped state to MPRIS clients.
-  #[cfg(all(feature = "mpris", target_os = "linux"))]
-  prev_is_streaming_active: bool,
   /// Time since the system volume was last read (see `infra::audio::system_volume`).
   volume_poll_elapsed: std::time::Duration,
   #[cfg(feature = "discord-rpc")]
@@ -161,9 +137,6 @@ pub struct Driver {
   /// Last track the shared detector fired lyrics for, so the lookup re-fires
   /// only on an actual track change rather than every tick.
   last_track_identity: Option<TrackIdentity>,
-  /// The item and position the last tick saw, so "Up next" refreshes on every
-  /// playback transition, a repeated track included.
-  last_playback_mark: plan::PlaybackMark,
   /// Cache key (URL / file URI) of the cover art last requested, so the
   /// per-tick cover-art evaluation dispatches a fetch only when the resolved
   /// art changes.
@@ -171,26 +144,17 @@ pub struct Driver {
   last_cover_art_key: Option<String>,
   /// Throttle state for `last_session.yml` (see `plan::session_persist_action`):
   /// `last_session_save` spaces the periodic writes; `session_was_present`
-  /// lets a Some -> None transition (queue ended, switched to Spotify) clear
+  /// lets a Some -> None transition (the queue ended) clear
   /// the file so a stale session is never resurrected.
   last_session_save: Option<Instant>,
   session_was_present: bool,
 }
 
-/// The startup route's data fetch, gated on what the route needs.
+/// The startup route's data fetch.
 fn fetch_startup_route(app: &mut App) {
   let route = app.get_current_route().id.clone();
-  if !app.availability(route.startup_requirement()).is_available() {
-    return;
-  }
-  match route {
-    RouteId::RecentlyPlayed => app.dispatch(IoEvent::GetRecentlyPlayed),
-    RouteId::AlbumList => app.dispatch(IoEvent::GetCurrentUserSavedAlbums(None)),
-    RouteId::Artists => app.dispatch(IoEvent::GetFollowedArtists(None)),
-    RouteId::Podcasts => app.dispatch(IoEvent::GetCurrentUserSavedShows(None)),
-    RouteId::Stats => app.reload_stats(),
-    RouteId::Discover => app.fetch_discover(),
-    _ => {}
+  if route == RouteId::Stats {
+    app.reload_stats()
   }
 }
 
@@ -238,15 +202,12 @@ impl Driver {
       script_engine,
       #[cfg(any(feature = "audio-viz", feature = "audio-viz-cpal"))]
       audio_capture: viz_capture::VizCapture::new(),
-      #[cfg(all(feature = "mpris", target_os = "linux"))]
-      prev_is_streaming_active: false,
       #[cfg(feature = "discord-rpc")]
       discord_presence: presence::DiscordPresenceState::default(),
       #[cfg(all(feature = "mpris", target_os = "linux"))]
       mpris_state: presence::MprisState::default(),
       window_title: presence::WindowTitleState::default(),
       last_track_identity: None,
-      last_playback_mark: plan::PlaybackMark::default(),
       #[cfg(feature = "art-decode")]
       last_cover_art_key: None,
       last_session_save: None,
@@ -259,17 +220,6 @@ impl Driver {
   /// run inside a Tokio runtime: session persistence goes through
   /// `tokio::task::spawn_blocking`, which panics without one.
   pub fn tick(&mut self, app: &mut App, elapsed: Duration, env: TickEnv) {
-    #[cfg(all(feature = "mpris", target_os = "linux"))]
-    {
-      let current_is_streaming_active = app.is_streaming_active;
-      if self.prev_is_streaming_active && !current_is_streaming_active {
-        if let Some(ref mpris) = self.mpris_manager {
-          mpris.set_stopped();
-        }
-      }
-      self.prev_is_streaming_active = current_is_streaming_active;
-    }
-
     app.update_on_tick(elapsed);
 
     self.volume_poll_elapsed += elapsed;
@@ -279,9 +229,7 @@ impl Driver {
     }
     app.apply_system_volume();
 
-    app.flush_pending_api_seek();
     app.flush_pending_source_seek();
-    app.flush_pending_volume();
     app.flush_state_save(false);
 
     #[cfg(feature = "scripting")]
@@ -302,8 +250,7 @@ impl Driver {
     // Shared track-change detector. One place decides "the playing track
     // changed" off the source-agnostic snapshot, then drives BOTH lyrics
     // (every source) and cover art (cover-art feature) — so both light up
-    // for Spotify, local files, Subsonic, radio and YouTube through a single
-    // path.
+    // through a single path.
     let playing = {
       let snapshot = crate::infra::media_metadata::tracking_playback_snapshot(app);
 
@@ -316,12 +263,9 @@ impl Driver {
         app.view.lyrics_view.reset();
         match snapshot.as_ref() {
           Some(snapshot) => {
-            use crate::infra::media_metadata::PlaybackItemKind;
             // LRCLIB lookup by title + artist + duration. Source agnostic;
-            // radio (duration 0) simply resolves to "not found". Podcast
-            // episodes have no lyrics, so skip the lookup and show the
-            // not-found message rather than stale lyrics.
-            if snapshot.item_kind == PlaybackItemKind::Track {
+            // radio (duration 0) simply resolves to "not found".
+            {
               let title = snapshot.metadata.title.clone();
               // The identity latch keys on the joined display credit, but the
               // LRCLIB lookup needs the structured artist list so it can fall
@@ -332,14 +276,7 @@ impl Driver {
                 title,
                 artists,
                 snapshot.metadata.duration_ms as f64 / 1000.0,
-                snapshot.item_uri.as_deref(),
               );
-            } else {
-              app.desired_lyrics_identity = None;
-              app.set_lyrics(crate::core::app::LyricsStatus::NotFound, None, false);
-              app
-                .plugin_data_generations
-                .bump(crate::core::app::PluginDataKind::Lyrics);
             }
           }
           None => {
@@ -353,27 +290,11 @@ impl Driver {
         }
       }
 
-      // "Up next" follows every playback transition, including the same
-      // track starting again, which leaves the lyrics identity unchanged.
-      let mark = snapshot
-        .as_ref()
-        .map_or_else(plan::PlaybackMark::default, |snapshot| plan::PlaybackMark {
-          uri: snapshot.item_uri.clone(),
-          progress_ms: snapshot.progress_ms,
-        });
-      if plan::playback_transition(&self.last_playback_mark, &mark) {
-        app.request_up_next();
-      }
-      self.last_playback_mark = mark;
-      app.follow_up_next(snapshot.as_ref().and_then(|s| s.item_id.as_deref()));
-
       // Cover art is re-evaluated EVERY tick against the desired image key,
-      // NOT latched to the identity change. With native streaming the
-      // snapshot's `image_url` comes from the polled Spotify context, which
-      // catches up seconds *after* `native_track_info` flips the identity —
-      // an identity-latched fetch would fire once with the previous track's
-      // URL (or none at startup) and never see the real one, leaving the art
-      // stuck or missing until restart. Comparing against
+      // NOT latched to the identity change. A snapshot's `image_url` can catch
+      // up after the identity flips, so an identity-latched fetch would fire
+      // once with the previous track's URL (or none) and never see the real
+      // one, leaving the art stuck or missing until restart. Comparing against
       // `last_cover_art_key` keeps this a no-op on quiet ticks and fires
       // exactly once whenever the resolved art actually changes.
       #[cfg(feature = "art-decode")]
@@ -428,14 +349,6 @@ impl Driver {
         }
       }
 
-      let (is_track, item_id) = snapshot.as_ref().map_or((false, None), |snapshot| {
-        (
-          snapshot.item_kind == crate::infra::media_metadata::PlaybackItemKind::Track,
-          snapshot.item_id.as_deref(),
-        )
-      });
-      let track = plan::audio_analysis_track(app.spotify_connected, is_track, item_id);
-      app.sync_audio_analysis(track);
       snapshot
         .as_ref()
         .is_some_and(|snapshot| snapshot.is_playing)
@@ -703,10 +616,8 @@ impl Driver {
     // A radio session is published after its decoder is attached. An empty
     // sink then means the stream ended, unless the pump is retuning it.
 
-    // A decoded non-Spotify source owns the sink while its `*_playback` is
-    // `Some`. Drive `song_progress_ms` from its live player, and do NOT let
-    // the (paused) librespot position below clobber it. Music's position was
-    // set by `update_on_tick`.
+    // A decoded source owns the sink while its `*_playback` is
+    // `Some`. Drive `song_progress_ms` from its live player.
     #[allow(unused_mut)]
     let mut source_owns_playback = false;
     // The native queue slot owns the sink when playing a decoded track; read
@@ -717,20 +628,16 @@ impl Driver {
       source_owns_playback = true;
       app.song_progress_ms = d.player.position().as_millis();
     }
-    #[allow(unused_variables)]
-    let spotify_queue_slot = app.queue_now_is_spotify();
     #[cfg(feature = "youtube")]
-    if !spotify_queue_slot {
-      if let Some(youtube) = app.youtube_playback.as_ref() {
-        source_owns_playback = true;
-        let position_ms = youtube.player.position().as_millis();
-        app.song_progress_ms = position_ms;
-      }
+    if let Some(youtube) = app.youtube_playback.as_ref() {
+      source_owns_playback = true;
+      let position_ms = youtube.player.position().as_millis();
+      app.song_progress_ms = position_ms;
     }
 
-    // Persist the active non-Spotify session so it resumes on next launch.
+    // Persist the active session so it resumes on next launch.
     // Throttled to avoid churning the file every tick; a Some -> None
-    // transition (queue ended, or switched to Spotify) clears it instead.
+    // transition (the queue ended) clears it instead.
     let has_session = app.has_persistable_session();
     match plan::session_persist_action(
       has_session,
@@ -770,17 +677,10 @@ impl Driver {
 
     // Only the native position below reads the flag.
     let _ = source_owns_playback;
-    app.note_analysis_clock(playing, env.now);
-    if app.pitch_view_shows() {
-      app.step_pitch_levels(env.now, elapsed);
-    }
+    app.note_playing(playing);
 
-    // The terminal's pitch view draws Spotify's analysis, so its bars need no capture.
     #[cfg(any(feature = "audio-viz", feature = "audio-viz-cpal"))]
-    match env
-      .viz
-      .filter(|need| *need == VizNeed::Samples || !app.pitch_view_shows())
-    {
+    match env.viz {
       Some(need) => {
         // Built at the count we are about to ask for, so the first frame
         // does not immediately throw the fresh cavacore plan away. Samples
@@ -835,23 +735,15 @@ impl Driver {
   }
 
   /// The one-shot startup dispatch, fired by the frontend right after its
-  /// first frame: initial Spotify fetches, the startup route's data, the
-  /// persisted active source's sidebar data, and `--play-file`.
+  /// first frame: the startup route's data, the persisted active source's
+  /// sidebar data, and `--play-file`.
   pub fn dispatch_startup(&mut self, app: &mut App) {
-    // Spotify-only startup fetches: skip them entirely when launched against a
-    // free source with no Spotify session, so the network layer doesn't reject
-    // three events with "connect Spotify" status flashes on every launch.
-    if app.spotify_connected {
-      app.dispatch(IoEvent::GetCurrentPlayback);
-      app.dispatch(IoEvent::GetPlaylists);
-      app.dispatch(IoEvent::GetUser);
-    }
     // startup_route seeds the nav stack directly (App::new), bypassing the
     // handlers that normally fetch a screen's data on navigation — kick
     // off that fetch here or the screen renders empty until re-entered.
     // (Home needs nothing extra.)
     fetch_startup_route(app);
-    // A persisted non-Spotify active source needs its sidebar data loaded
+    // A persisted active source needs its sidebar data loaded
     // too (all of these are inert no-ops when the feature is off).
     app.load_source_sidebar(app.active_source);
     app.dispatch(IoEvent::FetchAnnouncements);
@@ -915,53 +807,29 @@ mod tests {
   use crate::core::app::ActiveBlock;
   use crate::core::user_config::UserConfig;
   use std::sync::mpsc::{channel, Receiver};
-  use std::time::SystemTime;
 
-  fn app_on(route: RouteId, block: ActiveBlock, connected: bool) -> (App, Receiver<IoEvent>) {
+  fn app_on(route: RouteId, block: ActiveBlock) -> (App, Receiver<IoEvent>) {
     let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), connected.then(SystemTime::now));
+    let mut app = App::new(tx, UserConfig::new());
     app.push_navigation_stack(route, block);
     (app, rx)
   }
 
   #[test]
-  fn a_spotify_track_uri_gives_a_lyrics_id() {
-    assert_eq!(
-      spotify_lyrics_id(Some("spotify:track:0DiWol3AO6WpXZgp0goxAV")).as_deref(),
-      Some("0DiWol3AO6WpXZgp0goxAV")
-    );
-  }
-
-  #[test]
-  fn local_files_episodes_and_other_sources_give_no_lyrics_id() {
-    for uri in [
-      Some("spotify:local:Daft+Punk:Discovery:One+More+Time:320"),
-      // What a native Spotify local file reports: the local URI behind the track prefix.
-      Some("spotify:track:spotify:local:Daft+Punk:Discovery:One+More+Time:320"),
-      Some("spotify:episode:4rOoJ6Egrf8K2IrywzwOMk"),
-      Some("file:///music/one-more-time.flac"),
-      Some("youtube:FGBhQbmPwH8"),
-      None,
-    ] {
-      assert_eq!(spotify_lyrics_id(uri), None, "{uri:?}");
-    }
-  }
-
-  #[test]
   fn a_track_change_fetches_lyrics_when_lyrics_are_on() {
-    let (mut app, rx) = app_on(RouteId::Home, ActiveBlock::Home, false);
+    let (mut app, rx) = app_on(RouteId::Home, ActiveBlock::Home);
 
-    request_track_lyrics(&mut app, "One".into(), vec!["Two".into()], 180.0, None);
+    request_track_lyrics(&mut app, "One".into(), vec!["Two".into()], 180.0);
 
     assert!(matches!(rx.try_recv(), Ok(IoEvent::GetLyrics(..))));
   }
 
   #[test]
   fn a_track_change_sends_no_lyrics_request_when_lyrics_are_off() {
-    let (mut app, rx) = app_on(RouteId::Home, ActiveBlock::Home, false);
+    let (mut app, rx) = app_on(RouteId::Home, ActiveBlock::Home);
     app.user_config.behavior.enable_lyrics = false;
 
-    request_track_lyrics(&mut app, "One".into(), vec!["Two".into()], 180.0, None);
+    request_track_lyrics(&mut app, "One".into(), vec!["Two".into()], 180.0);
 
     assert!(rx.try_recv().is_err());
     assert_eq!(
@@ -975,30 +843,8 @@ mod tests {
   }
 
   #[test]
-  fn a_spotify_startup_route_fetches_nothing_without_a_session() {
-    let (mut app, rx) = app_on(RouteId::AlbumList, ActiveBlock::AlbumList, false);
-
-    fetch_startup_route(&mut app);
-
-    assert!(!rx
-      .try_iter()
-      .any(|event| matches!(event, IoEvent::GetCurrentUserSavedAlbums(_))));
-  }
-
-  #[test]
-  fn a_spotify_startup_route_fetches_its_data_with_a_session() {
-    let (mut app, rx) = app_on(RouteId::AlbumList, ActiveBlock::AlbumList, true);
-
-    fetch_startup_route(&mut app);
-
-    assert!(rx
-      .try_iter()
-      .any(|event| matches!(event, IoEvent::GetCurrentUserSavedAlbums(_))));
-  }
-
-  #[test]
   fn the_stats_startup_route_loads_without_a_session() {
-    let (mut app, rx) = app_on(RouteId::Stats, ActiveBlock::Stats, false);
+    let (mut app, rx) = app_on(RouteId::Stats, ActiveBlock::Stats);
 
     fetch_startup_route(&mut app);
 
@@ -1006,16 +852,5 @@ mod tests {
     assert!(rx
       .try_iter()
       .any(|event| matches!(event, IoEvent::LoadListeningStats(_))));
-  }
-
-  #[test]
-  fn the_discover_startup_route_fetches_made_for_you_with_a_session() {
-    let (mut app, rx) = app_on(RouteId::Discover, ActiveBlock::Discover, true);
-
-    fetch_startup_route(&mut app);
-
-    assert!(rx
-      .try_iter()
-      .any(|event| matches!(event, IoEvent::GetMadeForYou)));
   }
 }

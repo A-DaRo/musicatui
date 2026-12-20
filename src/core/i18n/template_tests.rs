@@ -32,43 +32,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_TIME_中"]
     );
     check!(
-      "status_app.music_error",
-      strings.status.app.music_error("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.sync_source_not_compiled",
-      strings
-        .status
-        .infra
-        .sync_source_not_compiled("SENTINEL_SOURCE_中", "SENTINEL_FEATURE_中"),
-      ["SENTINEL_SOURCE_中", "SENTINEL_FEATURE_中"]
-    );
-    check!(
-      "status_infra.sync_source_unsupported",
-      strings
-        .status
-        .infra
-        .sync_source_unsupported("SENTINEL_SOURCE_中"),
-      ["SENTINEL_SOURCE_中"]
-    );
-    check!(
-      "status_infra.sync_source_unreachable",
-      strings
-        .status
-        .infra
-        .sync_source_unreachable("SENTINEL_SOURCE_中", "SENTINEL_ERROR_中"),
-      ["SENTINEL_SOURCE_中", "SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.search_query_unavailable",
-      strings
-        .status
-        .infra
-        .search_query_unavailable("SENTINEL_OPERATION_中"),
-      ["SENTINEL_OPERATION_中"]
-    );
-    check!(
       "screens.folder_tracks",
       strings.screens.folder_tracks("SENTINEL_NAME_中", 1),
       ["SENTINEL_NAME_中", "1"]
@@ -93,76 +56,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
         .infra
         .history_track_hits(1, "SENTINEL_DURATION_中"),
       ["1", "SENTINEL_DURATION_中"]
-    );
-    check!(
-      "status_infra.cast_no_answer",
-      strings.status.infra.cast_no_answer("SENTINEL_ADDRESS_中"),
-      ["SENTINEL_ADDRESS_中"]
-    );
-    check!(
-      "status_infra.cast_no_tls",
-      strings.status.infra.cast_no_tls("SENTINEL_ADDRESS_中"),
-      ["SENTINEL_ADDRESS_中"]
-    );
-    check!(
-      "status_infra.cast_message_size",
-      strings.status.infra.cast_message_size(9701),
-      ["9701"]
-    );
-    check!(
-      "status_infra.cast_no_reply",
-      strings.status.infra.cast_no_reply("SENTINEL_KIND_中"),
-      ["SENTINEL_KIND_中"]
-    );
-    check!(
-      "status_infra.cast_receiver_failed",
-      strings
-        .status
-        .infra
-        .cast_receiver_failed("SENTINEL_REASON_中"),
-      ["SENTINEL_REASON_中"]
-    );
-    check!(
-      "status_infra.cast_login_refused",
-      strings.status.infra.cast_login_refused("SENTINEL_REPLY_中"),
-      ["SENTINEL_REPLY_中"]
-    );
-    check!(
-      "status_infra.speaker_token_failed",
-      strings
-        .status
-        .infra
-        .speaker_token_failed("SENTINEL_STATUS_中", "SENTINEL_ERROR_中"),
-      ["SENTINEL_STATUS_中", "SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.speaker_token_unsupported",
-      strings
-        .status
-        .infra
-        .speaker_token_unsupported("SENTINEL_KIND_中"),
-      ["SENTINEL_KIND_中"]
-    );
-    check!(
-      "status_infra.speaker_login_refused",
-      strings
-        .status
-        .infra
-        .speaker_login_refused("SENTINEL_MESSAGE_中", "SENTINEL_ERROR_中"),
-      ["SENTINEL_MESSAGE_中", "SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.speaker_not_joined",
-      strings.status.infra.speaker_not_joined("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "status_infra.spotify_api_error",
-      strings
-        .status
-        .infra
-        .spotify_api_error("SENTINEL_STATUS_中", "SENTINEL_BODY_中"),
-      ["SENTINEL_STATUS_中", "SENTINEL_BODY_中"]
     );
     check!(
       "help.no_matches",
@@ -197,11 +90,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["9101"]
     );
     check!(
-      "onboarding.invalid_choice",
-      strings.onboarding.invalid_choice(9101),
-      ["9101"]
-    );
-    check!(
       "onboarding.config_save_failed",
       strings
         .onboarding
@@ -209,70 +97,9 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_PATH_中", "SENTINEL_ERROR_中"]
     );
     check!(
-      "onboarding.starting_source",
-      strings.onboarding.starting_source("SENTINEL_SOURCE_中"),
-      ["SENTINEL_SOURCE_中"]
-    );
-    check!(
       "onboarding.failed",
       strings.onboarding.failed("SENTINEL_ERROR_中"),
       ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "onboarding.qobuz_login_start_failed",
-      strings
-        .onboarding
-        .qobuz_login_start_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "onboarding.browser_open_failed",
-      strings.onboarding.browser_open_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "onboarding.qobuz_login_failed",
-      strings.onboarding.qobuz_login_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "onboarding.saved_anyway",
-      strings.onboarding.saved_anyway("SENTINEL_PATH_中"),
-      ["SENTINEL_PATH_中"]
-    );
-    check!(
-      "onboarding.ytdlp_found",
-      strings.onboarding.ytdlp_found("SENTINEL_VERSION_中"),
-      ["SENTINEL_VERSION_中"]
-    );
-    check!(
-      "onboarding.ytdlp_custom_path",
-      strings.onboarding.ytdlp_custom_path("SENTINEL_PATH_中"),
-      ["SENTINEL_PATH_中"]
-    );
-    check!(
-      "onboarding.local_music_path",
-      strings.onboarding.local_music_path("SENTINEL_PATH_中"),
-      ["SENTINEL_PATH_中"]
-    );
-    check!(
-      "onboarding.change_local_music_path",
-      strings
-        .onboarding
-        .change_local_music_path("SENTINEL_PATH_中"),
-      ["SENTINEL_PATH_中"]
-    );
-    check!(
-      "onboarding.set_local_music_path",
-      strings.onboarding.set_local_music_path("SENTINEL_PATH_中"),
-      ["SENTINEL_PATH_中"]
-    );
-    check!(
-      "onboarding.spotify_login",
-      strings
-        .onboarding
-        .spotify_login("SENTINEL_URL_中", "SENTINEL_CODE_中"),
-      ["SENTINEL_URL_中", "SENTINEL_CODE_中"]
     );
     check!(
       "popups.resume",
@@ -310,13 +137,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_TRACK_中"]
     );
     check!(
-      "popups.collaborative_playlist",
-      strings
-        .popups
-        .collaborative_playlist("SENTINEL_NAME_中", "SENTINEL_OWNER_中"),
-      ["SENTINEL_NAME_中", "SENTINEL_OWNER_中"]
-    );
-    check!(
       "popups.playlist_picker_controls",
       strings
         .popups
@@ -334,18 +154,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       "popups.no_matching_playlists",
       strings.popups.no_matching_playlists("SENTINEL_QUERY_中"),
       ["SENTINEL_QUERY_中"]
-    );
-    check!(
-      "popups.mirror_onto",
-      strings.popups.mirror_onto("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "popups.mirror_picker_controls",
-      strings
-        .popups
-        .mirror_picker_controls("SENTINEL_DOWN_中", "SENTINEL_UP_中"),
-      ["SENTINEL_DOWN_中", "SENTINEL_UP_中"]
     );
     check!(
       "popups.announcement_more",
@@ -373,49 +181,13 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["9106"]
     );
     check!(
-      "popups.party_code_length",
-      strings.popups.party_code_length(9101),
-      ["9101"]
-    );
-    check!(
-      "popups.party_name_length",
-      strings.popups.party_name_length(9101),
-      ["9101"]
-    );
-    check!("popups.listeners", strings.popups.listeners(9101), ["9101"]);
-    check!(
-      "popups.add_tracks_title",
-      strings.popups.add_tracks_title("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "popups.added_tracks_title",
-      strings.popups.added_tracks_title(9101),
-      ["9101"]
-    );
-    check!(
-      "screens.type_key",
-      strings.screens.type_key("SENTINEL_KEY_中"),
-      ["SENTINEL_KEY_中"]
-    );
-    check!(
       "screens.folder_tracks",
       strings.screens.folder_tracks("SENTINEL_NAME_中", 9102),
       ["SENTINEL_NAME_中", "9102"]
     );
     check!(
-      "screens.artist_top_tracks",
-      strings.screens.artist_top_tracks("SENTINEL_ARTIST_中"),
-      ["SENTINEL_ARTIST_中"]
-    );
-    check!(
       "screens.songs_searching",
       strings.screens.songs_searching("SENTINEL_QUERY_中"),
-      ["SENTINEL_QUERY_中"]
-    );
-    check!(
-      "screens.songs_filtered",
-      strings.screens.songs_filtered("SENTINEL_QUERY_中"),
       ["SENTINEL_QUERY_中"]
     );
     check!(
@@ -535,153 +307,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_KEY_中"]
     );
     check!(
-      "screens.ready_status",
-      strings.screens.ready_status(
-        "SENTINEL_DEVICE_中",
-        "SENTINEL_SHUFFLE_中",
-        "SENTINEL_REPEAT_中",
-        "SENTINEL_VOLUME_中"
-      ),
-      [
-        "SENTINEL_DEVICE_中",
-        "SENTINEL_SHUFFLE_中",
-        "SENTINEL_REPEAT_中",
-        "SENTINEL_VOLUME_中"
-      ]
-    );
-    check!(
-      "screens.title_by_artist",
-      strings
-        .screens
-        .title_by_artist("SENTINEL_TITLE_中", "SENTINEL_ARTIST_中"),
-      ["SENTINEL_TITLE_中", "SENTINEL_ARTIST_中"]
-    );
-    check!(
-      "screens.recommendations_song",
-      strings.screens.recommendations_song("SENTINEL_SEED_中"),
-      ["SENTINEL_SEED_中"]
-    );
-    check!(
-      "screens.recommendations_artist",
-      strings.screens.recommendations_artist("SENTINEL_SEED_中"),
-      ["SENTINEL_SEED_中"]
-    );
-    check!(
-      "screens.sync_search_failed",
-      strings.screens.sync_search_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "screens.sync_link_row",
-      strings.screens.sync_link_row(
-        "SENTINEL_NAME_中",
-        "SENTINEL_SOURCE_中",
-        "SENTINEL_MIRRORS_中",
-        9104
-      ),
-      [
-        "SENTINEL_NAME_中",
-        "SENTINEL_SOURCE_中",
-        "SENTINEL_MIRRORS_中",
-        "9104"
-      ]
-    );
-    check!(
-      "screens.sync_mirror_detail",
-      strings
-        .screens
-        .sync_mirror_detail("SENTINEL_SOURCE_中", 9102, 9103, "SENTINEL_LAST_RUN_中"),
-      ["SENTINEL_SOURCE_中", "9102", "9103", "SENTINEL_LAST_RUN_中"]
-    );
-    check!(
-      "screens.sync_last_run",
-      strings.screens.sync_last_run("SENTINEL_REPORT_中"),
-      ["SENTINEL_REPORT_中"]
-    );
-    check!(
-      "screens.sync_run_totals",
-      strings
-        .screens
-        .sync_run_totals("SENTINEL_NAME_中", 9102, 9103, 9104),
-      ["SENTINEL_NAME_中", "9102", "9103", "9104"]
-    );
-    check!(
-      "screens.sync_run_skipped",
-      strings
-        .screens
-        .sync_run_skipped("SENTINEL_NAME_中", "SENTINEL_REASON_中"),
-      ["SENTINEL_NAME_中", "SENTINEL_REASON_中"]
-    );
-    check!(
-      "screens.sync_run_failed",
-      strings
-        .screens
-        .sync_run_failed("SENTINEL_NAME_中", "SENTINEL_REASON_中"),
-      ["SENTINEL_NAME_中", "SENTINEL_REASON_中"]
-    );
-    check!(
-      "screens.dj_using",
-      strings.screens.dj_using("SENTINEL_LABEL_中"),
-      ["SENTINEL_LABEL_中"]
-    );
-    check!(
-      "screens.dj_change_model",
-      strings.screens.dj_change_model("SENTINEL_KEY_中"),
-      ["SENTINEL_KEY_中"]
-    );
-    check!(
-      "screens.dj_thinking_step",
-      strings
-        .screens
-        .dj_thinking_step("SENTINEL_STEP_中", "SENTINEL_TOTAL_中"),
-      ["SENTINEL_STEP_中", "SENTINEL_TOTAL_中"]
-    );
-    check!(
-      "screens.dj_endpoint_hint",
-      strings.screens.dj_endpoint_hint("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "screens.dj_provider_model_hint",
-      strings.screens.dj_provider_model_hint("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "screens.dj_for_backend",
-      strings.screens.dj_for_backend("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "screens.more_below",
-      strings.screens.more_below(9101),
-      ["9101"]
-    );
-    check!(
-      "screens.more_above",
-      strings.screens.more_above(9101),
-      ["9101"]
-    );
-    check!(
-      "screens.more_above_below",
-      strings.screens.more_above_below(9101, 9102),
-      ["9101", "9102"]
-    );
-    check!(
-      "screens.minor_key",
-      strings.screens.minor_key("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "screens.major_key",
-      strings.screens.major_key("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "screens.log_location",
-      strings.screens.log_location("SENTINEL_PATH_中"),
-      ["SENTINEL_PATH_中"]
-    );
-    check!(
       "settings.effective_key",
       strings
         .settings
@@ -747,11 +372,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_NAME_中"]
     );
     check!(
-      "settings.invalid_delay",
-      strings.settings.invalid_delay("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
       "settings.invalid_color",
       strings.settings.invalid_color("SENTINEL_ERROR_中"),
       ["SENTINEL_ERROR_中"]
@@ -774,26 +394,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_KEY_中", "SENTINEL_ACTION_中"]
     );
     check!(
-      "status_app.audio_backend_failed",
-      strings.status.app.audio_backend_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_app.playlist_pinned",
-      strings.status.app.playlist_pinned("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "status_app.playlist_unpinned",
-      strings.status.app.playlist_unpinned("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "status_app.playlist_pin_limit",
-      strings.status.app.playlist_pin_limit(9101),
-      ["9101"]
-    );
-    check!(
       "status_app.friend_code_copied",
       strings.status.app.friend_code_copied("SENTINEL_CODE_中"),
       ["SENTINEL_CODE_中"]
@@ -802,60 +402,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       "status_app.link_copied",
       strings.status.app.link_copied("SENTINEL_URL_中"),
       ["SENTINEL_URL_中"]
-    );
-    check!(
-      "status_app.sync_hint",
-      strings.status.app.sync_hint("SENTINEL_HINT_中"),
-      ["SENTINEL_HINT_中"]
-    );
-    check!(
-      "status_app.mirroring",
-      strings
-        .status
-        .app
-        .mirroring("SENTINEL_NAME_中", "SENTINEL_SOURCE_中"),
-      ["SENTINEL_NAME_中", "SENTINEL_SOURCE_中"]
-    );
-    check!(
-      "status_app.radio_favorited",
-      strings.status.app.radio_favorited("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "status_app.radio_already_favorited",
-      strings
-        .status
-        .app
-        .radio_already_favorited("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "status_app.radio_favorite_failed",
-      strings
-        .status
-        .app
-        .radio_favorite_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_app.radio_configured",
-      strings.status.app.radio_configured("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "status_app.radio_removed",
-      strings.status.app.radio_removed("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "status_app.radio_not_favorited",
-      strings.status.app.radio_not_favorited("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "status_app.radio_remove_failed",
-      strings.status.app.radio_remove_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
     );
     check!(
       "status_app.state_save_failed",
@@ -888,36 +434,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_PATH_中"]
     );
     check!(
-      "status_app.dj_shift_dropped",
-      strings.status.app.dj_shift_dropped(9101),
-      ["9101"]
-    );
-    check!(
-      "status_app.dj_brain",
-      strings.status.app.dj_brain("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "status_app.dj_brain_not_ready",
-      strings.status.app.dj_brain_not_ready("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "status_app.dj_save_failed",
-      strings.status.app.dj_save_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_app.playlist_searching",
-      strings.status.app.playlist_searching("SENTINEL_QUERY_中"),
-      ["SENTINEL_QUERY_中"]
-    );
-    check!(
-      "status_app.switching_device",
-      strings.status.app.switching_device("SENTINEL_DEVICE_中"),
-      ["SENTINEL_DEVICE_中"]
-    );
-    check!(
       "status_app.source_selected",
       strings.status.app.source_selected("SENTINEL_SOURCE_中"),
       ["SENTINEL_SOURCE_中"]
@@ -936,14 +452,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_URL_中"]
     );
     check!(
-      "status_app.like_source_unavailable",
-      strings
-        .status
-        .app
-        .like_source_unavailable("SENTINEL_SOURCE_中"),
-      ["SENTINEL_SOURCE_中"]
-    );
-    check!(
       "status_app.search_source_unavailable",
       strings
         .status
@@ -957,11 +465,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_DETAILS_中"]
     );
     check!(
-      "status_app.visualizer_config",
-      strings.status.app.visualizer_config("SENTINEL_PROBLEM_中"),
-      ["SENTINEL_PROBLEM_中"]
-    );
-    check!(
       "status_app.pane_nothing_to_detach",
       strings.status.app.pane_nothing_to_detach("SENTINEL_KEY_中"),
       ["SENTINEL_KEY_中"]
@@ -972,70 +475,8 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_KEY_中"]
     );
     check!(
-      "status_infra.local_uri_invalid",
-      strings.status.infra.local_uri_invalid("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.local_play_failed",
-      strings.status.infra.local_play_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.local_task_failed",
-      strings.status.infra.local_task_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.local_audio_unavailable",
-      strings
-        .status
-        .infra
-        .local_audio_unavailable("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
       "status_infra.audio_init_failed",
       strings.status.infra.audio_init_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.local_scan_failed",
-      strings.status.infra.local_scan_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.local_scan_task_failed",
-      strings
-        .status
-        .infra
-        .local_scan_task_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.local_read_failed",
-      strings.status.infra.local_read_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.local_tracks_scan_failed",
-      strings
-        .status
-        .infra
-        .local_tracks_scan_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.local_exhausted",
-      strings.status.infra.local_exhausted("SENTINEL_MESSAGE_中"),
-      ["SENTINEL_MESSAGE_中"]
-    );
-    check!(
-      "status_infra.subsonic_audio_unavailable",
-      strings
-        .status
-        .infra
-        .subsonic_audio_unavailable("SENTINEL_ERROR_中"),
       ["SENTINEL_ERROR_中"]
     );
     check!(
@@ -1045,98 +486,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
         .infra
         .youtube_audio_unavailable("SENTINEL_ERROR_中"),
       ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.radio_audio_unavailable",
-      strings
-        .status
-        .infra
-        .radio_audio_unavailable("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.qobuz_audio_unavailable",
-      strings
-        .status
-        .infra
-        .qobuz_audio_unavailable("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.subsonic_playlists_failed",
-      strings
-        .status
-        .infra
-        .subsonic_playlists_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.subsonic_playlist_failed",
-      strings
-        .status
-        .infra
-        .subsonic_playlist_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.subsonic_search_failed",
-      strings
-        .status
-        .infra
-        .subsonic_search_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.subsonic_download_failed",
-      strings
-        .status
-        .infra
-        .subsonic_download_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.subsonic_play_failed",
-      strings
-        .status
-        .infra
-        .subsonic_play_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.subsonic_task_failed",
-      strings
-        .status
-        .infra
-        .subsonic_task_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.radio_search_failed",
-      strings
-        .status
-        .infra
-        .radio_search_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.radio_open_failed",
-      strings.status.infra.radio_open_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.radio_play_failed",
-      strings.status.infra.radio_play_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.radio_task_failed",
-      strings.status.infra.radio_task_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.radio_playing",
-      strings.status.infra.radio_playing("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
     );
     check!(
       "status_infra.youtube_search_failed",
@@ -1152,14 +501,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
         .status
         .infra
         .youtube_playlists_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.youtube_create_failed",
-      strings
-        .status
-        .infra
-        .youtube_create_failed("SENTINEL_ERROR_中"),
       ["SENTINEL_ERROR_中"]
     );
     check!(
@@ -1208,11 +549,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_ERROR_中"]
     );
     check!(
-      "status_infra.youtube_created",
-      strings.status.infra.youtube_created("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
       "status_infra.youtube_deleted",
       strings.status.infra.youtube_deleted("SENTINEL_NAME_中"),
       ["SENTINEL_NAME_中"]
@@ -1252,50 +588,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_ERROR_中"]
     );
     check!(
-      "status_infra.qobuz_login_url",
-      strings.status.infra.qobuz_login_url("SENTINEL_URL_中"),
-      ["SENTINEL_URL_中"]
-    );
-    check!(
-      "status_infra.qobuz_login_failed",
-      strings.status.infra.qobuz_login_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.qobuz_operation_failed",
-      strings
-        .status
-        .infra
-        .qobuz_operation_failed("SENTINEL_STEP_中", "SENTINEL_ERROR_中"),
-      ["SENTINEL_STEP_中", "SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.music_loading",
-      strings.status.infra.music_loading(9101, 9102),
-      ["9101", "9102"]
-    );
-    check!(
-      "status_infra.music_loaded",
-      strings.status.infra.music_loaded(9101),
-      ["9101"]
-    );
-    check!(
-      "status_infra.music_launch_failed",
-      strings
-        .status
-        .infra
-        .music_launch_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.music_status_unavailable",
-      strings
-        .status
-        .infra
-        .music_status_unavailable("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
       "status_infra.source_playback_unavailable",
       strings
         .status
@@ -1312,27 +604,11 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_SOURCE_中", "SENTINEL_ERROR_中"]
     );
     check!(
-      "status_infra.queue_skip_disconnected",
-      strings
-        .status
-        .infra
-        .queue_skip_disconnected("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
       "status_infra.queue_play_failed",
       strings
         .status
         .infra
         .queue_play_failed("SENTINEL_NAME_中", "SENTINEL_ERROR_中"),
-      ["SENTINEL_NAME_中", "SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.queue_restore_failed",
-      strings
-        .status
-        .infra
-        .queue_restore_failed("SENTINEL_NAME_中", "SENTINEL_ERROR_中"),
       ["SENTINEL_NAME_中", "SENTINEL_ERROR_中"]
     );
     check!(
@@ -1349,27 +625,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_ERROR_中"]
     );
     check!(
-      "status_infra.spotify_login_failed",
-      strings
-        .status
-        .infra
-        .spotify_login_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.spotify_rate_wait",
-      strings.status.infra.spotify_rate_wait(9101),
-      ["9101"]
-    );
-    check!(
-      "status_infra.spotify_pair",
-      strings
-        .status
-        .infra
-        .spotify_pair("SENTINEL_URL_中", "SENTINEL_CODE_中"),
-      ["SENTINEL_URL_中", "SENTINEL_CODE_中"]
-    );
-    check!(
       "status_infra.recap_created",
       strings.status.infra.recap_created("SENTINEL_PATH_中", 9102),
       ["SENTINEL_PATH_中", "9102"]
@@ -1383,141 +638,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       "status_infra.recap_failed",
       strings.status.infra.recap_failed("SENTINEL_ERROR_中"),
       ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.party_start_failed",
-      strings.status.infra.party_start_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.party_join_failed",
-      strings.status.infra.party_join_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.party_error",
-      strings.status.infra.party_error("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.party_joined",
-      strings.status.infra.party_joined("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "status_infra.party_left",
-      strings.status.infra.party_left("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "status_infra.native_nothing_to_resume",
-      strings
-        .status
-        .infra
-        .native_nothing_to_resume("SENTINEL_DEVICE_中"),
-      ["SENTINEL_DEVICE_中"]
-    );
-    check!(
-      "status_infra.native_start_failed",
-      strings
-        .status
-        .infra
-        .native_start_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.native_shuffle_failed",
-      strings
-        .status
-        .infra
-        .native_shuffle_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.native_resume_failed",
-      strings
-        .status
-        .infra
-        .native_resume_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.shuffle_capped",
-      strings.status.infra.shuffle_capped(9101),
-      ["9101"]
-    );
-    check!(
-      "status_infra.soloist_missing",
-      strings.status.infra.soloist_missing("SENTINEL_PATH_中"),
-      ["SENTINEL_PATH_中"]
-    );
-    check!(
-      "status_infra.soloist_not_executable",
-      strings
-        .status
-        .infra
-        .soloist_not_executable("SENTINEL_PATH_中"),
-      ["SENTINEL_PATH_中"]
-    );
-    check!(
-      "status_infra.soloist_start_failed",
-      strings
-        .status
-        .infra
-        .soloist_start_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.soloist_downloading",
-      strings.status.infra.soloist_downloading(87),
-      ["87"]
-    );
-    check!(
-      "status_infra.soloist_download_failed",
-      strings
-        .status
-        .infra
-        .soloist_download_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.soloist_key_save_failed",
-      strings
-        .status
-        .infra
-        .soloist_key_save_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.soloist_key_missing",
-      strings.status.infra.soloist_key_missing("SENTINEL_PATH_中"),
-      ["SENTINEL_PATH_中"]
-    );
-    check!(
-      "status_infra.soloist_expires_soon",
-      strings
-        .status
-        .infra
-        .soloist_expires_soon(9101, "SENTINEL_UNIT_中"),
-      ["9101", "SENTINEL_UNIT_中"]
-    );
-    check!(
-      "status_infra.soloist_streams",
-      strings.status.infra.soloist_streams("SENTINEL_QUALITY_中"),
-      ["SENTINEL_QUALITY_中"]
-    );
-    check!(
-      "status_infra.soloist_lossy_hint",
-      strings
-        .status
-        .infra
-        .soloist_lossy_hint("SENTINEL_QUALITY_中"),
-      ["SENTINEL_QUALITY_中"]
-    );
-    check!(
-      "status_infra.soloist_dropped",
-      strings.status.infra.soloist_dropped("SENTINEL_QUALITY_中"),
-      ["SENTINEL_QUALITY_中"]
     );
     check!(
       "status_infra.friend_added_code",
@@ -1538,102 +658,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_ERROR_中"]
     );
     check!(
-      "status_infra.liked_check_failed",
-      strings.status.infra.liked_check_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.playlist_search_scope",
-      strings.status.infra.playlist_search_scope(9101),
-      ["9101"]
-    );
-    check!(
-      "status_infra.playlist_search_matches",
-      strings
-        .status
-        .infra
-        .playlist_search_matches(9101, "SENTINEL_QUERY_中", "SENTINEL_SCOPE_中"),
-      ["9101", "SENTINEL_QUERY_中", "SENTINEL_SCOPE_中"]
-    );
-    check!(
-      "status_infra.playlist_added_named",
-      strings
-        .status
-        .infra
-        .playlist_added_named("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "status_infra.playlist_created",
-      strings.status.infra.playlist_created("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "status_infra.native_recovery_dropped",
-      strings
-        .status
-        .infra
-        .native_recovery_dropped("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.native_recovery_failed",
-      strings
-        .status
-        .infra
-        .native_recovery_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.sync_failed",
-      strings.status.infra.sync_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.sync_link_failed",
-      strings.status.infra.sync_link_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.sync_remove_failed",
-      strings.status.infra.sync_remove_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.sync_summary",
-      strings
-        .status
-        .infra
-        .sync_summary("SENTINEL_DRY_中", 9102, 9103, 9104),
-      ["SENTINEL_DRY_中", "9102", "9103", "9104"]
-    );
-    check!(
-      "status_infra.sync_using_playlist",
-      strings
-        .status
-        .infra
-        .sync_using_playlist("SENTINEL_SOURCE_中", "SENTINEL_NAME_中"),
-      ["SENTINEL_SOURCE_中", "SENTINEL_NAME_中"]
-    );
-    check!(
-      "status_infra.sync_progress",
-      strings
-        .status
-        .infra
-        .sync_progress("SENTINEL_NAME_中", 9102, 9103),
-      ["SENTINEL_NAME_中", "9102", "9103"]
-    );
-    check!(
-      "status_infra.dj_indexed",
-      strings.status.infra.dj_indexed(9101, 9102),
-      ["9101", "9102"]
-    );
-    check!(
-      "status_infra.dj_index_capped",
-      strings.status.infra.dj_index_capped(9101),
-      ["9101"]
-    );
-    check!(
       "status_infra.dj_queued",
       strings.status.infra.dj_queued(9101),
       ["9101"]
@@ -1641,11 +665,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
     check!(
       "status_infra.dj_not_found",
       strings.status.infra.dj_not_found(9101),
-      ["9101"]
-    );
-    check!(
-      "status_infra.dj_owned",
-      strings.status.infra.dj_owned(9101),
       ["9101"]
     );
     check!(
@@ -1657,32 +676,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       "status_infra.dj_status",
       strings.status.infra.dj_status("SENTINEL_SUMMARY_中"),
       ["SENTINEL_SUMMARY_中"]
-    );
-    check!(
-      "status_infra.dj_library_failed",
-      strings.status.infra.dj_library_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.dj_error",
-      strings
-        .status
-        .infra
-        .dj_error("SENTINEL_BACKEND_中", "SENTINEL_ERROR_中"),
-      ["SENTINEL_BACKEND_中", "SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.dj_auto_queue_stopped",
-      strings
-        .status
-        .infra
-        .dj_auto_queue_stopped(9101, "SENTINEL_REASON_中"),
-      ["9101", "SENTINEL_REASON_中"]
-    );
-    check!(
-      "status_infra.dj_steps_exhausted",
-      strings.status.infra.dj_steps_exhausted(9101),
-      ["9101"]
     );
     check!(
       "status_infra.history_plays",
@@ -1711,45 +704,9 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["9101", "9102"]
     );
     check!(
-      "status_infra.setup_no_api_key",
-      strings.status.infra.setup_no_api_key("SENTINEL_AGENT_中"),
-      ["SENTINEL_AGENT_中"]
-    );
-    check!(
-      "status_infra.setup_keep_command",
-      strings
-        .status
-        .infra
-        .setup_keep_command("SENTINEL_COMMAND_中"),
-      ["SENTINEL_COMMAND_中"]
-    );
-    check!(
-      "status_infra.setup_needs_key",
-      strings.status.infra.setup_needs_key("SENTINEL_VARIABLE_中"),
-      ["SENTINEL_VARIABLE_中"]
-    );
-    check!(
-      "status_infra.setup_builtin_default",
-      strings
-        .status
-        .infra
-        .setup_builtin_default("SENTINEL_MODEL_中"),
-      ["SENTINEL_MODEL_中"]
-    );
-    check!(
       "status_infra.mcp_status",
       strings.status.infra.mcp_status("SENTINEL_MESSAGE_中"),
       ["SENTINEL_MESSAGE_中"]
-    );
-    check!(
-      "status_infra.network_error",
-      strings.status.infra.network_error("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.network_rate_error",
-      strings.status.infra.network_rate_error("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
     );
     check!(
       "status_infra.monthly_recap_ready",
@@ -1786,36 +743,12 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_ERROR_中"]
     );
     check!(
-      "status_runtime.saved_device_unavailable",
-      strings
-        .status
-        .runtime
-        .saved_device_unavailable("SENTINEL_DEVICE_中"),
-      ["SENTINEL_DEVICE_中"]
-    );
-    check!(
       "status_runtime.feature_missing",
       strings
         .status
         .runtime
         .feature_missing("SENTINEL_FEATURE_中"),
       ["SENTINEL_FEATURE_中"]
-    );
-    check!(
-      "status_runtime.spotify_login_failed",
-      strings
-        .status
-        .runtime
-        .spotify_login_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_runtime.native_start_failed",
-      strings
-        .status
-        .runtime
-        .native_start_failed("SENTINEL_KEY_中"),
-      ["SENTINEL_KEY_中"]
     );
     check!(
       "tools.brief_now",
@@ -1833,11 +766,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_NAMES_中"]
     );
     check!(
-      "tools.queue_owned",
-      strings.status.tools.queue_owned("SENTINEL_NAMES_中"),
-      ["SENTINEL_NAMES_中"]
-    );
-    check!(
       "tools.queue_duplicate",
       strings.status.tools.queue_duplicate("SENTINEL_NAMES_中"),
       ["SENTINEL_NAMES_中"]
@@ -1845,11 +773,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
     check!(
       "tools.none_found",
       strings.status.tools.none_found("SENTINEL_NAMES_中"),
-      ["SENTINEL_NAMES_中"]
-    );
-    check!(
-      "tools.none_owned",
-      strings.status.tools.none_owned("SENTINEL_NAMES_中"),
       ["SENTINEL_NAMES_中"]
     );
     check!(
@@ -1866,59 +789,8 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_VIBE_中", "SENTINEL_EFFECT_中"]
     );
     check!(
-      "tools.creating",
-      strings.status.tools.creating("SENTINEL_NAME_中", 9102),
-      ["SENTINEL_NAME_中", "9102"]
-    );
-    check!(
-      "tools.adding",
-      strings.status.tools.adding(9101, "SENTINEL_PLAYLIST_中"),
-      ["9101", "SENTINEL_PLAYLIST_中"]
-    );
-    check!(
-      "tools.removing",
-      strings
-        .status
-        .tools
-        .removing("SENTINEL_URI_中", 9102, "SENTINEL_PLAYLIST_中"),
-      ["SENTINEL_URI_中", "9102", "SENTINEL_PLAYLIST_中"]
-    );
-    check!(
-      "tools.following",
-      strings.status.tools.following("SENTINEL_ARTIST_中"),
-      ["SENTINEL_ARTIST_中"]
-    );
-    check!(
-      "tools.unfollowing",
-      strings.status.tools.unfollowing("SENTINEL_ARTIST_中"),
-      ["SENTINEL_ARTIST_中"]
-    );
-    check!(
-      "tools.transfer",
-      strings.status.tools.transfer("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "tools.liking",
-      strings.status.tools.liking(9101, 9102),
-      ["9101", "9102"]
-    );
-    check!(
-      "tools.unliking",
-      strings.status.tools.unliking(9101, 9102),
-      ["9101", "9102"]
-    );
-    check!(
       "tools.search_failed",
       strings.status.tools.search_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "tools.queue_filter_failed",
-      strings
-        .status
-        .tools
-        .queue_filter_failed("SENTINEL_ERROR_中"),
       ["SENTINEL_ERROR_中"]
     );
     check!(
@@ -1938,21 +810,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       "tools.no_tracks",
       strings.status.tools.no_tracks("SENTINEL_QUERY_中"),
       ["SENTINEL_QUERY_中"]
-    );
-    check!(
-      "tools.found_track",
-      strings.status.tools.found_track(
-        "SENTINEL_NAME_中",
-        "SENTINEL_ARTISTS_中",
-        "SENTINEL_URI_中",
-        "SENTINEL_OWNED_中"
-      ),
-      [
-        "SENTINEL_NAME_中",
-        "SENTINEL_ARTISTS_中",
-        "SENTINEL_URI_中",
-        "SENTINEL_OWNED_中"
-      ]
     );
     check!("tools.queued", strings.status.tools.queued(9101), ["9101"]);
     check!(
@@ -1974,22 +831,12 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_URI_中"]
     );
     check!(
-      "tools.play_started",
-      strings.status.tools.play_started("SENTINEL_LABEL_中"),
-      ["SENTINEL_LABEL_中"]
-    );
-    check!(
       "tools.missing_feature",
       strings
         .status
         .tools
         .missing_feature("SENTINEL_FEATURE_中", "SENTINEL_URI_中"),
       ["SENTINEL_FEATURE_中", "SENTINEL_URI_中"]
-    );
-    check!(
-      "tools.missing_track",
-      strings.status.tools.missing_track("SENTINEL_URI_中"),
-      ["SENTINEL_URI_中"]
     );
     check!(
       "tools.history_failed",
@@ -2021,23 +868,8 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_PERIOD_中", "9102"]
     );
     check!(
-      "tools.uneditable",
-      strings.status.tools.uneditable("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
       "tools.nothing_queued",
       strings.status.tools.nothing_queued("SENTINEL_DETAIL_中"),
-      ["SENTINEL_DETAIL_中"]
-    );
-    check!(
-      "tools.unknown_tool",
-      strings.status.tools.unknown_tool("SENTINEL_NAME_中"),
-      ["SENTINEL_NAME_中"]
-    );
-    check!(
-      "tools.invalid_arguments",
-      strings.status.tools.invalid_arguments("SENTINEL_DETAIL_中"),
       ["SENTINEL_DETAIL_中"]
     );
   }
@@ -2069,29 +901,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
     covered, declared,
     "add a sentinel call for each typed template helper"
   );
-}
-
-#[test]
-fn dj_shutdown_messages_keep_existing_terminal_punctuation() {
-  for (strings, reason, expected) in [
-    (
-      &EN,
-      "usage limit reached! \n",
-      "DJ auto-queue stopped after 5 failed refills. usage limit reached! Re-enable auto-queue to try again.",
-    ),
-    (
-      &ZH_HANS,
-      "usage limit reached！ \n",
-      "DJ 自动补充队列连续 5 次失败，已关闭。usage limit reached！请重新开启自动补充队列以重试。",
-    ),
-    (
-      &ZH_HANT,
-      "usage limit reached！ \n",
-      "DJ 自動補充佇列連續 5 次失敗，已關閉。usage limit reached！請重新開啟自動補充佇列以重試。",
-    ),
-  ] {
-    assert_eq!(strings.status.infra.dj_auto_queue_stopped(5, reason), expected);
-  }
 }
 
 #[test]

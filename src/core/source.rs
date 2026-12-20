@@ -1,27 +1,18 @@
-//! Capability-based media-source traits — the seam for the multi-source refactor.
+//! Capability-based media-source traits.
 //!
-//! A source is addressed by its URI **scheme** (`spotify:`, `file:`, `subsonic:`),
-//! mirroring Mopidy's proven dispatch model. [`MediaSource`] is the required
-//! minimum every source implements; the remaining traits are optional
-//! capabilities discovered at runtime, so the UI can light up per source (e.g.
-//! a source without [`LibraryProvider`] shows no "liked songs" tab).
+//! A source is addressed by its URI **scheme** (`youtube:`, `soundcloud:`,
+//! `bandcamp:`). [`MediaSource`] is the required minimum every source
+//! implements; [`Searcher`] and [`PlaylistWriter`] are optional capabilities
+//! discovered at runtime, so the UI can light up per source. All methods speak
+//! the domain types from [`crate::core::plugin_api`].
 //!
-//! These are definitions only — implementations land in later slices
-//! (`SpotifySource` over the existing `Network`, then `infra/local/` and
-//! `infra/subsonic/`). All methods speak the domain types from
-//! [`crate::core::plugin_api`]; rspotify types never appear here.
-//!
-//! **Dispatch.** These use native `async fn` in traits (matching the existing
-//! `PlaybackNetwork` convention), which is *not* `dyn`-compatible. The planned
-//! by-scheme routing therefore dispatches over a **closed enum** of concrete
-//! sources (one variant per backend), matching on `scheme()` — not
-//! `Box<dyn MediaSource>`. If open/plugin-provided sources are ever needed, add
-//! the `async-trait` crate at that point rather than reaching for `dyn` here.
+//! These use native `async fn` in traits, which is *not* `dyn`-compatible, so
+//! routing by scheme dispatches over a closed enum of concrete sources rather
+//! than `Box<dyn MediaSource>`.
 
-// No implementors in the binary yet; the multi-source slices wire these up.
 #![allow(dead_code)]
 
-use crate::core::plugin_api::{AlbumInfo, ArtistInfo, PlaylistInfo, SearchResults, TrackInfo};
+use crate::core::plugin_api::{PlaylistInfo, SearchResults, TrackInfo};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
@@ -115,16 +106,6 @@ impl Source {
 
   /// Whether this source can mutate playlists: YouTube, through its local
   /// playlist file.
-  /// Whether this source supports liking the playing track. No source here does.
-  pub fn supports_like(&self) -> bool {
-    false
-  }
-
-  /// Whether playlists of this source can take part in a cross-source mirror.
-  pub fn supports_playlist_sync(&self) -> bool {
-    matches!(self, Source::YouTube)
-  }
-
   pub fn supports_playlist_write(&self) -> bool {
     matches!(self, Source::YouTube)
   }
@@ -133,11 +114,10 @@ impl Source {
 /// The required minimum every media source implements: browse playlists and the
 /// tracks within them.
 pub trait MediaSource {
-  /// Human-readable source name shown in the UI (e.g. `"Spotify"`, `"Navidrome"`).
+  /// Human-readable source name shown in the UI (e.g. `"YouTube"`).
   fn name(&self) -> &str;
 
-  /// URI scheme this source owns, without the colon (e.g. `"spotify"`, `"file"`,
-  /// `"subsonic"`). Used to route a URI to the source that can handle it.
+  /// URI scheme this source owns, without the colon (e.g. `"youtube"`). Used to route a URI to the source that can handle it.
   fn scheme(&self) -> &str;
 
   /// The user's playlists for this source.
@@ -150,14 +130,6 @@ pub trait MediaSource {
 /// Optional capability: search the source's catalog.
 pub trait Searcher {
   async fn search(&self, query: &str) -> Result<SearchResults>;
-}
-
-/// Optional capability: the user's saved library (liked tracks, saved albums,
-/// followed artists).
-pub trait LibraryProvider {
-  async fn saved_tracks(&self) -> Result<Vec<TrackInfo>>;
-  async fn saved_albums(&self) -> Result<Vec<AlbumInfo>>;
-  async fn saved_artists(&self) -> Result<Vec<ArtistInfo>>;
 }
 
 /// Optional capability: mutate playlists (add/remove tracks by URI).
@@ -183,13 +155,6 @@ mod tests {
   fn youtube_supports_search_and_playlist_writes() {
     assert!(Source::YouTube.supports_search());
     assert!(Source::YouTube.supports_playlist_write());
-    assert!(!Source::YouTube.supports_like());
-  }
-
-  #[test]
-  fn playlist_sync_is_on_for_the_writable_source() {
-    assert!(Source::YouTube.supports_playlist_sync());
-    assert!(!Source::Bandcamp.supports_playlist_sync());
   }
 
   #[test]
