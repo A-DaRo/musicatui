@@ -263,8 +263,12 @@ pub struct App {
   player_sample_count: u64,
   /// The cross-playlist file as it was last read, kept current by the tick.
   cross_file: crate::core::cross_playlists::CrossFile,
-  /// The modification time of the file `cross_file` was read from.
-  cross_file_stamp: Option<std::time::SystemTime>,
+  /// The modification time and size of the file `cross_file` was read from.
+  cross_file_stamp: Option<(std::time::SystemTime, u64)>,
+  /// Whether `cross_file` has been loaded at least once from disk.
+  cross_file_loaded: bool,
+  /// Whether `cross_playlists` summaries match the currently cached `cross_file`.
+  home_playlists_stamp: Option<(Option<(std::time::SystemTime, u64)>, bool)>,
   /// The listening history, oldest first, as the history collector loaded it and then extended.
   home_listens: Vec<crate::infra::history::ListenRecord>,
   /// How many listens of the history each cross playlist holds, by name.
@@ -312,9 +316,6 @@ pub struct App {
   // Settings screen state
   pub settings_items: Vec<SettingItem>,
   settings_saved_items: Vec<SettingItem>,
-  /// A `file://` URI to start playing once the UI is up (set from `--play-file`).
-  /// Consumed and cleared on first render.
-  pub pending_play_file: Option<String>,
   /// Prevent idle/sleep during playback
   #[cfg(not(any(target_os = "android", target_os = "ios")))]
   keepawake: keep_awake::KeepAwake,

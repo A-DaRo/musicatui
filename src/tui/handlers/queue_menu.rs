@@ -154,10 +154,10 @@ mod tests {
   }
 
   #[test]
-  fn l_selects_the_last_queue_row() {
+  fn l_does_not_jump_to_the_last_queue_row() {
     let mut app = app_with_queue(&["A", "B", "C"]);
     handler(Key::Char('L'), &mut app);
-    assert_eq!(app.view.queue_selected_index, 3);
+    assert_eq!(app.view.queue_selected_index, 0);
   }
 
   #[test]

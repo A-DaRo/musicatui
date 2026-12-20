@@ -22,8 +22,9 @@ pub fn high_event(key: Key) -> bool {
   matches!(key, Key::Char('H'))
 }
 
-pub fn low_event(key: Key) -> bool {
-  matches!(key, Key::Char('L'))
+pub fn low_event(_key: Key) -> bool {
+  // `L` likes the playing or selected track from every view.
+  false
 }
 
 /// Rows without a URI are skipped, so the offset is recomputed over the kept rows.

@@ -34,6 +34,8 @@ impl Default for App {
       player_sample_count: 0,
       cross_file: Default::default(),
       cross_file_stamp: None,
+      cross_file_loaded: false,
+      home_playlists_stamp: None,
       home_listens: Vec::new(),
       home_playlist_plays: Default::default(),
       copy_lookups: Vec::new(),
@@ -98,7 +100,6 @@ impl Default for App {
       // Settings defaults
       settings_items: Vec::new(),
       settings_saved_items: Vec::new(),
-      pending_play_file: None,
       #[cfg(not(any(target_os = "android", target_os = "ios")))]
       keepawake: Default::default(),
       // Sort menu defaults

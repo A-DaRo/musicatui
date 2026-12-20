@@ -331,7 +331,7 @@ impl App {
         return;
       }
     };
-    self.refresh_home_playlists();
+    self.reload_home_playlists();
     let Some(index) = self
       .cross_playlists()
       .iter()

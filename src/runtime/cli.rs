@@ -11,7 +11,6 @@ pub(super) fn boot_options(matches: &ArgMatches) -> BootOptions {
     system_language: None,
     config_path: matches.get_one::<String>("config").map(PathBuf::from),
     tick_rate: matches.get_one::<u64>("tick-rate").copied(),
-    play_file: matches.get_one::<String>("play-file").cloned(),
   }
 }
 
@@ -59,12 +58,6 @@ screens more often and cost more CPU. Animation-heavy views keep their separate 
         .long("replace")
         .action(clap::ArgAction::SetTrue)
         .help("Ask a running musicatui to quit (SIGTERM, up to 5 s) and take over, e.g. a headless leftover"),
-    )
-    .arg(
-      Arg::new("play-file")
-        .long("play-file")
-        .value_name("PATH")
-        .help("Play a local audio file on startup (requires the local-files build feature)."),
     )
     .arg(
       Arg::new("completions")
@@ -225,19 +218,10 @@ mod tests {
   #[test]
   fn boot_options_carry_the_launch_flags() {
     let matches = build_clap_app()
-      .try_get_matches_from([
-        "musicatui",
-        "-c",
-        "x.yml",
-        "-t",
-        "100",
-        "--play-file",
-        "a.mp3",
-      ])
+      .try_get_matches_from(["musicatui", "-c", "x.yml", "-t", "100"])
       .unwrap();
     let options = boot_options(&matches);
     assert_eq!(options.config_path, Some(PathBuf::from("x.yml")));
     assert_eq!(options.tick_rate, Some(100));
-    assert_eq!(options.play_file.as_deref(), Some("a.mp3"));
   }
 }

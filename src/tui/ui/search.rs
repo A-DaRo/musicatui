@@ -446,6 +446,14 @@ pub fn draw_search_results(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
 
 /// The keys the footer names for what has focus, each with what it does.
 fn footer_keys(app: &App) -> Vec<(&'static str, &'static str)> {
+  let quit = (
+    "q",
+    if app.active_decoded_source() || app.play_queue_has_next() {
+      "detach"
+    } else {
+      "quit"
+    },
+  );
   if app.link_overlay().is_some() {
     return vec![
       ("Enter", "link"),
@@ -455,7 +463,7 @@ fn footer_keys(app: &App) -> Vec<(&'static str, &'static str)> {
     ];
   }
   if banner_focused(app) {
-    return vec![("Enter", "search"), ("Esc", "back"), ("↓", "results")];
+    return vec![("Enter", "search"), ("Esc", "back"), ("↓", "results"), quit];
   }
   if app.multi_search().is_some() {
     let site = SearchSite::ALL[app.view.multi_search_focus.min(SearchSite::ALL.len() - 1)];
@@ -468,21 +476,23 @@ fn footer_keys(app: &App) -> Vec<(&'static str, &'static str)> {
         ("i", "preview"),
         ("v", "sample"),
         ("o", "web"),
-        ("I", "inbox"),
+        ("L", "like"),
         ("w", "playlist"),
         ("m", "link"),
+        quit,
         ("^H", "help"),
       ],
       Some(MultiSearchRow::Collection(_)) => vec![
         ("Enter", "open"),
         ("a", "queue"),
         ("A", "queue all"),
+        quit,
         ("^H", "help"),
       ],
-      None => vec![("Enter", "play"), ("Esc", "back"), ("^H", "help")],
+      None => vec![("Enter", "play"), ("Esc", "back"), quit, ("^H", "help")],
     };
   }
-  vec![("Enter", "play"), ("Esc", "back"), ("^H", "help")]
+  vec![("Enter", "play"), ("Esc", "back"), quit, ("^H", "help")]
 }
 
 /// The footer line for `keys`, cut to `width` cells: a key in the hint colour, its word muted,
@@ -763,12 +773,12 @@ mod banner_tests {
     app.view.multi_search_cursor[0] = Some(0);
     let rows = lines(&app, 90, 30);
     assert!(
-      rows[29].contains("Enter play · a queue · i preview · v sample · o web · I inbox"),
+      rows[29].contains("Enter play · a queue · i preview · v sample · o web · L like"),
       "{rows:?}"
     );
     let rows = lines(&app, 140, 30);
     assert!(
-      rows[29].contains("w playlist · m link · ^H help"),
+      rows[29].contains("w playlist · m link · q quit · ^H help"),
       "{rows:?}"
     );
   }

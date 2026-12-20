@@ -735,8 +735,8 @@ impl Driver {
   }
 
   /// The one-shot startup dispatch, fired by the frontend right after its
-  /// first frame: the startup route's data, the persisted active source's
-  /// sidebar data, and `--play-file`.
+  /// first frame: the startup route's data and the persisted active source's
+  /// sidebar data.
   pub fn dispatch_startup(&mut self, app: &mut App) {
     // startup_route seeds the nav stack directly (App::new), bypassing the
     // handlers that normally fetch a screen's data on navigation — kick
@@ -746,11 +746,6 @@ impl Driver {
     // A persisted active source needs its sidebar data loaded
     // too (all of these are inert no-ops when the feature is off).
     app.load_source_sidebar(app.active_source);
-
-    // `--play-file`: kick off local playback now that dispatch is wired.
-    if let Some(uri) = app.pending_play_file.take() {
-      app.dispatch(IoEvent::StartPlayback(Some(uri), None, None));
-    }
 
     #[cfg(feature = "scripting")]
     if let Some(engine) = self.script_engine.as_mut() {

@@ -1030,7 +1030,8 @@ mod tests {
     handler(Key::Esc, &mut app);
     assert_eq!(app.get_current_route().id, previous_route);
 
-    // The back key leaves in one step and still drops the filter with it.
+    // A non-Esc back key leaves in one step and still drops the filter with it.
+    app.user_config.keys.back = Key::Char('b');
     open_settings(&mut app);
     type_filter(&mut app, "volume");
     handler(Key::Enter, &mut app);

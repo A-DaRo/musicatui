@@ -117,6 +117,8 @@ pub struct ViewState {
   pub help_menu_model: Option<HelpMenuModel>,
 
   // Modal dialogs
+  /// Whether the open exit prompt stops playback and quits (from `Q`) rather than detaching.
+  pub exit_prompt_stops: bool,
   /// Which modal dialog is open, if any.
   pub dialog: Option<String>,
   /// The yes/no cursor of the open dialog.

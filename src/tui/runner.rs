@@ -228,9 +228,10 @@ pub(crate) fn dispatch_key(key: Key, app: &mut App) -> bool {
   } else if current_active_block == ActiveBlock::ExitPrompt {
     match key {
       Key::Enter | Key::Char('y') | Key::Char('Y') => {
-        // The background player keeps playing with the screen detached; with nothing to play it
-        // quits as before.
-        if attach::detach_instead_of_quit(keeps_playing(app)) {
+        let stops = app.view.exit_prompt_stops;
+        app.view.exit_prompt_stops = false;
+        // `Q` stops and quits; a plain exit prompt detaches while something plays.
+        if !stops && attach::detach_instead_of_quit(keeps_playing(app)) {
           app.pop_navigation_stack();
           app.set_status_message("Detached: playback continues", 4);
           attach::detach_client();
@@ -240,9 +241,11 @@ pub(crate) fn dispatch_key(key: Key, app: &mut App) -> bool {
         return true;
       }
       Key::Esc | Key::Char('n') | Key::Char('N') => {
+        app.view.exit_prompt_stops = false;
         app.pop_navigation_stack();
       }
-      _ if key == app.user_config.keys.back => {
+      _ if key != Key::Unknown && key == app.user_config.keys.back => {
+        app.view.exit_prompt_stops = false;
         app.pop_navigation_stack();
       }
       _ => {}
@@ -251,17 +254,32 @@ pub(crate) fn dispatch_key(key: Key, app: &mut App) -> bool {
     handlers::input_handler(key, app);
   } else if key_reaches_handlers_before_back(app, key) {
     handlers::handle_app(key, app);
-  } else if key == app.user_config.keys.back {
+  } else if key != Key::Unknown && key == app.user_config.keys.quit_or_detach {
+    // `q` acts at once: detach while something plays or is queued, quit when idle.
+    if attach::detach_instead_of_quit(keeps_playing(app)) {
+      app.set_status_message("Detached: playback continues", 4);
+      attach::detach_client();
+      return false;
+    }
+    app.close_io_channel();
+    return true;
+  } else if key != Key::Unknown && key == app.user_config.keys.quit_and_stop {
+    // `Q` stops and quits immediately when idle, and asks only while something plays.
+    if keeps_playing(app) {
+      app.view.exit_prompt_stops = true;
+      app.push_navigation_stack(RouteId::ExitPrompt, ActiveBlock::ExitPrompt);
+    } else {
+      app.close_io_channel();
+      return true;
+    }
+  } else if key != Key::Unknown && key == app.user_config.keys.back {
     if !handlers::leave_focused_pane(app) {
       if current_active_block == ActiveBlock::Settings {
         handlers::handle_app(key, app);
       } else if let ActiveBlock::Dialog(dialog_context) = current_active_block {
         handlers::dismiss_dialog(app, dialog_context);
       } else if app.get_current_route().active_block != ActiveBlock::Input {
-        // Back closes a sub-view or returns to Home; on Home it asks whether to quit.
-        if !app.go_back() {
-          app.push_navigation_stack(RouteId::ExitPrompt, ActiveBlock::ExitPrompt);
-        }
+        app.go_back();
       }
     }
   } else {
@@ -272,6 +290,8 @@ pub(crate) fn dispatch_key(key: Key, app: &mut App) -> bool {
 
 /// The tick of a UI that no one sees: the driver still runs, about once a second.
 const DETACHED_TICK_MILLISECONDS: u64 = 1000;
+/// The tick of an idle attached UI (no animation, nothing playing, no status message).
+const IDLE_TICK_MILLISECONDS: u64 = 1000;
 
 /// How long a detached UI with nothing to play waits before it exits.
 const DETACHED_IDLE_EXIT: Duration = Duration::from_secs(30);
@@ -368,6 +388,11 @@ pub async fn start_ui(
   let mut pending_snapshot = None;
 
   let mut is_first_render = true;
+  let mut needs_redraw = true;
+  let mut last_redraw = Instant::now();
+  let mut last_status_shown = false;
+  let mut last_loading = false;
+  let mut last_route = None;
   // While the server runs with no client: since when nothing has played.
   let mut idle_since: Option<Instant> = None;
 
@@ -378,6 +403,7 @@ pub async fn start_ui(
       // cursor is (`clear` asks, and a terminal that does not answer would end the UI).
       let size = terminal.size()?;
       terminal.resize(ratatui::layout::Rect::new(0, 0, size.width, size.height))?;
+      needs_redraw = true;
     }
     let attached = attach::attached();
     let title_update = if !attached {
@@ -390,32 +416,55 @@ pub async fn start_ui(
       handlers::show_main_for_new_screen(&mut app, route_depth);
       route_depth = app.navigation_depth();
 
+      let route_id = app.get_current_route().id.clone();
       let active_block = app.get_current_route().active_block;
+      let status_shown = app.status_message().is_some();
+      let loading = app.is_loading;
+      let animating = animation_active(&app);
+      let playing = app.active_decoded_source();
+      let route_key = (route_id.clone(), active_block);
+      let state_changed = status_shown != last_status_shown
+        || loading != last_loading
+        || last_route.as_ref() != Some(&route_key);
+      let should_draw = needs_redraw
+        || animating
+        || playing
+        || status_shown
+        || state_changed
+        || last_redraw.elapsed() >= Duration::from_secs(1);
 
-      // Drop protocol caches for art the store no longer holds; rebuilds are
-      // lazy, so this is a no-op whenever the art is unchanged.
-      #[cfg(feature = "cover-art")]
-      crate::tui::cover_art::sync(&app.cover_art);
+      if should_draw {
+        // Drop protocol caches for art the store no longer holds; rebuilds are
+        // lazy, so this is a no-op whenever the art is unchanged.
+        #[cfg(feature = "cover-art")]
+        crate::tui::cover_art::sync(&app.cover_art);
 
-      // The cursor must be invisible while the frame diff is written. Ratatui
-      // applies the diff first and shows or hides the cursor afterwards, so a
-      // cursor left visible by the previous frame travels over every freshly
-      // written cell run and shows up as a strobing block inside the animated
-      // banner. Hide it here; the draw closure below re-shows it at the input
-      // position after the write.
-      terminal.hide_cursor()?;
+        // The cursor must be invisible while the frame diff is written. Ratatui
+        // applies the diff first and shows or hides the cursor afterwards, so a
+        // cursor left visible by the previous frame travels over every freshly
+        // written cell run and shows up as a strobing block inside the animated
+        // banner. Hide it here; the draw closure below re-shows it at the input
+        // position after the write.
+        terminal.hide_cursor()?;
 
-      let frame = terminal.draw(|f| draw_frame(f, &mut app, active_block))?;
-      // The MilkDrop image goes after ratatui's cells, over the cells it skipped.
-      if let (Some(inspector), Some(snapshot)) = (&inspector, pending_snapshot.take()) {
-        let route = format!("{:?}/{:?}", app.get_current_route().id, active_block);
-        inspector.write_frame(&snapshot, &route, frame.buffer);
+        let frame = terminal.draw(|f| draw_frame(f, &mut app, active_block))?;
+        if let (Some(inspector), Some(snapshot)) = (&inspector, pending_snapshot.take()) {
+          let route = format!("{:?}/{:?}", route_id, active_block);
+          inspector.write_frame(&snapshot, &route, frame.buffer);
+        }
+        needs_redraw = false;
+        last_redraw = Instant::now();
+        last_status_shown = status_shown;
+        last_loading = loading;
+        last_route = Some(route_key);
       }
 
-      let current_tick_rate = if animation_active(&app) {
+      let current_tick_rate = if animating {
         app.user_config.behavior.animation_tick_rate_milliseconds
-      } else {
+      } else if playing || status_shown || loading {
         app.user_config.behavior.tick_rate_milliseconds
+      } else {
+        IDLE_TICK_MILLISECONDS
       };
       events.set_tick_rate(current_tick_rate);
 
@@ -427,6 +476,7 @@ pub async fn start_ui(
 
     match events.next()? {
       event::Event::Input(key) => {
+        needs_redraw = true;
         let mut app = app.lock().await;
         if key == Key::Ctrl('c') {
           app.close_io_channel();
@@ -440,7 +490,10 @@ pub async fn start_ui(
         }
         driver.run_pending_script_commands(&mut app);
       }
-      event::Event::Snapshot(snapshot) => pending_snapshot = Some(snapshot),
+      event::Event::Snapshot(snapshot) => {
+        pending_snapshot = Some(snapshot);
+        needs_redraw = true;
+      }
       event::Event::TerminalLost => {
         log::warn!("[ui] the terminal is gone; quitting in order");
         break;
@@ -450,6 +503,7 @@ pub async fn start_ui(
         break;
       }
       event::Event::Mouse(mouse) => {
+        needs_redraw = true;
         let mut app = app.lock().await;
         if !app.user_config.behavior.disable_mouse_inputs {
           handlers::mouse_handler(mouse, &mut app);
@@ -603,7 +657,7 @@ mod tests {
     app.view.dialog = Some("Song".to_string());
     app.view.confirm = true;
 
-    assert!(!dispatch_key(Key::Char('q'), &mut app));
+    assert!(!dispatch_key(app.user_config.keys.back, &mut app));
 
     assert!(app.view.dialog.is_none());
     assert!(!app.view.confirm);
@@ -640,6 +694,7 @@ mod tests {
   #[test]
   fn confirmed_help_filter_captures_escape_but_not_normal_back_key() {
     let mut app = app();
+    app.user_config.keys.back = Key::Char('b');
     app.push_navigation_stack(RouteId::HelpMenu, ActiveBlock::HelpMenu);
     app.view.help_filter = "volume".to_string();
 
@@ -712,11 +767,11 @@ mod tests {
       assert_eq!(app.current_view(), view);
       assert_eq!(app.navigation_depth(), 2);
     }
-    dispatch_key(Key::Char('q'), &mut app);
+    // `back` is Esc now; `q` quits/detaches immediately outside typing surfaces.
+    dispatch_key(Key::Esc, &mut app);
     assert_eq!(app.current_view(), View::Home);
     assert_ne!(app.get_current_route().id, RouteId::ExitPrompt);
-    dispatch_key(Key::Char('q'), &mut app);
-    assert_eq!(app.get_current_route().id, RouteId::ExitPrompt);
+    assert!(dispatch_key(Key::Char('q'), &mut app));
   }
 
   #[test]
@@ -796,10 +851,10 @@ mod tests {
     assert_eq!(app.view.help_filter, "pq");
     dispatch_key(Key::Backspace, &mut app);
     dispatch_key(Key::Backspace, &mut app);
-    dispatch_key(Key::Char('q'), &mut app);
+    dispatch_key(Key::Esc, &mut app);
     assert!(
       !app.view.help_everything,
-      "with an empty filter q closes the page"
+      "with an empty filter Esc closes the page"
     );
   }
 

@@ -168,24 +168,28 @@ impl App {
       self.set_status_message("No playlist to preview yet", 3);
       return;
     };
-    let file = match super::playlist_pages::cross_playlists_file() {
-      Ok(file) => file,
+    let (items, origin) = match self.cached_cross_file() {
+      Ok(file) => match file.playlist(&name) {
+        Some(list) => (
+          playlist_queue_items(list),
+          format!("Playlist · {} tracks", list.entries.len()),
+        ),
+        None => {
+          self.set_status_message(format!("No playlist named \"{name}\""), 4);
+          return;
+        }
+      },
       Err(error) => {
         self.set_status_message(format!("Cannot load playlists: {error:#}"), 4);
         return;
       }
     };
-    let Some(list) = file.playlist(&name) else {
-      self.set_status_message(format!("No playlist named \"{name}\""), 4);
-      return;
-    };
-    let mut items = playlist_queue_items(list);
+    let mut items = items;
     items.truncate(PREVIEW_RANGE.1);
     if items.is_empty() {
       self.set_status_message(format!("\"{name}\" has no playable tracks yet"), 4);
       return;
     }
-    let origin = format!("Playlist · {} tracks", list.entries.len());
     self.preview = Some(Preview::new(
       name.clone(),
       origin,
@@ -438,7 +442,7 @@ impl App {
     });
     match outcome {
       Ok(saved) => {
-        self.refresh_home_playlists();
+        self.reload_home_playlists();
         let note = if skipped > 0 {
           format!(", {skipped} without a copy left out")
         } else {

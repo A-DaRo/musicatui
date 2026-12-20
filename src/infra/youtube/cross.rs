@@ -312,8 +312,19 @@ async fn load_file() -> Result<CrossFile> {
 /// Re-reads the file and publishes the playlist summaries to the sidebar. A
 /// file that cannot be read leaves the sidebar empty and says why.
 pub(crate) async fn load_summaries(app: &Arc<Mutex<App>>) {
+  let dir = app.lock().await.offline_dir();
   let summaries = match load_file().await {
-    Ok(file) => app.lock().await.offline_summaries(&file),
+    Ok(file) => tokio::task::spawn_blocking(move || {
+      let mut summaries = file.summaries();
+      for summary in summaries.iter_mut() {
+        if let Some(list) = file.playlist(&summary.name).filter(|list| list.offline) {
+          summary.offline_bytes = crate::core::cross_playlists::offline::playlist_bytes(&dir, list);
+        }
+      }
+      summaries
+    })
+    .await
+    .unwrap_or_default(),
     Err(error) => {
       set_status(app, format!("Cannot load cross playlists: {error:#}")).await;
       Vec::new()

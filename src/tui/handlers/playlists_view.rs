@@ -57,8 +57,8 @@ pub fn handler(key: Key, app: &mut App) {
         app.begin_delete_cross_playlist(&name);
       }
     }
-    Key::Char('N') => super::home::open_new_playlist_prompt(app),
-    Key::Char('r') if cursor < len => {
+    Key::Char('c') => super::home::open_new_playlist_prompt(app),
+    k if k == app.user_config.keys.row_rename && cursor < len => {
       if app.begin_rename_home_playlist(cursor) {
         open_rename_prompt(app);
       }
@@ -82,7 +82,7 @@ pub fn handler(key: Key, app: &mut App) {
 pub fn captures_key_before_globals(key: Key) -> bool {
   matches!(
     key,
-    Key::Char('s' | 'i' | 'l' | 'D' | 'N' | 'I' | 'r' | 'x' | 'O') | Key::Enter
+    Key::Char('s' | 'i' | 'l' | 'D' | 'c' | 'E' | 'I' | 'r' | 'x' | 'O') | Key::Enter
   )
 }
 
@@ -152,7 +152,7 @@ mod flow_tests {
   fn n_opens_the_name_prompt_and_esc_returns_focus_to_the_playlists_view() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, path) = playlists_app(&dir);
-    handler(Key::Char('N'), &mut app);
+    handler(Key::Char('c'), &mut app);
     assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
     assert_eq!(app.view.input_context, InputContext::NewPlaylistName);
 
@@ -167,7 +167,7 @@ mod flow_tests {
   fn enter_on_the_name_prompt_creates_the_playlist_and_keeps_focus_on_the_view() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, path) = playlists_app(&dir);
-    handler(Key::Char('N'), &mut app);
+    handler(Key::Char('c'), &mut app);
     clear_input(&mut app);
     type_text(&mut app, "Mix");
     input_handler(Key::Enter, &mut app);
@@ -183,7 +183,7 @@ mod flow_tests {
   fn r_prefills_the_rename_prompt_and_enter_renames_keeping_the_entries() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, path) = playlists_app(&dir);
-    handler(Key::Char('r'), &mut app);
+    handler(Key::Char('E'), &mut app);
     assert_eq!(app.view.input_context, InputContext::RenamePlaylist);
     assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
     let prefilled: String = app.view.input.iter().collect();
@@ -206,7 +206,7 @@ mod flow_tests {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, path) = playlists_app(&dir);
 
-    handler(Key::Char('r'), &mut app);
+    handler(Key::Char('E'), &mut app);
     clear_input(&mut app);
     type_text(&mut app, "Late");
     input_handler(Key::Enter, &mut app);
@@ -216,7 +216,7 @@ mod flow_tests {
       .is_some_and(|message| message.contains("already exists")));
     assert_eq!(app.get_current_route().active_block, ActiveBlock::Playlists);
 
-    handler(Key::Char('r'), &mut app);
+    handler(Key::Char('E'), &mut app);
     clear_input(&mut app);
     input_handler(Key::Enter, &mut app);
     let file = store::load(&path).unwrap();

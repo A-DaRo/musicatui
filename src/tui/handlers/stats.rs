@@ -112,10 +112,11 @@ mod tests {
   }
 
   #[test]
-  fn l_selects_the_last_top_track_and_h_the_first() {
+  fn h_selects_the_first_top_track_and_l_does_not_jump() {
     let mut app = app_with_three_tracks();
     handler(Key::Char('L'), &mut app);
-    assert_eq!(app.view.stats_selected_track, 2);
+    assert_eq!(app.view.stats_selected_track, 0);
+    app.view.stats_selected_track = 2;
     handler(Key::Char('H'), &mut app);
     assert_eq!(app.view.stats_selected_track, 0);
   }
