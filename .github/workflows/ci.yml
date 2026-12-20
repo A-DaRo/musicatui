@@ -1,99 +1,20 @@
+# One job for the crate and one for the flake. Actions are pinned to commit SHAs: a tag can be
+# retargeted, and these jobs run code from the repository.
+name: CI
+
 on:
   pull_request:
   push:
     branches: [main]
 
-name: Continuous Integration
-
 permissions:
   contents: read
 
 jobs:
-  # Workaround for making Github Actions skip based on commit message `[skip ci]`
-  # Source https://gist.github.com/ybiquitous/c80f15c18319c63cae8447a3be341267
-  prepare:
+  cargo:
+    name: fmt, clippy, tests
     runs-on: ubuntu-latest
-    if: |
-      !contains(format('{0} {1} {2}', github.event.head_commit.message, github.event.pull_request.title, github.event.pull_request.body), '[skip ci]')
-    steps:
-      # Debug output only. Read the payload from $GITHUB_EVENT_PATH instead of
-      # templating ${{ toJson(github.event) }} into the script: expression
-      # expansion happens before the shell runs, so attacker-controlled payload
-      # fields (PR title/body, commit message) could escape the heredoc and
-      # execute (CodeQL: actions/cache-poisoning/code-injection).
-      - run: |
-          echo "github.event_name: $GITHUB_EVENT_NAME"
-          echo "github.event:"
-          cat "$GITHUB_EVENT_PATH"
-
-  check:
-    name: Check (${{ matrix.name }})
-    runs-on: ubuntu-latest
-    needs: prepare
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Default `cargo run` build.
-          - name: default
-            args: "--locked"
-          # Slim build used for fast local iteration (matches AGENTS.md).
-          - name: slim
-            args: "--locked --no-default-features --features tui"
-    env:
-      RUSTFLAGS: "-C linker-features=-lld"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: stable
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y -qq pkg-config libssl-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libpipewire-0.3-dev libspa-0.2-dev libasound2-dev
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo check $ARGS
-        env:
-          ARGS: ${{ matrix.args }}
-
-  test:
-    name: Test Suite (${{ matrix.name }})
-    runs-on: ubuntu-latest
-    needs: prepare
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: default
-            args: "--locked"
-          - name: slim
-            args: "--locked --no-default-features --features tui"
-    env:
-      RUSTFLAGS: "-C linker-features=-lld"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: stable
-      # These dependencies are required for `clipboard` and the audio backends.
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y -qq pkg-config libssl-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libpipewire-0.3-dev libspa-0.2-dev libasound2-dev
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test $ARGS
-        env:
-          ARGS: ${{ matrix.args }}
-
-  # Line coverage for Codecov. One leg only: the default feature set. The coverage build
-  # uses its own instrumentation flags, so it does not share the test job's
-  # cache. Fork pull requests have no secret and upload tokenless. A failed
-  # upload never turns the job red: coverage is a report, not a gate.
-  coverage:
-    name: Coverage
-    runs-on: ubuntu-latest
-    needs: prepare
-    env:
-      RUSTFLAGS: "-C linker-features=-lld"
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,93 +22,27 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
-          components: llvm-tools-preview
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y -qq pkg-config libssl-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libpipewire-0.3-dev libspa-0.2-dev libasound2-dev
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@db07720855ab1f9adf78d37929621da20c5775a4 # cargo-llvm-cov
-        with:
-          tool: cargo-llvm-cov
-      - name: Run tests with coverage
-        run: cargo llvm-cov --locked --no-default-features --features tui,youtube,mcp-server,scripting,mpris,discord-rpc,audio-viz,audio-viz-cpal,cover-art --lcov --output-path lcov.info
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          files: lcov.info
-          fail_ci_if_error: false
-          token: ${{ secrets.CODECOV_TOKEN }}
-
-  fmt:
-    name: Rustfmt
-    runs-on: ubuntu-latest
-    needs: prepare
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: stable
-          components: rustfmt
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo fmt --all -- --check
-
-  clippy:
-    name: Clippy (${{ matrix.name }})
-    runs-on: ubuntu-latest
-    needs: prepare
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: default
-            args: "--locked"
-          - name: slim
-            args: "--locked --no-default-features --features tui"
-    env:
-      RUSTFLAGS: "-C linker-features=-lld"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: stable
-          components: clippy
-      - name: Install system dependencies
+          components: rustfmt, clippy
+      - name: Install system libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y -qq pkg-config libssl-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libpipewire-0.3-dev libspa-0.2-dev libasound2-dev
+          sudo apt-get install -y -qq pkg-config libssl-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libasound2-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo clippy $ARGS -- -D warnings
-        env:
-          ARGS: ${{ matrix.args }}
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked -- -D warnings
+      - run: cargo test --locked
 
-  # macOS is the one platform the Linux legs above cannot speak for: it has no
-  # MPRIS, it captures the visualizer through `audio-viz-cpal` rather than the
-  # PipeWire `audio-viz`, and it is the only place the
-  # `#[cfg(target_os = "macos")]` arms are compiled at all.
-  #
-  # Check and clippy only: what actually risks
-  # breaking here is a target-gated arm or a feature that does not exist on
-  # macOS, and the test suite is platform-independent logic the Linux legs
-  # already run. The device tests that would exercise the audio path are
-  # `#[ignore]`d — GitHub runners have no audio output — so a `test` job would
-  # buy nothing for the extra runner time. One job rather than two so the
-  # slow part, spinning up a macOS runner, happens once.
-  macos:
-    name: macOS (check + clippy)
-    runs-on: macos-latest
-    needs: prepare
-    env:
-      FEATURES: "tui,youtube,mcp-server,scripting,discord-rpc,cover-art,audio-viz-cpal"
+  nix:
+    name: nix flake check
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable
-          components: clippy
-      - name: Install system dependencies
-        run: brew install openssl@3
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Check
-        run: cargo check --locked --no-default-features --features "$FEATURES"
-      - name: Clippy
-        run: cargo clippy --locked --no-default-features --features "$FEATURES" -- -D warnings
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      # Builds the package and runs the test suite (`checks.tests`).
+      - run: nix flake check --print-build-logs

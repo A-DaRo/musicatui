@@ -164,10 +164,10 @@ path = "src/bin/spotatui.rs"
 name = "spotatui"
 
 [profile.release]
-codegen-units = 1  # Better optimization
-lto = true         # Link-time optimization
-opt-level = "s"    # Prioritize small binary size
-strip = true       # Remove debug symbols
+codegen-units = 16    # Parallel codegen keeps a local source build within a laptop's memory budget
+lto = "thin"         # Cross-crate inlining without the single-threaded cost of fat LTO
+opt-level = 2        # Speed-leaning optimization for an interactive player
+strip = true         # Remove debug symbols
 
 [package.metadata.deb]
 maintainer = "LargeModGames <LargeModGames@gmail.com>"
