@@ -1,10 +1,6 @@
-use crate::core::app::{
-  ActiveBlock, AnnouncementLevel, App, DialogContext, HelpMenuModel, PlaylistPickerRow,
-};
-use crate::core::plugin_api::PlayableInfo;
+use crate::core::app::{ActiveBlock, AnnouncementLevel, App, DialogContext, HelpMenuModel};
 use crate::core::plugin_api::PopupLine;
 use crate::core::user_config::BehaviorConfig;
-use crate::infra::network::sync::PartyStatus;
 use ratatui::{
   layout::{Alignment, Constraint, Direction, Layout, Rect},
   style::{Modifier, Style},
@@ -28,7 +24,6 @@ pub fn ensure_help_menu_model(app: &mut App) {
     m.width != total_width
       || m.keys != app.user_config.keys
       || m.source != app.active_source
-      || m.spotify_connected != app.spotify_connected
       || m.filter != app.view.help_filter
   });
   if !stale {
@@ -46,7 +41,6 @@ pub fn ensure_help_menu_model(app: &mut App) {
     width: total_width,
     keys: app.user_config.keys.clone(),
     source: app.active_source,
-    spotify_connected: app.spotify_connected,
     filter: app.view.help_filter.clone(),
     header,
     rows,
@@ -326,13 +320,6 @@ mod help_menu_tests {
   }
 }
 
-fn queue_item_line(item: &PlayableInfo, strings: &crate::core::i18n::Strings) -> String {
-  match item {
-    PlayableInfo::Track(t) => format!("{} - {}", t.display_name(strings), t.artists.join(", ")),
-    PlayableInfo::Episode(e) => format!("{} - {}", e.name, e.show_name),
-  }
-}
-
 /// Build the dimmed "up next from context" preview rows shown under the native
 /// queue: what resumes once the queue drains. Returns an empty vector when
 /// nothing is suspended and no queued items are pending, so `draw_queue` omits
@@ -342,6 +329,7 @@ fn queue_item_line(item: &PlayableInfo, strings: &crate::core::i18n::Strings) ->
 /// the queue is draining over a suspended context; otherwise (queued items
 /// pending over a still-playing context) it is that context's own upcoming
 /// tracks. Rows read from the still-alive per-source `*_playback` state.
+#[cfg_attr(not(feature = "queue-download"), allow(unused_variables))]
 fn context_preview_lines(app: &App, max: usize) -> Vec<String> {
   // Format the upcoming rows of a Subsonic/YouTube `TrackInfo` context list.
   #[cfg(feature = "queue-download")]
@@ -361,29 +349,12 @@ fn context_preview_lines(app: &App, max: usize) -> Vec<String> {
   // Local queues are `file://` URIs only (no API metadata), so display the
   // file name stem for each upcoming track.
 
-  // The Spotify Web-API mirror's upcoming list (native or external context).
-  let spotify_mirror = |max: usize| -> Vec<String> {
-    app
-      .queue
-      .as_ref()
-      .map(|q| {
-        q.queue
-          .iter()
-          .take(max)
-          .map(|item| queue_item_line(item, app.strings()))
-          .collect()
-      })
-      .unwrap_or_default()
-  };
-
   // 1. A suspended context is authoritative: the queue is draining over it.
   #[cfg(feature = "queue")]
   if let Some(ctx) = app.queue_suspended.as_ref() {
     use crate::core::queue::SuspendedContext;
     return match ctx {
-      // A client-side shuffle session resumes a flat track list; the Web-API
-      // mirror is the best available metadata for its upcoming rows. An exhausted
-      // session (`resume_index` is `None`) plays nothing on resume, so it shows no
+      // A shuffle session resumes a flat track list. An exhausted session (`resume_index` is `None`) plays nothing on resume, so it shows no
       // preview rows.
       #[cfg(feature = "youtube")]
       SuspendedContext::YouTube { resume_index, .. } => {
@@ -402,7 +373,7 @@ fn context_preview_lines(app: &App, max: usize) -> Vec<String> {
     if let Some(s) = app.youtube_playback.as_ref() {
       return track_rows(&s.tracks, s.index + 1, max);
     }
-    return spotify_mirror(max);
+    return Vec::new();
   }
 
   Vec::new()
@@ -419,18 +390,8 @@ pub fn draw_queue_in(f: &mut Frame<'_>, app: &App, area: Rect) {
   let style = app.user_config.theme.base_style();
   let mut items: Vec<ListItem> = Vec::new();
 
-  // Row 0: "Now playing" header. Prefer the native queue slot's current track;
-  // fall back to the Spotify Web-API mirror (external Connect device) otherwise.
-  let now_text = app
-    .queue_now_display()
-    .or_else(|| {
-      app
-        .queue
-        .as_ref()
-        .and_then(|q| q.currently_playing.as_ref())
-        .map(|item| queue_item_line(item, app.strings()))
-    })
-    .unwrap_or_else(|| "—".to_string());
+  // Row 0: "Now playing" header: the native queue slot's current track.
+  let now_text = app.queue_now_display().unwrap_or_else(|| "—".to_string());
   items.push(
     ListItem::new(Line::from(vec![
       Span::styled(
@@ -444,16 +405,7 @@ pub fn draw_queue_in(f: &mut Frame<'_>, app: &App, area: Rect) {
 
   // The native queue is the selectable list.
   if app.native_queue.is_empty() {
-    // With an empty native queue, fall back to displaying the legacy Spotify
-    // mirror only when controlling an external Connect device (the queue there
-    // lives Spotify-side). Otherwise show a hint.
-    if app.spotify_external_device_active() {
-      if let Some(q) = app.queue.as_ref() {
-        for item in &q.queue {
-          items.push(ListItem::new(queue_item_line(item, app.strings())).style(style));
-        }
-      }
-    } else if !app.queue_owns_playback() {
+    if !app.queue_owns_playback() {
       // While the queue owns playback the last queued track is the "Now playing"
       // row above, so an "empty" hint would contradict it — omit it there.
       items.push(
@@ -552,26 +504,6 @@ pub fn draw_error_screen(f: &mut Frame<'_>, app: &App) {
         Style::default().fg(app.user_config.theme.error_text.into()),
       ),
     ]),
-    Line::from(Span::styled(
-      app.strings().popups.playback_check,
-      Style::default().fg(app.user_config.theme.text.into()),
-    )),
-    Line::from(Span::styled(
-      app.strings().popups.check_premium,
-      Style::default().fg(app.user_config.theme.text.into()),
-    )),
-    Line::from(Span::styled(
-      app.strings().popups.check_device,
-      Style::default().fg(app.user_config.theme.text.into()),
-    )),
-    Line::from(Span::styled(
-      app.strings().popups.check_spotifyd,
-      Style::default().fg(app.user_config.theme.text.into()),
-    )),
-    Line::from(Span::styled(
-      app.strings().popups.playback_hint,
-      Style::default().fg(app.user_config.theme.hint.into()),
-    )),
     Line::from(Span::styled(
       app.strings().popups.error_back,
       Style::default().fg(app.user_config.theme.inactive.into()),
@@ -813,7 +745,7 @@ mod queue_tests {
 
   #[test]
   fn empty_queue_hint_names_the_configured_add_key() {
-    let mut app = App::default_connected();
+    let mut app = App::default();
     app.user_config.keys.add_item_to_queue = Key::Char('a');
 
     let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
@@ -847,7 +779,7 @@ pub fn draw_dialog(f: &mut Frame<'_>, app: &App) {
     DialogContext::RemoveCrossEntryConfirm => draw_remove_cross_entry_dialog(f, app),
     DialogContext::ClearPlayQueueConfirm => draw_clear_play_queue_dialog(f, app),
     DialogContext::SavePlayQueueConfirm => draw_save_play_queue_dialog(f, app),
-    DialogContext::PlaylistSearch | DialogContext::YouTubePlaylistWindow => {
+    DialogContext::YouTubePlaylistWindow => {
       if let Some(playlist) = app.view.dialog.as_ref() {
         let text = vec![
           Line::from(Span::raw(app.strings().popups.delete_playlist_question)),
@@ -898,24 +830,8 @@ pub fn draw_dialog(f: &mut Frame<'_>, app: &App) {
         );
       }
     }
-    DialogContext::RemovePlaylistSyncLinkConfirm => {
-      if let Some(name) = app.view.dialog.as_ref() {
-        let text = vec![
-          Line::from(Span::raw(app.strings().popups.remove_link_question)),
-          Line::from(Span::styled(
-            name.as_str(),
-            Style::default().add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD)),
-          )),
-          Line::from(Span::raw(app.strings().popups.mirrors_stay)),
-        ];
-        draw_confirmation_dialog(f, app, app.strings().popups.remove_link, text, 50);
-      }
-    }
     DialogContext::AddTrackToPlaylistPicker => {
       draw_add_track_to_playlist_picker_dialog(f, app);
-    }
-    DialogContext::PlaylistSyncPicker => {
-      draw_playlist_sync_picker_dialog(f, app);
     }
   }
 }
@@ -1236,9 +1152,7 @@ fn draw_add_track_to_playlist_picker_dialog(f: &mut Frame<'_>, app: &App) {
   );
 
   let mut list_state = ListState::default();
-  // Rows follow the active source: local YouTube playlists under the YouTube
-  // source, editable Spotify playlists plus folder rows otherwise (must stay
-  // in sync with the picker's key handler).
+  // The local YouTube playlists (must stay in sync with the picker's key handler).
   let picker_rows = app.playlist_picker_items();
 
   if picker_rows.is_empty() {
@@ -1252,43 +1166,9 @@ fn draw_add_track_to_playlist_picker_dialog(f: &mut Frame<'_>, app: &App) {
       .alignment(Alignment::Center);
     f.render_widget(empty_text, vchunks[2]);
   } else {
-    let is_own_playlist = |playlist: &crate::core::plugin_api::PlaylistInfo| -> bool {
-      // Local YouTube playlists carry no owner id — they are always the
-      // user's own (no "(collab)" suffix).
-      playlist.owner_id.is_none()
-        || app
-          .user()
-          .as_ref()
-          .is_some_and(|user| Some(user.id.as_str()) == playlist.owner_id.as_deref())
-    };
     let items: Vec<ListItem> = picker_rows
       .iter()
-      .map(|row| {
-        let label = match row {
-          // Same folder rendering as the sidebar (ui/library.rs): back rows
-          // ("← name") as-is, other folders with the FOLDER_ICON prefix.
-          PlaylistPickerRow::Folder(folder) => {
-            let name = folder.display_name(app.strings());
-            if name.starts_with('\u{2190}') {
-              name.into_owned()
-            } else {
-              format!("{} {name}", super::util::FOLDER_ICON)
-            }
-          }
-          PlaylistPickerRow::Playlist(playlist) => {
-            if is_own_playlist(playlist) {
-              playlist.name.clone()
-            } else {
-              // `owner` is the display name, falling back to the owner id.
-              app
-                .strings()
-                .popups
-                .collaborative_playlist(&playlist.name, &playlist.owner)
-            }
-          }
-        };
-        ListItem::new(Span::raw(label))
-      })
+      .map(|playlist| ListItem::new(Span::raw(playlist.name.clone())))
       .collect();
     let selected = app
       .view
@@ -1311,76 +1191,6 @@ fn draw_add_track_to_playlist_picker_dialog(f: &mut Frame<'_>, app: &App) {
   .style(Style::default().fg(app.user_config.theme.inactive.into()))
   .alignment(Alignment::Center);
   f.render_widget(footer, vchunks[3]);
-}
-
-fn draw_playlist_sync_picker_dialog(f: &mut Frame<'_>, app: &App) {
-  let rect = centered_modal_rect(f.area(), 50, 12);
-  f.render_widget(Clear, rect);
-
-  let block = Block::default()
-    .title(Span::styled(
-      app.strings().popups.mirror_playlist,
-      Style::default()
-        .fg(app.user_config.theme.header.into())
-        .add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD)),
-    ))
-    .borders(Borders::ALL)
-    .style(app.user_config.theme.base_style())
-    .border_style(Style::default().fg(app.user_config.theme.inactive.into()));
-  f.render_widget(block, rect);
-
-  let vchunks = Layout::default()
-    .direction(Direction::Vertical)
-    .margin(1)
-    .constraints([
-      Constraint::Length(2),
-      Constraint::Min(3),
-      Constraint::Length(1),
-    ])
-    .split(rect);
-
-  let master = app
-    .pending_playlist_sync_master()
-    .map(|endpoint| endpoint.name.as_str())
-    .unwrap_or(app.strings().popups.selected_playlist);
-
-  let header = Paragraph::new(Line::from(Span::raw(
-    app.strings().popups.mirror_onto(master),
-  )))
-  .wrap(Wrap { trim: true })
-  .style(app.user_config.theme.base_style());
-  f.render_widget(header, vchunks[0]);
-
-  let sources = app.playlist_sync_picker_sources();
-  if sources.is_empty() {
-    let empty_text = Paragraph::new(app.strings().popups.no_mirror_source)
-      .style(Style::default().fg(app.user_config.theme.inactive.into()))
-      .alignment(Alignment::Center);
-    f.render_widget(empty_text, vchunks[1]);
-  } else {
-    let items: Vec<ListItem> = sources
-      .iter()
-      .map(|source| ListItem::new(Span::raw(app.strings().sidebar.source_label(*source))))
-      .collect();
-    let selected = app.view.playlist_sync_picker_index.min(sources.len() - 1);
-    let mut list_state = ListState::default();
-    list_state.select(Some(selected));
-
-    let list = List::new(items)
-      .style(app.user_config.theme.base_style())
-      .highlight_style(Style::default().fg(app.user_config.theme.hovered.into()))
-      .highlight_symbol("▶ ");
-
-    f.render_stateful_widget(list, vchunks[1], &mut list_state);
-  }
-
-  let footer = Paragraph::new(app.strings().popups.mirror_picker_controls(
-    &app.user_config.keys.move_down.to_string(),
-    &app.user_config.keys.move_up.to_string(),
-  ))
-  .style(Style::default().fg(app.user_config.theme.inactive.into()))
-  .alignment(Alignment::Center);
-  f.render_widget(footer, vchunks[2]);
 }
 
 pub fn draw_announcement_prompt(f: &mut Frame<'_>, app: &App) {
@@ -1544,49 +1354,6 @@ mod recap_prompt_tests {
   }
 }
 
-pub fn draw_community_pin_prompt(f: &mut Frame<'_>, app: &App) {
-  let width = std::cmp::min(f.area().width.saturating_sub(4), 66);
-  let height = 14;
-  let rect = f
-    .area()
-    .centered(Constraint::Length(width), Constraint::Length(height));
-
-  f.render_widget(Clear, rect);
-
-  let text = vec![
-    Line::from(Span::styled(
-      app.strings().popups.community_pinned,
-      Style::default()
-        .fg(app.user_config.theme.active.into())
-        .add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD)),
-    )),
-    Line::from(""),
-    Line::from(app.strings().popups.community_details),
-    Line::from(app.strings().popups.community_add),
-    Line::from(""),
-    Line::from(app.strings().popups.community_choice),
-    Line::from(""),
-    Line::from(Span::styled(
-      app.strings().popups.community_controls,
-      Style::default().fg(app.user_config.theme.inactive.into()),
-    )),
-  ];
-
-  let paragraph = Paragraph::new(text)
-    .style(app.user_config.theme.base_style())
-    .alignment(Alignment::Left)
-    .wrap(Wrap { trim: false })
-    .block(
-      Block::default()
-        .borders(Borders::ALL)
-        .style(app.user_config.theme.base_style())
-        .border_style(Style::default().fg(app.user_config.theme.active.into()))
-        .title(app.strings().popups.community_title),
-    );
-
-  f.render_widget(paragraph, rect);
-}
-
 pub fn draw_exit_prompt(f: &mut Frame<'_>, app: &App) {
   let width = std::cmp::min(f.area().width.saturating_sub(4), 56);
   let height = 8;
@@ -1621,356 +1388,6 @@ pub fn draw_exit_prompt(f: &mut Frame<'_>, app: &App) {
     );
 
   f.render_widget(paragraph, rect);
-}
-
-/// Draw the sort menu popup overlay
-pub fn draw_sort_menu(f: &mut Frame<'_>, app: &App) {
-  if !app.view.sort_menu_visible {
-    return;
-  }
-
-  let context = match app.view.sort_context {
-    Some(ctx) => ctx,
-    None => return,
-  };
-
-  let available_fields = context.available_fields();
-  let current_sort = app.sort_state(context);
-
-  let width = std::cmp::min(f.area().width.saturating_sub(4), 35);
-  let height = (available_fields.len() + 4) as u16; // +4 for borders/padding
-  let rect = f
-    .area()
-    .centered(Constraint::Length(width), Constraint::Length(height));
-
-  f.render_widget(Clear, rect);
-
-  // Build list items
-  let items: Vec<ListItem> = available_fields
-    .iter()
-    .enumerate()
-    .map(|(i, field)| {
-      let shortcut = field
-        .shortcut()
-        .map(|c| format!(" ({})", c))
-        .unwrap_or_default();
-      let indicator = if *field == current_sort.field
-        && context != crate::core::sort::SortContext::SidebarPlaylists
-      {
-        format!(
-          " {}",
-          current_sort.order.indicator_icon(
-            &app.user_config.behavior.sort_ascending_icon,
-            &app.user_config.behavior.sort_descending_icon,
-          )
-        )
-      } else {
-        String::new()
-      };
-      let text = format!(
-        "{}{}{}",
-        if context == crate::core::sort::SortContext::SidebarPlaylists
-          && *field == crate::core::sort::SortField::Default
-        {
-          app.strings().popups.sort_spotify
-        } else {
-          app.strings().popups.sort_field(*field)
-        },
-        shortcut,
-        indicator
-      );
-
-      let style = if i == app.view.sort_menu_selected {
-        Style::default()
-          .fg(app.user_config.theme.active.into())
-          .add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD))
-      } else if *field == current_sort.field {
-        Style::default().fg(app.user_config.theme.hovered.into())
-      } else {
-        Style::default().fg(app.user_config.theme.text.into())
-      };
-
-      ListItem::new(text).style(style)
-    })
-    .collect();
-
-  let title = match context {
-    crate::core::sort::SortContext::SidebarPlaylists => app.strings().popups.sort_playlists,
-    crate::core::sort::SortContext::PlaylistTracks => app.strings().popups.sort_tracks,
-    crate::core::sort::SortContext::SavedAlbums => app.strings().popups.sort_albums,
-    crate::core::sort::SortContext::SavedArtists => app.strings().popups.sort_artists,
-    crate::core::sort::SortContext::RecentlyPlayed => app.strings().popups.sort_title,
-  };
-
-  let list = List::new(items)
-    .block(
-      Block::default()
-        .borders(Borders::ALL)
-        .style(app.user_config.theme.base_style())
-        .border_style(Style::default().fg(app.user_config.theme.active.into()))
-        .title(Span::styled(
-          title,
-          Style::default()
-            .fg(app.user_config.theme.active.into())
-            .add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD)),
-        )),
-    )
-    .highlight_style(
-      Style::default()
-        .fg(app.user_config.theme.active.into())
-        .add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD)),
-    )
-    .highlight_symbol(
-      Line::from("▶ ").style(Style::default().fg(app.user_config.theme.active.into())),
-    );
-
-  let mut state = ListState::default();
-  state.select(Some(app.view.sort_menu_selected));
-
-  f.render_stateful_widget(list, rect, &mut state);
-}
-
-pub fn draw_party(f: &mut Frame<'_>, app: &App) {
-  let [area] = f
-    .area()
-    .layout(&Layout::vertical([Constraint::Percentage(100)]).margin(2));
-
-  let popup_width = 50u16.min(area.width);
-  let popup_height = 16u16.min(area.height);
-  let popup_x = (area.width.saturating_sub(popup_width)) / 2 + area.x;
-  let popup_y = (area.height.saturating_sub(popup_height)) / 2 + area.y;
-  let popup_area = Rect::new(popup_x, popup_y, popup_width, popup_height);
-
-  f.render_widget(Clear, popup_area);
-
-  let style = app.user_config.theme.base_style();
-  let active_style = Style::default()
-    .fg(app.user_config.theme.active.into())
-    .add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD));
-  let hint_style = Style::default().fg(app.user_config.theme.hint.into());
-
-  let mut lines: Vec<Line> = Vec::new();
-
-  match app.party_status() {
-    PartyStatus::Disconnected | PartyStatus::Connecting => {
-      if !app.view.party_input.is_empty()
-        || app.view.party_input_idx > 0
-        || !app.view.party_join_name.is_empty()
-      {
-        let code_str: String = app
-          .view
-          .party_input
-          .iter()
-          .filter(|c| c.is_alphanumeric())
-          .map(|c| c.to_ascii_uppercase())
-          .collect();
-        let name_str: String = app.view.party_join_name.iter().collect();
-        let trimmed_name = name_str.trim();
-        lines.push(Line::from(Span::styled(
-          app.strings().popups.party_code_prompt,
-          style,
-        )));
-        lines.push(Line::from(""));
-        let display = format!(
-          "  [ {} ]",
-          if code_str.is_empty() {
-            "______".to_string()
-          } else {
-            let mut padded = code_str.clone();
-            while padded.len() < 6 {
-              padded.push('_');
-            }
-            padded
-          }
-        );
-        lines.push(Line::from(Span::styled(display, active_style)));
-        lines.push(Line::from(""));
-
-        let name_display = if name_str.is_empty() {
-          "________________".to_string()
-        } else {
-          name_str.clone()
-        };
-        lines.push(Line::from(Span::styled(
-          app.strings().popups.party_name_prompt,
-          style,
-        )));
-        lines.push(Line::from(Span::styled(
-          format!("  [ {} ]", name_display),
-          active_style,
-        )));
-        lines.push(Line::from(""));
-        if code_str.len() == 6 && !trimmed_name.is_empty() {
-          lines.push(Line::from(Span::styled(
-            app.strings().popups.party_join_enter,
-            hint_style,
-          )));
-        } else if code_str.len() == 6 {
-          lines.push(Line::from(Span::styled(
-            app.strings().popups.party_name_required,
-            hint_style,
-          )));
-        } else {
-          let char_count = app.strings().popups.party_code_length(code_str.len());
-          lines.push(Line::from(Span::styled(char_count, hint_style)));
-        }
-        lines.push(Line::from(Span::styled(
-          app
-            .strings()
-            .popups
-            .party_name_length(trimmed_name.chars().count()),
-          hint_style,
-        )));
-        lines.push(Line::from(Span::styled(
-          app.strings().popups.party_code_then_name,
-          hint_style,
-        )));
-        lines.push(Line::from(Span::styled(
-          app.strings().popups.esc_cancel,
-          hint_style,
-        )));
-      } else {
-        lines.push(Line::from(Span::styled(
-          app.strings().popups.listening_party,
-          active_style,
-        )));
-        lines.push(Line::from(""));
-        if *app.party_status() == PartyStatus::Connecting {
-          lines.push(Line::from(Span::styled(
-            app.strings().popups.connecting,
-            hint_style,
-          )));
-        } else {
-          lines.push(Line::from(vec![
-            Span::styled("1 ", active_style),
-            Span::styled(app.strings().popups.host_party, style),
-          ]));
-          lines.push(Line::from(vec![
-            Span::styled("2 ", active_style),
-            Span::styled(app.strings().popups.join_party, style),
-          ]));
-          lines.push(Line::from(""));
-          lines.push(Line::from(Span::styled(
-            app.strings().popups.esc_close,
-            hint_style,
-          )));
-        }
-      }
-    }
-    PartyStatus::Hosting => {
-      lines.push(Line::from(Span::styled(
-        app.strings().popups.party_hosting,
-        active_style,
-      )));
-      lines.push(Line::from(""));
-      if let Some(session) = app.party_session() {
-        let code_display = if session.code.is_empty() {
-          app.strings().popups.generating.to_string()
-        } else {
-          session.code.clone()
-        };
-        lines.push(Line::from(vec![
-          Span::styled(app.strings().popups.share_code, style),
-          Span::styled(code_display, active_style),
-        ]));
-        lines.push(Line::from(""));
-        lines.push(Line::from(vec![
-          Span::styled(app.strings().popups.control_label, style),
-          Span::styled(
-            match session.control_mode {
-              crate::infra::network::sync::ControlMode::HostOnly => {
-                app.strings().popups.control_host_only
-              }
-              crate::infra::network::sync::ControlMode::SharedControl => {
-                app.strings().popups.control_shared
-              }
-            },
-            style,
-          ),
-        ]));
-        lines.push(Line::from(""));
-        if session.guests.is_empty() {
-          lines.push(Line::from(Span::styled(
-            app.strings().popups.waiting_guests,
-            hint_style,
-          )));
-        } else {
-          let listener_label = if session.guests.len() == 1 {
-            app.strings().popups.listener_one.to_string()
-          } else {
-            app.strings().popups.listeners(session.guests.len())
-          };
-          lines.push(Line::from(Span::styled(listener_label, style)));
-          for (i, guest) in session.guests.iter().enumerate() {
-            let label = format!("  {}. {}", i + 1, guest);
-            lines.push(Line::from(Span::styled(label, style)));
-          }
-        }
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-          app.strings().popups.party_toggle_control,
-          hint_style,
-        )));
-        lines.push(Line::from(Span::styled(
-          app.strings().popups.party_leave,
-          hint_style,
-        )));
-        lines.push(Line::from(Span::styled(
-          app.strings().popups.party_close_menu,
-          hint_style,
-        )));
-      }
-    }
-    PartyStatus::Joined => {
-      lines.push(Line::from(Span::styled(
-        app.strings().popups.party_guest,
-        active_style,
-      )));
-      lines.push(Line::from(""));
-      if let Some(session) = app.party_session() {
-        lines.push(Line::from(vec![
-          Span::styled(app.strings().popups.host_label, style),
-          Span::styled(&session.host_name, style),
-        ]));
-        lines.push(Line::from(vec![
-          Span::styled(app.strings().popups.room_label, style),
-          Span::styled(&session.code, active_style),
-        ]));
-        lines.push(Line::from(vec![
-          Span::styled(app.strings().popups.mode_label, style),
-          Span::styled(app.strings().popups.following_host, hint_style),
-        ]));
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-          app.strings().popups.party_leave,
-          hint_style,
-        )));
-        lines.push(Line::from(Span::styled(
-          app.strings().popups.party_close_menu,
-          hint_style,
-        )));
-      }
-    }
-  }
-
-  let title = match app.party_status() {
-    PartyStatus::Hosting => app.strings().popups.party_hosting_title,
-    PartyStatus::Joined => app.strings().popups.party_joined_title,
-    _ => app.strings().popups.party_title,
-  };
-
-  let paragraph = Paragraph::new(lines)
-    .block(
-      Block::default()
-        .borders(Borders::ALL)
-        .style(style)
-        .title(Span::styled(title, active_style))
-        .border_style(Style::default().fg(app.user_config.theme.active.into())),
-    )
-    .alignment(Alignment::Center)
-    .wrap(Wrap { trim: false });
-
-  f.render_widget(paragraph, popup_area);
 }
 
 /// Draw the plugin popup overlay, if one is active.

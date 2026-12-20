@@ -17,25 +17,6 @@ pub struct SettingsStrings {
   pub behavior_cookies_from_browser_name: &'static str,
   pub behavior_offline_dir_description: &'static str,
   pub behavior_offline_dir_name: &'static str,
-  pub behavior_playback_engine_name: &'static str,
-  pub behavior_playback_engine_description: &'static str,
-  pub behavior_soloist_path_name: &'static str,
-  pub behavior_soloist_path_description: &'static str,
-  pub soloist_download_button: &'static str,
-  pub soloist_downloading_button: &'static str,
-  pub behavior_soloist_api_key_name: &'static str,
-  pub behavior_soloist_api_key_description: &'static str,
-  pub soloist_get_key_button: &'static str,
-  pub behavior_soloist_audio_quality_name: &'static str,
-  pub behavior_soloist_audio_quality_description: &'static str,
-  pub behavior_local_music_path_description: &'static str,
-  pub behavior_local_music_path_name: &'static str,
-  pub behavior_subsonic_password_description: &'static str,
-  pub behavior_subsonic_password_name: &'static str,
-  pub behavior_subsonic_username_description: &'static str,
-  pub behavior_subsonic_username_name: &'static str,
-  pub behavior_subsonic_url_description: &'static str,
-  pub behavior_subsonic_url_name: &'static str,
   pub behavior_language_name: &'static str,
   pub behavior_language_description: &'static str,
   pub behavior_seek_milliseconds_name: &'static str,
@@ -56,48 +37,26 @@ pub struct SettingsStrings {
   pub behavior_web_open_browser_description: &'static str,
   pub behavior_web_open_command_name: &'static str,
   pub behavior_web_open_command_description: &'static str,
-  pub behavior_qobuz_quality_name: &'static str,
-  pub behavior_qobuz_quality_description: &'static str,
-  pub behavior_playback_poll_seconds_name: &'static str,
-  pub behavior_playback_poll_seconds_description: &'static str,
   pub behavior_table_scroll_padding_name: &'static str,
   pub behavior_table_scroll_padding_description: &'static str,
-  pub behavior_like_animation_frames_name: &'static str,
-  pub behavior_like_animation_frames_description: &'static str,
   pub behavior_enable_text_emphasis_name: &'static str,
   pub behavior_enable_text_emphasis_description: &'static str,
   pub behavior_show_loading_indicator_name: &'static str,
   pub behavior_show_loading_indicator_description: &'static str,
   pub behavior_enforce_wide_search_bar_name: &'static str,
   pub behavior_enforce_wide_search_bar_description: &'static str,
-  pub behavior_group_folders_first_name: &'static str,
-  pub behavior_group_folders_first_description: &'static str,
   pub behavior_disable_mouse_inputs_name: &'static str,
   pub behavior_disable_mouse_inputs_description: &'static str,
   pub behavior_set_window_title_name: &'static str,
   pub behavior_set_window_title_description: &'static str,
   pub behavior_enable_discord_rpc_name: &'static str,
   pub behavior_enable_discord_rpc_description: &'static str,
-  pub behavior_stop_after_current_track_name: &'static str,
-  pub behavior_stop_after_current_track_description: &'static str,
   pub behavior_keepawake_enabled_name: &'static str,
   pub behavior_keepawake_enabled_description: &'static str,
   pub behavior_enable_media_keys_name: &'static str,
   pub behavior_enable_media_keys_description: &'static str,
   pub behavior_volume_follows_system_name: &'static str,
   pub behavior_volume_follows_system_description: &'static str,
-  pub behavior_enable_streaming_name: &'static str,
-  pub behavior_enable_streaming_description: &'static str,
-  pub behavior_streaming_device_name_name: &'static str,
-  pub behavior_streaming_device_name_description: &'static str,
-  pub behavior_streaming_bitrate_name: &'static str,
-  pub behavior_streaming_bitrate_description: &'static str,
-  pub behavior_streaming_audio_cache_name: &'static str,
-  pub behavior_streaming_audio_cache_description: &'static str,
-  pub behavior_streaming_audio_cache_limit_name: &'static str,
-  pub behavior_streaming_audio_cache_limit_description: &'static str,
-  pub behavior_streaming_autoplay_name: &'static str,
-  pub behavior_streaming_autoplay_description: &'static str,
   pub behavior_mix_autoplay_name: &'static str,
   pub behavior_mix_autoplay_description: &'static str,
   pub behavior_startup_behavior_name: &'static str,
@@ -106,14 +65,6 @@ pub struct SettingsStrings {
   pub behavior_player_bar_visualizer_description: &'static str,
   pub behavior_startup_route_name: &'static str,
   pub behavior_startup_route_description: &'static str,
-  pub behavior_default_sort_playlist_tracks_name: &'static str,
-  pub behavior_default_sort_playlist_tracks_description: &'static str,
-  pub behavior_default_sort_saved_albums_name: &'static str,
-  pub behavior_default_sort_saved_albums_description: &'static str,
-  pub behavior_default_sort_saved_artists_name: &'static str,
-  pub behavior_default_sort_saved_artists_description: &'static str,
-  pub behavior_default_sort_recently_played_name: &'static str,
-  pub behavior_default_sort_recently_played_description: &'static str,
   pub behavior_sidebar_position_name: &'static str,
   pub behavior_sidebar_position_description: &'static str,
   pub behavior_playbar_position_name: &'static str,
@@ -128,8 +79,6 @@ pub struct SettingsStrings {
   pub behavior_enable_lyrics_description: &'static str,
   pub behavior_enable_monthly_recap_prompt_name: &'static str,
   pub behavior_enable_monthly_recap_prompt_description: &'static str,
-  pub behavior_pin_community_playlist_name: &'static str,
-  pub behavior_pin_community_playlist_description: &'static str,
   pub behavior_announcement_feed_url_name: &'static str,
   pub behavior_announcement_feed_url_description: &'static str,
   pub behavior_sync_token_name: &'static str,
@@ -164,12 +113,6 @@ pub struct SettingsStrings {
   pub behavior_gauge_unfilled_icon_description: &'static str,
   pub behavior_active_source_icon_name: &'static str,
   pub behavior_active_source_icon_description: &'static str,
-  pub behavior_episode_played_icon_name: &'static str,
-  pub behavior_episode_played_icon_description: &'static str,
-  pub behavior_sort_ascending_icon_name: &'static str,
-  pub behavior_sort_ascending_icon_description: &'static str,
-  pub behavior_sort_descending_icon_name: &'static str,
-  pub behavior_sort_descending_icon_description: &'static str,
   pub behavior_list_highlight_icon_name: &'static str,
   pub behavior_list_highlight_icon_description: &'static str,
   pub keys_back_name: &'static str,
@@ -214,18 +157,8 @@ pub struct SettingsStrings {
   pub keys_open_settings_description: &'static str,
   pub keys_save_settings_name: &'static str,
   pub keys_save_settings_description: &'static str,
-  pub keys_jump_to_album_name: &'static str,
-  pub keys_jump_to_album_description: &'static str,
-  pub keys_jump_to_artist_album_name: &'static str,
-  pub keys_jump_to_artist_album_description: &'static str,
-  pub keys_jump_to_context_name: &'static str,
-  pub keys_jump_to_context_description: &'static str,
   pub keys_manage_devices_name: &'static str,
   pub keys_manage_devices_description: &'static str,
-  pub keys_reconnect_native_streaming_name: &'static str,
-  pub keys_reconnect_native_streaming_description: &'static str,
-  pub keys_listening_party_name: &'static str,
-  pub keys_listening_party_description: &'static str,
   pub keys_decrease_volume_name: &'static str,
   pub keys_decrease_volume_description: &'static str,
   pub keys_increase_volume_name: &'static str,
@@ -236,16 +169,10 @@ pub struct SettingsStrings {
   pub keys_show_queue_description: &'static str,
   pub keys_remove_from_queue_name: &'static str,
   pub keys_remove_from_queue_description: &'static str,
-  pub keys_like_track_name: &'static str,
-  pub keys_like_track_description: &'static str,
-  pub keys_pin_playlist_name: &'static str,
-  pub keys_pin_playlist_description: &'static str,
   pub keys_generate_recap_name: &'static str,
   pub keys_generate_recap_description: &'static str,
   pub keys_copy_song_url_name: &'static str,
   pub keys_copy_song_url_description: &'static str,
-  pub keys_copy_album_url_name: &'static str,
-  pub keys_copy_album_url_description: &'static str,
   pub keys_audio_analysis_name: &'static str,
   pub keys_audio_analysis_description: &'static str,
   pub keys_lyrics_view_name: &'static str,
@@ -334,8 +261,6 @@ pub struct SettingsStrings {
   pub unsaved_controls: &'static str,
   pub save_failed_template: &'static str,
   pub icon_width_template: &'static str,
-  pub invalid_delay_template: &'static str,
-  pub invalid_audio_cache_limit: &'static str,
   pub invalid_color_template: &'static str,
   pub reserved_key_template: &'static str,
   pub key_conflict_template: &'static str,
@@ -352,25 +277,7 @@ pub struct SettingsStrings {
   pub option_play: &'static str,
   pub option_pause: &'static str,
   pub option_home: &'static str,
-  pub option_recently_played: &'static str,
-  pub option_podcasts: &'static str,
-  pub option_discover: &'static str,
-  pub option_artists: &'static str,
-  pub option_album_list: &'static str,
   pub option_stats: &'static str,
-  pub option_default: &'static str,
-  pub option_name: &'static str,
-  pub option_name_desc: &'static str,
-  pub option_date_added: &'static str,
-  pub option_date_added_desc: &'static str,
-  pub option_artist: &'static str,
-  pub option_artist_desc: &'static str,
-  pub option_album: &'static str,
-  pub option_album_desc: &'static str,
-  pub option_duration: &'static str,
-  pub option_duration_desc: &'static str,
-  pub option_release_date: &'static str,
-  pub option_release_date_desc: &'static str,
   pub option_left: &'static str,
   pub option_right: &'static str,
   pub option_hidden: &'static str,
@@ -379,11 +286,6 @@ pub struct SettingsStrings {
   pub option_spectrum: &'static str,
   pub option_waveform: &'static str,
   pub option_custom: &'static str,
-  pub delay_days: &'static str,
-  pub delay_hours: &'static str,
-  pub delay_minutes: &'static str,
-  pub delay_seconds: &'static str,
-  pub delay_number: &'static str,
   pub color_unknown_template: &'static str,
   pub color_empty: &'static str,
   pub color_invalid_digit: &'static str,
@@ -430,38 +332,6 @@ impl SettingsStrings {
         self.behavior_offline_dir_name,
         self.behavior_offline_dir_description,
       ),
-      "behavior.playback_engine" => (
-        self.behavior_playback_engine_name,
-        self.behavior_playback_engine_description,
-      ),
-      "behavior.soloist_path" => (
-        self.behavior_soloist_path_name,
-        self.behavior_soloist_path_description,
-      ),
-      "behavior.soloist_api_key" => (
-        self.behavior_soloist_api_key_name,
-        self.behavior_soloist_api_key_description,
-      ),
-      "behavior.soloist_audio_quality" => (
-        self.behavior_soloist_audio_quality_name,
-        self.behavior_soloist_audio_quality_description,
-      ),
-      "behavior.local_music_path" => (
-        self.behavior_local_music_path_name,
-        self.behavior_local_music_path_description,
-      ),
-      "behavior.subsonic_password" => (
-        self.behavior_subsonic_password_name,
-        self.behavior_subsonic_password_description,
-      ),
-      "behavior.subsonic_username" => (
-        self.behavior_subsonic_username_name,
-        self.behavior_subsonic_username_description,
-      ),
-      "behavior.subsonic_url" => (
-        self.behavior_subsonic_url_name,
-        self.behavior_subsonic_url_description,
-      ),
       "behavior.language" => (
         self.behavior_language_name,
         self.behavior_language_description,
@@ -502,21 +372,9 @@ impl SettingsStrings {
         self.behavior_web_open_command_name,
         self.behavior_web_open_command_description,
       ),
-      "behavior.qobuz_quality" => (
-        self.behavior_qobuz_quality_name,
-        self.behavior_qobuz_quality_description,
-      ),
-      "behavior.playback_poll_seconds" => (
-        self.behavior_playback_poll_seconds_name,
-        self.behavior_playback_poll_seconds_description,
-      ),
       "behavior.table_scroll_padding" => (
         self.behavior_table_scroll_padding_name,
         self.behavior_table_scroll_padding_description,
-      ),
-      "behavior.like_animation_frames" => (
-        self.behavior_like_animation_frames_name,
-        self.behavior_like_animation_frames_description,
       ),
       "behavior.enable_text_emphasis" => (
         self.behavior_enable_text_emphasis_name,
@@ -530,10 +388,6 @@ impl SettingsStrings {
         self.behavior_enforce_wide_search_bar_name,
         self.behavior_enforce_wide_search_bar_description,
       ),
-      "behavior.group_folders_first" => (
-        self.behavior_group_folders_first_name,
-        self.behavior_group_folders_first_description,
-      ),
       "behavior.disable_mouse_inputs" => (
         self.behavior_disable_mouse_inputs_name,
         self.behavior_disable_mouse_inputs_description,
@@ -546,10 +400,6 @@ impl SettingsStrings {
         self.behavior_enable_discord_rpc_name,
         self.behavior_enable_discord_rpc_description,
       ),
-      "behavior.stop_after_current_track" => (
-        self.behavior_stop_after_current_track_name,
-        self.behavior_stop_after_current_track_description,
-      ),
       "behavior.keepawake_enabled" => (
         self.behavior_keepawake_enabled_name,
         self.behavior_keepawake_enabled_description,
@@ -561,30 +411,6 @@ impl SettingsStrings {
       "behavior.volume_follows_system" => (
         self.behavior_volume_follows_system_name,
         self.behavior_volume_follows_system_description,
-      ),
-      "behavior.enable_streaming" => (
-        self.behavior_enable_streaming_name,
-        self.behavior_enable_streaming_description,
-      ),
-      "behavior.streaming_device_name" => (
-        self.behavior_streaming_device_name_name,
-        self.behavior_streaming_device_name_description,
-      ),
-      "behavior.streaming_bitrate" => (
-        self.behavior_streaming_bitrate_name,
-        self.behavior_streaming_bitrate_description,
-      ),
-      "behavior.streaming_audio_cache" => (
-        self.behavior_streaming_audio_cache_name,
-        self.behavior_streaming_audio_cache_description,
-      ),
-      "behavior.streaming_audio_cache_limit" => (
-        self.behavior_streaming_audio_cache_limit_name,
-        self.behavior_streaming_audio_cache_limit_description,
-      ),
-      "behavior.streaming_autoplay" => (
-        self.behavior_streaming_autoplay_name,
-        self.behavior_streaming_autoplay_description,
       ),
       "behavior.mix_autoplay" => (
         self.behavior_mix_autoplay_name,
@@ -601,22 +427,6 @@ impl SettingsStrings {
       "behavior.startup_route" => (
         self.behavior_startup_route_name,
         self.behavior_startup_route_description,
-      ),
-      "behavior.default_sort_playlist_tracks" => (
-        self.behavior_default_sort_playlist_tracks_name,
-        self.behavior_default_sort_playlist_tracks_description,
-      ),
-      "behavior.default_sort_saved_albums" => (
-        self.behavior_default_sort_saved_albums_name,
-        self.behavior_default_sort_saved_albums_description,
-      ),
-      "behavior.default_sort_saved_artists" => (
-        self.behavior_default_sort_saved_artists_name,
-        self.behavior_default_sort_saved_artists_description,
-      ),
-      "behavior.default_sort_recently_played" => (
-        self.behavior_default_sort_recently_played_name,
-        self.behavior_default_sort_recently_played_description,
       ),
       "behavior.sidebar_position" => (
         self.behavior_sidebar_position_name,
@@ -645,10 +455,6 @@ impl SettingsStrings {
       "behavior.enable_monthly_recap_prompt" => (
         self.behavior_enable_monthly_recap_prompt_name,
         self.behavior_enable_monthly_recap_prompt_description,
-      ),
-      "behavior.pin_community_playlist" => (
-        self.behavior_pin_community_playlist_name,
-        self.behavior_pin_community_playlist_description,
       ),
       "behavior.announcement_feed_url" => (
         self.behavior_announcement_feed_url_name,
@@ -718,18 +524,6 @@ impl SettingsStrings {
         self.behavior_active_source_icon_name,
         self.behavior_active_source_icon_description,
       ),
-      "behavior.episode_played_icon" => (
-        self.behavior_episode_played_icon_name,
-        self.behavior_episode_played_icon_description,
-      ),
-      "behavior.sort_ascending_icon" => (
-        self.behavior_sort_ascending_icon_name,
-        self.behavior_sort_ascending_icon_description,
-      ),
-      "behavior.sort_descending_icon" => (
-        self.behavior_sort_descending_icon_name,
-        self.behavior_sort_descending_icon_description,
-      ),
       "behavior.list_highlight_icon" => (
         self.behavior_list_highlight_icon_name,
         self.behavior_list_highlight_icon_description,
@@ -785,29 +579,9 @@ impl SettingsStrings {
         self.keys_save_settings_name,
         self.keys_save_settings_description,
       ),
-      "keys.jump_to_album" => (
-        self.keys_jump_to_album_name,
-        self.keys_jump_to_album_description,
-      ),
-      "keys.jump_to_artist_album" => (
-        self.keys_jump_to_artist_album_name,
-        self.keys_jump_to_artist_album_description,
-      ),
-      "keys.jump_to_context" => (
-        self.keys_jump_to_context_name,
-        self.keys_jump_to_context_description,
-      ),
       "keys.manage_devices" => (
         self.keys_manage_devices_name,
         self.keys_manage_devices_description,
-      ),
-      "keys.reconnect_native_streaming" => (
-        self.keys_reconnect_native_streaming_name,
-        self.keys_reconnect_native_streaming_description,
-      ),
-      "keys.listening_party" => (
-        self.keys_listening_party_name,
-        self.keys_listening_party_description,
       ),
       "keys.decrease_volume" => (
         self.keys_decrease_volume_name,
@@ -826,11 +600,6 @@ impl SettingsStrings {
         self.keys_remove_from_queue_name,
         self.keys_remove_from_queue_description,
       ),
-      "keys.like_track" => (self.keys_like_track_name, self.keys_like_track_description),
-      "keys.pin_playlist" => (
-        self.keys_pin_playlist_name,
-        self.keys_pin_playlist_description,
-      ),
       "keys.generate_recap" => (
         self.keys_generate_recap_name,
         self.keys_generate_recap_description,
@@ -838,10 +607,6 @@ impl SettingsStrings {
       "keys.copy_song_url" => (
         self.keys_copy_song_url_name,
         self.keys_copy_song_url_description,
-      ),
-      "keys.copy_album_url" => (
-        self.keys_copy_album_url_name,
-        self.keys_copy_album_url_description,
       ),
       "keys.audio_analysis" => (
         self.keys_audio_analysis_name,
@@ -931,11 +696,6 @@ impl SettingsStrings {
       ("behavior.startup_behavior", "Play") => self.option_play,
       ("behavior.startup_behavior", "Pause") => self.option_pause,
       ("behavior.startup_route", "home") => self.option_home,
-      ("behavior.startup_route", "recently_played") => self.option_recently_played,
-      ("behavior.startup_route", "podcasts") => self.option_podcasts,
-      ("behavior.startup_route", "discover") => self.option_discover,
-      ("behavior.startup_route", "artists") => self.option_artists,
-      ("behavior.startup_route", "album_list") => self.option_album_list,
       ("behavior.startup_route", "stats") => self.option_stats,
       ("behavior.sidebar_position", "left") => self.option_left,
       ("behavior.sidebar_position", "right") => self.option_right,
@@ -946,97 +706,6 @@ impl SettingsStrings {
       ("behavior.player_bar_visualizer", "Spectrum") => self.option_spectrum,
       ("behavior.player_bar_visualizer", "Waveform") => self.option_waveform,
       ("theme.preset", "Custom") => self.option_custom,
-      (
-        "behavior.default_sort_playlist_tracks"
-        | "behavior.default_sort_saved_albums"
-        | "behavior.default_sort_saved_artists"
-        | "behavior.default_sort_recently_played",
-        "default",
-      ) => self.option_default,
-      (
-        "behavior.default_sort_playlist_tracks"
-        | "behavior.default_sort_saved_albums"
-        | "behavior.default_sort_saved_artists"
-        | "behavior.default_sort_recently_played",
-        "name",
-      ) => self.option_name,
-      (
-        "behavior.default_sort_playlist_tracks"
-        | "behavior.default_sort_saved_albums"
-        | "behavior.default_sort_saved_artists"
-        | "behavior.default_sort_recently_played",
-        "name:desc",
-      ) => self.option_name_desc,
-      (
-        "behavior.default_sort_playlist_tracks"
-        | "behavior.default_sort_saved_albums"
-        | "behavior.default_sort_saved_artists"
-        | "behavior.default_sort_recently_played",
-        "date_added",
-      ) => self.option_date_added,
-      (
-        "behavior.default_sort_playlist_tracks"
-        | "behavior.default_sort_saved_albums"
-        | "behavior.default_sort_saved_artists"
-        | "behavior.default_sort_recently_played",
-        "date_added:desc",
-      ) => self.option_date_added_desc,
-      (
-        "behavior.default_sort_playlist_tracks"
-        | "behavior.default_sort_saved_albums"
-        | "behavior.default_sort_saved_artists"
-        | "behavior.default_sort_recently_played",
-        "artist",
-      ) => self.option_artist,
-      (
-        "behavior.default_sort_playlist_tracks"
-        | "behavior.default_sort_saved_albums"
-        | "behavior.default_sort_saved_artists"
-        | "behavior.default_sort_recently_played",
-        "artist:desc",
-      ) => self.option_artist_desc,
-      (
-        "behavior.default_sort_playlist_tracks"
-        | "behavior.default_sort_saved_albums"
-        | "behavior.default_sort_saved_artists"
-        | "behavior.default_sort_recently_played",
-        "album",
-      ) => self.option_album,
-      (
-        "behavior.default_sort_playlist_tracks"
-        | "behavior.default_sort_saved_albums"
-        | "behavior.default_sort_saved_artists"
-        | "behavior.default_sort_recently_played",
-        "album:desc",
-      ) => self.option_album_desc,
-      (
-        "behavior.default_sort_playlist_tracks"
-        | "behavior.default_sort_saved_albums"
-        | "behavior.default_sort_saved_artists"
-        | "behavior.default_sort_recently_played",
-        "duration",
-      ) => self.option_duration,
-      (
-        "behavior.default_sort_playlist_tracks"
-        | "behavior.default_sort_saved_albums"
-        | "behavior.default_sort_saved_artists"
-        | "behavior.default_sort_recently_played",
-        "duration:desc",
-      ) => self.option_duration_desc,
-      (
-        "behavior.default_sort_playlist_tracks"
-        | "behavior.default_sort_saved_albums"
-        | "behavior.default_sort_saved_artists"
-        | "behavior.default_sort_recently_played",
-        "release_date",
-      ) => self.option_release_date,
-      (
-        "behavior.default_sort_playlist_tracks"
-        | "behavior.default_sort_saved_albums"
-        | "behavior.default_sort_saved_artists"
-        | "behavior.default_sort_recently_played",
-        "release_date:desc",
-      ) => self.option_release_date_desc,
       ("theme.preset", "Default (Cyan)") => self.option_preset_default,
       ("theme.preset", "Terminal (ANSI)") => self.option_preset_terminal,
       ("theme.cover_art_dither_color", "auto") => self.option_auto_color,
@@ -1123,11 +792,6 @@ impl SettingsStrings {
     super::format_template(self.icon_width_template, &[("name", name)])
   }
 
-  #[cfg(test)]
-  pub fn invalid_delay(&self, error: &str) -> String {
-    super::format_template(self.invalid_delay_template, &[("error", error)])
-  }
-
   pub fn invalid_color(&self, error: &str) -> String {
     super::format_template(self.invalid_color_template, &[("error", error)])
   }
@@ -1182,14 +846,6 @@ mod tests {
     assert_eq!(
       ZH_HANT.option_label("behavior.language", "auto"),
       "自動（跟隨系統）"
-    );
-    assert_eq!(
-      ZH_HANT.option_label("behavior.default_sort_playlist_tracks", "date_added:desc"),
-      "加入日期（遞減）"
-    );
-    assert_eq!(
-      ZH_HANS.option_label("behavior.streaming_device_name", "default"),
-      "default"
     );
     assert_eq!(
       ZH_HANS.option_label("behavior.startup_route", "{name}"),

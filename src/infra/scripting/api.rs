@@ -77,7 +77,7 @@ pub(super) fn install_api(
     tbl.set("on", on)?;
   }
 
-  // Reads: spotatui.playback() / current_track() / devices()
+  // Reads: spotatui.playback() / current_track()
   {
     let shared_pb = shared.clone();
     let playback = lua.create_function(move |lua, ()| {
@@ -98,13 +98,6 @@ pub(super) fn install_api(
       }
     })?;
     tbl.set("current_track", current_track)?;
-
-    let shared_dev = shared.clone();
-    let devices = lua.create_function(move |lua, ()| {
-      let devices = shared_dev.devices.borrow().clone();
-      snapshot_to_lua(lua, &devices)
-    })?;
-    tbl.set("devices", devices)?;
   }
 
   // Actions: queue for the engine's next drain into `App::apply`.
@@ -144,7 +137,10 @@ pub(super) fn install_api(
   {
     let shared = shared.clone();
     let search = lua.create_function(move |_, query: String| {
-      shared.effects.borrow_mut().push(Action::Search(query));
+      shared
+        .effects
+        .borrow_mut()
+        .push(Action::SearchActiveSource(query));
       Ok(())
     })?;
     tbl.set("search", search)?;
@@ -329,35 +325,6 @@ pub(super) fn install_api(
     PluginDataKind::Playlists,
   )?;
   install_data_read(lua, &tbl, shared, "get_queue", PluginDataKind::Queue)?;
-  install_data_read(
-    lua,
-    &tbl,
-    shared,
-    "get_saved_tracks",
-    PluginDataKind::SavedTracks,
-  )?;
-  install_data_read(
-    lua,
-    &tbl,
-    shared,
-    "get_saved_albums",
-    PluginDataKind::SavedAlbums,
-  )?;
-  install_data_read(
-    lua,
-    &tbl,
-    shared,
-    "get_saved_shows",
-    PluginDataKind::SavedShows,
-  )?;
-  install_data_read(
-    lua,
-    &tbl,
-    shared,
-    "get_recently_played",
-    PluginDataKind::RecentlyPlayed,
-  )?;
-  install_data_read(lua, &tbl, shared, "get_devices", PluginDataKind::Devices)?;
   install_data_read(lua, &tbl, shared, "get_lyrics", PluginDataKind::Lyrics)?;
 
   // spotatui.get_search_results(query, cb): the only data read with an argument.
@@ -424,82 +391,23 @@ pub(super) fn install_api(
 
   install_action(lua, &tbl, shared, "cycle_repeat", || Action::CycleRepeat)?;
 
-  install_string_action(lua, &tbl, shared, "transfer_playback", |device_id| {
-    // `persist: false`: a plugin-initiated transfer must not overwrite the
-    // user's saved device preference (only the interactive device picker
-    // persists).
-    Action::TransferPlayback {
-      device_id,
-      persist: false,
-    }
-  })?;
-
-  // spotatui.play_uri(uri): tracks/episodes play as a uri list, containers as context.
+  // spotatui.play_uri(uri): play one track by its uri.
   {
     let shared = shared.clone();
     let play_uri = lua.create_function(move |_, uri: String| {
-      let action = if uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:") {
-        Action::PlayUris {
-          uris: vec![uri],
-          offset: None,
-        }
-      } else if is_context_uri(&uri) {
-        Action::PlayContext { uri, offset: None }
-      } else {
+      require_nonempty("spotatui.play_uri", "uri", &uri)?;
+      if !crate::core::queue::is_playable_track_uri(&uri) {
         return Err(mlua::Error::RuntimeError(format!(
-          "spotatui.play_uri: expected a spotify:track/episode/album/playlist/artist/show uri, got '{uri}'"
+          "spotatui.play_uri: expected a youtube:, soundcloud: or bandcamp: uri, got '{uri}'"
         )));
-      };
-      shared.effects.borrow_mut().push(action);
+      }
+      shared.effects.borrow_mut().push(Action::PlayUris {
+        uris: vec![uri],
+        offset: None,
+      });
       Ok(())
     })?;
     tbl.set("play_uri", play_uri)?;
-  }
-
-  // spotatui.play_context(uri, offset?): play a container, optionally from an
-  // 0-based track offset.
-  {
-    let shared = shared.clone();
-    let play_context = lua.create_function(move |_, (uri, offset): (String, Option<usize>)| {
-      if !is_context_uri(&uri) {
-        return Err(mlua::Error::RuntimeError(format!(
-          "spotatui.play_context: expected a spotify:album/playlist/artist/show uri, got '{uri}'"
-        )));
-      }
-      shared
-        .effects
-        .borrow_mut()
-        .push(Action::PlayContext { uri, offset });
-      Ok(())
-    })?;
-    tbl.set("play_context", play_context)?;
-  }
-
-  install_string_action(lua, &tbl, shared, "add_to_queue", Action::AddToQueue)?;
-
-  // spotatui.create_playlist(name, uris?)
-  {
-    let shared = shared.clone();
-    let create_playlist =
-      lua.create_function(move |_, (name, uris): (String, Option<mlua::Table>)| {
-        if name.trim().is_empty() {
-          return Err(mlua::Error::RuntimeError(
-            "spotatui.create_playlist: name must be a non-empty string".to_string(),
-          ));
-        }
-        let mut track_ids = Vec::new();
-        if let Some(uris) = uris {
-          for uri in uris.sequence_values::<String>() {
-            track_ids.push(uri?);
-          }
-        }
-        shared.effects.borrow_mut().push(Action::CreatePlaylist {
-          name,
-          track_uris: track_ids,
-        });
-        Ok(())
-      })?;
-    tbl.set("create_playlist", create_playlist)?;
   }
 
   // spotatui.playlist_add_track(playlist, track)
@@ -542,28 +450,6 @@ pub(super) fn install_api(
       })?;
     tbl.set("playlist_remove_track", playlist_remove_track)?;
   }
-
-  install_string_action(lua, &tbl, shared, "follow_playlist", Action::FollowPlaylist)?;
-  install_string_action(
-    lua,
-    &tbl,
-    shared,
-    "unfollow_playlist",
-    Action::UnfollowPlaylist,
-  )?;
-  install_string_action(
-    lua,
-    &tbl,
-    shared,
-    "toggle_save_track",
-    Action::ToggleSaveTrack,
-  )?;
-  install_string_action(lua, &tbl, shared, "save_album", Action::SaveAlbum)?;
-  install_string_action(lua, &tbl, shared, "unsave_album", Action::UnsaveAlbum)?;
-  install_string_action(lua, &tbl, shared, "save_show", Action::SaveShow)?;
-  install_string_action(lua, &tbl, shared, "unsave_show", Action::UnsaveShow)?;
-  install_string_action(lua, &tbl, shared, "follow_artist", Action::FollowArtist)?;
-  install_string_action(lua, &tbl, shared, "unfollow_artist", Action::UnfollowArtist)?;
 
   // Timers. Fired from the engine's tick pass, so the effective resolution is
   // the UI tick rate (behavior.tick_rate_milliseconds).
@@ -910,38 +796,12 @@ fn install_timer(
   Ok(())
 }
 
-/// True for Spotify container URIs playable as a context.
-fn is_context_uri(uri: &str) -> bool {
-  uri.starts_with("spotify:album:")
-    || uri.starts_with("spotify:playlist:")
-    || uri.starts_with("spotify:artist:")
-    || uri.starts_with("spotify:show:")
-}
-
 fn require_nonempty(function_name: &str, arg_name: &str, value: &str) -> mlua::Result<()> {
   if value.trim().is_empty() {
     return Err(mlua::Error::RuntimeError(format!(
       "{function_name}: {arg_name} must be a non-empty string"
     )));
   }
-  Ok(())
-}
-
-/// Install an action taking a single non-empty string argument.
-fn install_string_action(
-  lua: &Lua,
-  tbl: &mlua::Table,
-  shared: &Rc<ScriptShared>,
-  name: &'static str,
-  make: fn(String) -> Action,
-) -> mlua::Result<()> {
-  let shared = shared.clone();
-  let f = lua.create_function(move |_, value: String| {
-    require_nonempty(&format!("spotatui.{name}"), "argument", &value)?;
-    shared.effects.borrow_mut().push(make(value));
-    Ok(())
-  })?;
-  tbl.set(name, f)?;
   Ok(())
 }
 

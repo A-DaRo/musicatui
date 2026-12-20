@@ -1,6 +1,6 @@
 use crate::core::app::{
-  ActiveBlock, App, ClickTarget, MultiSearchRow, MultiSourceSearch, SearchCollection,
-  SearchResultBlock, SearchSite, SiteResults,
+  ActiveBlock, App, ClickTarget, MultiSearchRow, MultiSourceSearch, SearchCollection, SearchSite,
+  SiteResults,
 };
 use crate::core::format::millis_to_minutes;
 use crate::core::plugin_api::TrackInfo;
@@ -16,12 +16,7 @@ use ratatui::{
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use rspotify::model::PlayableItem;
-use rspotify::prelude::Id;
-
-use super::util::{
-  draw_selectable_list, get_color, get_search_results_highlight_state, hint_span, join_artist_names,
-};
+use super::util::hint_span;
 
 /// The query banner's height: a bordered row with the query in it.
 pub const SEARCH_BANNER_HEIGHT: u16 = 3;
@@ -525,222 +520,12 @@ fn draw_search_footer(f: &mut Frame<'_>, app: &App, area: Rect) {
   f.render_widget(Paragraph::new(line), area);
 }
 
-/// The results under the banner: the three source boxes, or the Spotify-style lists.
+/// The results under the banner: the three source boxes, drawn empty from the start.
 fn draw_search_body(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
   if app.multi_search().is_some() {
     draw_multi_search_results(f, app, layout_chunk);
-    return;
-  }
-  // The combined search is the screen of these sources, so it is drawn empty from the start.
-  if matches!(
-    app.active_source,
-    crate::core::source::Source::YouTube
-      | crate::core::source::Source::SoundCloud
-      | crate::core::source::Source::Bandcamp
-  ) {
+  } else {
     draw_multi_search_boxes(f, app, layout_chunk, None);
-    return;
-  }
-
-  let [song_artist_area, albums_playlist_area, podcasts_area] =
-    layout_chunk.layout(&Layout::vertical([
-      Constraint::Percentage(35),
-      Constraint::Percentage(35),
-      Constraint::Percentage(25),
-    ]));
-
-  {
-    let [songs_area, artists_area] = song_artist_area.layout(&Layout::horizontal([
-      Constraint::Percentage(50),
-      Constraint::Percentage(50),
-    ]));
-
-    let currently_playing_id = app
-      .current_playback_context
-      .clone()
-      .and_then(|context| {
-        context.item.and_then(|item| match item {
-          PlayableItem::Track(track) => track.id.map(|id| id.id().to_string()),
-          PlayableItem::Episode(episode) => Some(episode.id.id().to_string()),
-          _ => None,
-        })
-      })
-      .unwrap_or_default();
-
-    let songs = match &app.search_results().tracks {
-      Some(tracks) => tracks
-        .items
-        .iter()
-        .map(|item| {
-          let mut song_name = "".to_string();
-          let id = item.id.clone().unwrap_or_default();
-          if currently_playing_id == id {
-            song_name += "▶ "
-          }
-          if app.liked_song_ids_set().contains(&id) {
-            song_name += &app.user_config.padded_liked_icon();
-          }
-
-          song_name += item.display_name(app.strings());
-          song_name += &format!(" - {}", item.artists.join(", "));
-          song_name
-        })
-        .collect(),
-      None => vec![],
-    };
-
-    draw_selectable_list(
-      f,
-      app,
-      songs_area,
-      app.strings().screens.songs,
-      &songs,
-      get_search_results_highlight_state(app, SearchResultBlock::SongSearch),
-      app.view.search_selected_tracks_index,
-      &app.view.search_tracks_scroll_offset,
-    );
-
-    let artists = match &app.search_results().artists {
-      Some(artists) => artists
-        .items
-        .iter()
-        .map(|item| {
-          let mut artist = String::new();
-          if let Some(ref id) = item.id {
-            if app.followed_artist_ids_set().contains(id.as_str()) {
-              artist.push_str(&app.user_config.padded_liked_icon());
-            }
-          }
-          artist.push_str(&item.name);
-          artist
-        })
-        .collect(),
-      None => vec![],
-    };
-
-    draw_selectable_list(
-      f,
-      app,
-      artists_area,
-      app.strings().screens.artists,
-      &artists,
-      get_search_results_highlight_state(app, SearchResultBlock::ArtistSearch),
-      app.view.search_selected_artists_index,
-      &app.view.search_artists_scroll_offset,
-    );
-  }
-
-  {
-    let [albums_area, playlist_area] = albums_playlist_area.layout(&Layout::horizontal([
-      Constraint::Percentage(50),
-      Constraint::Percentage(50),
-    ]));
-
-    let albums = match &app.search_results().albums {
-      Some(albums) => albums
-        .items
-        .iter()
-        .map(|item| {
-          let mut album_artist = String::new();
-          if let Some(ref id) = item.id {
-            if app.saved_album_ids_set().contains(id.as_str()) {
-              album_artist.push_str(&app.user_config.padded_liked_icon());
-            }
-          }
-          album_artist.push_str(&format!(
-            "{} - {} ({})",
-            item.name,
-            join_artist_names(&item.artists),
-            app.strings().screens.album_type(item.album_type.as_deref())
-          ));
-          album_artist
-        })
-        .collect(),
-      None => vec![],
-    };
-
-    draw_selectable_list(
-      f,
-      app,
-      albums_area,
-      app.strings().screens.albums,
-      &albums,
-      get_search_results_highlight_state(app, SearchResultBlock::AlbumSearch),
-      app.view.search_selected_album_index,
-      &app.view.search_albums_scroll_offset,
-    );
-
-    let playlists = match &app.search_results().playlists {
-      Some(playlists) => playlists
-        .items
-        .iter()
-        .map(|item| item.name.to_owned())
-        .collect::<Vec<String>>(),
-      None => vec![],
-    };
-
-    if playlists.is_empty() {
-      let warning_text = "";
-      let warning_paragraph = Paragraph::new(warning_text)
-        .wrap(Wrap { trim: true })
-        .style(Style::default().fg(app.user_config.theme.hint.into()))
-        .block(
-          Block::default()
-            .title(Span::styled(
-              app.strings().screens.playlists,
-              get_color(
-                get_search_results_highlight_state(app, SearchResultBlock::PlaylistSearch),
-                app.user_config.theme,
-              ),
-            ))
-            .borders(Borders::ALL)
-            .border_style(get_color(
-              get_search_results_highlight_state(app, SearchResultBlock::PlaylistSearch),
-              app.user_config.theme,
-            )),
-        );
-      f.render_widget(warning_paragraph, playlist_area);
-    } else {
-      draw_selectable_list(
-        f,
-        app,
-        playlist_area,
-        app.strings().screens.playlists,
-        &playlists,
-        get_search_results_highlight_state(app, SearchResultBlock::PlaylistSearch),
-        app.view.search_selected_playlists_index,
-        &app.view.search_playlists_scroll_offset,
-      );
-    }
-  }
-
-  {
-    draw_selectable_list(
-      f,
-      app,
-      podcasts_area,
-      app.strings().screens.podcasts,
-      &match &app.search_results().shows {
-        Some(podcasts) => podcasts
-          .items
-          .iter()
-          .map(|item| {
-            let mut show_name = String::new();
-            if let Some(ref id) = item.id {
-              if app.saved_show_ids_set().contains(id.as_str()) {
-                show_name.push_str(&app.user_config.padded_liked_icon());
-              }
-            }
-            show_name.push_str(&item.name);
-            show_name
-          })
-          .collect(),
-        None => vec![],
-      },
-      get_search_results_highlight_state(app, SearchResultBlock::ShowSearch),
-      app.view.search_selected_shows_index,
-      &app.view.search_shows_scroll_offset,
-    );
   }
 }
 
@@ -1028,68 +813,5 @@ mod banner_tests {
     assert!(app.view.input_scroll_offset.get() > 0);
     let (x, _) = banner_cursor(&app, Rect::new(0, 0, 60, 10)).unwrap();
     assert!(x < 59, "cursor leaves the banner at {x}");
-  }
-}
-
-#[cfg(test)]
-mod equalizer_tests {
-  use super::*;
-  use crate::core::plugin_api::TrackInfo;
-  use crate::core::test_helpers::playing_with_art;
-  use ratatui::{backend::TestBackend, Terminal};
-
-  #[test]
-  fn the_row_of_the_playing_track_shows_the_equalizer_at_the_start() {
-    let mut app = App::default();
-    app.current_playback_context = Some(playing_with_art("abc123", "https://example.com/a.jpg"));
-    app.view.animation_tick = 1;
-    app.start_multi_source_search("kygo".to_string());
-    let playing = TrackInfo {
-      generated_name: None,
-      uri: Some("spotify:track:abc123".to_string()),
-      name: "Playing".to_string(),
-      artists: vec!["Artist".to_string()],
-      album: String::new(),
-      duration_ms: 185_000,
-      id: Some("abc123".to_string()),
-      album_id: None,
-      artist_refs: vec![],
-      is_playable: true,
-      is_local: false,
-      track_number: 0,
-      explicit: false,
-      image_url: None,
-      release_date: None,
-    };
-    let other = TrackInfo {
-      uri: Some("youtube:other".to_string()),
-      name: "Other".to_string(),
-      id: Some("other".to_string()),
-      ..playing.clone()
-    };
-    app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![playing, other]));
-
-    let mut terminal = Terminal::new(TestBackend::new(140, 30)).unwrap();
-    terminal
-      .draw(|f| draw_search_results(f, &app, Rect::new(0, 0, 140, 30)))
-      .unwrap();
-    let buffer = terminal.backend().buffer();
-    let row = |y: u16| -> String {
-      (0..140)
-        .filter_map(|x| buffer.cell((x, y)))
-        .map(|cell| cell.symbol())
-        .collect()
-    };
-    let text: Vec<String> = (0..30).map(row).collect();
-    let playing_row = text
-      .iter()
-      .find(|r| r.contains("Playing - Artist"))
-      .expect("row drawn");
-    assert!(playing_row.contains("▂▅▇"), "{playing_row}");
-    let other_row = text
-      .iter()
-      .find(|r| r.contains("Other - Artist"))
-      .expect("row drawn");
-    assert!(!other_row.contains("▂▅▇"), "{other_row}");
   }
 }

@@ -1,5 +1,5 @@
 use crate::core::app::App;
-use crate::core::plugin_api::{DeviceInfo, PlaybackState};
+use crate::core::plugin_api::PlaybackState;
 
 /// Discrete events delivered to plugins (mpv model: never per-tick polling).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,7 +13,6 @@ pub enum ScriptEvent {
   QueueChange,
   ShuffleChange,
   RepeatChange,
-  DeviceChange,
   SearchResults,
   /// Carries the new route name (see `plugin_api::route_name`).
   RouteChange(String),
@@ -32,7 +31,6 @@ impl ScriptEvent {
       ScriptEvent::QueueChange => "queue_change",
       ScriptEvent::ShuffleChange => "shuffle_change",
       ScriptEvent::RepeatChange => "repeat_change",
-      ScriptEvent::DeviceChange => "device_change",
       ScriptEvent::SearchResults => "search_results",
       ScriptEvent::RouteChange(_) => "route_change",
     }
@@ -62,7 +60,6 @@ pub(super) const VALID_EVENT_NAMES: &[&str] = &[
   "queue_change",
   "shuffle_change",
   "repeat_change",
-  "device_change",
   "search_results",
   "route_change",
 ];
@@ -73,31 +70,12 @@ pub(super) const SEEK_FORWARD_MS: i64 = 6500;
 
 /// Collect the queue item uris from `App` (currently-playing first, then upcoming).
 pub(super) fn queue_uris(app: &App) -> Vec<String> {
-  use crate::core::plugin_api::PlayableInfo;
-
-  let Some(queue) = app.queue.as_ref() else {
-    return Vec::new();
-  };
-
-  let item_uri = |item: &PlayableInfo| -> Option<String> {
-    match item {
-      PlayableInfo::Track(t) => t.uri.clone(),
-      PlayableInfo::Episode(e) => e.uri.clone(),
-    }
-  };
-
-  let mut uris = Vec::new();
-  if let Some(current) = queue.currently_playing.as_ref() {
-    if let Some(u) = item_uri(current) {
-      uris.push(u);
-    }
-  }
-  for item in &queue.queue {
-    if let Some(u) = item_uri(item) {
-      uris.push(u);
-    }
-  }
-  uris
+  app
+    .queue_now_track()
+    .into_iter()
+    .chain(app.native_queue.iter())
+    .filter_map(|track| track.uri.clone())
+    .collect()
 }
 
 /// Pure diff of two snapshots into the set of events to emit. Order is fixed and testable.
@@ -169,28 +147,16 @@ pub(super) fn track_identity(state: &PlaybackState) -> Option<String> {
 }
 
 /// Pure diff of non-playback engine state into events. Order is fixed and
-/// testable: route_change, device_change, search_results.
+/// testable: route_change, search_results.
 pub(crate) fn diff_state_events(
   old_route: &str,
   new_route: &str,
-  old_devices: &[DeviceInfo],
-  new_devices: &[DeviceInfo],
   search_gen_advanced: bool,
 ) -> Vec<ScriptEvent> {
   let mut events = Vec::new();
 
   if old_route != new_route {
     events.push(ScriptEvent::RouteChange(new_route.to_string()));
-  }
-
-  let device_key = |d: &DeviceInfo| (d.id.clone(), d.name.clone(), d.is_active);
-  if old_devices.len() != new_devices.len()
-    || old_devices
-      .iter()
-      .zip(new_devices)
-      .any(|(a, b)| device_key(a) != device_key(b))
-  {
-    events.push(ScriptEvent::DeviceChange);
   }
 
   if search_gen_advanced {

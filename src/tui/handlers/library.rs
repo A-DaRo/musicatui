@@ -60,14 +60,10 @@ mod tests {
   use crate::core::user_config::UserConfig;
   use crate::infra::network::IoEvent;
   use std::sync::mpsc::channel;
-  use std::time::SystemTime;
 
-  fn app_selecting(
-    target: LibraryTarget,
-    session: Option<SystemTime>,
-  ) -> (App, std::sync::mpsc::Receiver<IoEvent>) {
+  fn app_selecting(target: LibraryTarget) -> (App, std::sync::mpsc::Receiver<IoEvent>) {
     let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), session);
+    let mut app = App::new(tx, UserConfig::new());
     assert!(app.library_rows().contains(&target), "the row is offered");
     app.view.library_selected = target;
     (app, rx)
@@ -75,7 +71,7 @@ mod tests {
 
   #[test]
   fn enter_on_stats_entry_opens_stats_screen() {
-    let (mut app, rx) = app_selecting(LibraryTarget::Stats, Some(SystemTime::now()));
+    let (mut app, rx) = app_selecting(LibraryTarget::Stats);
     handler(Key::Enter, &mut app);
     assert_eq!(app.get_current_route().id, RouteId::Stats);
     assert!(app.stats_loading());
@@ -83,37 +79,13 @@ mod tests {
   }
 
   #[test]
-  fn enter_on_stats_opens_it_without_a_spotify_session() {
-    let (mut app, _rx) = app_selecting(LibraryTarget::Stats, None);
-    assert!(!app.library_rows().contains(&LibraryTarget::LikedSongs));
-    handler(Key::Enter, &mut app);
-    assert_eq!(app.get_current_route().id, RouteId::Stats);
-    assert!(app.stats_loading());
-  }
-
-  #[test]
   fn the_bottom_key_lands_on_the_last_offered_row() {
-    let (mut app, _rx) = app_selecting(LibraryTarget::Stats, None);
+    let (mut app, _rx) = app_selecting(LibraryTarget::Stats);
     handler(Key::Char('L'), &mut app);
     assert_eq!(app.library_cursor(), app.library_rows().len() - 1);
   }
 
   // This also applies to playlist block
-  #[test]
-  fn with_the_sidebar_on_the_right_the_left_key_enters_the_content() {
-    let mut app = app_with_sidebar("right");
-    app.push_navigation_stack(RouteId::AlbumTracks, ActiveBlock::AlbumTracks);
-    app.set_current_route_state(Some(ActiveBlock::Library), Some(ActiveBlock::Library));
-
-    handler(Key::Right, &mut app);
-    assert_eq!(app.get_current_route().active_block, ActiveBlock::Library);
-
-    handler(Key::Left, &mut app);
-    assert_eq!(
-      app.get_current_route().active_block,
-      ActiveBlock::AlbumTracks
-    );
-  }
 
   #[test]
   fn opening_a_library_row_remembers_the_library_panel() {
@@ -121,5 +93,26 @@ mod tests {
     app.view.last_sidebar_block = SidebarBlock::Playlists;
     activate_selected(&mut app);
     assert_eq!(app.view.last_sidebar_block, SidebarBlock::Library);
+  }
+
+  #[test]
+  fn with_the_sidebar_on_the_right_the_left_key_enters_the_content() {
+    let mut app = app_with_sidebar("right");
+    app.push_navigation_stack(RouteId::Stats, ActiveBlock::Stats);
+    app.set_current_route_state(Some(ActiveBlock::Library), Some(ActiveBlock::Library));
+
+    handler(Key::Right, &mut app);
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Library);
+
+    handler(Key::Left, &mut app);
+    assert_eq!(app.get_current_route().active_block, ActiveBlock::Stats);
+  }
+
+  #[test]
+  fn enter_on_stats_opens_it_and_loads_the_stats() {
+    let (mut app, _rx) = app_selecting(LibraryTarget::Stats);
+    handler(Key::Enter, &mut app);
+    assert_eq!(app.get_current_route().id, RouteId::Stats);
+    assert!(app.stats_loading());
   }
 }

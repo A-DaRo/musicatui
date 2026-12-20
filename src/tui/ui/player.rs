@@ -6,37 +6,31 @@ use crate::tui::theme::{EmphasisExt, ThemeExt};
 #[cfg(feature = "cover-art")]
 use ratatui::layout::Alignment;
 
-use crate::core::{
-  app::{ActiveBlock, App, SourceFocus},
-  source::Source,
-};
+#[cfg(feature = "audio-decode")]
+use crate::core::app::ActiveBlock;
+use crate::core::{app::App, source::Source};
 use crate::tui::layout::miniplayer_playbar_area;
 use ratatui::{
   layout::{Constraint, Layout, Position, Rect},
   style::{Modifier, Style},
-  text::{Line, Span, Text},
-  widgets::{
-    canvas::Canvas, Block, BorderType, Borders, LineGauge, List, ListItem, ListState, Paragraph,
-    Wrap,
-  },
+  text::{Line, Span},
+  widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap},
   Frame,
 };
-use rspotify::model::enums::RepeatState;
-use rspotify::model::PlayableItem;
-use rspotify::prelude::Id;
+#[cfg(feature = "audio-decode")]
+use ratatui::{text::Text, widgets::LineGauge};
 use unicode_width::UnicodeWidthStr;
 
-use super::util::{
-  create_artist_string, display_track_progress, get_color, get_track_progress_percentage,
-};
+use super::util::display_track_progress;
+#[cfg(feature = "audio-decode")]
+use super::util::{get_color, get_track_progress_percentage};
 
-const PLAYBAR_CONTROLS: [PlaybarControl; 8] = [
+const PLAYBAR_CONTROLS: [PlaybarControl; 7] = [
   PlaybarControl::Prev,
   PlaybarControl::PlayPause,
   PlaybarControl::Next,
   PlaybarControl::Shuffle,
   PlaybarControl::Repeat,
-  PlaybarControl::Like,
   PlaybarControl::VolumeDown,
   PlaybarControl::VolumeUp,
 ];
@@ -55,7 +49,6 @@ pub(crate) enum PlaybarControl {
   Next,
   Shuffle,
   Repeat,
-  Like,
   VolumeDown,
   VolumeUp,
 }
@@ -69,7 +62,6 @@ impl PlaybarControl {
       Self::Next => strings.control_next,
       Self::Shuffle => strings.control_shuffle,
       Self::Repeat => strings.control_repeat,
-      Self::Like => strings.control_like,
       Self::VolumeDown => strings.control_vol_down,
       Self::VolumeUp => strings.control_vol_up,
     }
@@ -83,7 +75,6 @@ impl PlaybarControl {
       Self::Next => "next",
       Self::Shuffle => "shuffle",
       Self::Repeat => "repeat",
-      Self::Like => "like",
       Self::VolumeDown => "vol_down",
       Self::VolumeUp => "vol_up",
     }
@@ -112,6 +103,7 @@ struct PlaybarControlHitbox {
 
 #[derive(Clone, Copy, Debug)]
 struct PlaybarLayoutAreas {
+  #[cfg_attr(not(feature = "audio-decode"), allow(dead_code))]
   artist_area: Rect,
   controls_area: Rect,
   progress_area: Rect,
@@ -404,67 +396,43 @@ fn cover_playbar_artist_area(
 fn playbar_supported_controls(app: &App) -> Vec<PlaybarControl> {
   playbar_supported_controls_for(
     app.queue_owns_playback(),
-    non_spotify_source_playback_active(app),
+    source_playback_active(app),
     app.active_queueable_decoded_source(),
   )
 }
 
 /// The pure core of [`playbar_supported_controls`], taking the three facts it
-/// depends on rather than an [`App`]: a real `LocalPlaybackState` needs an
-/// `Arc<LocalPlayer>` holding an open audio device, so the whole support matrix
-/// would otherwise be untestable.
-///
-/// Deliberately blind to `current_playback_context`: [`draw_playbar`] checks the
-/// queue slot and every decoded source *before* it looks at the Spotify context
-/// and returns early, so whenever either owns playback the playbar on screen is
-/// theirs. Gating these controls on a Spotify context that may merely be cached
-/// from an earlier session would offer buttons for a track the user cannot see
-/// or hear.
+/// depends on rather than an [`App`]: a real player holds an open audio device, so
+/// the whole support matrix would otherwise be untestable.
 fn playbar_supported_controls_for(
   queue_owns_playback: bool,
-  non_spotify_active: bool,
+  source_active: bool,
   queueable_decoded: bool,
 ) -> Vec<PlaybarControl> {
   let mut controls = PLAYBAR_CONTROLS.to_vec();
 
-  // The native queue slot owns the sink, so `draw_playbar` renders the *queued*
-  // track over a suspended context with the mode indicators hidden. Transport
-  // still works and stays offered: `App::next_track` advances the queue and
-  // `App::previous_track` restarts the queued track, both via the queue router.
-  // Dropped: Shuffle/Repeat have no queue-slot state to show (`App::shuffle` /
-  // `App::repeat` no-op here), and Like acts on `current_playback_context` —
-  // under a suspended *Spotify* context that is a different track than the one on
-  // screen, so the button would save a song the user is not listening to.
-  // Checked before `non_spotify_active`, which is false in exactly that case (a
-  // suspended Spotify context sets no `*_playback`) and would otherwise hand back
-  // all eight controls.
+  // The play queue slot owns the sink. Transport still works and stays offered:
+  // `App::next_track` advances the queue and `App::previous_track` restarts the
+  // queued track, both via the queue router. Shuffle and Repeat have no queue-slot
+  // state to show (`App::shuffle` / `App::repeat` no-op here), so they are dropped.
   if queue_owns_playback {
-    controls.retain(|control| {
-      !matches!(
-        control,
-        PlaybarControl::Like | PlaybarControl::Shuffle | PlaybarControl::Repeat
-      )
-    });
+    controls.retain(|control| !matches!(control, PlaybarControl::Shuffle | PlaybarControl::Repeat));
     return controls;
   }
 
-  // No decoded source: the Spotify playbar is on screen and drives everything.
-  if !non_spotify_active {
+  // Nothing audible: every control stays on screen, and a press says so.
+  if !source_active {
     return controls;
   }
 
-  // Every decoded source routes play/pause and volume to its own player, rather
-  // than the paused librespot (see `App::toggle_playback` / `App::increase_volume`).
-  // Prev/Next/Shuffle/Repeat additionally need a finite track queue to act on,
-  // which internet radio (an endless stream) and the native queue slot don't
-  // have. Liking needs a Spotify item id, which no decoded source has.
+  // Every source routes play/pause and volume to its own player. Prev/Next/Shuffle/Repeat
+  // additionally need a finite track queue to act on.
   controls.retain(|control| match control {
     PlaybarControl::PlayPause | PlaybarControl::VolumeDown | PlaybarControl::VolumeUp => true,
     PlaybarControl::Prev
     | PlaybarControl::Next
     | PlaybarControl::Shuffle
     | PlaybarControl::Repeat => queueable_decoded,
-    PlaybarControl::Like => false,
   });
   controls
 }
@@ -551,28 +519,14 @@ pub(crate) fn playbar_control_hitboxes(
 
 fn playbar_controls_available(app: &App) -> bool {
   // The queue slot owns playback, so `draw_playbar` is rendering the queued track
-  // and `playbar_supported_controls` offers the controls that drive it. Checked
-  // first because neither fact below need hold: queueing from an idle app
-  // suspends nothing, leaving every `*_playback` `None` and (for a user who never
-  // started Spotify) no context either — which used to draw those controls while
-  // hit-testing returned no boxes, so they were inert.
-  if app.queue_owns_playback() {
-    return true;
-  }
-
-  if app.current_playback_context.as_ref().is_some_and(|ctx| {
-    ctx.item.is_some() || (app.is_streaming_active && app.native_device_id.is_some())
-  }) {
-    return true;
-  }
-
-  non_spotify_source_playback_active(app)
+  // and `playbar_supported_controls` offers the controls that drive it.
+  app.queue_owns_playback() || source_playback_active(app)
 }
 
-/// True when a non-Spotify source (YouTube) currently owns playback. The
+/// True when a source (YouTube) currently owns playback. The
 /// source's playback field is gated behind its feature flag, so the access
 /// here is guarded to match: this must compile in the slim build too.
-fn non_spotify_source_playback_active(app: &App) -> bool {
+fn source_playback_active(app: &App) -> bool {
   #[cfg(feature = "youtube")]
   {
     app.youtube_playback.is_some()
@@ -643,25 +597,12 @@ pub(crate) fn playbar_progress_line(app: &App, playbar_area: Rect) -> Option<Pla
     return None;
   }
 
-  // Duration as shown on the playbar (native track info preferred). Mirrors
-  // draw_playbar's `display_duration_ms`, so keep the two in sync (player.rs ~761).
-  let duration_ms = {
-    // The Spotify playbar renders no gauge without an item, even if native
-    // metadata has arrived. Only Music's own playbar bypasses this guard.
-    let item = app
-      .current_playback_context
-      .as_ref()
-      .and_then(|ctx| ctx.item.as_ref())?;
-    if let Some(native_info) = &app.native_track_info {
-      native_info.duration_ms
-    } else {
-      match item {
-        PlayableItem::Track(track) => track.duration.num_milliseconds() as u32,
-        PlayableItem::Episode(episode) => episode.duration.num_milliseconds() as u32,
-        _ => return None,
-      }
-    }
-  };
+  // The duration the playbar shows: that of the playing item. A live stream has no line.
+  let snapshot = crate::infra::media_metadata::current_playback_snapshot(app)?;
+  if snapshot.is_live || snapshot.metadata.duration_ms == 0 {
+    return None;
+  }
+  let duration_ms = snapshot.metadata.duration_ms;
 
   // While the playback position is stale (tick loop stopped), draw_playbar
   // swaps the gauge label for a warning, so the geometry below would not
@@ -692,23 +633,14 @@ pub(crate) fn playbar_progress_line(app: &App, playbar_area: Rect) -> Option<Pla
   })
 }
 
-fn render_playbar_template(app: &App, source: bool, values: &[&str]) -> String {
+#[cfg(feature = "audio-decode")]
+fn render_playbar_template(app: &App, values: &[&str]) -> String {
   use crate::core::user_config::{FormatConfig, FORMAT_KEYS};
   static DEFAULTS: std::sync::OnceLock<FormatConfig> = std::sync::OnceLock::new();
   let defaults = DEFAULTS.get_or_init(FormatConfig::default_templates);
-  let (configured, default, localized) = if source {
-    (
-      &app.user_config.format.playbar_status_source,
-      &defaults.playbar_status_source,
-      app.strings().screens.playbar_source_status,
-    )
-  } else {
-    (
-      &app.user_config.format.playbar_status,
-      &defaults.playbar_status,
-      app.strings().screens.playbar_status,
-    )
-  };
+  let configured = &app.user_config.format.playbar_status_source;
+  let default = &defaults.playbar_status_source;
+  let localized = app.strings().screens.playbar_source_status;
   if configured == default {
     let named: Vec<_> = FORMAT_KEYS
       .iter()
@@ -723,6 +655,7 @@ fn render_playbar_template(app: &App, source: bool, values: &[&str]) -> String {
   }
 }
 
+#[cfg(feature = "audio-decode")]
 fn draw_playbar_controls(f: &mut Frame<'_>, app: &App, controls_area: Rect) {
   let controls_style = Style::default().fg(app.user_config.theme.playbar_text.into());
   for hitbox in playbar_control_hitboxes_in_area_localized(
@@ -857,8 +790,7 @@ pub(crate) fn draw_cover_art_content(f: &mut Frame<'_>, app: &App, area: Rect) {
 #[cfg(feature = "cover-art")]
 fn extract_track_info(app: &App) -> (Option<String>, Option<String>) {
   // Read from the source-agnostic snapshot so the fullscreen cover view labels
-  // the current track for every source (Spotify, native streaming, local files,
-  // Subsonic, radio, YouTube), not just Spotify.
+  // the current track for every source.
   match crate::infra::media_metadata::current_playback_snapshot(app) {
     Some(snapshot) => (
       Some(snapshot.metadata.title.clone()),
@@ -874,8 +806,7 @@ fn extract_track_info(app: &App) -> (Option<String>, Option<String>) {
 /// Extracted from the live player so [`render_local_playbar`] is a pure function
 /// of plain values and can be unit-tested with `TestBackend` (no audio device).
 /// Gated to every build that can render one: the decoded sources plus the
-/// native queue slot (`streaming` covers a queued Spotify track), and the
-/// Music app while it owns playback.
+/// native queue slot.
 #[cfg(feature = "audio-decode")]
 struct LocalPlaybarView {
   /// Source name shown in the playbar title, e.g. `"Local"` or `"Subsonic"`.
@@ -951,8 +882,7 @@ fn render_local_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect, view: 
     Some((current, total)) => format!(" | {current}/{total}"),
     None => String::new(),
   };
-  // Decoded (Local / Subsonic / YouTube) shuffle + repeat, worded like the
-  // Spotify playbar (Off / Track / All). Each carries its own ` | Label: value`
+  // Decoded shuffle + repeat (Off / Track / All). Each carries its own ` | Label: value`
   // prefix (values pre-padded to the `{:-3}` / `{:-5}` widths so the default
   // template reproduces today's output byte-for-byte); contexts without the
   // controls (radio, native queue slots) render them empty so the whole segment
@@ -985,12 +915,10 @@ fn render_local_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect, view: 
   // Build the title from the configurable playbar_status_source template.
   let title = render_playbar_template(
     app,
-    true,
     &[
       // state — left-aligned to 7 cols (matches `{:-7}`)
       &super::util::pad_to_width(play_title, 7),
-      // device / source / queue
-      "",
+      // source / queue
       view.source_label,
       &queue_label,
       // shuffle / repeat — self-contained ` | Label: value` segments (or empty)
@@ -998,7 +926,6 @@ fn render_local_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect, view: 
       &repeat_text,
       // volume — left-aligned to 2 (matches `{:-2}`)
       &format!("{:<2}", view.volume_percent),
-      "",
     ],
   );
   let mut title_spans = vec![Span::styled(
@@ -1104,7 +1031,7 @@ fn render_local_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect, view: 
 
   // Paint the cover art into the slot `playbar_layout_areas` reserved — the
   // layout only carves out the space; without this the sources' playbar shows
-  // a blank indent where the image belongs (Spotify's path does the same).
+  // a blank indent where the image belongs.
   #[cfg(feature = "cover-art")]
   if let Some(cover_art) = playbar_areas.cover_art {
     crate::tui::cover_art::render(f, cover_art, &app.cover_art, &app.user_config);
@@ -1112,10 +1039,8 @@ fn render_local_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect, view: 
 }
 
 pub fn draw_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
-  // The Music app owns playback: show its track, not the paused Spotify one.
   // The native queue slot owns playback: render the queued track, not the
-  // suspended context (whose `*_playback` is still `Some`) and not the stale
-  // Spotify context (still cached when a Spotify context was suspended).
+  // suspended context (whose `*_playback` is still `Some`).
   // Checked first so the playbar always shows what is actually audible.
   #[cfg(feature = "audio-decode-queue")]
   if let Some(crate::infra::queue::QueueNowPlaying::Decoded(d)) = app.queue_now.as_ref() {
@@ -1155,375 +1080,40 @@ pub fn draw_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
     render_local_playbar(f, app, layout_chunk, &view);
     return;
   }
-  // A queued Spotify track plays through librespot: progress and play-state
-  // come from the native event stream, metadata from the queue slot.
-
-  // Local-file playback owns the session and has no Spotify context to render
-  // from, so it takes a dedicated path.
-
-  // Subsonic playback likewise renders from its own session state.
-
-  // Qobuz playback likewise renders from its own session state.
-
-  // Internet radio likewise renders from its own session state.
-
-  // YouTube likewise renders from its own session state.
+  // YouTube renders from its own session state.
   #[cfg(feature = "youtube")]
   if app.youtube_playback.is_some() {
     draw_youtube_playbar(f, app, layout_chunk);
     return;
   }
 
-  let playbar_areas = playbar_layout_areas(app, layout_chunk);
-  let artist_area = playbar_areas.artist_area;
-  let progress_area = playbar_areas.progress_area;
-
-  let mut drew_playbar = false;
-
-  // If no track is playing, render paragraph showing which device is selected, if no selected
-  // give hint to choose a device
-  if let Some(current_playback_context) = &app.current_playback_context {
-    if let Some(track_item) = &current_playback_context.item {
-      // Use native playing state when streaming is active (more reliable for MPRIS controls)
-      let is_playing = app
-        .native_is_playing
-        .filter(|_| app.is_streaming_active)
-        .unwrap_or(current_playback_context.is_playing);
-
-      let play_title = if is_playing {
-        app.strings().screens.playing
-      } else {
-        app.strings().screens.paused
-      };
-
-      let shuffle_text = if current_playback_context.shuffle_state {
-        app.strings().screens.on
-      } else {
-        app.strings().screens.off
-      };
-
-      let repeat_text = match current_playback_context.repeat_state {
-        RepeatState::Off => app.strings().screens.off,
-        RepeatState::Track => app.strings().screens.repeat_track,
-        RepeatState::Context => app.strings().screens.repeat_all,
-      };
-
-      // Build the title from the configurable playbar_status template.
-      // Values are pre-padded to match the original `{:-N}` format widths so
-      // the default template reproduces today's output byte-for-byte.
-      let party_segment = if let Some(session) = app.party_session() {
-        match session.role {
-          crate::infra::network::sync::PartyRole::Host => {
-            app.strings().screens.party_listeners(session.guests.len())
-          }
-          crate::infra::network::sync::PartyRole::Guest => {
-            app.strings().screens.party_following(&session.host_name)
-          }
-        }
-      } else {
-        String::new()
-      };
-      let title = render_playbar_template(
-        app,
-        false,
-        &[
-          // state — left-aligned to 7 cols (matches `{:-7}`)
-          &super::util::pad_to_width(play_title, 7),
-          // device
-          &current_playback_context.device.name,
-          // source / queue — unused in the Spotify template
-          "",
-          "",
-          // shuffle — left-aligned to 3 (matches `{:-3}`)
-          &super::util::pad_to_width(shuffle_text, 3),
-          // repeat — left-aligned to 5 (matches `{:-5}`)
-          &super::util::pad_to_width(repeat_text, 5),
-          // volume — left-aligned to 2 (matches `{:-2}`)
-          &format!("{:<2}", app.desired_volume()),
-          // party — pre-composed optional segment
-          &party_segment,
-        ],
-      );
-
-      let current_route = app.get_current_route();
-      let highlight_state = (
-        matches!(
-          current_route.active_block,
-          ActiveBlock::PlayBar | ActiveBlock::MiniPlayer
-        ),
-        matches!(
-          current_route.hovered_block,
-          ActiveBlock::PlayBar | ActiveBlock::MiniPlayer
-        ),
-      );
-
-      let mut title_spans = vec![Span::styled(
-        title,
-        get_color(highlight_state, app.user_config.theme),
-      )];
-      if let Some(message) = app.status_message() {
-        let msg_style = if app.status_message_is_error() {
-          Style::default().fg(app.user_config.theme.error_text.into())
-        } else {
-          get_color(highlight_state, app.user_config.theme)
-        };
-        title_spans.push(Span::styled(format!(" | {}", message), msg_style));
-      }
-      for seg in app.plugin_playbar_segments.values() {
-        title_spans.push(Span::styled(
-          format!(" | {}", seg),
-          Style::default().fg(app.user_config.theme.playbar_text.into()),
-        ));
-      }
-
-      let title_block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .style(Style::default().bg(app.user_config.theme.playbar_background.into()))
-        .title(Line::from(title_spans))
-        .border_style(get_color(highlight_state, app.user_config.theme));
-
-      f.render_widget(title_block, layout_chunk);
-
-      let (item_id, name, duration) = match track_item {
-        PlayableItem::Track(track) => (
-          track
-            .id
-            .as_ref()
-            .map(|id| id.id().to_string())
-            .unwrap_or_default(),
-          track.name.to_owned(),
-          track.duration,
-        ),
-        PlayableItem::Episode(episode) => (
-          episode.id.id().to_string(),
-          episode.name.to_owned(),
-          episode.duration,
-        ),
-        _ => return,
-      };
-
-      // Use native track info for instant display when available (e.g., after skipping tracks)
-      // Falls back to API data when native info is not available
-      let (display_name, display_artists, display_duration_ms) =
-        if let Some(ref native_info) = app.native_track_info {
-          (
-            native_info.name.clone(),
-            native_info.artists.join(", "),
-            native_info.duration_ms as u64,
-          )
-        } else {
-          let artists_str = match track_item {
-            PlayableItem::Track(track) => create_artist_string(&track.artists),
-            PlayableItem::Episode(episode) => format!("{} - {}", episode.name, episode.show.name),
-            _ => return,
-          };
-          (
-            name.clone(),
-            artists_str,
-            duration.num_milliseconds() as u64,
-          )
-        };
-
-      let track_name = if app.liked_song_ids_set().contains(&item_id) {
-        format!("{}{}", app.user_config.padded_liked_icon(), display_name)
-      } else {
-        display_name
-      };
-
-      let lines = Text::from(Span::styled(
-        display_artists,
-        Style::default().fg(app.user_config.theme.playbar_text.into()),
-      ));
-
-      let artist = Paragraph::new(lines)
-        .style(Style::default().fg(app.user_config.theme.playbar_text.into()))
-        .block(
-          Block::default().title(Span::styled(
-            track_name,
-            Style::default()
-              .fg(app.user_config.theme.selected.into())
-              .add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD)),
-          )),
-        );
-      f.render_widget(artist, artist_area);
-      draw_playbar_controls(f, app, playbar_areas.controls_area);
-
-      let progress_ms = match app.seek_ms {
-        Some(seek_ms) => seek_ms,
-        None => app.song_progress_ms,
-      };
-
-      let duration_std = std::time::Duration::from_millis(display_duration_ms);
-      let perc = get_track_progress_percentage(progress_ms, duration_std);
-
-      // The loud-failure guard: a frontend that stops driving the tick would
-      // otherwise freeze this label at its last value indefinitely.
-      let song_progress_label = if app.playback_position_ms().is_none() {
-        app.strings().screens.position_stale.to_string()
-      } else {
-        display_track_progress(progress_ms, duration_std)
-      };
-      let modifier = if app.user_config.behavior.enable_text_emphasis {
-        Modifier::ITALIC | Modifier::BOLD
-      } else {
-        Modifier::empty()
-      };
-      let song_progress = LineGauge::default()
-        .filled_style(
-          Style::default()
-            .fg(app.user_config.theme.playbar_progress.into())
-            .add_modifier(modifier),
-        )
-        .unfilled_style(
-          Style::default()
-            .fg(app.user_config.theme.playbar_background.into())
-            .add_modifier(modifier),
-        )
-        .ratio(perc as f64 / 100.0)
-        .filled_symbol(app.user_config.behavior.gauge_filled_icon.as_str())
-        .unfilled_symbol(app.user_config.behavior.gauge_unfilled_icon.as_str())
-        .label(Span::styled(
-          &song_progress_label,
-          Style::default().fg(app.user_config.theme.playbar_progress_text.into()),
-        ));
-      f.render_widget(song_progress, progress_area);
-
-      // Draw "Like" animation (heart burst) if active
-      if let Some(frame) = app.view.liked_song_animation_frame {
-        let total_frames = app.user_config.behavior.like_animation_frames.max(1);
-        let progress = (total_frames.saturating_sub(frame)) as f64;
-        let y_base = 20.0 + progress * 5.0; // Rise up
-        let heart = app.user_config.behavior.liked_icon.clone();
-        let heart_color = app.user_config.theme.selected;
-
-        let canvas = Canvas::default()
-          .block(Block::default()) // No border, transparent
-          .x_bounds([0.0, 100.0])
-          .y_bounds([0.0, 100.0])
-          .paint(move |ctx| {
-            // Center heart
-            ctx.print(
-              50.0,
-              y_base,
-              Span::styled(heart.clone(), Style::default().fg(heart_color.into())),
-            );
-            // Left particle (lagging slightly)
-            ctx.print(
-              48.0,
-              y_base - 3.0,
-              Span::styled(heart.clone(), Style::default().fg(heart_color.into())),
-            );
-            // Right particle (lagging slightly)
-            ctx.print(
-              52.0,
-              y_base - 3.0,
-              Span::styled(heart.clone(), Style::default().fg(heart_color.into())),
-            );
-          });
-
-        f.render_widget(canvas, layout_chunk);
-      }
-
-      #[cfg(feature = "cover-art")]
-      if let Some(cover_art) = playbar_areas.cover_art {
-        crate::tui::cover_art::render(f, cover_art, &app.cover_art, &app.user_config);
-      }
-
-      drew_playbar = true;
-    } else if app.is_streaming_active && app.native_device_id.is_some() {
-      let shuffle_text = if current_playback_context.shuffle_state {
-        app.strings().screens.on
-      } else {
-        app.strings().screens.off
-      };
-      let repeat_text = match current_playback_context.repeat_state {
-        RepeatState::Off => app.strings().screens.off,
-        RepeatState::Track => app.strings().screens.repeat_track,
-        RepeatState::Context => app.strings().screens.repeat_all,
-      };
-      let title = app.strings().screens.ready_status(
-        &current_playback_context.device.name,
-        &super::util::pad_to_width(shuffle_text, 3),
-        &super::util::pad_to_width(repeat_text, 5),
-        &format!("{:-2}", app.desired_volume()),
-      );
-      let current_route = app.get_current_route();
-      let highlight_state = (
-        matches!(
-          current_route.active_block,
-          ActiveBlock::PlayBar | ActiveBlock::MiniPlayer
-        ),
-        matches!(
-          current_route.hovered_block,
-          ActiveBlock::PlayBar | ActiveBlock::MiniPlayer
-        ),
-      );
-      let mut title_spans = vec![Span::styled(
-        title,
-        get_color(highlight_state, app.user_config.theme),
-      )];
-      if let Some(message) = app.status_message() {
-        let msg_style = if app.status_message_is_error() {
-          Style::default().fg(app.user_config.theme.error_text.into())
-        } else {
-          get_color(highlight_state, app.user_config.theme)
-        };
-        title_spans.push(Span::styled(format!(" | {}", message), msg_style));
-      }
-
-      let title_block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .style(Style::default().bg(app.user_config.theme.playbar_background.into()))
-        .title(Line::from(title_spans))
-        .border_style(get_color(highlight_state, app.user_config.theme));
-
-      f.render_widget(title_block, layout_chunk);
-      f.render_widget(
-        Paragraph::new(app.strings().screens.no_playback)
-          .style(Style::default().fg(app.user_config.theme.playbar_text.into())),
-        artist_area,
-      );
-      draw_playbar_controls(f, app, playbar_areas.controls_area);
-      drew_playbar = true;
-    }
-  }
-
-  if !drew_playbar {
-    if let Some(message) = app.status_message() {
-      let msg_style = if app.status_message_is_error() {
-        Style::default().fg(app.user_config.theme.error_text.into())
-      } else {
-        Style::default().fg(app.user_config.theme.playbar_text.into())
-      };
-      let title_block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .style(Style::default().bg(app.user_config.theme.playbar_background.into()))
-        .title(Span::styled(
-          app.strings().screens.status_title(message),
-          msg_style,
-        ))
-        .border_style(Style::default().fg(app.user_config.theme.inactive.into()));
-      f.render_widget(title_block, layout_chunk);
-    }
+  // Nothing plays: only a status message has anything to show.
+  if let Some(message) = app.status_message() {
+    let msg_style = if app.status_message_is_error() {
+      Style::default().fg(app.user_config.theme.error_text.into())
+    } else {
+      Style::default().fg(app.user_config.theme.playbar_text.into())
+    };
+    let title_block = Block::default()
+      .borders(Borders::ALL)
+      .border_type(BorderType::Rounded)
+      .style(Style::default().bg(app.user_config.theme.playbar_background.into()))
+      .title(Span::styled(
+        app.strings().screens.status_title(message),
+        msg_style,
+      ))
+      .border_style(Style::default().fg(app.user_config.theme.inactive.into()));
+    f.render_widget(title_block, layout_chunk);
   }
 }
 
-/// The combined Source & Device picker (the `d` screen): a Source panel
-/// (Spotify / Local Files) stacked above the existing Spotify Connect device
-/// list. `Tab` toggles focus; the Devices panel is dimmed when Local is active.
-pub fn draw_device_list(f: &mut Frame<'_>, app: &App) {
-  // A small margin (rather than the device screen's old 5) keeps the fixed
-  // instructions + Source panel from squeezing the Devices list off-screen on
-  // shorter terminals: instructions(7) + source(4) + devices(>=3) fits from ~18
-  // rows up.
-  let [instructions_area, source_area, devices_area] = f.area().layout(
+/// The browse source picker (the `d` screen): the list of sources, with the
+/// active one marked.
+pub fn draw_source_picker(f: &mut Frame<'_>, app: &App) {
+  let [instructions_area, source_area] = f.area().layout(
     &Layout::vertical([
       Constraint::Length(7),
       Constraint::Length(Source::picker_sources().len() as u16 + 2),
-      Constraint::Min(3),
     ])
     .margin(2),
   );
@@ -1558,7 +1148,7 @@ pub fn draw_device_list(f: &mut Frame<'_>, app: &App) {
   f.render_widget(instructions, instructions_area);
 
   // --- Source panel ---
-  let source_focused = app.view.source_device_focus == SourceFocus::Source;
+  let source_focused = true;
   let source_border = if source_focused {
     app.user_config.theme.active
   } else {
@@ -1624,64 +1214,6 @@ pub fn draw_device_list(f: &mut Frame<'_>, app: &App) {
       Line::from("▶ ").style(Style::default().fg(app.user_config.theme.active.into())),
     );
   f.render_stateful_widget(source_list, source_area, &mut source_state);
-
-  // --- Devices panel (Spotify Connect only) ---
-  // Dimmed under any non-Spotify source (Local, Subsonic): device transfer is a
-  // Spotify Connect feature.
-  let non_spotify_active = true;
-  let devices_focused = app.view.source_device_focus == SourceFocus::Devices && !non_spotify_active;
-  let devices_color = if devices_focused {
-    app.user_config.theme.active
-  } else {
-    app.user_config.theme.inactive
-  };
-  let devices_title = if non_spotify_active {
-    app.strings().screens.spotify_devices
-  } else {
-    app.strings().screens.devices
-  };
-  let device_text_style = if non_spotify_active {
-    Style::default().fg(app.user_config.theme.inactive.into())
-  } else {
-    app.user_config.theme.base_style()
-  };
-
-  let no_device_message = Span::raw(app.strings().screens.no_devices);
-  let items: Vec<ListItem> = match app.devices() {
-    Some(payload) if !payload.devices.is_empty() => payload
-      .devices
-      .iter()
-      .map(|device| ListItem::new(Span::raw(device.name.clone())))
-      .collect(),
-    _ => vec![ListItem::new(no_device_message)],
-  };
-
-  let mut state = ListState::default();
-  if devices_focused {
-    state.select(app.view.selected_device_index);
-  }
-  let device_list = List::new(items)
-    .block(
-      Block::default()
-        .title(Span::styled(
-          devices_title,
-          Style::default().fg(devices_color.into()),
-        ))
-        .borders(Borders::ALL)
-        .style(device_text_style)
-        .border_style(Style::default().fg(devices_color.into())),
-    )
-    .style(device_text_style)
-    .highlight_style(
-      Style::default()
-        .fg(app.user_config.theme.active.into())
-        .bg(app.user_config.theme.inactive.into())
-        .add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD)),
-    )
-    .highlight_symbol(
-      Line::from("▶ ").style(Style::default().fg(app.user_config.theme.active.into())),
-    );
-  f.render_stateful_widget(device_list, devices_area, &mut state);
 }
 
 #[cfg(all(test, feature = "cover-art"))]
@@ -1718,50 +1250,9 @@ mod tests {
 
   use super::*;
   use crate::tui::event::Key;
-  use chrono::Utc;
-  use rspotify::model::{
-    context::{Actions, CurrentPlaybackContext},
-    device::Device,
-    enums::{CurrentlyPlayingType, RepeatState},
-    DeviceType,
-  };
-
-  fn idle_native_app() -> App {
-    native_app_with_item(None)
-  }
-
-  #[allow(deprecated)]
-  fn native_app_with_item(item: Option<PlayableItem>) -> App {
-    let mut app = App::default();
-    app.is_streaming_active = true;
-    app.native_device_id = Some("native-device".to_string());
-    app.current_playback_context = Some(CurrentPlaybackContext {
-      device: Device {
-        id: Some("native-device".to_string()),
-        is_active: true,
-        is_private_session: false,
-        is_restricted: false,
-        name: "spotatui".to_string(),
-        _type: DeviceType::Computer,
-        volume_percent: Some(50),
-      },
-      repeat_state: RepeatState::Off,
-      shuffle_state: false,
-      context: None,
-      timestamp: Utc::now(),
-      progress: None,
-      is_playing: false,
-      item,
-      currently_playing_type: CurrentlyPlayingType::Unknown,
-      actions: Actions::default(),
-    });
-    app.set_current_route_state(Some(ActiveBlock::PlayBar), Some(ActiveBlock::PlayBar));
-    app
-  }
 
   #[test]
-  fn spotify_playback_keeps_every_playbar_control() {
-    // No decoded source owns playback, so the Spotify playbar is on screen.
+  fn an_idle_player_keeps_every_playbar_control() {
     assert_eq!(
       playbar_supported_controls_for(false, false, false),
       PLAYBAR_CONTROLS.to_vec()
@@ -1769,50 +1260,15 @@ mod tests {
   }
 
   #[test]
-  fn a_cached_spotify_context_does_not_resurrect_controls_for_a_decoded_source() {
-    // Regression: this gate used to bail out to the full control set whenever
-    // `current_playback_context` was `Some`, which is the common case for anyone
-    // who has ever signed in to Spotify — so local files got all eight buttons
-    // back, including Like. `draw_playbar` consults every decoded source before
-    // the Spotify context and returns early, so the context says nothing about
-    // which playbar is actually on screen and must not be consulted here.
-    let local = playbar_supported_controls_for(false, true, true);
-    assert!(!local.contains(&PlaybarControl::Like));
+  fn radio_style_source_without_a_queue_drops_the_modes() {
     let radio = playbar_supported_controls_for(false, true, false);
     assert!(!radio.contains(&PlaybarControl::Shuffle));
+    assert!(!radio.contains(&PlaybarControl::Next));
   }
 
   #[test]
-  fn native_metadata_without_a_playback_item_has_no_seekable_line() {
-    let mut app = idle_native_app();
-    app.native_track_info = Some(crate::core::app::NativeTrackInfo {
-      duration_ms: 180_000,
-      ..Default::default()
-    });
-    let area = Rect::new(0, 0, 160, 6);
-    assert!(playbar_progress_line(&app, area).is_none());
-    app.current_playback_context = None;
-    assert!(playbar_progress_line(&app, area).is_none());
-  }
-
-  #[test]
-  fn native_metadata_with_a_playback_item_keeps_its_seekable_line() {
-    let mut app = native_app_with_item(Some(PlayableItem::Track(
-      crate::core::test_helpers::full_track("0123456789012345678901", "Track"),
-    )));
-    app.native_track_info = Some(crate::core::app::NativeTrackInfo {
-      duration_ms: 240_000,
-      ..Default::default()
-    });
-    let line = playbar_progress_line(&app, Rect::new(0, 0, 160, 6)).unwrap();
-    assert_eq!(line.duration_ms, 240_000);
-  }
-
-  #[test]
-  fn queueable_decoded_source_gets_transport_and_modes_but_not_like() {
-    // Regression: Shuffle/Repeat were drawn but not clickable for local files,
-    // because the row rendered every control while hit-testing kept only
-    // Play/Pause. Both now come from this list, so a drawn button always works.
+  fn queueable_decoded_source_gets_transport_and_modes() {
+    // Both drawing and hit-testing come from this list, so a drawn button always works.
     let controls = playbar_supported_controls_for(false, true, true);
     for expected in [
       PlaybarControl::Prev,
@@ -1828,22 +1284,13 @@ mod tests {
         "{expected:?} routes to the decoded source, so it should be offered: {controls:?}"
       );
     }
-    // Liking needs a Spotify item id, which a decoded source has no way to supply.
-    assert!(!controls.contains(&PlaybarControl::Like));
   }
 
   #[test]
-  fn queue_slot_drops_like_and_the_modes_but_keeps_transport() {
-    // Regression: a queued track playing over a suspended *Spotify* context sets
-    // no `*_playback`, so `non_spotify_active` was false and the gate handed back
-    // all eight controls over the queue slot's playbar — whose Like button saves
-    // `current_playback_context`'s item, i.e. the suspended Spotify track rather
-    // than the queued one on screen. Both suspended-context shapes must agree.
-    //
-    // Prev/Next stay: unlike radio, the queue *can* honour them (`next_track`
-    // dispatches AdvanceNativeQueue, `previous_track` restarts the queued track),
-    // so dropping them would hide controls that work.
-    let over_spotify = playbar_supported_controls_for(true, false, false);
+  fn queue_slot_drops_the_modes_but_keeps_transport() {
+    // Prev/Next stay: the queue can honour them (`next_track` dispatches
+    // AdvanceNativeQueue, `previous_track` restarts the queued track).
+    let idle = playbar_supported_controls_for(true, false, false);
     let over_decoded = playbar_supported_controls_for(true, true, false);
     let expected = vec![
       PlaybarControl::Prev,
@@ -1852,7 +1299,7 @@ mod tests {
       PlaybarControl::VolumeDown,
       PlaybarControl::VolumeUp,
     ];
-    assert_eq!(over_spotify, expected);
+    assert_eq!(idle, expected);
     assert_eq!(over_decoded, expected);
   }
 
@@ -1893,11 +1340,11 @@ mod tests {
   }
 
   #[test]
-  fn playbar_control_hitboxes_include_controls_for_idle_native_device() {
-    let app = idle_native_app();
+  fn an_idle_player_has_no_clickable_controls() {
+    let app = App::default();
     let hitboxes = playbar_control_hitboxes(&app, Rect::new(0, 0, 200, 6));
 
-    assert_eq!(hitboxes.len(), PLAYBAR_CONTROLS.len());
+    assert!(hitboxes.is_empty());
   }
 
   #[cfg(feature = "cover-art")]
@@ -2034,23 +1481,12 @@ mod tests {
   fn render_picker(app: &App, w: u16, h: u16) -> String {
     use ratatui::{backend::TestBackend, Terminal};
     let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-    terminal.draw(|f| draw_device_list(f, app)).unwrap();
+    terminal.draw(|f| draw_source_picker(f, app)).unwrap();
     let buffer = terminal.backend().buffer();
     (0..h)
       .flat_map(|y| (0..w).map(move |x| (x, y)))
       .filter_map(|(x, y)| buffer.cell((x, y)).map(|c| c.symbol().to_string()))
       .collect()
-  }
-
-  #[test]
-  fn source_picker_devices_title_notes_spotify_only_under_local() {
-    let mut app = App::default();
-    app.active_source = Source::YouTube;
-    let content = render_picker(&app, 60, 28);
-    assert!(
-      content.contains("Spotify only"),
-      "devices title should note Spotify-only under another source: {content}"
-    );
   }
 
   #[test]
@@ -2060,7 +1496,7 @@ mod tests {
     let app = App::default();
     let content = render_picker(&app, 40, 18);
     assert!(
-      content.contains("Spotify") && content.contains("YouTube"),
+      content.contains("YouTube"),
       "both source rows should still render at 40x18: {content}"
     );
   }
@@ -2115,75 +1551,57 @@ mod tests {
   }
 
   #[test]
+  #[cfg(feature = "audio-decode")]
   fn playbar_templates_translate_only_defaults_and_keep_placeholder_values_literal() {
     use crate::core::i18n::Language;
-    use crate::core::user_config::FORMAT_KEYS;
     let mut app = App::default();
-    let values = ["Playing", "Desk {volume}", "", "", "Off", "Off", "50", ""];
+    let values = [
+      "Playing",
+      "Desk {volume}",
+      "",
+      " | Shuffle: Off",
+      " | Repeat: Off",
+      "50",
+    ];
     assert_eq!(
-      render_playbar_template(&app, false, &values),
+      render_playbar_template(&app, &values),
       "Playing (Desk {volume} | Shuffle: Off | Repeat: Off | Volume: 50%)"
     );
     app.user_config.behavior.language = Language::ZhHant;
     app.refresh_language();
-    let title = render_playbar_template(&app, false, &values);
-    assert!(title.contains("隨機播放"));
+    let title = render_playbar_template(&app, &values);
     assert!(title.contains("音量：50%"));
     assert!(title.contains("Desk {volume}"));
-    app.user_config.format.playbar_status =
-      crate::core::format::Template::parse("Volume: {volume}% / {device}", FORMAT_KEYS).unwrap();
+    app.user_config.format.playbar_status_source = crate::core::format::Template::parse(
+      "Volume: {volume}% / {source}",
+      crate::core::user_config::FORMAT_KEYS,
+    )
+    .unwrap();
     assert_eq!(
-      render_playbar_template(&app, false, &values),
+      render_playbar_template(&app, &values),
       "Volume: 50% / Desk {volume}"
     );
   }
 
   #[test]
-  fn default_playbar_strips_controls_like_the_original_template_in_text_width_and_cells() {
-    use crate::core::user_config::FORMAT_KEYS;
-    use ratatui::{buffer::Buffer, widgets::Widget};
-    use unicode_width::UnicodeWidthStr;
+  #[cfg(feature = "audio-decode")]
+  fn default_playbar_strips_controls_from_placeholder_values() {
     let app = App::default();
     let values = [
       "Playing",
       "Desk\tSpeaker\nX\rY",
       "",
-      "",
-      "Off",
-      "Off",
+      " | Shuffle: Off",
+      " | Repeat: Off",
       "50",
-      "",
     ];
-    let baseline = crate::core::format::Template::parse(
-      "{state} ({device} | Shuffle: {shuffle} | Repeat: {repeat} | Volume: {volume}%){party}",
-      FORMAT_KEYS,
-    )
-    .unwrap()
-    .render(&values);
+    let title = render_playbar_template(&app, &values);
     assert_eq!(
-      baseline,
+      title,
       "Playing (DeskSpeakerXY | Shuffle: Off | Repeat: Off | Volume: 50%)"
     );
-    assert_eq!(baseline.width(), 66);
-    let current = render_playbar_template(&app, false, &values);
-    assert_eq!(current, baseline);
-    assert_eq!(current.width(), baseline.width());
-    let render = |title: &str| {
-      let area = Rect::new(0, 0, 100, 3);
-      let mut buffer = Buffer::empty(area);
-      Block::bordered()
-        .title(Line::from(vec![Span::raw(title), Span::raw(" | MESSAGE")]))
-        .render(area, &mut buffer);
-      buffer
-    };
-    assert_eq!(render(&current), render(&baseline));
-    let mut party_values = values;
-    party_values[7] = " | Host\tName\nX\rY";
-    let party = render_playbar_template(&app, false, &party_values);
-    assert!(party.ends_with(" | HostNameXY"));
-    assert!(!party.contains(['\n', '\r', '\t']));
+    assert!(!title.contains(['\n', '\r', '\t']));
   }
-
   #[test]
   fn the_device_list_hint_puts_each_key_in_its_slot_and_keeps_the_english_order() {
     use ratatui::{backend::TestBackend, Terminal};
@@ -2192,7 +1610,7 @@ mod tests {
     app.user_config.keys.move_down = crate::tui::event::Key::Char('d');
     let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
     terminal
-      .draw(|frame| draw_device_list(frame, &app))
+      .draw(|frame| draw_source_picker(frame, &app))
       .unwrap();
     let buffer = terminal.backend().buffer();
     let text: String = (0..buffer.area.height)

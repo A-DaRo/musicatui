@@ -3,7 +3,7 @@
 //!
 //! This is the only thing about the user that ever reaches a model, so it is
 //! deliberately built from aggregates rather than raw records: names of tracks,
-//! artists and albums, and nothing else. No timestamps, no Spotify IDs, no
+//! artists and albums, and nothing else. No timestamps, no track IDs, no
 //! identity, no play counts tied to a clock. That is a privacy property, not a
 //! token optimisation — see `docs/ai-dj.md`.
 
@@ -63,19 +63,6 @@ pub fn dedupe_key(title: &str, artist: &str) -> String {
   // the catalogue does, and requiring the full list to match defeats the point.
   let primary = artist.split(',').next().unwrap_or(artist);
   format!("{}\u{1}{}", normalize(title), normalize(primary))
-}
-
-/// Normalise a title and a single artist's full name into a key for the
-/// avoid-library filter.
-///
-/// Unlike [`dedupe_key`], the artist is never cut at a comma: `Tyler, The
-/// Creator` is one name, and keying it as `Tyler` would make a playlist entry
-/// hide another artist's song of the same title. The library side passes the
-/// first artist from Spotify's list. A suggestion's artist text that names
-/// several artists therefore misses here and is checked by track ID after the
-/// search instead.
-pub fn library_key(title: &str, artist: &str) -> String {
-  format!("{}\u{1}{}", normalize(title), normalize(artist))
 }
 
 /// Lowercase, drop non-alphanumerics, collapse the resulting gaps to single
@@ -250,7 +237,7 @@ pub(crate) mod tests {
       item_id: None,
       item_uri: uri.map(str::to_string),
       context_uri: None,
-      // Every non-Spotify source is written as `ExternalDevice` by
+      // Every source is written as `ExternalDevice` by
       // `source_snapshot`, so this field cannot distinguish them. The brief
       // must not depend on it; `item_uri`'s scheme is the real discriminator.
       source: HistoryPlaybackSource::ExternalDevice,
@@ -264,14 +251,14 @@ pub(crate) mod tests {
       record(
         "Weird Fishes",
         "Radiohead",
-        Some("spotify:track:a"),
+        Some("youtube:aaaaaaaaaaa"),
         300_000,
       ),
-      record("Nude", "Radiohead", Some("spotify:track:b"), 300_000),
+      record("Nude", "Radiohead", Some("youtube:bbbbbbbbbbb"), 300_000),
       record(
         "Teardrop",
         "Massive Attack",
-        Some("spotify:track:c"),
+        Some("youtube:ccccccccccc"),
         300_000,
       ),
     ];
@@ -286,11 +273,11 @@ pub(crate) mod tests {
     let prompt = brief.to_prompt_block();
     assert!(prompt.contains("Radiohead"));
     // No identifiers of any kind leak into the prompt.
-    assert!(!prompt.contains("spotify:track"));
+    assert!(!prompt.contains("youtube:"));
   }
 
   #[test]
-  fn non_spotify_listens_are_included_and_identified_by_uri_scheme() {
+  fn listens_are_included_and_identified_by_uri_scheme() {
     // Regression guard for the mislabelling at media_metadata.rs:344 — a YouTube
     // play is written with `source: ExternalDevice`, so anything that wants to
     // tell sources apart must read the URI scheme instead.
@@ -331,24 +318,5 @@ pub(crate) mod tests {
       dedupe_key("Nude", "Radiohead"),
       dedupe_key("Nude", "Prince")
     );
-  }
-
-  #[test]
-  fn an_artist_with_a_comma_does_not_share_a_library_key_with_its_prefix() {
-    // Spotify lists one artist named `Tyler, The Creator`; the library is keyed
-    // on that full name.
-    let library: std::collections::HashSet<_> =
-      [library_key("Same Title", "Tyler, The Creator")].into();
-    assert!(
-      !library.contains(&library_key("Same Title", "Tyler")),
-      "a same-titled song by Tyler must stay eligible for search"
-    );
-    assert!(library.contains(&library_key("same title", "Tyler, The Creator")));
-
-    // An ordinary credit is keyed on its first artist, so a suggestion naming
-    // that artist is still recognised as owned.
-    let library: std::collections::HashSet<_> =
-      [library_key("Weird Fishes / Arpeggi", "Radiohead")].into();
-    assert!(library.contains(&library_key("weird fishes arpeggi", "Radiohead")));
   }
 }

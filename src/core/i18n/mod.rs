@@ -3,6 +3,7 @@
 pub mod help;
 mod locale;
 mod message;
+#[cfg(feature = "dj-core")]
 pub(crate) use message::LocalizedMessage;
 pub mod onboarding;
 pub mod popups;

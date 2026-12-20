@@ -1,24 +1,14 @@
 use super::common_key_events;
 use crate::core::action::{Action, OpenTarget};
 use crate::core::app::{
-  next_focus, step_focus, ActiveBlock, App, DialogContext, MultiSearchRow, RouteId,
-  SearchResultBlock, SearchSite,
+  next_focus, step_focus, App, MultiSearchRow, SearchResultBlock, SearchSite,
 };
-use crate::core::plugin_api::{ShowInfo, TrackInfo};
+use crate::core::plugin_api::TrackInfo;
 use crate::tui::event::Key;
 
 fn handle_down_press_on_selected_block(app: &mut App) {
   // Start selecting within the selected block
   match app.view.search_selected_block {
-    SearchResultBlock::AlbumSearch => {
-      if let Some(result) = &app.search_results().albums {
-        let next_index = common_key_events::on_down_press_handler(
-          &result.items,
-          app.view.search_selected_album_index,
-        );
-        app.view.search_selected_album_index = Some(next_index);
-      }
-    }
     SearchResultBlock::SongSearch => {
       if let Some(result) = &app.search_results().tracks {
         let next_index = common_key_events::on_down_press_handler(
@@ -26,15 +16,6 @@ fn handle_down_press_on_selected_block(app: &mut App) {
           app.view.search_selected_tracks_index,
         );
         app.view.search_selected_tracks_index = Some(next_index);
-      }
-    }
-    SearchResultBlock::ArtistSearch => {
-      if let Some(result) = &app.search_results().artists {
-        let next_index = common_key_events::on_down_press_handler(
-          &result.items,
-          app.view.search_selected_artists_index,
-        );
-        app.view.search_selected_artists_index = Some(next_index);
       }
     }
     SearchResultBlock::PlaylistSearch => {
@@ -46,34 +27,16 @@ fn handle_down_press_on_selected_block(app: &mut App) {
         app.view.search_selected_playlists_index = Some(next_index);
       }
     }
-    SearchResultBlock::ShowSearch => {
-      if let Some(result) = &app.search_results().shows {
-        let next_index = common_key_events::on_down_press_handler(
-          &result.items,
-          app.view.search_selected_shows_index,
-        );
-        app.view.search_selected_shows_index = Some(next_index);
-      }
-    }
     SearchResultBlock::Empty => {}
   }
 }
 
 fn handle_down_press_on_hovered_block(app: &mut App) {
   match app.view.search_hovered_block {
-    SearchResultBlock::AlbumSearch => {
-      app.view.search_hovered_block = SearchResultBlock::ShowSearch;
-    }
     SearchResultBlock::SongSearch => {
-      app.view.search_hovered_block = SearchResultBlock::AlbumSearch;
-    }
-    SearchResultBlock::ArtistSearch => {
       app.view.search_hovered_block = SearchResultBlock::PlaylistSearch;
     }
     SearchResultBlock::PlaylistSearch => {
-      app.view.search_hovered_block = SearchResultBlock::ShowSearch;
-    }
-    SearchResultBlock::ShowSearch => {
       app.view.search_hovered_block = SearchResultBlock::SongSearch;
     }
     SearchResultBlock::Empty => {}
@@ -83,15 +46,6 @@ fn handle_down_press_on_hovered_block(app: &mut App) {
 fn handle_up_press_on_selected_block(app: &mut App) {
   // Start selecting within the selected block
   match app.view.search_selected_block {
-    SearchResultBlock::AlbumSearch => {
-      if let Some(result) = &app.search_results().albums {
-        let next_index = common_key_events::on_up_press_handler(
-          &result.items,
-          app.view.search_selected_album_index,
-        );
-        app.view.search_selected_album_index = Some(next_index);
-      }
-    }
     SearchResultBlock::SongSearch => {
       if let Some(result) = &app.search_results().tracks {
         let next_index = common_key_events::on_up_press_handler(
@@ -99,15 +53,6 @@ fn handle_up_press_on_selected_block(app: &mut App) {
           app.view.search_selected_tracks_index,
         );
         app.view.search_selected_tracks_index = Some(next_index);
-      }
-    }
-    SearchResultBlock::ArtistSearch => {
-      if let Some(result) = &app.search_results().artists {
-        let next_index = common_key_events::on_up_press_handler(
-          &result.items,
-          app.view.search_selected_artists_index,
-        );
-        app.view.search_selected_artists_index = Some(next_index);
       }
     }
     SearchResultBlock::PlaylistSearch => {
@@ -119,35 +64,17 @@ fn handle_up_press_on_selected_block(app: &mut App) {
         app.view.search_selected_playlists_index = Some(next_index);
       }
     }
-    SearchResultBlock::ShowSearch => {
-      if let Some(result) = &app.search_results().shows {
-        let next_index = common_key_events::on_up_press_handler(
-          &result.items,
-          app.view.search_selected_shows_index,
-        );
-        app.view.search_selected_shows_index = Some(next_index);
-      }
-    }
     SearchResultBlock::Empty => {}
   }
 }
 
 fn handle_up_press_on_hovered_block(app: &mut App) {
   match app.view.search_hovered_block {
-    SearchResultBlock::AlbumSearch => {
-      app.view.search_hovered_block = SearchResultBlock::SongSearch;
-    }
     SearchResultBlock::SongSearch => {
-      app.view.search_hovered_block = SearchResultBlock::ShowSearch;
-    }
-    SearchResultBlock::ArtistSearch => {
-      app.view.search_hovered_block = SearchResultBlock::ShowSearch;
+      app.view.search_hovered_block = SearchResultBlock::PlaylistSearch;
     }
     SearchResultBlock::PlaylistSearch => {
-      app.view.search_hovered_block = SearchResultBlock::ArtistSearch;
-    }
-    SearchResultBlock::ShowSearch => {
-      app.view.search_hovered_block = SearchResultBlock::AlbumSearch;
+      app.view.search_hovered_block = SearchResultBlock::SongSearch;
     }
     SearchResultBlock::Empty => {}
   }
@@ -155,22 +82,10 @@ fn handle_up_press_on_hovered_block(app: &mut App) {
 
 fn handle_high_press_on_selected_block(app: &mut App) {
   match app.view.search_selected_block {
-    SearchResultBlock::AlbumSearch => {
-      if let Some(_result) = &app.search_results().albums {
-        let next_index = common_key_events::on_high_press_handler();
-        app.view.search_selected_album_index = Some(next_index);
-      }
-    }
     SearchResultBlock::SongSearch => {
       if let Some(_result) = &app.search_results().tracks {
         let next_index = common_key_events::on_high_press_handler();
         app.view.search_selected_tracks_index = Some(next_index);
-      }
-    }
-    SearchResultBlock::ArtistSearch => {
-      if let Some(_result) = &app.search_results().artists {
-        let next_index = common_key_events::on_high_press_handler();
-        app.view.search_selected_artists_index = Some(next_index);
       }
     }
     SearchResultBlock::PlaylistSearch => {
@@ -179,46 +94,22 @@ fn handle_high_press_on_selected_block(app: &mut App) {
         app.view.search_selected_playlists_index = Some(next_index);
       }
     }
-    SearchResultBlock::ShowSearch => {
-      if let Some(_result) = &app.search_results().shows {
-        let next_index = common_key_events::on_high_press_handler();
-        app.view.search_selected_shows_index = Some(next_index);
-      }
-    }
     SearchResultBlock::Empty => {}
   }
 }
 
 fn handle_low_press_on_selected_block(app: &mut App) {
   match app.view.search_selected_block {
-    SearchResultBlock::AlbumSearch => {
-      if let Some(result) = &app.search_results().albums {
-        let next_index = common_key_events::on_low_press_handler(&result.items);
-        app.view.search_selected_album_index = Some(next_index);
-      }
-    }
     SearchResultBlock::SongSearch => {
       if let Some(result) = &app.search_results().tracks {
         let next_index = common_key_events::on_low_press_handler(&result.items);
         app.view.search_selected_tracks_index = Some(next_index);
       }
     }
-    SearchResultBlock::ArtistSearch => {
-      if let Some(result) = &app.search_results().artists {
-        let next_index = common_key_events::on_low_press_handler(&result.items);
-        app.view.search_selected_artists_index = Some(next_index);
-      }
-    }
     SearchResultBlock::PlaylistSearch => {
       if let Some(result) = &app.search_results().playlists {
         let next_index = common_key_events::on_low_press_handler(&result.items);
         app.view.search_selected_playlists_index = Some(next_index);
-      }
-    }
-    SearchResultBlock::ShowSearch => {
-      if let Some(result) = &app.search_results().shows {
-        let next_index = common_key_events::on_low_press_handler(&result.items);
-        app.view.search_selected_shows_index = Some(next_index);
       }
     }
     SearchResultBlock::Empty => {}
@@ -240,53 +131,14 @@ fn handle_add_item_to_queue(app: &mut App) {
   }
 }
 
-/// The highlighted album's id; `.get()` guards a stale index.
-fn selected_search_album_id(app: &App) -> Option<String> {
-  let index = app.view.search_selected_album_index?;
-  app
-    .search_results()
-    .albums
-    .as_ref()?
-    .items
-    .get(index)?
-    .id
-    .clone()
-}
-
-/// The highlighted artist's (id, name).
-fn selected_search_artist_identity(app: &App) -> Option<(String, String)> {
-  let index = app.view.search_selected_artists_index?;
-  let artist = app.search_results().artists.as_ref()?.items.get(index)?;
-  Some((artist.id.clone()?, artist.name.clone()))
-}
-
 /// The highlighted track row; `None` without a selection.
 fn selected_search_track_row(app: &App) -> Option<&TrackInfo> {
   let index = app.view.search_selected_tracks_index?;
   app.search_results().tracks.as_ref()?.items.get(index)
 }
 
-/// The highlighted show row; `None` without a selection.
-fn selected_search_show_row(app: &App) -> Option<&ShowInfo> {
-  let index = app.view.search_selected_shows_index?;
-  app.search_results().shows.as_ref()?.items.get(index)
-}
-
-/// The highlighted show's Spotify id, for the save/unsave keys.
-fn selected_search_show_id(app: &App) -> Option<String> {
-  selected_search_show_row(app)?.id.clone()
-}
-
 fn handle_enter_event_on_selected_block(app: &mut App) {
   match &app.view.search_selected_block {
-    SearchResultBlock::AlbumSearch => {
-      if let Some(id) = selected_search_album_id(app) {
-        app.apply(Action::Open(OpenTarget::Album {
-          id,
-          from_search: true,
-        }));
-      }
-    }
     SearchResultBlock::SongSearch => {
       let Some(paged) = app.search_results().tracks.as_ref() else {
         return;
@@ -302,27 +154,15 @@ fn handle_enter_event_on_selected_block(app: &mut App) {
       );
       app.apply(Action::PlayUris { uris, offset });
     }
-    SearchResultBlock::ArtistSearch => {
-      if let Some((id, name)) = selected_search_artist_identity(app) {
-        app.apply(Action::Open(OpenTarget::Artist { id, name }));
-      }
-    }
     SearchResultBlock::PlaylistSearch => {
-      // Go to playlist tracks table: navigates immediately with the cleared
-      // table as the loading state (see open_playlist_tracks).
-      if let Some(id) = app.selected_search_result_playlist_id() {
-        app.apply(Action::Open(OpenTarget::Playlist {
-          id,
-          from_search: true,
-        }));
-      }
-    }
-    SearchResultBlock::ShowSearch => {
-      // OpenShowEpisodes populates app.library().show_episodes (opening the show
-      // by id sets EpisodeTableContext::Full but does NOT populate it, leaving
-      // a blank episode list). `show` is already a domain ShowInfo.
-      if let Some(show) = selected_search_show_row(app).cloned() {
-        app.apply(Action::OpenShowEpisodes(show));
+      // Go to the playlist's track table: it opens at once, empty while it loads.
+      let uri = app
+        .view
+        .search_selected_playlists_index
+        .and_then(|index| app.search_results().playlists.as_ref()?.items.get(index))
+        .map(|playlist| playlist.uri.clone());
+      if let Some(uri) = uri {
+        app.apply(Action::Open(OpenTarget::SourcePlaylist(uri)));
       }
     }
     SearchResultBlock::Empty => {}
@@ -331,23 +171,11 @@ fn handle_enter_event_on_selected_block(app: &mut App) {
 
 fn handle_enter_event_on_hovered_block(app: &mut App) {
   match app.view.search_hovered_block {
-    SearchResultBlock::AlbumSearch => {
-      let next_index = app.view.search_selected_album_index.unwrap_or(0);
-
-      app.view.search_selected_album_index = Some(next_index);
-      app.view.search_selected_block = SearchResultBlock::AlbumSearch;
-    }
     SearchResultBlock::SongSearch => {
       let next_index = app.view.search_selected_tracks_index.unwrap_or(0);
 
       app.view.search_selected_tracks_index = Some(next_index);
       app.view.search_selected_block = SearchResultBlock::SongSearch;
-    }
-    SearchResultBlock::ArtistSearch => {
-      let next_index = app.view.search_selected_artists_index.unwrap_or(0);
-
-      app.view.search_selected_artists_index = Some(next_index);
-      app.view.search_selected_block = SearchResultBlock::ArtistSearch;
     }
     SearchResultBlock::PlaylistSearch => {
       let next_index = app.view.search_selected_playlists_index.unwrap_or(0);
@@ -355,41 +183,8 @@ fn handle_enter_event_on_hovered_block(app: &mut App) {
       app.view.search_selected_playlists_index = Some(next_index);
       app.view.search_selected_block = SearchResultBlock::PlaylistSearch;
     }
-    SearchResultBlock::ShowSearch => {
-      let next_index = app.view.search_selected_shows_index.unwrap_or(0);
-
-      app.view.search_selected_shows_index = Some(next_index);
-      app.view.search_selected_block = SearchResultBlock::ShowSearch;
-    }
     SearchResultBlock::Empty => {}
   };
-}
-
-fn handle_recommended_tracks(app: &mut App) {
-  match app.view.search_selected_block {
-    SearchResultBlock::AlbumSearch => {}
-    SearchResultBlock::SongSearch => {
-      if let Some(index) = app.view.search_selected_tracks_index {
-        let identity = app
-          .search_results()
-          .tracks
-          .as_ref()
-          .and_then(|paged| paged.items.get(index))
-          .and_then(|track| Some((track.id.clone()?, track.name.clone())));
-        if let Some((id, name)) = identity {
-          app.apply(Action::RecommendFromTrackId { id, name });
-        }
-      };
-    }
-    SearchResultBlock::ArtistSearch => {
-      if let Some((id, name)) = selected_search_artist_identity(app) {
-        app.apply(Action::RecommendFromArtist { id, name });
-      }
-    }
-    SearchResultBlock::PlaylistSearch => {}
-    SearchResultBlock::ShowSearch => {}
-    SearchResultBlock::Empty => {}
-  }
 }
 
 /// The row under the cursor of one box of the combined search.
@@ -560,30 +355,15 @@ pub fn handler(key: Key, app: &mut App) {
     k if common_key_events::left_event(k, &app.user_config.keys) => {
       app.view.search_selected_block = SearchResultBlock::Empty;
       match app.view.search_hovered_block {
-        SearchResultBlock::AlbumSearch => {
+        SearchResultBlock::SongSearch => {
           if !common_key_events::sidebar_on_right(&app.user_config) {
             common_key_events::focus_sidebar(app);
           } else {
             app.view.search_hovered_block = SearchResultBlock::PlaylistSearch;
           }
         }
-        SearchResultBlock::SongSearch => {
-          if !common_key_events::sidebar_on_right(&app.user_config) {
-            common_key_events::focus_sidebar(app);
-          } else {
-            app.view.search_hovered_block = SearchResultBlock::ArtistSearch;
-          }
-        }
-        SearchResultBlock::ArtistSearch => {
-          app.view.search_hovered_block = SearchResultBlock::SongSearch;
-        }
         SearchResultBlock::PlaylistSearch => {
-          app.view.search_hovered_block = SearchResultBlock::AlbumSearch;
-        }
-        SearchResultBlock::ShowSearch => {
-          if !common_key_events::sidebar_on_right(&app.user_config) {
-            common_key_events::focus_sidebar(app);
-          }
+          app.view.search_hovered_block = SearchResultBlock::SongSearch;
         }
         SearchResultBlock::Empty => {}
       }
@@ -591,29 +371,14 @@ pub fn handler(key: Key, app: &mut App) {
     k if common_key_events::right_event(k, &app.user_config.keys) => {
       app.view.search_selected_block = SearchResultBlock::Empty;
       match app.view.search_hovered_block {
-        SearchResultBlock::AlbumSearch => {
-          app.view.search_hovered_block = SearchResultBlock::PlaylistSearch;
-        }
         SearchResultBlock::SongSearch => {
-          app.view.search_hovered_block = SearchResultBlock::ArtistSearch;
-        }
-        SearchResultBlock::ArtistSearch => {
-          if common_key_events::sidebar_on_right(&app.user_config) {
-            common_key_events::focus_sidebar(app);
-          } else {
-            app.view.search_hovered_block = SearchResultBlock::SongSearch;
-          }
+          app.view.search_hovered_block = SearchResultBlock::PlaylistSearch;
         }
         SearchResultBlock::PlaylistSearch => {
           if common_key_events::sidebar_on_right(&app.user_config) {
             common_key_events::focus_sidebar(app);
           } else {
-            app.view.search_hovered_block = SearchResultBlock::AlbumSearch;
-          }
-        }
-        SearchResultBlock::ShowSearch => {
-          if common_key_events::sidebar_on_right(&app.user_config) {
-            common_key_events::focus_sidebar(app);
+            app.view.search_hovered_block = SearchResultBlock::SongSearch;
           }
         }
         SearchResultBlock::Empty => {}
@@ -635,11 +400,6 @@ pub fn handler(key: Key, app: &mut App) {
       _ => handle_enter_event_on_selected_block(app),
     },
     Key::Char('w') => match app.view.search_selected_block {
-      SearchResultBlock::AlbumSearch => {
-        if let Some(id) = selected_search_album_id(app) {
-          app.apply(Action::SaveAlbum(id));
-        }
-      }
       SearchResultBlock::SongSearch => {
         let track =
           selected_search_track_row(app).map(|track| (track.id.clone(), track.name.clone()));
@@ -650,79 +410,10 @@ pub fn handler(key: Key, app: &mut App) {
           });
         }
       }
-      SearchResultBlock::ArtistSearch => {
-        if let Some((id, _name)) = selected_search_artist_identity(app) {
-          app.apply(Action::FollowArtist(id));
-        }
-      }
-      SearchResultBlock::PlaylistSearch => {
-        if let Some(id) = app.selected_search_result_playlist_id() {
-          app.apply(Action::FollowPlaylist(id));
-        }
-      }
-      SearchResultBlock::ShowSearch => {
-        if let Some(id) = selected_search_show_id(app) {
-          app.apply(Action::SaveShow(id));
-        }
-      }
-      SearchResultBlock::Empty => {}
+      SearchResultBlock::PlaylistSearch | SearchResultBlock::Empty => {}
     },
-    Key::Char('D') => match app.view.search_selected_block {
-      SearchResultBlock::AlbumSearch => {
-        if let Some(id) = selected_search_album_id(app) {
-          app.apply(Action::UnsaveAlbum(id));
-        }
-      }
-      SearchResultBlock::SongSearch => {}
-      SearchResultBlock::ArtistSearch => {
-        if let Some((id, _name)) = selected_search_artist_identity(app) {
-          app.apply(Action::UnfollowArtist(id));
-        }
-      }
-      SearchResultBlock::PlaylistSearch => {
-        if let (Some(playlists), Some(selected_index)) = (
-          &app.search_results().playlists,
-          app.view.search_selected_playlists_index,
-        ) {
-          if let Some(selected_playlist) = playlists.items.get(selected_index) {
-            let selected_playlist = selected_playlist.name.clone();
-            app.view.dialog = Some(selected_playlist);
-            app.view.confirm = false;
-
-            app.push_navigation_stack(
-              RouteId::Dialog,
-              ActiveBlock::Dialog(DialogContext::PlaylistSearch),
-            );
-          }
-        }
-      }
-      SearchResultBlock::ShowSearch => {
-        if let Some(id) = selected_search_show_id(app) {
-          app.apply(Action::UnsaveShow(id));
-        }
-      }
-      SearchResultBlock::Empty => {}
-    },
-    Key::Char('r') => handle_recommended_tracks(app),
     _ if key == app.user_config.keys.add_item_to_queue => handle_add_item_to_queue(app),
-    Key::Char('s') => handle_save_track_event(app),
     _ => {}
-  }
-}
-
-fn handle_save_track_event(app: &mut App) {
-  if let SearchResultBlock::SongSearch = app.view.search_selected_block {
-    let uri = app.view.search_selected_tracks_index.and_then(|index| {
-      app
-        .search_results()
-        .tracks
-        .as_ref()
-        .and_then(|tracks| tracks.items.get(index))
-        .and_then(|track| track.uri.clone())
-    });
-    if let Some(uri) = uri {
-      app.apply(Action::ToggleSaveTrack(uri));
-    }
   }
 }
 
@@ -733,88 +424,16 @@ mod tests {
     app::{ActiveBlock, RouteId, TrackTableContext, View},
     pagination::Paged,
     plugin_api::TrackInfo,
-    test_helpers::{full_track, playlist_info},
+    test_helpers::playlist_info,
     user_config::UserConfig,
   };
   use crate::infra::network::IoEvent;
-  use std::{sync::mpsc::channel, time::SystemTime};
-
-  /// Issue #348 regression: `s` on a highlighted search-result track must
-  /// toggle its saved/liked state, matching the track-table binding shown in
-  /// the help menu ("Save track in list or table").
-  #[test]
-  fn pressing_s_on_search_song_toggles_saved_track() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.set_search_results(crate::core::app::SearchResult {
-      tracks: Some(Paged {
-        items: vec![TrackInfo::from(&full_track(
-          "0000000000000000000001",
-          "Search Track",
-        ))],
-        offset: 0,
-        limit: 1,
-        total: 1,
-        next: None,
-        previous: None,
-      }),
-      ..Default::default()
-    });
-    app.view.search_selected_block = SearchResultBlock::SongSearch;
-    app.view.search_selected_tracks_index = Some(0);
-    app.push_navigation_stack(RouteId::Search, ActiveBlock::SearchResultBlock);
-
-    handler(Key::Char('s'), &mut app);
-
-    match rx.try_recv().unwrap() {
-      IoEvent::ToggleSaveTrack(uri) => {
-        assert_eq!(uri, "spotify:track:0000000000000000000001");
-      }
-      _ => panic!("expected a ToggleSaveTrack for the selected search track"),
-    }
-  }
-
-  /// panic-1 regression: a stale `selected_playlists_index` left over from a
-  /// longer search page must not panic when a shorter page has since replaced
-  /// it (the root-cause clamp lives in `infra/network/search.rs`; this test
-  /// guards the handler-side defense in depth: `.get()` instead of `[..]`).
-  #[test]
-  fn pressing_shift_d_with_stale_index_past_shorter_playlist_page_does_not_panic() {
-    let (_tx, _rx) = channel();
-    let mut app = App::new(_tx, UserConfig::new(), Some(SystemTime::now()));
-    app.set_search_results(crate::core::app::SearchResult {
-      playlists: Some(Paged {
-        items: vec![playlist_info(
-          "37i9dQZF1DXcBWIGoYBM5M",
-          "Only Playlist",
-          "spotatui-owner",
-          false,
-        )],
-        offset: 0,
-        limit: 1,
-        total: 1,
-        next: None,
-        previous: None,
-      }),
-      ..Default::default()
-    });
-    // Stale index from a previous, longer page — out of range for the page above.
-    app.view.search_selected_playlists_index = Some(20);
-    app.view.search_selected_block = SearchResultBlock::PlaylistSearch;
-    app.push_navigation_stack(RouteId::Search, ActiveBlock::SearchResultBlock);
-
-    // Must not panic.
-    handler(Key::Char('D'), &mut app);
-
-    // Out-of-range index: the dialog is not opened (no-op), matching sibling
-    // `.get()`-guarded handlers elsewhere in this file.
-    assert!(app.view.dialog.is_none());
-  }
+  use std::sync::mpsc::channel;
 
   #[test]
   fn right_and_tab_move_focus_between_the_three_source_boxes() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.start_multi_source_search("kygo".to_string());
     assert_eq!(app.view.multi_search_focus, 0);
 
@@ -854,7 +473,7 @@ mod tests {
   #[test]
   fn enter_on_a_result_in_total_mode_leaves_total_for_partial() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app
       .play_queue_mut()
       .set_mode(crate::core::engine::AlgoMode::Total);
@@ -872,7 +491,7 @@ mod tests {
   #[test]
   fn h_and_l_switch_columns_and_wrap_like_tab() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.start_multi_source_search("kygo".to_string());
 
     handler(Key::Char('l'), &mut app);
@@ -892,7 +511,7 @@ mod tests {
     crate::core::cross_playlists::store::set_test_path(dir.path().join("cross.yml"));
     crate::core::pending_match::set_test_path(dir.path().join("pending.json"));
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.start_multi_source_search("kygo".to_string());
     app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![result_track("yt")]));
     app.set_multi_source_results(1, SearchSite::SoundCloud, Ok(vec![result_track("sc")]));
@@ -904,7 +523,7 @@ mod tests {
   #[test]
   fn capital_p_opens_the_save_overlay_on_the_highlighted_track() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.start_multi_source_search("kygo".to_string());
     app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![result_track("kygo")]));
     app.view.multi_search_focus = SearchSite::YouTubeMusic.index();
@@ -915,7 +534,7 @@ mod tests {
   /// The combined search on the Search view, Bandcamp's box holding one album and focused on it.
   fn collection_row_app() -> App {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.switch_view(crate::core::app::View::Search);
     app.start_multi_source_search("kygo".to_string());
     app.set_multi_source_answer(
@@ -961,7 +580,7 @@ mod tests {
   #[test]
   fn i_on_a_track_result_opens_it_in_the_player_view_as_a_preview() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.start_multi_source_search("kygo".to_string());
     app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![result_track("one")]));
     app.view.multi_search_focus = SearchSite::YouTubeMusic.index();
@@ -978,7 +597,7 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     crate::core::cross_playlists::store::set_test_path(dir.path().join("cross.yml"));
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.start_multi_source_search("kygo".to_string());
     app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![result_track("one")]));
     app.view.multi_search_focus = SearchSite::YouTubeMusic.index();
@@ -999,7 +618,7 @@ mod tests {
   #[test]
   fn v_on_a_track_result_starts_its_sample_or_says_why_it_cannot() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.start_multi_source_search("kygo".to_string());
     app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![result_track("one")]));
     app.view.multi_search_focus = SearchSite::YouTubeMusic.index();
@@ -1024,7 +643,7 @@ mod tests {
   #[test]
   fn o_on_a_track_result_without_a_copy_page_says_there_is_none() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.start_multi_source_search("kygo".to_string());
     let mut track = result_track("one");
     track.uri = None;
@@ -1065,7 +684,7 @@ mod tests {
   #[test]
   fn capital_a_on_a_track_row_does_nothing() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.start_multi_source_search("kygo".to_string());
     app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![result_track("one")]));
     handler(Key::Char('A'), &mut app);
@@ -1075,7 +694,7 @@ mod tests {
   #[test]
   fn a_queues_the_result_in_the_user_queue() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.start_multi_source_search("kygo".to_string());
     app.set_multi_source_results(1, SearchSite::YouTubeMusic, Ok(vec![result_track("one")]));
 
@@ -1087,7 +706,7 @@ mod tests {
   #[test]
   fn down_moves_the_cursor_within_the_focused_box_only() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.start_multi_source_search("kygo".to_string());
     let track = |name: &str| TrackInfo {
       generated_name: None,
@@ -1124,7 +743,7 @@ mod tests {
   #[test]
   fn enter_on_song_search_without_results_starts_nothing() {
     let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.push_navigation_stack(RouteId::Search, ActiveBlock::SearchResultBlock);
 
     handler(Key::Enter, &mut app);
@@ -1138,16 +757,16 @@ mod tests {
   }
 
   #[test]
-  fn enter_on_playlist_search_opens_the_track_table_in_the_search_context() {
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+  fn enter_on_playlist_search_opens_the_playlists_track_table() {
+    let (tx, rx) = channel();
+    let mut app = App::new(tx, UserConfig::new());
     // No public setter for search results: seeded directly.
     app.set_search_results(crate::core::app::SearchResult {
       playlists: Some(Paged {
         items: vec![playlist_info(
           "37i9dQZF1DXcBWIGoYBM5M",
           "Search Playlist",
-          "spotatui-owner",
+          "owner",
           false,
         )],
         offset: 0,
@@ -1161,18 +780,17 @@ mod tests {
     app.push_navigation_stack(RouteId::Search, ActiveBlock::SearchResultBlock);
 
     handler(Key::Right, &mut app);
-    handler(Key::Down, &mut app);
     handler(Key::Enter, &mut app);
     handler(Key::Enter, &mut app);
 
     assert_eq!(
       app.track_table.context,
-      Some(TrackTableContext::PlaylistSearch)
+      Some(TrackTableContext::YouTubePlaylist)
     );
     assert_eq!(app.get_current_route().id, RouteId::TrackTable);
-    assert_eq!(
-      app.pending_playlist_open.as_deref(),
-      Some("37i9dQZF1DXcBWIGoYBM5M")
-    );
+    assert!(matches!(
+      rx.try_recv(),
+      Ok(IoEvent::GetYouTubeTracks(uri, _)) if uri == "youtube:playlist:37i9dQZF1DXcBWIGoYBM5M"
+    ));
   }
 }

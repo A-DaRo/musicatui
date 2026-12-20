@@ -205,11 +205,10 @@ mod tests {
   use crate::core::user_config::UserConfig;
   use crate::infra::network::IoEvent;
   use std::sync::mpsc::{channel, Receiver};
-  use std::time::SystemTime;
 
   fn app_on_the_friends_screen() -> (App, Receiver<IoEvent>) {
     let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.push_navigation_stack(RouteId::Friends, ActiveBlock::Friends);
     (app, rx)
   }

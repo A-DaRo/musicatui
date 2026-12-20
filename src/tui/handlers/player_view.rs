@@ -123,7 +123,7 @@ mod find_tests {
     // A program that exits at once and successfully, so no browser opens.
     config.behavior.web_open = crate::core::user_config::WebOpen::Custom;
     config.behavior.web_open_command = "true".into();
-    let mut app = App::new(tx, config, None);
+    let mut app = App::new(tx, config);
     app.open_player_find(PlayerFind {
       artist: "Lone".into(),
       title: "Airglow".into(),

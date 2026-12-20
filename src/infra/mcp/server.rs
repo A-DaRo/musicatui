@@ -4,7 +4,7 @@
 //! same code serves two very different situations:
 //!
 //! * inside the running TUI, over a loopback TCP connection, with a real
-//!   [`ToolExecutor`] that can touch `App` and Spotify;
+//!   [`ToolExecutor`] that can touch `App`;
 //! * inside `spotatui mcp` when no TUI is running, over stdio, with an executor
 //!   that only reports that the player is not up.
 //!

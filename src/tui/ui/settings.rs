@@ -529,22 +529,6 @@ mod tests {
   }
 
   #[test]
-  fn a_session_gained_while_settings_is_open_reveals_the_spotify_rows_at_once() {
-    let mut app = filtered_app("", false);
-    let ids = |app: &App| -> Vec<String> {
-      filtered_setting_indices(app)
-        .into_iter()
-        .map(|index| app.settings_items[index].id.clone())
-        .collect()
-    };
-    assert!(!ids(&app).contains(&"behavior.default_sort_saved_albums".to_string()));
-    assert!(ids(&app).contains(&"behavior.default_sort_playlist_tracks".to_string()));
-
-    app.spotify_connected = true;
-    assert!(ids(&app).contains(&"behavior.default_sort_saved_albums".to_string()));
-  }
-
-  #[test]
   fn the_controls_line_names_the_configured_back_key() {
     let app = filtered_app("", false);
     let default_rendered = rendered(&app);
@@ -637,55 +621,6 @@ mod tests {
   }
 
   #[test]
-  fn settings_title_counts_only_the_rows_drawn_without_a_session() {
-    let mut app = filtered_app("", false);
-    let offered = app
-      .settings_items
-      .iter()
-      .filter(|setting| app.setting_offered(setting))
-      .count();
-    assert!(offered < app.settings_items.len());
-    let behavior_rendered = rendered(&app);
-    assert!(
-      behavior_rendered.contains(&format!("Behavior Settings ({offered} items)")),
-      "{behavior_rendered}"
-    );
-
-    app.view.settings_category = SettingsCategory::Icons;
-    app.load_settings_for_category();
-    let icons_offered = app
-      .settings_items
-      .iter()
-      .filter(|setting| app.setting_offered(setting))
-      .count();
-    assert!(icons_offered < app.settings_items.len());
-    let icons_rendered = rendered(&app);
-    assert!(
-      icons_rendered.contains(&format!("Icons Settings ({icons_offered} items)")),
-      "{icons_rendered}"
-    );
-
-    app.view.settings_category = SettingsCategory::Keybindings;
-    app.load_settings_for_category();
-    let key_total = app.settings_items.len();
-    let keybindings_rendered = rendered(&app);
-    assert!(
-      keybindings_rendered.contains(&format!("Keybindings Settings ({key_total} items)")),
-      "{keybindings_rendered}"
-    );
-
-    app.view.settings_category = SettingsCategory::Behavior;
-    app.spotify_connected = true;
-    app.load_settings_for_category();
-    let connected_total = app.settings_items.len();
-    let connected_rendered = rendered(&app);
-    assert!(
-      connected_rendered.contains(&format!("Behavior Settings ({connected_total} items)")),
-      "{connected_rendered}"
-    );
-  }
-
-  #[test]
   fn settings_title_filter_total_counts_only_the_rows_drawn() {
     let app = filtered_app("zzzzzzzz", false);
     let offered = app
@@ -693,7 +628,7 @@ mod tests {
       .iter()
       .filter(|setting| app.setting_offered(setting))
       .count();
-    assert!(offered < app.settings_items.len());
+    assert!(offered <= app.settings_items.len());
     let output = rendered(&app);
     assert!(
       output.contains(&format!("Behavior Settings (0 of {offered})")),

@@ -1,7 +1,7 @@
 //! Local-file audio playback engine.
 //!
 //! [`LocalPlayer`] decodes an audio file and plays it through the system's
-//! default output device, independent of librespot. The decoded audio reaches
+//! default output device. The decoded audio reaches
 //! the same default device the visualizer's loopback/monitor captures, so the
 //! spectrum visualizer works for local playback without any extra wiring.
 //!
@@ -16,12 +16,7 @@
 //! ## Cross-platform output
 //!
 //! `rodio` drives the default output device on all three platforms, CoreAudio
-//! included. macOS was gated off here until the rodio 0.22 / cpal 0.17 output
-//! path was measured on a Mac (the two `#[ignore]`d tests below): the crashes
-//! behind that gate (issues #9/#20) were librespot's own `rodio-backend`, an
-//! older rodio on the pre-`DeviceSinkBuilder` API. librespot still uses
-//! `portaudio-backend` on macOS for that reason; this player does not share
-//! that code path and does not need it.
+//! included (the two `#[ignore]`d tests below measure the output path on a Mac).
 //!
 //! ## Losing the output device
 //!

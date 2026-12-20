@@ -1,45 +1,12 @@
-use crate::core::app::{ActiveBlock, App, ArtistBlock, SearchResultBlock};
+#[cfg(feature = "cover-art")]
+use crate::core::app::App;
 use crate::core::user_config::Theme;
-use crate::tui::theme::{EmphasisExt, ThemeExt};
 use ratatui::{
-  layout::Rect,
   style::{Modifier, Style},
-  text::{Line, Span},
-  widgets::{Block, BorderType, Borders, List, ListItem, ListState},
-  Frame,
+  text::Span,
 };
-use rspotify::model::artist::SimplifiedArtist;
-use std::cell::Cell;
+#[cfg(feature = "audio-decode")]
 use std::time::Duration;
-
-pub fn get_search_results_highlight_state(
-  app: &App,
-  block_to_match: SearchResultBlock,
-) -> (bool, bool) {
-  let current_route = app.get_current_route();
-  (
-    app.view.search_selected_block == block_to_match,
-    current_route.hovered_block == ActiveBlock::SearchResultBlock
-      && app.view.search_hovered_block == block_to_match,
-  )
-}
-
-pub fn get_artist_highlight_state(app: &App, block_to_match: ArtistBlock) -> (bool, bool) {
-  let current_route = app.get_current_route();
-  if let Some(artist) = &app.artist {
-    let is_hovered = artist.artist_selected_block == block_to_match;
-    let is_selected = current_route.hovered_block == ActiveBlock::ArtistBlock
-      && artist.artist_hovered_block == block_to_match;
-    (is_hovered, is_selected)
-  } else {
-    (false, false)
-  }
-}
-
-/// Prefix for folder rows in the sidebar and the playlist picker. A text
-/// glyph with no emoji presentation, so it takes the theme's text color (an
-/// emoji such as 📁 is drawn as a fixed-color picture no theme can recolor).
-pub const FOLDER_ICON: &str = "\u{25B8}";
 
 /// Bold key hint for help bars, e.g. the "↑/↓" in "↑/↓ Navigate".
 pub fn hint_span(key: &'static str, theme: Theme) -> Span<'static> {
@@ -65,61 +32,6 @@ pub fn get_color((is_active, is_hovered): (bool, bool), theme: Theme) -> Style {
   }
 }
 
-/// Eight call-site arguments: the panel pairs are (highlight state, cursor,
-/// scroll cell) so each list owns its own offset; cf. `draw_table`.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_selectable_list<S>(
-  f: &mut Frame<'_>,
-  app: &App,
-  layout_chunk: Rect,
-  title: &str,
-  items: &[S],
-  highlight_state: (bool, bool),
-  selected_index: Option<usize>,
-  scroll_offset: &Cell<usize>,
-) where
-  S: std::convert::AsRef<str>,
-{
-  let mut state = ListState::default();
-
-  let visible_rows = layout_chunk.height.saturating_sub(2) as usize; // inner area without borders
-  let max_offset = items.len().saturating_sub(visible_rows);
-  let offset = scroll_offset.get().min(max_offset);
-
-  *state.offset_mut() = offset;
-  state.select(selected_index);
-
-  let lst_items: Vec<ListItem> = items
-    .iter()
-    .map(|i| ListItem::new(Span::raw(i.as_ref())))
-    .collect();
-
-  let block = Block::default()
-    .borders(Borders::ALL)
-    .border_type(BorderType::Rounded)
-    .title(Span::styled(
-      title,
-      get_color(highlight_state, app.user_config.theme),
-    ))
-    .border_style(get_color(highlight_state, app.user_config.theme));
-
-  let list = List::new(lst_items)
-    .block(block)
-    .style(app.user_config.theme.base_style())
-    .highlight_style(
-      get_color(highlight_state, app.user_config.theme)
-        .add_modifier(Modifier::REVERSED | app.user_config.behavior.emphasis(Modifier::BOLD)),
-    )
-    .highlight_symbol(
-      Line::from(format!("{} ", app.user_config.behavior.list_highlight_icon))
-        .style(get_color(highlight_state, app.user_config.theme)),
-    );
-
-  f.render_stateful_widget(list, layout_chunk, &mut state);
-
-  scroll_offset.set(state.offset());
-}
-
 #[cfg(feature = "cover-art")]
 pub fn cover_art_status(app: &App) -> &'static str {
   use crate::core::art::CoverArtStatus;
@@ -130,31 +42,6 @@ pub fn cover_art_status(app: &App) -> &'static str {
     CoverArtStatus::Failed => strings.cover_failed,
     CoverArtStatus::Loaded | CoverArtStatus::NotStarted => strings.cover_empty,
   }
-}
-
-pub fn create_artist_string(artists: &[SimplifiedArtist]) -> String {
-  artists
-    .iter()
-    .map(|artist| artist.name.to_string())
-    .collect::<Vec<String>>()
-    .join(", ")
-}
-
-/// Join a domain artist list's display names with `", "` for rendering.
-///
-/// Source-agnostic counterpart to [`create_artist_string`] (which takes the
-/// rspotify `SimplifiedArtist`). Use this once a screen's data is domain-typed
-/// ([`crate::core::plugin_api::ArtistRef`], e.g. `AlbumInfo::artists`), so the
-/// renderer needs no rspotify types. Note `TrackInfo::artists` is already
-/// `Vec<String>` and can be `.join(", ")` directly.
-// Wired up by the per-screen migration slices, not yet by the binary.
-#[allow(dead_code)]
-pub fn join_artist_names(artists: &[crate::core::plugin_api::ArtistRef]) -> String {
-  artists
-    .iter()
-    .map(|artist| artist.name.as_str())
-    .collect::<Vec<&str>>()
-    .join(", ")
 }
 
 // Frontend-neutral time formatting lives in `core/format.rs`; re-exported so
@@ -197,13 +84,14 @@ pub fn get_percentage_width(width: u16, percentage: f32) -> u16 {
 }
 
 /// The year of a release date (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`).
-/// Spotify reports an unknown date as `0000`, which counts as none.
+/// An unknown date of `0000` counts as none.
 pub fn release_year(date: Option<&str>) -> Option<&str> {
   let year = date?.get(..4)?;
   (year.bytes().all(|b| b.is_ascii_digit()) && year != "0000").then_some(year)
 }
 
 // Ensure track progress percentage is between 0 and 100 inclusive
+#[cfg(feature = "audio-decode")]
 pub fn get_track_progress_percentage(song_progress_ms: u128, track_duration: Duration) -> u16 {
   let min_perc = 0_f64;
   let track_progress = std::cmp::min(song_progress_ms, track_duration.as_millis());
@@ -259,23 +147,6 @@ mod tests {
   }
 
   #[test]
-  fn join_artist_names_test() {
-    use crate::core::plugin_api::ArtistRef;
-    let artists = vec![
-      ArtistRef {
-        id: None,
-        name: "Daft Punk".to_string(),
-      },
-      ArtistRef {
-        id: Some("abc".to_string()),
-        name: "Pharrell".to_string(),
-      },
-    ];
-    assert_eq!(join_artist_names(&artists), "Daft Punk, Pharrell");
-    assert_eq!(join_artist_names(&[]), "");
-  }
-
-  #[test]
   fn release_year_reads_the_first_four_digits_of_any_date_precision() {
     for date in ["2024", "2024-05", "2024-05-17"] {
       assert_eq!(release_year(Some(date)), Some("2024"), "{date}");
@@ -290,6 +161,7 @@ mod tests {
   }
 
   #[test]
+  #[cfg(feature = "audio-decode")]
   fn get_track_progress_percentage_test() {
     let track_length = Duration::from_millis(60 * 1000);
     assert_eq!(get_track_progress_percentage(0, track_length), 0);

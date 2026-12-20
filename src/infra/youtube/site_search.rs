@@ -903,9 +903,7 @@ printf '%s' '{"entries":[{"id":1,"title":"Ok","uploader":"U","duration":12,"webp
   fn a_bandcamp_search_row_cover_reaches_the_cover_lookup_after_enter() {
     use crate::core::app::App;
     use crate::core::user_config::UserConfig;
-    use crate::infra::media_metadata::{
-      cover_fetch_url, PlaybackItemKind, PlaybackMetadata, PlaybackSnapshot, PlaybackSource,
-    };
+    use crate::infra::media_metadata::{cover_fetch_url, PlaybackMetadata, PlaybackSnapshot};
     let value: Value = serde_json::from_str(
       r#"{"auto":{"results":[{"type":"t","item_url_path":"https://odd.bandcamp.com/track/sisters","name":"Sisters","band_name":"Odd Nosdam","album_name":"Bracken","art_id":1234567890}]}}"#,
     )
@@ -913,7 +911,7 @@ printf '%s' '{"entries":[{"id":1,"title":"Ok","uploader":"U","duration":12,"webp
     let track = parse_autocomplete(&value)[0].track_info().unwrap();
     let uri = track.uri.clone().unwrap();
     let (tx, _rx) = std::sync::mpsc::channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     // Enter on the row plays it through the queue; the playing snapshot carries no image.
     app.play_multi_search_track(&track);
     let snapshot = PlaybackSnapshot {
@@ -924,11 +922,7 @@ printf '%s' '{"entries":[{"id":1,"title":"Ok","uploader":"U","duration":12,"webp
         image_url: None,
         duration_ms: 0,
       },
-      item_kind: PlaybackItemKind::Track,
-      item_id: None,
       item_uri: Some(uri),
-      context_uri: None,
-      source: PlaybackSource::NativeRawList,
       progress_ms: 0,
       is_playing: true,
       is_live: false,

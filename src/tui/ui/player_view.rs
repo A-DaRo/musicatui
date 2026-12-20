@@ -11,6 +11,7 @@ use crate::core::engine::Origin;
 use crate::core::format::millis_to_minutes;
 use crate::core::theme::source_accent;
 use crate::infra::media_metadata::current_playback_snapshot;
+use crate::infra::queue::RepeatMode;
 use crate::tui::theme::EmphasisExt;
 use crate::tui::ui::click_regions;
 use ratatui::{
@@ -20,7 +21,6 @@ use ratatui::{
   widgets::{Block, BorderType, Borders, Paragraph, Wrap},
   Frame,
 };
-use rspotify::model::RepeatState;
 
 /// The width from which the cover sits beside the text.
 const WIDE_FROM: u16 = 115;
@@ -179,8 +179,8 @@ pub(crate) fn player_facts(app: &App) -> PlayerFacts {
       crate::core::engine::PlayRepeat::List => strings.repeat_all,
       crate::core::engine::PlayRepeat::Track => strings.repeat_track,
     },
-    Some(RepeatState::Track) => strings.repeat_track,
-    Some(RepeatState::Context) => strings.repeat_all,
+    Some(RepeatMode::Track) => strings.repeat_track,
+    Some(RepeatMode::Context) => strings.repeat_all,
     _ => strings.off,
   };
 
@@ -565,7 +565,7 @@ mod tests {
   /// The screen as text, one line per row.
   fn screen(facts: &PlayerFacts, width: u16, height: u16) -> String {
     let (tx, _rx) = channel();
-    let app = App::new(tx, UserConfig::new(), None);
+    let app = App::new(tx, UserConfig::new());
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|f| render(f, &app, facts, f.area())).unwrap();
     let buffer = terminal.backend().buffer();
@@ -762,7 +762,7 @@ mod tests {
   #[test]
   fn a_live_status_message_takes_the_footer_line_and_the_keys_return_after_it() {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.set_status_message("Copies matched: 2", 6);
     let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
     let facts = nothing_playing();

@@ -418,10 +418,9 @@ mod keys_page_tests {
   }
 
   #[test]
-  fn without_a_spotify_session_the_page_names_no_unavailable_row() {
+  fn the_help_page_names_no_unavailable_row() {
     let app = page_app();
     let rows = crate::tui::keymap::keys_page_rows(&app);
-    assert!(rows.iter().all(|row| !row[0].contains("needs Spotify")));
     assert!(rows.iter().all(|row| !row[0].contains("(needs")));
   }
 

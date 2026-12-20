@@ -137,14 +137,7 @@ pub(super) fn update_discord_presence(
 
 #[cfg(all(feature = "mpris", target_os = "linux"))]
 pub(super) fn update_mpris_state(manager: &mpris::MprisManager, state: &mut MprisState, app: &App) {
-  use rspotify::model::enums::RepeatState;
-
-  // Local-file playback owns its own state and never populates the Spotify
-  // playback context, so it takes a dedicated path that reads metadata, play
-  // state, and position straight from the live local player. Skipped while the
-  // native queue owns the sink: `local_playback` is then a *suspended* context,
-  // so fall through to the snapshot path, which renders the queue slot and
-  // clears its shuffle/repeat instead of publishing this context's stale modes.
+  use crate::infra::queue::RepeatMode;
 
   if let Some(snapshot) = crate::infra::media_metadata::current_playback_snapshot(app) {
     let new_metadata = MprisMetadata {
@@ -181,9 +174,9 @@ pub(super) fn update_mpris_state(manager: &mpris::MprisManager, state: &mut Mpri
     // radio); reset to `None` rather than leaving a stale Track/Playlist that a
     // prior decoded context pushed.
     let loop_status = match snapshot.repeat {
-      Some(RepeatState::Track) => mpris::LoopStatusEvent::Track,
-      Some(RepeatState::Context) => mpris::LoopStatusEvent::Playlist,
-      Some(RepeatState::Off) | None => mpris::LoopStatusEvent::None,
+      Some(RepeatMode::Track) => mpris::LoopStatusEvent::Track,
+      Some(RepeatMode::Context) => mpris::LoopStatusEvent::Playlist,
+      Some(RepeatMode::Off) | None => mpris::LoopStatusEvent::None,
     };
     if state.last_loop != Some(loop_status) {
       manager.set_loop_status(loop_status);
@@ -251,48 +244,20 @@ pub(super) fn window_title_reset(state: &mut WindowTitleState) -> Option<&'stati
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::core::app::NativeTrackInfo;
-  use std::{sync::mpsc::channel, time::SystemTime};
+  use std::sync::mpsc::channel;
 
   fn app() -> App {
     let (tx, _rx) = channel();
-    App::new(
-      tx,
-      crate::core::user_config::UserConfig::new(),
-      Some(SystemTime::now()),
-    )
+    App::new(tx, crate::core::user_config::UserConfig::new())
   }
 
   #[test]
-  fn playback_window_title_uses_current_native_track() {
-    let mut app = app();
-    app.is_streaming_active = true;
-    app.native_track_info = Some(NativeTrackInfo {
-      name: "The Track".to_string(),
-      artists: vec!["The Artist".to_string()],
-      album: "The Album".to_string(),
-      duration_ms: 180_000,
-      kind: crate::core::app::NativeTrackKind::Track,
-      image_url: None,
-    });
-
-    assert_eq!(playback_window_title(&app), "The Track — The Artist");
-  }
-
-  #[test]
-  fn playback_window_title_strips_control_characters() {
-    let mut app = app();
-    app.is_streaming_active = true;
-    app.native_track_info = Some(NativeTrackInfo {
-      name: "The\x1b]2;Bad\x07 Track".to_string(),
-      artists: vec!["The\nArtist".to_string()],
-      album: "The Album".to_string(),
-      duration_ms: 180_000,
-      kind: crate::core::app::NativeTrackKind::Track,
-      image_url: None,
-    });
-
-    assert_eq!(playback_window_title(&app), "The]2;Bad Track — TheArtist");
+  fn window_title_components_lose_their_control_characters() {
+    assert_eq!(
+      sanitize_window_title_component("The\x1b]2;Bad\x07 Track"),
+      "The]2;Bad Track"
+    );
+    assert_eq!(sanitize_window_title_component("The\nArtist"), "TheArtist");
   }
 
   #[test]

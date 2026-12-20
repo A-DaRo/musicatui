@@ -37,7 +37,7 @@ impl std::fmt::Display for AlreadyRunning {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     write!(
       f,
-      "spotatui is already running{}. Quit it first; Spotify playback can still be controlled with `spotatui playback`.",
+      "spotatui is already running{}. Quit it first.",
       self.holder
     )?;
     if self.replace_hint {

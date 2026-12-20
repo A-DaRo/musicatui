@@ -39,7 +39,10 @@ pub fn queue_item_source(uri: &str) -> QueueItemSource {
 /// track at all, so the content after the prefix has to be non-empty: a model
 /// that emits the prefix and stops must be told the argument is wrong rather
 /// than have an empty handle queued for it.
-#[cfg_attr(not(feature = "mcp-server"), allow(dead_code))]
+#[cfg_attr(
+  not(any(feature = "mcp-server", feature = "scripting", feature = "tui")),
+  allow(dead_code)
+)]
 pub fn is_playable_track_uri(uri: &str) -> bool {
   ["youtube:", "bandcamp:", "soundcloud:"]
     .iter()
@@ -140,11 +143,8 @@ mod tests {
     for uri in [
       "not-a-uri",
       "",
-      "spotify:album:1DFixLWuPkv3KT3TnV35m3",
-      "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M",
-      "spotify:episode:512ojhOuo1ktJprKbVcKyQ",
-      "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi",
-      "https://open.spotify.com/track/7o2AeQZzfCERsRmOM86EcB",
+      "spotify:track:7o2AeQZzfCERsRmOM86EcB",
+      "https://example.com/track/1",
       "radio:https://example.com/stream.aac",
       // A bare scheme names no track: the prefix is right and there is nothing
       // behind it.

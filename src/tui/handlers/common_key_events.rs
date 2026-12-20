@@ -87,20 +87,9 @@ pub fn on_low_press_handler<T>(selection_data: &[T]) -> usize {
 
 pub fn content_active_block_for_route(route_id: &RouteId) -> Option<ActiveBlock> {
   match route_id {
-    RouteId::AlbumTracks => Some(ActiveBlock::AlbumTracks),
-    RouteId::TrackTable | RouteId::Recommendations => Some(ActiveBlock::TrackTable),
-    RouteId::Podcasts => Some(ActiveBlock::Podcasts),
-    RouteId::AlbumList => Some(ActiveBlock::AlbumList),
-    RouteId::PodcastEpisodes => Some(ActiveBlock::EpisodeTable),
-    RouteId::Discover => Some(ActiveBlock::Discover),
+    RouteId::TrackTable => Some(ActiveBlock::TrackTable),
     RouteId::Stats => Some(ActiveBlock::Stats),
-    RouteId::PlaylistSync => Some(ActiveBlock::PlaylistSync),
-    // Without this the right-arrow from the sidebar silently does nothing: the
-    // match has a `_ => None` fallthrough, so it compiles either way.
-    RouteId::Artists => Some(ActiveBlock::Artists),
-    RouteId::RecentlyPlayed => Some(ActiveBlock::RecentlyPlayed),
     RouteId::Search => Some(ActiveBlock::SearchResultBlock),
-    RouteId::Artist => Some(ActiveBlock::ArtistBlock),
     RouteId::Home => Some(ActiveBlock::Home),
     _ => None,
   }
@@ -176,18 +165,7 @@ pub fn block_borders_playbar(block: ActiveBlock, config: &UserConfig) -> bool {
   match block {
     ActiveBlock::Library => playbar_on_top(config),
     ActiveBlock::MyPlaylists => !playbar_on_top(config),
-    ActiveBlock::ArtistBlock
-    | ActiveBlock::AlbumList
-    | ActiveBlock::AlbumTracks
-    | ActiveBlock::Artists
-    | ActiveBlock::Podcasts
-    | ActiveBlock::EpisodeTable
-    | ActiveBlock::Home
-    | ActiveBlock::Discover
-    | ActiveBlock::RecentlyPlayed
-    | ActiveBlock::TrackTable
-    | ActiveBlock::Stats
-    | ActiveBlock::PlaylistSync => true,
+    ActiveBlock::Home | ActiveBlock::TrackTable | ActiveBlock::Stats => true,
     _ => false,
   }
 }
@@ -260,14 +238,6 @@ mod tests {
   use crate::core::{app::SidebarBlock, source::Source};
 
   #[test]
-  fn the_playlist_sync_route_focuses_its_block_from_the_sidebar() {
-    assert_eq!(
-      content_active_block_for_route(&RouteId::PlaylistSync),
-      Some(ActiveBlock::PlaylistSync)
-    );
-  }
-
-  #[test]
   fn test_on_down_press_handler() {
     let data = vec!["Choice 1", "Choice 2", "Choice 3"];
 
@@ -306,33 +276,33 @@ mod tests {
 
   #[test]
   fn uri_playback_request_skips_uri_less_rows_and_remaps_the_offset() {
-    let rows = [Some("spotify:track:one"), None, Some("spotify:track:three")];
+    let rows = [Some("youtube:video:one"), None, Some("youtube:video:three")];
 
     let (uris, offset) = uri_playback_request(rows.iter().map(|uri| uri.map(str::to_string)), 2);
 
-    assert_eq!(uris, vec!["spotify:track:one", "spotify:track:three"]);
+    assert_eq!(uris, vec!["youtube:video:one", "youtube:video:three"]);
     assert_eq!(offset, Some(1), "the skipped row must not shift the offset");
   }
 
   #[test]
   fn uri_playback_request_leaves_the_offset_unset_for_a_uri_less_selection() {
-    let rows = [Some("spotify:track:one"), None];
+    let rows = [Some("youtube:video:one"), None];
 
     let (uris, offset) = uri_playback_request(rows.iter().map(|uri| uri.map(str::to_string)), 1);
 
-    assert_eq!(uris, vec!["spotify:track:one"]);
+    assert_eq!(uris, vec!["youtube:video:one"]);
     assert_eq!(offset, None);
   }
 
   #[test]
-  fn left_event_targets_library_for_spotify_and_playlists_for_local() {
+  fn left_event_targets_the_library_under_every_source() {
     let mut app = App::default();
-    // Spotify (default): left arrow focuses the Library list.
+    // Default source: left arrow focuses the Library list.
     app.set_current_route_state(Some(ActiveBlock::TrackTable), Some(ActiveBlock::TrackTable));
     focus_sidebar(&mut app);
     assert_eq!(app.get_current_route().hovered_block, ActiveBlock::Library);
 
-    // Local: the Library list keeps its free rows, so it stays the top block.
+    // Under YouTube the Library list stays the top block.
     app.active_source = Source::YouTube;
     app.set_current_route_state(Some(ActiveBlock::TrackTable), Some(ActiveBlock::TrackTable));
     focus_sidebar(&mut app);

@@ -1,37 +1,20 @@
 use crate::core::action::LibraryTarget;
 use crate::core::geometry::Viewport;
 use crate::core::input::Key;
-use crate::core::pagination::{CursorPaged, Paged};
+use crate::core::pagination::Paged;
 use crate::core::pane::{Pane, PaneNode};
-use crate::core::plugin_api::{
-  ArtistInfo, EpisodeInfo, PlayableInfo, PlaylistInfo, SavedAlbumInfo, ShowInfo, TrackInfo,
-};
+use crate::core::plugin_api::{PlaylistInfo, TrackInfo};
 use crate::core::requirement::{availability, Availability, Capability, Requirement};
-use crate::core::sort::{
-  pinned_first, present_pins, sort_playlist_slots, PlaylistLastListens, SidebarPlaylistOrder,
-  SortContext, SortField, SortState,
-};
 use crate::core::source::Source;
 use crate::core::state::{PersistedRuntimeState, RuntimeState};
 use crate::core::user_config::{
   color_to_string, key_to_config_string, normalize_tick_rate_milliseconds, UserConfig,
-  VisualizerStyle,
 };
 use crate::infra::history::{RecapPeriod, StatsData, StreakSummary};
-use crate::infra::network::sync::{
-  ControlMode, PartyRole, PartySession, PartyStatus, PlaybackAction,
-};
 use crate::infra::network::IoEvent;
 #[cfg(feature = "queue")]
 use crate::infra::queue::QueueNowPlaying;
 use anyhow::anyhow;
-use rspotify::{
-  model::enums::Country,
-  model::{
-    context::CurrentPlaybackContext, device::DevicePayload, idtypes::PlaylistId, PlayableItem,
-  },
-  prelude::*, // Adds Id trait for .id() method
-};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
@@ -45,9 +28,6 @@ use std::{
   collections::HashSet,
   time::{Duration, Instant},
 };
-// The test modules under `core/app/` take `SystemTime` through `use super::*`.
-#[cfg(test)]
-use std::time::SystemTime;
 use unicode_width::UnicodeWidthStr;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -65,33 +45,15 @@ impl Clipboard {
     match *self {}
   }
 }
-#[cfg(test)]
-use chrono::Utc;
 use log::info;
 
 use crate::infra::queue::RepeatMode;
 
 #[cfg(test)]
-use crate::core::sort::SortOrder;
-#[cfg(test)]
-use crate::core::test_helpers::{playlist_info, user_info};
-#[cfg(test)]
-use chrono::Duration as ChronoDuration;
-#[cfg(test)]
-use rspotify::model::{
-  artist::SimplifiedArtist, idtypes::TrackId, page::Page, track::FullTrack, track::SavedTrack,
-  SimplifiedAlbum,
-};
-#[cfg(test)]
-use std::collections::HashMap;
-#[cfg(test)]
 use std::sync::mpsc::channel;
 
 mod album_theme;
-mod audio_analysis;
-mod browse;
 mod construction;
-mod discover;
 mod display_revisions;
 mod dj;
 mod friends;
@@ -108,11 +70,7 @@ mod localization;
 mod lyrics;
 mod models;
 mod multi_search;
-mod native_backend;
-mod native_recovery;
-mod native_shuffle;
 mod offline;
-mod party;
 mod persistence;
 mod play_queue;
 mod playback_routing;
@@ -120,10 +78,8 @@ pub(crate) use playback_routing::PlaybackOwner;
 #[cfg(test)]
 pub(crate) use playback_routing::NOTHING_PLAYING_STATUS;
 mod player_view;
-mod playlist_folders;
 mod playlist_import;
 mod playlist_pages;
-mod playlist_sync;
 mod playlists;
 mod plugins;
 mod queue;
@@ -131,7 +87,6 @@ mod queue_suspend;
 mod recap;
 mod route;
 mod save_overlay;
-mod scrollable_pages;
 mod seek;
 mod session;
 mod settings_apply;
@@ -142,6 +97,7 @@ mod tick;
 mod transport;
 mod view;
 mod views;
+mod visualizer;
 pub use views::View;
 mod volume;
 mod welcome;
@@ -149,73 +105,37 @@ mod welcome;
 #[cfg(test)]
 mod test_support;
 
-pub use audio_analysis::*;
-pub use browse::*;
-pub use discover::*;
 pub use display_revisions::*;
 pub use friends::*;
 pub use help::*;
 pub use home::*;
 pub use keybindings::*;
-pub use library::*;
 pub use likes::*;
 pub use link_overlay::*;
 pub use lyrics::*;
 pub use models::*;
 pub use multi_search::*;
-pub use native_backend::*;
 pub use offline::*;
-pub use playback_routing::*;
 pub use player_view::*;
-pub use playlist_folders::*;
 pub use playlist_import::*;
 pub use playlists::*;
 pub use plugins::*;
-pub use queue::*;
 pub use route::*;
 pub use save_overlay::*;
-pub use scrollable_pages::*;
-pub use seek::*;
 pub use session::*;
 pub use settings_schema::*;
 pub use status::*;
 pub use view::*;
 
-/// What the Playback revision counts: snapshot without position, volume, device, liked, Qobuz quality, context name.
-pub(crate) type PlaybackView = (
-  Option<crate::infra::media_metadata::PlaybackSnapshot>,
-  u32,
-  Option<String>,
-  bool,
-  Option<String>,
-  Option<String>,
-);
+/// What the Playback revision counts: snapshot without position, and volume.
+pub(crate) type PlaybackView = (Option<crate::infra::media_metadata::PlaybackSnapshot>, u32);
 
 pub struct App {
-  /// What the user actually wants the volume to be. We keep this around until
-  /// Spotify's API comes back with the same value — otherwise a slow poll
-  /// response can flash the old volume back on screen.
-  pub pending_volume: Option<u8>,
-  /// The last value we actually sent to the API. Lets us skip redundant
-  /// dispatches while we're just waiting for confirmation.
-  pub last_dispatched_volume: Option<u8>,
-  pub instant_since_last_current_playback_poll: Instant,
-  /// `timestamp` of the playback state the track-end poll already ran for.
-  track_end_polled_for: Option<chrono::DateTime<chrono::Utc>>,
-  /// When the poll after a Web API command is due.
-  command_poll_at: Option<Instant>,
   navigation_stack: Vec<Route>,
+  /// Whether the last tick saw any source play.
+  playing_last_tick: bool,
   pub spectrum_data: Option<crate::infra::audio::SpectrumData>,
   pub audio_capture_active: bool,
-  /// The audio analysis of the Spotify track a frontend wants to draw.
-  audio_analysis: AnalysisState,
-  /// Whether a Spotify track plays, set by the tick.
-  spotify_track_playing: bool,
-  /// The pitch view's clock, started from the last position update.
-  analysis_clock: Option<AnalysisClock>,
-  /// The 12 pitch levels the pitch view shows, and how fast each one falls.
-  pitch_levels: [f32; 12],
-  pitch_fall: [f32; 12],
   /// Presentation state of the terminal frontend (cursors, scroll offsets, edit
   /// buffers, focus, popups, terminal geometry). See [`ViewState`]: handlers and
   /// draw functions write it freely; nothing outside `tui/` and these `App`
@@ -227,9 +147,6 @@ pub struct App {
   localize_messages: bool,
   pub runtime_state: RuntimeState,
   pub state_path: Option<PathBuf>,
-  pub artists: Vec<crate::core::plugin_api::ArtistInfo>,
-  pub artist: Option<Artist>,
-  pub album_table_context: AlbumTableContext,
   /// The live error recorded by [`App::handle_error`], or empty when there is
   /// none. The `RouteId::Error` frame raised alongside it is a presentation
   /// *hint*, not the state: a frontend may draw it full-screen, render this
@@ -238,18 +155,7 @@ pub struct App {
   /// When the live `api_error` stops being current. Stamped by `handle_error`,
   /// consumed by `App::expire_api_error` on the tick. `None` means none is live.
   api_error_expires_at: Option<Instant>,
-  pub current_playback_context: Option<CurrentPlaybackContext>,
-  /// Spotify's name for a play context, with that context's uri.
-  spotify_context_name: Option<(String, String)>,
-  pub last_track_id: Option<String>,
-  /// Set to true when a track ends naturally and stop_after_current_track is enabled.
-  /// The next Playing event will see this flag and immediately pause.
-  #[allow(dead_code)]
-  pub pending_stop_after_track: bool,
-  devices: Option<DevicePayload>,
-  pub queue: Option<QueueState>,
-  /// The native cross-source playback queue (FIFO). Unlike [`Self::queue`]
-  /// (a read-only mirror of Spotify's Web-API queue), this is owned by the app
+  /// The native cross-source playback queue (FIFO). It is owned by the app
   /// and holds tracks from any source.
   pub native_queue: Vec<TrackInfo>,
   /// The cross playlist the native queue was started from, with the URIs of its
@@ -266,7 +172,7 @@ pub struct App {
   /// [`Self::queue_owns_playback`] accessor.
   #[cfg(feature = "queue")]
   pub queue_now: Option<crate::infra::queue::QueueNowPlaying>,
-  /// Whether the queue slot should be playing. Set on a Spotify slot's publish
+  /// Whether the queue slot should be playing. Set when a slot is published
   /// and on a user skip, flipped by the slot's pause/resume transport arms,
   /// cleared by a device removal; read by the paths that stage the next
   /// decoded item and by the suspended context's resume. Unlike
@@ -298,45 +204,10 @@ pub struct App {
   /// generation counter that invalidates in-flight background work.
   #[cfg(feature = "dj-core")]
   pub dj: crate::infra::dj::DjState,
-  liked_song_ids_set: HashSet<String>,
-  /// Liked-state lookups pending for the detached contains worker, as bare
-  /// base62 track ids (deduped). The `CurrentUserSavedTracksContains` handler
-  /// enqueues here instead of resolving on the serial IoEvent pump.
-  pub liked_lookup_pending: HashSet<String>,
-  /// Whether the single detached liked-lookup worker is currently draining
-  /// [`Self::liked_lookup_pending`].
-  pub liked_lookup_worker_running: bool,
-  /// Bumped on every local like/unlike so a detached liked-state read that
-  /// started before the mutation is re-read instead of clobbering it.
-  pub liked_state_epoch: u64,
-  followed_artist_ids_set: HashSet<String>,
-  saved_album_ids_set: HashSet<String>,
-  saved_show_ids_set: HashSet<String>,
-  library: Library,
-  pub playlist_offset: u32,
-  // Each item carries its absolute playlist position (`page.offset + raw slot
-  // index`) alongside the playable. The position is computed in the mapping
-  // layer before unparseable/local slots are dropped, so removal-by-position and
-  // play-from-here offsets stay correct (see `playlist_items_page`).
-  pub playlist_tracks: Option<Paged<(u32, PlayableInfo)>>,
-  pub playlist_track_pages: ScrollableResultPages<Paged<(u32, PlayableInfo)>>,
-  pub playlist_track_table_id: Option<PlaylistId<'static>>,
-  pub active_playlist_track_filter: Option<String>,
-  pub pending_playlist_track_search: Option<String>,
-  playlists: Option<Paged<PlaylistInfo>>,
-  /// The Recently Played page. Its cursor is `view.recently_played_index`.
-  pub recently_played:
-    Option<crate::core::pagination::CursorPaged<crate::core::plugin_api::TrackInfo>>,
-  pub recommendations_seed: String,
-  /// The seed track id of the recommendation rows in the track table.
-  radio_seed_id: Option<String>,
   /// Moves on every write that opens other rows in the track table, and on a radio request.
   track_table_epoch: u64,
-  /// The epoch of the last radio request; its rows land only while no other list opened.
-  radio_epoch: Option<u64>,
   /// The epoch of the decoded-source list load in flight, cleared when the pump finishes it.
   source_track_table_load_epoch: Option<u64>,
-  pub recommendations_context: Option<RecommendationsContext>,
   search_results: SearchResult,
   /// The combined three-source search on screen, when one was submitted.
   multi_search: Option<MultiSourceSearch>,
@@ -355,27 +226,17 @@ pub struct App {
   collection_loads: Vec<CollectionLoad>,
   /// The number of the newest collection track-list request.
   collection_load_generation: u64,
-  pub selected_album_simplified: Option<SelectedAlbum>,
-  pub selected_album_full: Option<SelectedFullAlbum>,
   pub song_progress_ms: u128,
   /// When `update_on_tick` last ran. Every frontend must drive the tick (see
   /// `core::driver`); `playback_position_ms` reports stale past 2s so one
   /// that stops ticking shows a loud error instead of a frozen playbar.
   last_tick_at: Instant,
   pub seek_ms: Option<u128>,
-  /// Last time an API seek was sent (for throttling external device control)
-  last_api_seek: Option<Instant>,
-  /// Pending seek position for API (throttled to avoid overwhelming Spotify API)
-  pending_api_seek: Option<u32>,
   /// Last time a decoded-source seek was dispatched (for throttling drags)
   last_source_seek: Option<Instant>,
   /// Pending decoded-source seek position (throttled; drags coalesce to the last target)
   pending_source_seek: Option<u32>,
   pub track_table: TrackTable,
-  pub episode_table_context: EpisodeTableContext,
-  pub selected_show_simplified: Option<SelectedShow>,
-  pub selected_show_full: Option<SelectedFullShow>,
-  user: Option<UserInfo>,
   /// The user's local YouTube playlists (from `youtube_playlists.yml`), shown
   /// by the sidebar when the YouTube source is active. Unconditional for the
   /// same slim-build reason as [`radio_stations`](Self::radio_stations).
@@ -442,14 +303,7 @@ pub struct App {
   pub clipboard: Option<Clipboard>,
   pub is_loading: bool,
   io_tx: Option<Sender<IoEvent>>,
-  pub is_fetching_current_playback: bool,
-  /// Whether a Spotify login is available (cached at startup or added by the
-  /// in-app login). Gates the Spotify-only startup dispatches so a
-  /// free-source launch doesn't spam "connect Spotify" messages.
-  pub spotify_connected: bool,
   pending_keybinding_persist: Option<PendingKeybindingPersist>,
-  /// A fetch of Spotify's queue for "Up next" that has not gone out yet.
-  up_next_pending: bool,
   pub keybinding_runtime: KeybindingRuntimeState,
 
   pub active_announcement: Option<Announcement>,
@@ -469,52 +323,18 @@ pub struct App {
   // Settings screen state
   pub settings_items: Vec<SettingItem>,
   settings_saved_items: Vec<SettingItem>,
-  /// Immediate track info from native player for instant UI updates
-  pub native_track_info: Option<NativeTrackInfo>,
-  /// Whether native streaming is active (disables API-based progress calculation)
-  pub is_streaming_active: bool,
-  /// Device id for the native streaming device when known
-  #[allow(dead_code)]
-  pub native_device_id: Option<String>,
   /// A `file://` URI to start playing once the UI is up (set from `--play-file`).
   /// Consumed and cleared on first render.
   pub pending_play_file: Option<String>,
-  /// Native playback state - updated by player events, used when streaming is active
-  /// This is more reliable than current_playback_context.is_playing during native streaming
-  pub native_is_playing: Option<bool>,
-  /// Tracks whether the current native playback was started from a Spotify context
-  /// or from a raw URI-list/native-only route.
-  pub native_playback_origin: Option<NativePlaybackOrigin>,
   /// Prevent idle/sleep during playback
   #[cfg(not(any(target_os = "android", target_os = "ios")))]
   keepawake: keep_awake::KeepAwake,
-  /// Timestamp of the last native device activation
-  #[allow(dead_code)]
-  pub last_device_activation: Option<Instant>,
-  /// Whether a native device activation is still in progress
-  #[allow(dead_code)]
-  pub native_activation_pending: bool,
-  /// Spotify's Made For You page; `None` until the first fetch lands.
-  discover_shelves: Option<Vec<DiscoverShelf>>,
-  discover_loading: bool,
-  discover_view: DiscoverView,
-  /// Spotify's "Browse all" tiles; `None` until the first fetch lands.
-  browse_categories: Option<Vec<BrowseCategory>>,
-  browse_categories_loading: bool,
-  /// The browse page of the last fetch that landed.
-  browse_page: Option<BrowsePage>,
-  /// The uri of the browse page a fetch runs for.
-  browse_page_loading: Option<String>,
-  /// Counts the browse page opens; a fetch answers for the count it carries.
-  browse_page_generation: u64,
-  browse_view: BrowseView,
-  /// The liked marks the Search revision last counted.
-  search_liked_view: Vec<String>,
-  /// The liked marks the LikedMarks revision last counted.
-  #[allow(dead_code)]
-  liked_marks_view: Vec<String>,
   /// The decoded-source list whose rows landed in the track table.
   source_table_uri: Option<String>,
+  /// Track waiting in the add-to-playlist dialog.
+  pub pending_playlist_track_add: Option<PendingPlaylistTrackAdd>,
+  /// Track waiting in the remove-from-playlist confirmation.
+  pub pending_playlist_track_removal: Option<PendingPlaylistTrackRemoval>,
   track_table_view: TrackTableView,
   /// Period shown on the Stats screen
   pub stats_period: RecapPeriod,
@@ -528,13 +348,6 @@ pub struct App {
   session_plays: Vec<SessionPlay>,
   /// Pending monthly recap popup (path + listen count)
   recap_prompt: Option<RecapPromptState>,
-  /// Current sort state per context
-  pub playlist_sort: SortState,
-  album_sort: SortState,
-  pub artist_sort: SortState,
-  recently_played_sort: SortState,
-  /// Last time the listening party host broadcast playback state.
-  last_party_sync_at: Instant,
   /// Ephemeral status message shown in the playbar. Read through
   /// [`App::status_message`]; every writer is a setter in `status.rs`.
   status_message: Option<String>,
@@ -542,55 +355,6 @@ pub struct App {
   status_message_expires_at: Option<Instant>,
   /// True when the current status message is an error (blocks normal message overwrites)
   status_message_is_error: bool,
-  /// Listening party status
-  party_status: PartyStatus,
-  /// Active listening party session data
-  party_session: Option<PartySession>,
-  /// Pending track table selection to apply when new page loads
-  pending_track_table_selection: Option<PendingTrackSelection>,
-  /// Maps visible track table rows to source playlist item positions.
-  /// Used to remove a single selected playlist occurrence safely.
-  pub playlist_track_positions: Option<Vec<usize>>,
-  /// Pending track to add in add-to-playlist dialog flow
-  pub pending_playlist_track_add: Option<PendingPlaylistTrackAdd>,
-  /// Pending track removal info in remove-from-playlist confirmation flow
-  pub pending_playlist_track_removal: Option<PendingPlaylistTrackRemoval>,
-  /// Full flat list of all user playlists (all pages combined)
-  all_playlists: Vec<PlaylistInfo>,
-  /// Folder tree from rootlist (None if not fetched or streaming disabled)
-  _playlist_folder_nodes: Option<Vec<PlaylistFolderNode>>,
-  /// Flattened folder+playlist items for display navigation
-  playlist_folder_items: Vec<PlaylistFolderItem>,
-  /// Latest local listen per playlist context, maintained by the history collector.
-  playlist_last_listens: PlaylistLastListens,
-  /// Backing storage for the injected community-playlist pin so display methods
-  /// can hand out a `&PlaylistFolderItem`. Never stored in
-  /// `playlist_folder_items`.
-  community_pin_item: PlaylistFolderItem,
-  /// Current folder ID being viewed (0 = root)
-  pub current_playlist_folder_id: usize,
-  /// Incremented every time playlists are refreshed to guard stale background tasks
-  pub playlist_refresh_generation: u64,
-  /// Incremented every time the saved tracks view is reloaded to guard stale prefetch tasks
-  pub saved_tracks_prefetch_generation: u64,
-  pub saved_tracks_prefetch_in_flight: HashSet<u32>,
-  /// Incremented every time the playlist track table is reloaded to guard stale prefetch tasks
-  pub playlist_tracks_prefetch_generation: u64,
-  pub playlist_tracks_prefetch_in_flight: HashSet<u32>,
-  saved_artists_prefetch_in_flight: Option<String>,
-  pending_artist_selection: Option<usize>,
-  saved_artists_prefetch_generation: usize,
-  /// Playlist ids whose full track list is being fetched for sorting. Further
-  /// sort changes reuse the active fetch and apply the newest sort at completion.
-  pub playlist_sort_fetch_in_flight: HashSet<String>,
-  /// Playlist id whose page-1 open fetch is in flight, so spamming Enter on a
-  /// playlist doesn't queue duplicate full fetches. Cleared when the response
-  /// (or its error) lands.
-  pub pending_playlist_open: Option<String>,
-  /// Tracks whether a ChangeVolume request is on its way to Spotify.
-  /// When true, we hold off on sending another one — rapid key presses
-  /// just update `pending_volume` and the latest value wins.
-  pub is_volume_change_in_flight: bool,
   /// Deadline for a debounced state save scheduled by auto-repeating runtime
   /// state changes such as volume and shuffle.
   state_save_due: Option<Instant>,
@@ -602,14 +366,11 @@ pub struct App {
   /// the status bar into error mode, where `set_status_message` refuses to
   /// overwrite it and every ordinary message is dropped for the rest of the run.
   state_save_error_reported: bool,
-  /// Player-global repeat mode for the decoded (non-Spotify) sources
-  /// (Local / Subsonic / YouTube). Decoded sources have no Spotify
-  /// `current_playback_context`, so their repeat lives here instead of in
-  /// `current_playback_context.repeat_state`. Consulted by the auto-advance /
-  /// skip logic and rendered in the source playbar. Radio (an infinite stream)
-  /// and the native queue ignore it.
+  /// Player-global repeat mode for the decoded sources. Consulted by the
+  /// auto-advance / skip logic and rendered in the source playbar. The native
+  /// queue ignores it.
   pub decoded_repeat: RepeatMode,
-  /// Player-global shuffle flag for the decoded (non-Spotify) sources. When set,
+  /// Player-global shuffle flag for the decoded sources. When set,
   /// the owning source's own queue is reordered in place (see `ShuffleBackup`),
   /// keeping the current track playing.
   pub decoded_shuffle: bool,
@@ -625,9 +386,9 @@ pub struct App {
   #[cfg(feature = "youtube")]
   youtube_search_generation: u64,
   /// The decoded source that claimed the audio sink: set when its start path
-  /// pauses librespot, kept when the session dies with nothing to replace it
-  /// (a failed start, a lost output device), cleared when an explicit Spotify
-  /// start takes the sink. Covers the window in which every `*_playback` field
+  /// takes the sink, kept when the session dies with nothing to replace it
+  /// (a failed start, a lost output device), cleared when another start takes
+  /// the sink. Covers the window in which every `*_playback` field
   /// is `None` for a source the user asked for.
   #[cfg(any(test, feature = "audio-decode"))]
   decoded_sink_claim: Option<Source>,
@@ -648,18 +409,6 @@ pub struct App {
   last_friends_refresh_at: Instant,
 
   // Create Playlist form state
-  pub create_playlist_tracks: Vec<TrackInfo>,
-  pub create_playlist_search_results: Vec<TrackInfo>,
-  /// Whether a playlist-sync run owns the single slot right now.
-  playlist_sync_in_flight: bool,
-  /// The links as the last run loaded them, for the sync screen.
-  playlist_sync_links: Vec<crate::core::playlist_sync::Link>,
-  /// The last finished run.
-  playlist_sync_last_report: Option<crate::core::playlist_sync::SyncReport>,
-  /// The playlist the open mirror picker is for.
-  pending_playlist_sync_master: Option<crate::core::playlist_sync::Endpoint>,
-  /// The link id the open remove-link confirm is for.
-  pending_playlist_sync_remove: Option<String>,
   /// Commands queued by keybindings for the scripting engine to run.
   pub pending_plugin_commands: Vec<String>,
   /// Per-domain write counters driving async plugin data reads (see
@@ -669,8 +418,8 @@ pub struct App {
   display_revisions: DisplayRevisions,
   /// The playback view the Playback revision last counted.
   playback_view: PlaybackView,
-  /// The queue view the Queue revision last counted: the Spotify mirror, the native queue, the playing slot.
-  queue_view: (Option<QueueState>, Vec<TrackInfo>, Option<TrackInfo>),
+  /// The queue view the Queue revision last counted: the native queue and the playing slot.
+  queue_view: (Vec<TrackInfo>, Option<TrackInfo>),
   /// Retained content of plugin-registered custom screens, keyed by screen
   /// name. Written by script effects; read by the draw loop.
   pub plugin_screens:
@@ -685,14 +434,13 @@ pub struct App {
   /// Where this run's log file is being written, resolved once here so draw
   /// code can show it without doing the environment lookup every frame.
   pub log_path: String,
-  active_saved_track_filter: Option<String>,
 }
 
 impl App {
-  // Send a network event to the network thread
-  /// Clone the IoEvent sender so a spawned task (e.g. the in-TUI Spotify login
-  /// callback server) can dispatch events back into the pump without holding the
-  /// `App` lock. `None` before the sender is wired up or after teardown.
+  /// Clone the IoEvent sender so a spawned task (e.g. the MCP control socket) can
+  /// dispatch events back into the pump without holding the `App` lock. `None`
+  /// before the sender is wired up or after teardown.
+  #[cfg_attr(not(feature = "mcp-server"), allow(dead_code))]
   pub fn io_tx_clone(&self) -> Option<Sender<IoEvent>> {
     self.io_tx.clone()
   }

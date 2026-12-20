@@ -21,10 +21,6 @@ pub fn handler(key: Key, app: &mut App) {
 
 pub(crate) fn handle_action_key(key: Key, app: &mut App) -> bool {
   match key {
-    k if k == app.user_config.keys.like_track => {
-      handle_control(PlaybarControl::Like, app);
-      true
-    }
     Key::Char('w') => {
       app.apply(Action::OpenAddPlayingTrackDialog);
       true
@@ -40,7 +36,6 @@ fn toggle_now_playing_panel(app: &mut App) {
   if !app.view.now_playing_panel {
     return;
   }
-  app.request_up_next();
   let too_narrow = content_width_without_now_playing(app).is_some_and(|width| {
     now_playing_hidden_reason(app, width) == Some(NowPlayingHidden::TooNarrow)
   });
@@ -56,7 +51,6 @@ pub(crate) fn handle_control(control: PlaybarControl, app: &mut App) {
     PlaybarControl::Next => app.apply(Action::NextTrack),
     PlaybarControl::Shuffle => app.apply(Action::ToggleShuffle),
     PlaybarControl::Repeat => app.apply(Action::CycleRepeat),
-    PlaybarControl::Like => app.apply(Action::ToggleSaveCurrentItem),
     PlaybarControl::VolumeDown => app.apply(Action::VolumeDown),
     PlaybarControl::VolumeUp => app.apply(Action::VolumeUp),
   };
@@ -137,12 +131,12 @@ mod tests {
     common_key_events::remember_playbar_origin(&mut app);
     app.set_current_route_state(Some(ActiveBlock::PlayBar), Some(ActiveBlock::PlayBar));
 
-    app.push_navigation_stack(RouteId::AlbumTracks, ActiveBlock::AlbumTracks);
+    app.push_navigation_stack(RouteId::PlaylistDetail, ActiveBlock::PlaylistDetail);
     common_key_events::remember_playbar_origin(&mut app);
     app.set_current_route_state(Some(ActiveBlock::PlayBar), Some(ActiveBlock::PlayBar));
     assert_eq!(
       app.pop_navigation_stack().map(|route| route.id),
-      Some(RouteId::AlbumTracks)
+      Some(RouteId::PlaylistDetail)
     );
 
     handler(Key::Up, &mut app);

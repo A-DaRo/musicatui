@@ -9,7 +9,7 @@
 use super::tools::{self, DjToolCall, ToolOutcome};
 use super::DjTurn;
 use crate::core::app::App;
-use crate::infra::network::{IoEvent, Network};
+use crate::infra::network::IoEvent;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use tokio::sync::{oneshot, Mutex};
@@ -91,18 +91,17 @@ impl AppExecutor {
   async fn execute(&self, call: DjToolCall, turn: Option<DjTurn>) -> ToolOutcome {
     let spec = tools::spec(call.tool_name());
     let announce = self.announce && !spec.is_some_and(|spec| spec.read_only);
-    // The tool table says which tools can need the network at all; a call of
-    // one may still not (other sources' URIs), which a test asserts.
-    debug_assert!(
-      spec.is_some_and(|spec| spec.needs_network || !call.needs_network()),
-      "a call needs the network that its tool table entry rules out"
+    debug_assert_eq!(
+      spec.map(|spec| spec.needs_network),
+      Some(call.needs_network()),
+      "the tool table and the call disagree about the pump"
     );
 
-    // Anything that needs no Spotify client is answered here and now.
+    // Anything that needs no search or download is answered here and now.
     if !call.needs_network() {
       let outcome = match tools::execute_app_only(&self.app, &call, turn).await {
         Some(outcome) => outcome,
-        None => Network::answer_dj_tool_call_without_spotify(&self.app, call, turn).await,
+        None => ToolOutcome::error("the call needs the pump"),
       };
       if announce && !outcome.is_error {
         self.announce(&outcome).await;
@@ -110,7 +109,6 @@ impl AppExecutor {
       return outcome;
     }
 
-    // The pump checks the current login before routing catalogue work.
     let (tx, rx) = oneshot::channel();
     let request = ToolRequest::new(call, tx, turn);
     let deadline = request.deadline;
@@ -153,7 +151,7 @@ mod tests {
       let mut config = crate::core::user_config::UserConfig::new();
       config.behavior.language = language;
       let (tx, _rx) = std::sync::mpsc::channel();
-      let app = Arc::new(Mutex::new(App::new(tx.clone(), config, None)));
+      let app = Arc::new(Mutex::new(App::new(tx.clone(), config)));
       let executor = AppExecutor::new(Arc::clone(&app), tx);
       let result = executor
         .call(DjToolCall::SetDjVibe {
@@ -185,7 +183,7 @@ mod tests {
     config.behavior.language = Language::ZhHant;
     let (tx, rx) = std::sync::mpsc::channel();
     drop(rx);
-    let app = Arc::new(Mutex::new(App::new(tx.clone(), config, None)));
+    let app = Arc::new(Mutex::new(App::new(tx.clone(), config)));
     let executor = AppExecutor::new(app, tx);
     let result = executor
       .call(DjToolCall::SearchTracks {

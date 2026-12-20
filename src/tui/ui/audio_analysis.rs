@@ -1,4 +1,4 @@
-use crate::core::app::{section_at, ActiveBlock, AnalysisState, App, PITCH_NAMES};
+use crate::core::app::{ActiveBlock, App};
 use crate::core::pane::Pane;
 use crate::core::user_config::{normalize_tick_rate_milliseconds, VisualizerStyle};
 use crate::tui::layout::{main_layout_margin, visible_pane_area};
@@ -60,28 +60,18 @@ pub fn draw_in(f: &mut Frame<'_>, app: &App, area: Rect, margin: u16) {
   let tick_rate = app.user_config.behavior.animation_tick_rate_milliseconds;
   let tick_rate = normalize_tick_rate_milliseconds(tick_rate as i64);
   let visualizer_style = app.user_config.behavior.visualizer_style;
-  let pitch_view = app.pitch_view_shows();
-  let (style_name, chart_name) = if pitch_view {
-    (
-      app.strings().screens.spotify_pitch,
-      app.strings().screens.pitches,
-    )
-  } else {
-    (
-      match visualizer_style {
-        VisualizerStyle::Cava => "Cava",
-        VisualizerStyle::BarGraph => app.strings().screens.bar_graph,
-        VisualizerStyle::HeadUnit => app.strings().screens.head_unit,
-        VisualizerStyle::AnalogVu => app.strings().screens.analog_vu,
-        VisualizerStyle::Winamp => app.strings().screens.winamp,
-        VisualizerStyle::PhosphorScope => app.strings().screens.phosphor_scope,
-        VisualizerStyle::Outrun => app.strings().screens.outrun,
-        VisualizerStyle::RackEq => app.strings().screens.rack_eq,
-        VisualizerStyle::Cassette => app.strings().screens.cassette_deck,
-      },
-      app.strings().screens.spectrum,
-    )
+  let style_name = match visualizer_style {
+    VisualizerStyle::Cava => "Cava",
+    VisualizerStyle::BarGraph => app.strings().screens.bar_graph,
+    VisualizerStyle::HeadUnit => app.strings().screens.head_unit,
+    VisualizerStyle::AnalogVu => app.strings().screens.analog_vu,
+    VisualizerStyle::Winamp => app.strings().screens.winamp,
+    VisualizerStyle::PhosphorScope => app.strings().screens.phosphor_scope,
+    VisualizerStyle::Outrun => app.strings().screens.outrun,
+    VisualizerStyle::RackEq => app.strings().screens.rack_eq,
+    VisualizerStyle::Cassette => app.strings().screens.cassette_deck,
   };
+  let chart_name = app.strings().screens.spectrum;
 
   let info_block = Block::default()
     .title(Span::styled(
@@ -101,17 +91,6 @@ pub fn draw_in(f: &mut Frame<'_>, app: &App, area: Rect, margin: u16) {
     .style(white)
     .title(Span::styled(bar_chart_title, gray))
     .border_style(gray);
-
-  if pitch_view {
-    draw_pitch(
-      f,
-      app,
-      info_block,
-      bar_chart_block,
-      [info_area, visualizer_area],
-    );
-    return;
-  }
 
   // Check if we have spectrum data from local audio capture
   if let Some(ref spectrum) = app.spectrum_data {
@@ -228,7 +207,6 @@ fn retro_style(style: VisualizerStyle) -> Option<retro::Retro> {
 /// The Head Unit readout, from the source-agnostic playback snapshot so it
 /// reads the same for every source.
 fn head_unit_view(app: &App) -> head_unit::HeadUnitView {
-  use rspotify::model::RepeatState;
   match crate::infra::media_metadata::current_playback_snapshot(app) {
     Some(snapshot) => head_unit::HeadUnitView {
       title: Some(snapshot.metadata.title),
@@ -236,116 +214,13 @@ fn head_unit_view(app: &App) -> head_unit::HeadUnitView {
       duration_ms: Some(snapshot.metadata.duration_ms).filter(|&d| d > 0),
       is_playing: snapshot.is_playing,
       shuffle: snapshot.shuffle,
-      repeat: snapshot.repeat.is_some_and(|r| r != RepeatState::Off),
+      repeat: snapshot
+        .repeat
+        .is_some_and(|r| r != crate::infra::queue::RepeatMode::Off),
       live: snapshot.is_live,
     },
     None => head_unit::HeadUnitView::default(),
   }
-}
-
-/// The Spotify pitch view: tempo, key and time signature of the current section,
-/// and the 12 pitch bars of the current segment.
-fn draw_pitch(
-  f: &mut Frame<'_>,
-  app: &App,
-  info_block: Block<'_>,
-  chart_block: Block<'_>,
-  [info_area, chart_area]: [Rect; 2],
-) {
-  let theme = &app.user_config.theme;
-  let text = Style::default().fg(theme.text.into());
-  let hint = Span::styled(
-    app.strings().screens.visualizer_style_hint,
-    Style::default().fg(theme.hint.into()),
-  );
-  let AnalysisState::Ready(_, analysis) = app.audio_analysis() else {
-    let message = match app.audio_analysis() {
-      AnalysisState::Unavailable(_) => app.strings().screens.pitch_unavailable,
-      AnalysisState::Failed(..) => app.strings().screens.pitch_failed,
-      _ => app.strings().screens.pitch_loading,
-    };
-    f.render_widget(
-      Paragraph::new(Line::from(hint)).block(info_block),
-      info_area,
-    );
-    f.render_widget(
-      Paragraph::new(message).block(chart_block).style(text),
-      chart_area,
-    );
-    return;
-  };
-
-  let position = app.analysis_position_ms(Instant::now()).unwrap_or(0);
-  let mut info = Vec::new();
-  if let Some(section) = section_at(analysis, position) {
-    info.push(Span::styled(
-      format!(
-        "{:.0} BPM ({:.0}%)  {} ({:.0}%)  {}/4 ({:.0}%)",
-        section.tempo,
-        section.tempo_confidence * 100.0,
-        localized_key_label(app, section.key, section.minor),
-        section.key_confidence * 100.0,
-        section.time_signature,
-        section.time_signature_confidence * 100.0
-      ),
-      text,
-    ));
-    info.push(Span::raw("  |  "));
-  }
-  info.push(hint);
-  f.render_widget(
-    Paragraph::new(Line::from(info)).block(info_block),
-    info_area,
-  );
-
-  let inner = chart_block.inner(chart_area);
-  f.render_widget(chart_block, chart_area);
-  let [bars_area, labels_area] = inner.layout(&Layout::vertical([
-    Constraint::Min(1),
-    Constraint::Length(1),
-  ]));
-  let count = visualizer_bar_count(VisualizerStyle::Cava, bars_area.width);
-  let bands: Vec<f32> = interpolate_bands(&app.pitch_levels(), count)
-    .into_iter()
-    .map(|value| value as f32)
-    .collect();
-  render_cava(f, &bands, bars_area, theme.analysis_bar.into());
-  f.render_widget(
-    Paragraph::new(pitch_labels(labels_area.width, count)).style(text),
-    labels_area,
-  );
-}
-
-/// The note names under the pitch bars, each under the bar that carries its pitch class.
-fn localized_key_label(app: &App, key: Option<u8>, minor: Option<bool>) -> String {
-  let Some(name) = key.and_then(|key| PITCH_NAMES.get(usize::from(key))) else {
-    return "?".to_string();
-  };
-  match minor {
-    Some(true) => app.strings().screens.minor_key(name),
-    Some(false) => app.strings().screens.major_key(name),
-    None => name.to_string(),
-  }
-}
-
-fn pitch_labels(width: u16, bars: usize) -> String {
-  let mut line = vec![' '; usize::from(width)];
-  if bars < 2 {
-    return line.into_iter().collect();
-  }
-  let (bar_width, spacing) = cava_bar_layout(width, bars as u16);
-  let step = bar_width + spacing;
-  let x_offset = width.saturating_sub(bars as u16 * step - spacing) / 2;
-  for (pitch, name) in PITCH_NAMES.iter().enumerate() {
-    let bar = (pitch * (bars - 1) + 5) / 11;
-    let x = usize::from(x_offset + bar as u16 * step + bar_width / 2);
-    for (offset, letter) in name.chars().enumerate() {
-      if let Some(cell) = line.get_mut(x + offset) {
-        *cell = letter;
-      }
-    }
-  }
-  line.into_iter().collect()
 }
 
 /// Render bar graph-style visualization using tui-bar-graph
@@ -620,88 +495,5 @@ mod tests {
       !content.contains("Press q to exit"),
       "spectrum title must not still show the default key: {content}"
     );
-  }
-
-  fn screen_text(app: &App) -> String {
-    use ratatui::{backend::TestBackend, Terminal};
-
-    let mut terminal = Terminal::new(TestBackend::new(140, 30)).unwrap();
-    terminal.draw(|f| draw(f, app)).unwrap();
-    let buffer = terminal.backend().buffer();
-    (0..30)
-      .flat_map(|y| (0..140).map(move |x| (x, y)))
-      .filter_map(|(x, y)| buffer.cell((x, y)).map(|c| c.symbol().to_string()))
-      .collect()
-  }
-
-  #[test]
-  fn pitch_view_names_tempo_key_and_time_signature() {
-    use crate::core::app::{AnalysisFetch, AnalysisSection, AnalysisSegment, TrackAnalysis};
-
-    let mut app = App::default();
-    app.get_audio_analysis();
-    app.sync_audio_analysis(Some("track1"));
-    app.set_audio_analysis(
-      "track1",
-      AnalysisFetch::Found(TrackAnalysis {
-        sections: vec![AnalysisSection {
-          start_ms: 0,
-          tempo: 123.0,
-          tempo_confidence: 0.82,
-          key: Some(6),
-          key_confidence: 0.64,
-          minor: Some(true),
-          time_signature: 4,
-          time_signature_confidence: 1.0,
-        }],
-        segments: vec![AnalysisSegment {
-          start_ms: 0,
-          loudness_start: 0.0,
-          loudness_max: 0.0,
-          loudness_max_ms: 0,
-          pitches: [1.0; 12],
-        }],
-      }),
-    );
-
-    let content = screen_text(&app);
-
-    for expected in [
-      "Audio Visualization (Spotify Pitch)",
-      "Pitches |",
-      "123 BPM (82%)",
-      "F# minor (64%)",
-      "4/4 (100%)",
-      "C#",
-    ] {
-      assert!(
-        content.contains(expected),
-        "missing {expected:?}: {content}"
-      );
-    }
-  }
-
-  #[test]
-  fn pitch_labels_run_from_c_under_the_first_bar_to_b_under_the_last() {
-    let line = pitch_labels(120, visualizer_bar_count(VisualizerStyle::Cava, 120));
-
-    assert_eq!(line.chars().count(), 120);
-    assert!(line.trim_start().starts_with("C "), "{line:?}");
-    assert!(line.trim_end().ends_with('B'), "{line:?}");
-    let names: Vec<&str> = line.split_whitespace().collect();
-    assert_eq!(names, PITCH_NAMES);
-  }
-
-  #[test]
-  fn pitch_view_says_when_spotify_has_no_analysis() {
-    let mut app = App::default();
-    app.get_audio_analysis();
-    app.sync_audio_analysis(Some("track1"));
-    app.set_audio_analysis("track1", crate::core::app::AnalysisFetch::Missing);
-
-    let content = screen_text(&app);
-
-    assert!(content.contains("Spotify has no pitch analysis for this track"));
-    assert!(!content.contains("No audio capture available"));
   }
 }

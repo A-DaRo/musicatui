@@ -1,44 +1,8 @@
 use crate::core::action::Action;
-use crate::core::plugin_api::{ArtistRef, PlaybackState, TrackInfo};
 
 use super::engine::ScriptEngine;
-use super::events::{diff_events, ScriptEvent};
+use super::events::ScriptEvent;
 use super::shared::HttpResponseData;
-
-fn track(uri: &str, name: &str) -> TrackInfo {
-  TrackInfo {
-    generated_name: None,
-    uri: Some(uri.to_string()),
-    name: name.to_string(),
-    artists: vec!["Artist".to_string()],
-    album: "Album".to_string(),
-    duration_ms: 200_000,
-    id: None,
-    album_id: None,
-    artist_refs: vec![ArtistRef {
-      id: None,
-      name: "Artist".to_string(),
-    }],
-    is_playable: true,
-    is_local: false,
-    track_number: 0,
-    explicit: false,
-    image_url: None,
-    release_date: None,
-  }
-}
-
-fn playback(track: Option<TrackInfo>, is_playing: bool, progress_ms: u64) -> PlaybackState {
-  PlaybackState {
-    track,
-    is_playing,
-    progress_ms,
-    shuffle: false,
-    repeat: "off".to_string(),
-    volume_percent: Some(50),
-    device: None,
-  }
-}
 
 /// Take all currently-queued actions out of the shared buffer.
 /// (Assertions pattern-match, the style this suite has always used.)
@@ -54,76 +18,6 @@ fn one(engine: &ScriptEngine) -> Action {
 }
 
 // --- handler registration + emission ---
-
-#[test]
-fn track_change_handler_queues_notify() {
-  let mut engine = ScriptEngine::new().unwrap();
-  engine
-    .load_source(
-      "test",
-      r#"
-        spotatui.on("track_change", function(pb)
-          spotatui.notify("now: " .. pb.track.name, 5)
-        end)
-      "#,
-    )
-    .unwrap();
-
-  *engine.shared.playback.borrow_mut() = Some(playback(Some(track("uri:1", "Song A")), true, 0));
-  engine.emit(ScriptEvent::TrackChange);
-
-  match one(&engine) {
-    Action::Notify(msg, ttl) => {
-      assert_eq!(msg, "now: Song A");
-      assert_eq!(ttl, 5);
-    }
-    other => panic!("unexpected effect: {:?}", std::mem::discriminant(&other)),
-  }
-}
-
-#[test]
-fn empty_playback_fields_reach_lua_as_nil() {
-  let mut engine = ScriptEngine::new().unwrap();
-  *engine.shared.playback.borrow_mut() = Some(playback(Some(track("uri:1", "Song A")), true, 0));
-  engine
-    .load_source(
-      "test",
-      r#"
-        local pb = spotatui.playback()
-        local t = spotatui.current_track()
-        spotatui.notify(tostring(pb.device == nil) .. ":" .. tostring(pb.track.release_date == nil) .. ":" .. tostring(t.id == nil), 1)
-      "#,
-    )
-    .unwrap();
-
-  match one(&engine) {
-    Action::Notify(msg, 1) => assert_eq!(msg, "true:true:true"),
-    other => panic!("unexpected effect: {:?}", std::mem::discriminant(&other)),
-  }
-}
-
-#[test]
-fn empty_fields_in_an_event_playback_reach_lua_as_nil() {
-  let mut engine = ScriptEngine::new().unwrap();
-  engine
-    .load_source(
-      "test",
-      r#"
-        spotatui.on("track_change", function(pb)
-          spotatui.notify(tostring(pb.device == nil), 1)
-        end)
-      "#,
-    )
-    .unwrap();
-
-  *engine.shared.playback.borrow_mut() = Some(playback(Some(track("uri:1", "Song A")), true, 0));
-  engine.emit(ScriptEvent::TrackChange);
-
-  match one(&engine) {
-    Action::Notify(msg, 1) => assert_eq!(msg, "true"),
-    other => panic!("unexpected effect: {:?}", std::mem::discriminant(&other)),
-  }
-}
 
 #[test]
 fn erroring_handler_is_disabled_after_one_strike() {
@@ -264,14 +158,6 @@ fn action_shuffle_queues_set_shuffle() {
   match run_action("spotatui.shuffle(false)") {
     Action::SetShuffle(on) => assert!(!on),
     other => panic!("unexpected effect: {:?}", std::mem::discriminant(&other)),
-  }
-}
-
-#[test]
-fn action_search_queues_search_effect() {
-  match run_action(r#"spotatui.search("daft punk")"#) {
-    Action::Search(q) => assert_eq!(q, "daft punk"),
-    _ => panic!("expected a Search effect"),
   }
 }
 
@@ -715,178 +601,16 @@ mod drain_tests {
   use crate::core::app::App;
   use crate::core::user_config::UserConfig;
   use crate::infra::network::IoEvent;
-  use chrono::Duration as ChronoDuration;
-  use rspotify::model::{
-    context::{Actions, CurrentPlaybackContext},
-    CurrentlyPlayingType, Device, DeviceType, PlayableItem, RepeatState,
-  };
   use std::sync::mpsc::channel;
-  use std::time::SystemTime;
 
   fn make_app() -> (App, std::sync::mpsc::Receiver<IoEvent>) {
     let (tx, rx) = channel();
-    let app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let app = App::new(tx, UserConfig::new());
     (app, rx)
-  }
-
-  #[allow(deprecated)]
-  fn make_device() -> Device {
-    Device {
-      id: Some("dev-test".to_string()),
-      is_active: true,
-      is_private_session: false,
-      is_restricted: false,
-      name: "Test Device".to_string(),
-      _type: DeviceType::Computer,
-      volume_percent: Some(50),
-    }
-  }
-
-  #[allow(deprecated)]
-  fn make_context(is_playing: bool, shuffle_state: bool) -> CurrentPlaybackContext {
-    CurrentPlaybackContext {
-      device: make_device(),
-      repeat_state: RepeatState::Off,
-      shuffle_state,
-      context: None,
-      timestamp: chrono::Utc::now(),
-      progress: None,
-      is_playing,
-      item: None,
-      currently_playing_type: CurrentlyPlayingType::Unknown,
-      actions: Actions::default(),
-    }
-  }
-
-  #[allow(deprecated)]
-  fn make_context_with_track(is_playing: bool) -> CurrentPlaybackContext {
-    use crate::core::test_helpers::full_track;
-    let track = full_track("4uLU6hMCjMI75M1A2tKUQC", "Test Song");
-    CurrentPlaybackContext {
-      device: make_device(),
-      repeat_state: RepeatState::Off,
-      shuffle_state: false,
-      context: None,
-      timestamp: chrono::Utc::now(),
-      progress: Some(ChronoDuration::milliseconds(0)),
-      is_playing,
-      item: Some(PlayableItem::Track(track)),
-      currently_playing_type: CurrentlyPlayingType::Track,
-      actions: Actions::default(),
-    }
   }
 
   fn push_effect(engine: &ScriptEngine, effect: Action) {
     engine.shared.effects.borrow_mut().push(effect);
-  }
-
-  #[test]
-  fn drain_pause_while_playing_dispatches_pause_playback() {
-    let (mut app, rx) = make_app();
-    app.current_playback_context = Some(make_context(true, false));
-
-    let engine = ScriptEngine::new().unwrap();
-    push_effect(&engine, Action::Pause);
-    engine.drain_effects(&mut app);
-
-    match rx.try_recv() {
-      Ok(IoEvent::PausePlayback) => {}
-      _ => panic!("expected PausePlayback, got unexpected variant (IoEvent is not Debug)"),
-    }
-  }
-
-  #[test]
-  fn drain_pause_while_already_paused_is_noop() {
-    let (mut app, rx) = make_app();
-    app.current_playback_context = Some(make_context(false, false));
-
-    let engine = ScriptEngine::new().unwrap();
-    push_effect(&engine, Action::Pause);
-    engine.drain_effects(&mut app);
-
-    assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-  }
-
-  #[test]
-  fn drain_play_while_paused_dispatches_start_playback() {
-    let (mut app, rx) = make_app();
-    app.current_playback_context = Some(make_context(false, false));
-
-    let engine = ScriptEngine::new().unwrap();
-    push_effect(&engine, Action::Play);
-    engine.drain_effects(&mut app);
-
-    match rx.try_recv() {
-      Ok(IoEvent::StartPlayback(None, None, None)) => {}
-      _ => panic!(
-        "expected StartPlayback(None,None,None), got unexpected variant (IoEvent is not Debug)"
-      ),
-    }
-  }
-
-  #[test]
-  fn drain_play_while_already_playing_is_noop() {
-    let (mut app, rx) = make_app();
-    app.current_playback_context = Some(make_context(true, false));
-
-    let engine = ScriptEngine::new().unwrap();
-    push_effect(&engine, Action::Play);
-    engine.drain_effects(&mut app);
-
-    assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-  }
-
-  #[test]
-  fn drain_shuffle_true_when_off_dispatches_shuffle_true() {
-    let (mut app, rx) = make_app();
-    app.current_playback_context = Some(make_context(false, false));
-
-    let engine = ScriptEngine::new().unwrap();
-    push_effect(&engine, Action::SetShuffle(true));
-    engine.drain_effects(&mut app);
-
-    match rx.try_recv() {
-      Ok(IoEvent::Shuffle(true)) => {}
-      _ => panic!("expected Shuffle(true), got unexpected variant (IoEvent is not Debug)"),
-    }
-  }
-
-  #[test]
-  fn drain_shuffle_false_when_already_off_is_noop() {
-    let (mut app, rx) = make_app();
-    app.current_playback_context = Some(make_context(false, false));
-
-    let engine = ScriptEngine::new().unwrap();
-    push_effect(&engine, Action::SetShuffle(false));
-    engine.drain_effects(&mut app);
-
-    assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-  }
-
-  #[test]
-  fn drain_set_volume_sets_pending_volume() {
-    let (mut app, _rx) = make_app();
-
-    let engine = ScriptEngine::new().unwrap();
-    push_effect(&engine, Action::SetVolume(80));
-    engine.drain_effects(&mut app);
-
-    assert_eq!(app.pending_volume, Some(80));
-  }
-
-  #[test]
-  fn drain_seek_with_track_context_dispatches_seek() {
-    let (mut app, rx) = make_app();
-    app.current_playback_context = Some(make_context_with_track(true));
-
-    let engine = ScriptEngine::new().unwrap();
-    push_effect(&engine, Action::SeekTo(30_000));
-    engine.drain_effects(&mut app);
-
-    match rx.try_recv() {
-      Ok(IoEvent::Seek(ms)) => assert_eq!(ms, 30_000),
-      _ => panic!("expected Seek(30000), got unexpected variant (IoEvent is not Debug)"),
-    }
   }
 
   #[test]
@@ -968,11 +692,10 @@ mod command_tests {
   use crate::core::user_config::UserConfig;
   use crate::infra::network::IoEvent;
   use std::sync::mpsc::channel;
-  use std::time::SystemTime;
 
   fn make_app() -> (App, std::sync::mpsc::Receiver<IoEvent>) {
     let (tx, rx) = channel();
-    let app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let app = App::new(tx, UserConfig::new());
     (app, rx)
   }
 
@@ -1082,11 +805,10 @@ mod playbar_effect_tests {
   use crate::core::user_config::UserConfig;
   use crate::infra::network::IoEvent;
   use std::sync::mpsc::channel;
-  use std::time::SystemTime;
 
   fn make_app() -> (App, std::sync::mpsc::Receiver<IoEvent>) {
     let (tx, rx) = channel();
-    let app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let app = App::new(tx, UserConfig::new());
     (app, rx)
   }
 
@@ -1226,11 +948,10 @@ mod popup_effect_tests {
   use crate::core::user_config::UserConfig;
   use crate::infra::network::IoEvent;
   use std::sync::mpsc::channel;
-  use std::time::SystemTime;
 
   fn make_app() -> (App, std::sync::mpsc::Receiver<IoEvent>) {
     let (tx, rx) = channel();
-    let app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let app = App::new(tx, UserConfig::new());
     (app, rx)
   }
 
@@ -1308,11 +1029,10 @@ mod theme_effect_tests {
   use crate::core::user_config::UserConfig;
   use crate::infra::network::IoEvent;
   use std::sync::mpsc::channel;
-  use std::time::SystemTime;
 
   fn make_app() -> (App, std::sync::mpsc::Receiver<IoEvent>) {
     let (tx, rx) = channel();
-    let app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let app = App::new(tx, UserConfig::new());
     (app, rx)
   }
 
@@ -1338,100 +1058,12 @@ mod theme_effect_tests {
 
 // --- diff_events ---
 
-#[test]
-fn diff_none_to_some_is_track_change() {
-  let new = Some(playback(Some(track("uri:1", "A")), true, 0));
-  let q = Some(vec![]);
-  let events = diff_events(&None, &None, &new, &q);
-  assert!(events.contains(&ScriptEvent::TrackChange));
-  // None -> playing also flips is_playing.
-  assert!(events.contains(&ScriptEvent::PlaybackStateChange));
-}
-
-#[test]
-fn diff_track_change_on_different_uri() {
-  let old = Some(playback(Some(track("uri:1", "A")), true, 0));
-  let new = Some(playback(Some(track("uri:2", "B")), true, 0));
-  let q = Some(vec![]);
-  let events = diff_events(&old, &q, &new, &q);
-  assert!(events.contains(&ScriptEvent::TrackChange));
-  assert!(!events.contains(&ScriptEvent::PlaybackStateChange));
-}
-
-#[test]
-fn diff_play_pause_flip() {
-  let old = Some(playback(Some(track("uri:1", "A")), true, 1000));
-  let new = Some(playback(Some(track("uri:1", "A")), false, 1000));
-  let q = Some(vec![]);
-  let events = diff_events(&old, &q, &new, &q);
-  assert_eq!(events, vec![ScriptEvent::PlaybackStateChange]);
-}
-
-#[test]
-fn diff_seek_backward_beyond_threshold() {
-  let old = Some(playback(Some(track("uri:1", "A")), true, 10_000));
-  let new = Some(playback(Some(track("uri:1", "A")), true, 5_000));
-  let q = Some(vec![]);
-  let events = diff_events(&old, &q, &new, &q);
-  assert!(events.contains(&ScriptEvent::Seek));
-}
-
-#[test]
-fn diff_seek_forward_beyond_threshold() {
-  let old = Some(playback(Some(track("uri:1", "A")), true, 1_000));
-  let new = Some(playback(Some(track("uri:1", "A")), true, 9_000));
-  let q = Some(vec![]);
-  let events = diff_events(&old, &q, &new, &q);
-  assert!(events.contains(&ScriptEvent::Seek));
-}
-
-#[test]
-fn diff_small_forward_jump_is_not_seek() {
-  // 3s forward jump is within Connect polling tolerance.
-  let old = Some(playback(Some(track("uri:1", "A")), true, 1_000));
-  let new = Some(playback(Some(track("uri:1", "A")), true, 4_000));
-  let q = Some(vec![]);
-  let events = diff_events(&old, &q, &new, &q);
-  assert!(!events.contains(&ScriptEvent::Seek));
-}
-
-#[test]
-fn diff_volume_change() {
-  let old = Some(playback(Some(track("uri:1", "A")), true, 1_000));
-  let mut new = playback(Some(track("uri:1", "A")), true, 1_000);
-  new.volume_percent = Some(80);
-  let q = Some(vec![]);
-  let events = diff_events(&old, &q, &Some(new), &q);
-  assert!(events.contains(&ScriptEvent::VolumeChange));
-}
-
-#[test]
-fn diff_queue_change() {
-  let old = Some(playback(Some(track("uri:1", "A")), true, 1_000));
-  let new = old.clone();
-  let old_q = Some(vec!["a".to_string()]);
-  let new_q = Some(vec!["a".to_string(), "b".to_string()]);
-  let events = diff_events(&old, &old_q, &new, &new_q);
-  assert_eq!(events, vec![ScriptEvent::QueueChange]);
-}
-
 // --- dispatch-backed actions ---
 
 #[cfg(test)]
 mod action_tests {
   use super::*;
   use crate::core::action::RepeatSetting;
-  use crate::core::app::{App, UserInfo};
-  use crate::core::user_config::UserConfig;
-  use crate::infra::network::IoEvent;
-  use std::sync::mpsc::channel;
-  use std::time::SystemTime;
-
-  fn make_app() -> (App, std::sync::mpsc::Receiver<IoEvent>) {
-    let (tx, rx) = channel();
-    let app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    (app, rx)
-  }
 
   #[test]
   fn set_repeat_maps_all_modes() {
@@ -1465,21 +1097,11 @@ mod action_tests {
 
   #[test]
   fn play_uri_track_uses_uri_list() {
-    match run_action(r#"spotatui.play_uri("spotify:track:abc123")"#) {
+    match run_action(r#"spotatui.play_uri("youtube:abc123")"#) {
       Action::PlayUris { uris, offset: None } => {
-        assert_eq!(uris, vec!["spotify:track:abc123".to_string()]);
+        assert_eq!(uris, vec!["youtube:abc123".to_string()]);
       }
       _ => panic!("expected PlayUris"),
-    }
-  }
-
-  #[test]
-  fn play_uri_album_uses_context() {
-    match run_action(r#"spotatui.play_uri("spotify:album:abc123")"#) {
-      Action::PlayContext { uri, offset: None } => {
-        assert_eq!(uri, "spotify:album:abc123");
-      }
-      _ => panic!("expected PlayContext"),
     }
   }
 
@@ -1492,46 +1114,11 @@ mod action_tests {
   }
 
   #[test]
-  fn play_context_carries_offset() {
-    match run_action(r#"spotatui.play_context("spotify:playlist:p1", 5)"#) {
-      Action::PlayContext {
-        uri,
-        offset: Some(offset),
-      } => {
-        assert_eq!(uri, "spotify:playlist:p1");
-        assert_eq!(offset, 5);
-      }
-      _ => panic!("expected PlayContext with offset"),
-    }
-  }
-
-  #[test]
   fn play_context_rejects_track_uri() {
     let mut engine = ScriptEngine::new().unwrap();
     assert!(engine
-      .load_source("test", r#"spotatui.play_context("spotify:track:t1")"#)
+      .load_source("test", r#"spotatui.play_context("youtube:t1")"#)
       .is_err());
-  }
-
-  #[test]
-  fn add_to_queue_queues_dispatch() {
-    match run_action(r#"spotatui.add_to_queue("spotify:track:t1")"#) {
-      Action::AddToQueue(uri) => {
-        assert_eq!(uri, "spotify:track:t1");
-      }
-      _ => panic!("expected AddToQueue"),
-    }
-  }
-
-  #[test]
-  fn create_playlist_with_uris() {
-    match run_action(r#"spotatui.create_playlist("Mix", {"spotify:track:a", "spotify:track:b"})"#) {
-      Action::CreatePlaylist { name, track_uris } => {
-        assert_eq!(name, "Mix");
-        assert_eq!(track_uris.len(), 2);
-      }
-      _ => panic!("expected CreatePlaylist"),
-    }
   }
 
   #[test]
@@ -1567,121 +1154,11 @@ mod action_tests {
   }
 
   #[test]
-  fn transfer_playback_does_not_persist_device() {
-    match run_action(r#"spotatui.transfer_playback("dev-1")"#) {
-      Action::TransferPlayback { device_id, persist } => {
-        assert_eq!(device_id, "dev-1");
-        assert!(!persist);
-      }
-      _ => panic!("expected TransferPlayback"),
-    }
-  }
-
-  #[test]
-  fn follow_and_save_actions_map_to_events() {
-    assert!(matches!(
-      run_action(r#"spotatui.toggle_save_track("spotify:track:t1")"#),
-      Action::ToggleSaveTrack(_)
-    ));
-    assert!(matches!(
-      run_action(r#"spotatui.save_album("a1")"#),
-      Action::SaveAlbum(_)
-    ));
-    assert!(matches!(
-      run_action(r#"spotatui.unsave_album("a1")"#),
-      Action::UnsaveAlbum(_)
-    ));
-    assert!(matches!(
-      run_action(r#"spotatui.save_show("s1")"#),
-      Action::SaveShow(_)
-    ));
-    assert!(matches!(
-      run_action(r#"spotatui.unsave_show("s1")"#),
-      Action::UnsaveShow(_)
-    ));
-    match run_action(r#"spotatui.follow_artist("ar1")"#) {
-      Action::FollowArtist(id) => {
-        assert_eq!(id, "ar1");
-      }
-      _ => panic!("expected FollowArtist"),
-    }
-    assert!(matches!(
-      run_action(r#"spotatui.unfollow_artist("ar1")"#),
-      Action::UnfollowArtist(_)
-    ));
-    assert!(matches!(
-      run_action(r#"spotatui.follow_playlist("p1")"#),
-      Action::FollowPlaylist(_)
-    ));
-    assert!(matches!(
-      run_action(r#"spotatui.unfollow_playlist("p1")"#),
-      Action::UnfollowPlaylist(_)
-    ));
-  }
-
-  #[test]
   fn empty_string_argument_raises() {
     let mut engine = ScriptEngine::new().unwrap();
     assert!(engine
       .load_source("test", r#"spotatui.add_to_queue("")"#)
       .is_err());
-  }
-
-  #[test]
-  fn drain_add_to_queue_sends_io_event() {
-    let (mut app, rx) = make_app();
-    let engine = ScriptEngine::new().unwrap();
-    engine
-      .shared
-      .effects
-      .borrow_mut()
-      .push(Action::AddToQueue("spotify:track:t1".to_string()));
-    engine.drain_effects(&mut app);
-
-    match rx.try_recv() {
-      Ok(IoEvent::AddItemToQueue(uri)) => assert_eq!(uri, "spotify:track:t1"),
-      _ => panic!("expected AddItemToQueue on channel (IoEvent is not Debug)"),
-    }
-  }
-
-  #[test]
-  fn drain_unfollow_playlist_resolves_current_user() {
-    let (mut app, rx) = make_app();
-    *app.user_mut() = Some(UserInfo {
-      id: "me-123".to_string(),
-      display_name: None,
-      country: None,
-    });
-    let engine = ScriptEngine::new().unwrap();
-    engine
-      .shared
-      .effects
-      .borrow_mut()
-      .push(Action::UnfollowPlaylist("p1".to_string()));
-    engine.drain_effects(&mut app);
-
-    match rx.try_recv() {
-      Ok(IoEvent::UserUnfollowPlaylist(user_id, playlist_id)) => {
-        assert_eq!(user_id, "me-123");
-        assert_eq!(playlist_id, "p1");
-      }
-      _ => panic!("expected UserUnfollowPlaylist on channel (IoEvent is not Debug)"),
-    }
-  }
-
-  #[test]
-  fn drain_unfollow_playlist_without_user_sets_error() {
-    let (mut app, rx) = make_app();
-    let engine = ScriptEngine::new().unwrap();
-    engine
-      .shared
-      .effects
-      .borrow_mut()
-      .push(Action::UnfollowPlaylist("p1".to_string()));
-    engine.drain_effects(&mut app);
-
-    assert!(rx.try_recv().is_err(), "no IoEvent expected");
-    assert!(app.status_message_is_error());
   }
 }
 
@@ -1689,215 +1166,16 @@ mod action_tests {
 
 mod cache_refresh_tests {
   use super::*;
-  use crate::core::app::{ActiveBlock, App, NativeTrackInfo, NativeTrackKind, RouteId};
+  use crate::core::app::{App, RouteId};
   use crate::core::user_config::UserConfig;
   use crate::infra::network::IoEvent;
   use std::sync::mpsc::{channel, Receiver};
-  use std::time::SystemTime;
 
   fn make_app() -> (App, Receiver<IoEvent>) {
     let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.state_path = None;
     (app, rx)
-  }
-
-  fn playing(app: &mut App, name: &str) {
-    app.is_streaming_active = true;
-    app.native_track_info = Some(NativeTrackInfo {
-      name: name.to_string(),
-      artists: vec!["Artist".to_string()],
-      album: "Album".to_string(),
-      duration_ms: 200_000,
-      kind: NativeTrackKind::Track,
-      image_url: None,
-    });
-    #[allow(deprecated)]
-    app.set_devices(rspotify::model::device::DevicePayload {
-      devices: vec![rspotify::model::Device {
-        id: Some(name.to_string()),
-        name: name.to_string(),
-        is_active: true,
-        is_private_session: false,
-        is_restricted: false,
-        _type: rspotify::model::DeviceType::Computer,
-        volume_percent: Some(50),
-      }],
-    });
-  }
-
-  #[test]
-  fn a_timer_callback_reads_current_state_with_or_without_event_handlers() {
-    for with_handler in [false, true] {
-      let mut engine = ScriptEngine::new().unwrap();
-      let (mut app, _rx) = make_app();
-      if with_handler {
-        engine
-          .load_source("reader", r#"spotatui.on("seek", function() end)"#)
-          .unwrap();
-      }
-      engine.on_start(&mut app);
-      engine
-        .load_source(
-          "reader",
-          r#"
-            spotatui.set_timeout(0, function()
-              local track = spotatui.current_track()
-              spotatui.notify((track and track.name or "nil") .. ":" .. #spotatui.devices(), 1)
-            end)
-          "#,
-        )
-        .unwrap();
-      playing(&mut app, "Track B");
-      engine.on_tick(&mut app);
-      assert_eq!(app.status_message(), Some("Track B:1"));
-    }
-  }
-
-  #[test]
-  fn a_screen_key_callback_reads_current_state_without_a_pending_command() {
-    let mut engine = ScriptEngine::new().unwrap();
-    let (mut app, _rx) = make_app();
-    engine
-      .load_source(
-        "reader",
-        r#"
-          spotatui.register_screen("reader", {
-            on_key = function(key)
-              local track = spotatui.current_track()
-              spotatui.notify((track and track.name or "nil") .. ":" .. #spotatui.devices(), 1)
-            end,
-          })
-        "#,
-      )
-      .unwrap();
-    engine.on_start(&mut app);
-    playing(&mut app, "Track B");
-    app
-      .pending_plugin_screen_keys
-      .push(("reader".to_string(), "x".to_string()));
-    engine.run_pending_commands(&mut app);
-    assert_eq!(app.status_message(), Some("Track B:1"));
-  }
-
-  #[test]
-  fn a_plugin_command_does_not_swallow_pending_playback_or_device_events() {
-    let mut engine = ScriptEngine::new().unwrap();
-    let (mut app, _rx) = make_app();
-    engine
-      .load_source(
-        "reader",
-        r#"
-          tracks, devices = 0, 0
-          spotatui.on("track_change", function() tracks = tracks + 1 end)
-          spotatui.on("device_change", function() devices = devices + 1 end)
-          spotatui.register_command("read", function()
-            spotatui.notify(spotatui.current_track().name .. ":" .. spotatui.devices()[1].name, 1)
-          end)
-        "#,
-      )
-      .unwrap();
-    playing(&mut app, "Track A");
-    engine.on_start(&mut app);
-    playing(&mut app, "Track B");
-    app.pending_plugin_commands.push("read".to_string());
-    engine.run_pending_commands(&mut app);
-    assert_eq!(app.status_message(), Some("Track B:Track B"));
-    engine.on_tick(&mut app);
-    engine.on_tick(&mut app);
-    assert_eq!(engine.lua.globals().get::<i64>("tracks").unwrap(), 1);
-    assert_eq!(engine.lua.globals().get::<i64>("devices").unwrap(), 1);
-  }
-
-  #[test]
-  fn handlers_registered_by_a_command_only_receive_changes_after_unhandled_ticks() {
-    let event_names = [
-      "track_change",
-      "playback_state_change",
-      "queue_change",
-      "device_change",
-      "search_results",
-      "route_change",
-    ];
-    let mut engine = ScriptEngine::new().unwrap();
-    let (mut app, _rx) = make_app();
-    engine
-      .load_source(
-        "listener",
-        r#"
-          events = {}
-          spotatui.register_command("listen", function()
-            for _, name in ipairs({"track_change", "playback_state_change", "queue_change",
-                                   "device_change", "search_results", "route_change"}) do
-              events[name] = 0
-              spotatui.on(name, function() events[name] = events[name] + 1 end)
-            end
-            spotatui.on("search_results", function()
-              local first = spotatui.search_results().tracks[1]
-              seen_search = first and first.name or "none"
-            end)
-          end)
-          spotatui.register_command("read_search", function()
-            local first = spotatui.search_results().tracks[1]
-            spotatui.notify(first and first.name or "none", 1)
-          end)
-        "#,
-      )
-      .unwrap();
-    engine.on_start(&mut app);
-    app.push_navigation_stack(RouteId::Queue, ActiveBlock::Queue);
-    for name in ["Track A", "Track B"] {
-      playing(&mut app, name);
-      app.native_is_playing = Some(true);
-      app.queue = Some(crate::core::app::QueueState {
-        currently_playing: None,
-        queue: vec![crate::core::plugin_api::PlayableInfo::Track(track(
-          name, name,
-        ))],
-      });
-      app
-        .plugin_data_generations
-        .bump(crate::core::app::PluginDataKind::Search);
-      engine.on_tick(&mut app);
-    }
-
-    app.pending_plugin_commands.push("listen".to_string());
-    engine.run_pending_commands(&mut app);
-    engine.on_tick(&mut app);
-    engine.on_tick(&mut app);
-    let events: mlua::Table = engine.lua.globals().get("events").unwrap();
-    for name in event_names {
-      let count = events.get::<u64>(name).unwrap();
-      assert_eq!(count, 0, "replayed {name} from before registration");
-    }
-
-    playing(&mut app, "Track C");
-    app.native_is_playing = Some(false);
-    app.queue = None;
-    app.set_search_results(crate::core::app::SearchResult {
-      tracks: Some(crate::core::pagination::Paged {
-        items: vec![track("spotify:track:needle", "Needle")],
-        ..Default::default()
-      }),
-      ..Default::default()
-    });
-    app
-      .plugin_data_generations
-      .bump(crate::core::app::PluginDataKind::Search);
-    app.push_navigation_stack(RouteId::Settings, ActiveBlock::Settings);
-    app.pending_plugin_commands.push("read_search".to_string());
-    engine.run_pending_commands(&mut app);
-    assert_eq!(app.status_message(), Some("Needle"));
-    engine.on_tick(&mut app);
-    engine.on_tick(&mut app);
-    for name in event_names {
-      let count = events.get::<u64>(name).unwrap();
-      assert_eq!(count, 1, "expected one new {name}");
-    }
-    assert_eq!(
-      engine.lua.globals().get::<String>("seen_search").unwrap(),
-      "Needle"
-    );
   }
 
   #[test]
@@ -1963,31 +1241,6 @@ mod cache_refresh_tests {
       );
     }
   }
-
-  #[test]
-  fn a_key_event_that_runs_no_lua_leaves_the_snapshots_alone() {
-    let mut engine = ScriptEngine::new().unwrap();
-    let (mut app, _rx) = make_app();
-    engine
-      .load_source(
-        "reader",
-        r#"
-          spotatui.register_command("read", function()
-            spotatui.notify(spotatui.current_track().name, 1)
-          end)
-        "#,
-      )
-      .unwrap();
-    engine.on_start(&mut app);
-    playing(&mut app, "Track B");
-    engine.run_pending_commands(&mut app);
-    assert!(engine.shared.playback.borrow().is_none());
-    assert!(engine.shared.devices.borrow().is_empty());
-
-    app.pending_plugin_commands.push("read".to_string());
-    engine.run_pending_commands(&mut app);
-    assert_eq!(app.status_message(), Some("Track B"));
-  }
 }
 
 // --- async data reads (spotatui.get_*) ---
@@ -1996,31 +1249,15 @@ mod cache_refresh_tests {
 mod data_read_tests {
   use super::*;
   use crate::core::app::{App, LyricsStatus, PluginDataKind};
-  use crate::core::plugin_api::PlaylistInfo;
   use crate::core::user_config::UserConfig;
   use crate::infra::network::IoEvent;
   use std::sync::mpsc::channel;
-  use std::time::{Duration, Instant, SystemTime};
+  use std::time::{Duration, Instant};
 
   fn make_app() -> (App, std::sync::mpsc::Receiver<IoEvent>) {
     let (tx, rx) = channel();
-    let app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let app = App::new(tx, UserConfig::new());
     (app, rx)
-  }
-
-  fn playlist(name: &str) -> PlaylistInfo {
-    PlaylistInfo {
-      generated_name: None,
-      uri: format!("spotify:playlist:{name}"),
-      name: name.to_string(),
-      owner: "owner".to_string(),
-      track_count: 3,
-      id: Some(name.to_string()),
-      owner_id: Some("owner".to_string()),
-      collaborative: false,
-      public: Some(true),
-      image_url: None,
-    }
   }
 
   const GET_PLAYLISTS_NOTIFY: &str = r#"
@@ -2032,33 +1269,6 @@ mod data_read_tests {
       end
     end)
   "#;
-
-  #[test]
-  fn get_playlists_dispatches_io_event_and_resolves_on_bump() {
-    let mut engine = ScriptEngine::new().unwrap();
-    let (mut app, rx) = make_app();
-    engine.load_source("reader", GET_PLAYLISTS_NOTIFY).unwrap();
-
-    let now = Instant::now();
-    engine.process_data_requests_for_test(&mut app, now);
-
-    match rx.try_recv() {
-      Ok(IoEvent::GetPlaylists) => {}
-      _ => panic!("expected GetPlaylists dispatch (IoEvent is not Debug)"),
-    }
-    // Not resolved yet: generation unchanged.
-    assert!(drain(&engine).is_empty());
-
-    // Simulate the network write + bump, then the next engine pass resolves.
-    *app.all_playlists_mut() = vec![playlist("Jams")];
-    app.plugin_data_generations.bump(PluginDataKind::Playlists);
-    engine.process_data_requests_for_test(&mut app, now + Duration::from_millis(500));
-
-    match one(&engine) {
-      Action::Notify(msg, 1) => assert_eq!(msg, "ok: 1:Jams"),
-      _ => panic!("expected data callback notify"),
-    }
-  }
 
   #[test]
   fn data_request_times_out_with_distinct_error() {
@@ -2137,24 +1347,6 @@ mod data_read_tests {
       })
       .collect();
     assert_eq!(messages, vec!["first".to_string(), "second".to_string()]);
-  }
-
-  #[test]
-  fn get_search_results_dispatches_query() {
-    let mut engine = ScriptEngine::new().unwrap();
-    let (mut app, rx) = make_app();
-    engine
-      .load_source(
-        "searcher",
-        r#"spotatui.get_search_results("daft punk", function(data, err) end)"#,
-      )
-      .unwrap();
-
-    engine.process_data_requests_for_test(&mut app, Instant::now());
-    match rx.try_recv() {
-      Ok(IoEvent::GetSearchResults(q, _, _)) => assert_eq!(q, "daft punk"),
-      _ => panic!("expected GetSearchResults dispatch (IoEvent is not Debug)"),
-    }
   }
 
   #[cfg(feature = "youtube")]
@@ -2245,197 +1437,6 @@ mod data_read_tests {
     match one(&engine) {
       Action::Notify(msg, 1) => assert_eq!(msg, "not_found"),
       _ => panic!("expected pending lyrics notify"),
-    }
-  }
-
-  /// The driver ticks the script engine *before* its track-change detector, so
-  /// on the tick a track changes `lyrics_status` is still `Found` for the
-  /// previous track. `get_lyrics` from a `track_change` handler must wait for
-  /// the new lyrics rather than resolving with the old ones.
-  #[test]
-  fn get_lyrics_waits_when_the_stored_lyrics_are_for_the_previous_track() {
-    use crate::core::app::{NativeTrackInfo, NativeTrackKind};
-
-    fn playing(app: &mut App, name: &str) {
-      app.is_streaming_active = true;
-      app.native_track_info = Some(NativeTrackInfo {
-        name: name.to_string(),
-        artists: vec!["The Artist".to_string()],
-        album: "The Album".to_string(),
-        duration_ms: 180_000,
-        kind: NativeTrackKind::Track,
-        image_url: None,
-      });
-    }
-
-    let mut engine = ScriptEngine::new().unwrap();
-    let (mut app, rx) = make_app();
-
-    // Track A is playing and its lyrics have landed.
-    playing(&mut app, "Track A");
-    app.desired_lyrics_identity = Some(("Track A".to_string(), "The Artist".to_string()));
-    app.set_lyrics(
-      LyricsStatus::Found,
-      Some(vec![(0, "lyrics for A".to_string())]),
-      false,
-    );
-
-    // Playback moves to track B. The detector has NOT run yet, so the lyrics
-    // state still describes A - this is the exact window the bug lived in.
-    playing(&mut app, "Track B");
-
-    engine
-      .load_source(
-        "lyricist",
-        r#"spotatui.get_lyrics(function(data, err) spotatui.notify(data.lines[1].text, 1) end)"#,
-      )
-      .unwrap();
-
-    let now = Instant::now();
-    engine.process_data_requests_for_test(&mut app, now);
-    assert!(
-      rx.try_recv().is_err(),
-      "lyrics must not dispatch an IoEvent"
-    );
-    assert!(
-      drain(&engine).is_empty(),
-      "must not resolve with the previous track's lyrics"
-    );
-
-    // The detector then runs and B's lyrics land, bumping the generation.
-    app.desired_lyrics_identity = Some(("Track B".to_string(), "The Artist".to_string()));
-    app.set_lyrics(
-      LyricsStatus::Found,
-      Some(vec![(0, "lyrics for B".to_string())]),
-      false,
-    );
-    app.plugin_data_generations.bump(PluginDataKind::Lyrics);
-    engine.process_data_requests_for_test(&mut app, now + Duration::from_millis(1));
-    match one(&engine) {
-      Action::Notify(msg, 1) => assert_eq!(msg, "lyrics for B"),
-      _ => panic!("expected B's lyrics"),
-    }
-  }
-
-  /// The currency check must not stall the normal case: lyrics that belong to
-  /// the track actually playing still resolve in the same pass.
-  #[test]
-  fn get_lyrics_for_the_current_track_still_delivers_immediately() {
-    use crate::core::app::{NativeTrackInfo, NativeTrackKind};
-
-    let mut engine = ScriptEngine::new().unwrap();
-    let (mut app, _rx) = make_app();
-    app.is_streaming_active = true;
-    app.native_track_info = Some(NativeTrackInfo {
-      name: "Track A".to_string(),
-      artists: vec!["The Artist".to_string()],
-      album: "The Album".to_string(),
-      duration_ms: 180_000,
-      kind: NativeTrackKind::Track,
-      image_url: None,
-    });
-    app.desired_lyrics_identity = Some(("Track A".to_string(), "The Artist".to_string()));
-    app.set_lyrics(
-      LyricsStatus::Found,
-      Some(vec![(0, "lyrics for A".to_string())]),
-      false,
-    );
-
-    engine
-      .load_source(
-        "lyricist",
-        r#"spotatui.get_lyrics(function(data, err) spotatui.notify(data.lines[1].text, 1) end)"#,
-      )
-      .unwrap();
-
-    engine.process_data_requests_for_test(&mut app, Instant::now());
-    match one(&engine) {
-      Action::Notify(msg, 1) => assert_eq!(msg, "lyrics for A"),
-      _ => panic!("expected immediate delivery"),
-    }
-  }
-
-  #[test]
-  fn get_queue_resolves_with_flattened_items() {
-    let mut engine = ScriptEngine::new().unwrap();
-    let (mut app, _rx) = make_app();
-    engine
-      .load_source(
-        "queuer",
-        r#"
-          spotatui.get_queue(function(data, err)
-            local current = data.currently_playing and data.currently_playing.track.name or "-"
-            spotatui.notify(current .. ":" .. #data.items .. ":" .. data.items[1].kind, 1)
-          end)
-        "#,
-      )
-      .unwrap();
-
-    let now = Instant::now();
-    engine.process_data_requests_for_test(&mut app, now);
-
-    app.queue = Some(crate::core::app::QueueState {
-      currently_playing: Some(crate::core::plugin_api::PlayableInfo::Track(track(
-        "uri:now",
-        "Now Playing",
-      ))),
-      queue: vec![crate::core::plugin_api::PlayableInfo::Track(track(
-        "uri:next", "Next Up",
-      ))],
-    });
-    app.plugin_data_generations.bump(PluginDataKind::Queue);
-    engine.process_data_requests_for_test(&mut app, now + Duration::from_millis(1));
-
-    match one(&engine) {
-      Action::Notify(msg, 1) => assert_eq!(msg, "Now Playing:1:track"),
-      _ => panic!("expected queue notify"),
-    }
-  }
-
-  #[test]
-  fn cached_playlists_read_refreshes_on_generation_change() {
-    let mut engine = ScriptEngine::new().unwrap();
-    let (mut app, _rx) = make_app();
-
-    // First tick: sentinel forces a refresh of the (empty) snapshot.
-    engine.on_tick(&mut app);
-    engine
-      .load_source(
-        "sync",
-        r#"spotatui.notify("n=" .. #spotatui.playlists(), 1)"#,
-      )
-      .unwrap();
-    match one(&engine) {
-      Action::Notify(msg, 1) => assert_eq!(msg, "n=0"),
-      _ => panic!("expected empty cached read"),
-    }
-
-    // Data lands without a bump: the cache must NOT refresh.
-    *app.all_playlists_mut() = vec![playlist("A")];
-    engine.on_tick(&mut app);
-    engine
-      .load_source(
-        "sync2",
-        r#"spotatui.notify("n=" .. #spotatui.playlists(), 1)"#,
-      )
-      .unwrap();
-    match one(&engine) {
-      Action::Notify(msg, 1) => assert_eq!(msg, "n=0"),
-      _ => panic!("expected stale cached read before bump"),
-    }
-
-    // After the bump the next tick refreshes.
-    app.plugin_data_generations.bump(PluginDataKind::Playlists);
-    engine.on_tick(&mut app);
-    engine
-      .load_source(
-        "sync3",
-        r#"spotatui.notify("n=" .. #spotatui.playlists(), 1)"#,
-      )
-      .unwrap();
-    match one(&engine) {
-      Action::Notify(msg, 1) => assert_eq!(msg, "n=1"),
-      _ => panic!("expected refreshed cached read"),
     }
   }
 }
@@ -3209,84 +2210,14 @@ mod storage_tests {
 mod state_event_tests {
   use super::*;
   use crate::core::app::{ActiveBlock, App, RouteId};
-  use crate::core::plugin_api::DeviceInfo;
   use crate::core::user_config::UserConfig;
   use crate::infra::network::IoEvent;
-  use crate::infra::scripting::events::diff_state_events;
   use std::sync::mpsc::channel;
-  use std::time::SystemTime;
 
   fn make_app() -> (App, std::sync::mpsc::Receiver<IoEvent>) {
     let (tx, rx) = channel();
-    let app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let app = App::new(tx, UserConfig::new());
     (app, rx)
-  }
-
-  fn device(id: &str, active: bool) -> DeviceInfo {
-    DeviceInfo {
-      id: Some(id.to_string()),
-      name: id.to_string(),
-      kind: "computer".to_string(),
-      is_active: active,
-      volume_percent: Some(50),
-    }
-  }
-
-  #[test]
-  fn diff_shuffle_change() {
-    let old = Some(playback(Some(track("uri:1", "A")), true, 0));
-    let mut new_pb = playback(Some(track("uri:1", "A")), true, 0);
-    new_pb.shuffle = true;
-    let q = Some(vec![]);
-    let events = diff_events(&old, &q, &Some(new_pb), &q);
-    assert_eq!(events, vec![ScriptEvent::ShuffleChange]);
-  }
-
-  #[test]
-  fn diff_repeat_change() {
-    let old = Some(playback(Some(track("uri:1", "A")), true, 0));
-    let mut new_pb = playback(Some(track("uri:1", "A")), true, 0);
-    new_pb.repeat = "track".to_string();
-    let q = Some(vec![]);
-    let events = diff_events(&old, &q, &Some(new_pb), &q);
-    assert_eq!(events, vec![ScriptEvent::RepeatChange]);
-  }
-
-  #[test]
-  fn diff_none_to_some_is_not_shuffle_or_repeat_change() {
-    let mut new_pb = playback(Some(track("uri:1", "A")), false, 0);
-    new_pb.shuffle = true;
-    new_pb.repeat = "context".to_string();
-    let q = Some(vec![]);
-    let events = diff_events(&None, &q, &Some(new_pb), &q);
-    assert!(!events.contains(&ScriptEvent::ShuffleChange));
-    assert!(!events.contains(&ScriptEvent::RepeatChange));
-  }
-
-  #[test]
-  fn diff_state_route_change_carries_new_name() {
-    let events = diff_state_events("home", "queue", &[], &[], false);
-    assert_eq!(events, vec![ScriptEvent::RouteChange("queue".to_string())]);
-  }
-
-  #[test]
-  fn diff_state_device_change_on_active_flip() {
-    let old = [device("a", true), device("b", false)];
-    let new = [device("a", false), device("b", true)];
-    let events = diff_state_events("home", "home", &old, &new, false);
-    assert_eq!(events, vec![ScriptEvent::DeviceChange]);
-  }
-
-  #[test]
-  fn diff_state_no_events_when_identical() {
-    let devs = [device("a", true)];
-    assert!(diff_state_events("home", "home", &devs, &devs, false).is_empty());
-  }
-
-  #[test]
-  fn diff_state_search_advance() {
-    let events = diff_state_events("home", "home", &[], &[], true);
-    assert_eq!(events, vec![ScriptEvent::SearchResults]);
   }
 
   #[test]
@@ -3333,22 +2264,6 @@ mod state_event_tests {
   }
 
   #[test]
-  fn navigate_queue_pushes_route_and_fetches() {
-    let mut engine = ScriptEngine::new().unwrap();
-    let (mut app, rx) = make_app();
-    engine
-      .load_source("nav", r#"spotatui.navigate("queue")"#)
-      .unwrap();
-    engine.drain_effects(&mut app);
-
-    assert_eq!(app.get_current_route().id, RouteId::Queue);
-    match rx.try_recv() {
-      Ok(IoEvent::GetQueue) => {}
-      _ => panic!("expected GetQueue dispatch (IoEvent is not Debug)"),
-    }
-  }
-
-  #[test]
   fn back_pops_navigation_stack() {
     let mut engine = ScriptEngine::new().unwrap();
     let (mut app, _rx) = make_app();
@@ -3356,37 +2271,6 @@ mod state_event_tests {
     engine.load_source("nav", r#"spotatui.back()"#).unwrap();
     engine.drain_effects(&mut app);
     assert_eq!(app.get_current_route().id, RouteId::Home);
-  }
-
-  #[test]
-  fn device_change_event_fires_on_active_device_swap() {
-    let mut engine = ScriptEngine::new().unwrap();
-    let (mut app, _rx) = make_app();
-    engine
-      .load_source(
-        "dev",
-        r#"spotatui.on("device_change", function() spotatui.notify("devices moved", 1) end)"#,
-      )
-      .unwrap();
-
-    engine.on_tick(&mut app); // baseline: no devices
-    let _ = drain(&engine);
-
-    #[allow(deprecated)]
-    let payload = rspotify::model::device::DevicePayload {
-      devices: vec![rspotify::model::Device {
-        id: Some("dev-1".to_string()),
-        is_active: true,
-        is_private_session: false,
-        is_restricted: false,
-        name: "Desk".to_string(),
-        _type: rspotify::model::DeviceType::Computer,
-        volume_percent: Some(30),
-      }],
-    };
-    app.set_devices(payload);
-    engine.on_tick(&mut app);
-    assert_eq!(app.status_message(), Some("devices moved"));
   }
 }
 
@@ -3400,11 +2284,10 @@ mod screen_tests {
   use crate::core::user_config::UserConfig;
   use crate::infra::network::IoEvent;
   use std::sync::mpsc::channel;
-  use std::time::SystemTime;
 
   fn make_app() -> (App, std::sync::mpsc::Receiver<IoEvent>) {
     let (tx, rx) = channel();
-    let app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let app = App::new(tx, UserConfig::new());
     (app, rx)
   }
 
@@ -3880,11 +2763,10 @@ mod config_tests {
   use crate::core::user_config::UserConfig;
   use crate::infra::network::IoEvent;
   use std::sync::mpsc::channel;
-  use std::time::SystemTime;
 
   fn make_app() -> (App, std::sync::mpsc::Receiver<IoEvent>) {
     let (tx, rx) = channel();
-    let app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let app = App::new(tx, UserConfig::new());
     (app, rx)
   }
 

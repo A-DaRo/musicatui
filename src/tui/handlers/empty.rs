@@ -41,18 +41,7 @@ pub fn handler(key: Key, app: &mut App) {
     }
     k if common_key_events::toward_sidebar_event(k, &app.user_config) => {
       match app.get_current_route().hovered_block {
-        ActiveBlock::ArtistBlock
-        | ActiveBlock::AlbumList
-        | ActiveBlock::AlbumTracks
-        | ActiveBlock::Artists
-        | ActiveBlock::Podcasts
-        | ActiveBlock::EpisodeTable
-        | ActiveBlock::Home
-        | ActiveBlock::Discover
-        | ActiveBlock::RecentlyPlayed
-        | ActiveBlock::TrackTable
-        | ActiveBlock::Stats
-        | ActiveBlock::PlaylistSync => {
+        ActiveBlock::Home | ActiveBlock::TrackTable | ActiveBlock::Stats => {
           app.set_current_route_state(None, Some(app.view.last_sidebar_block.into()));
         }
         _ => {}
@@ -83,7 +72,7 @@ mod tests {
     handler(Key::Up, &mut app);
     assert_eq!(app.get_current_route().hovered_block, ActiveBlock::Library);
 
-    app.set_current_route_state(None, Some(ActiveBlock::AlbumTracks));
+    app.set_current_route_state(None, Some(ActiveBlock::Home));
     handler(Key::Left, &mut app);
     assert_eq!(app.get_current_route().hovered_block, ActiveBlock::Library);
   }
@@ -130,7 +119,7 @@ mod tests {
   #[test]
   fn on_left_press() {
     let mut app = App::default();
-    app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::AlbumTracks));
+    app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Home));
 
     handler(Key::Left, &mut app);
     let current_route = app.get_current_route();
@@ -150,7 +139,7 @@ mod tests {
 
   #[test]
   fn an_unfocused_stats_screen_moves_left_to_the_sidebar() {
-    for block in [ActiveBlock::Stats, ActiveBlock::PlaylistSync] {
+    for block in [ActiveBlock::Stats] {
       let mut app = App::default();
       app.set_current_route_state(Some(ActiveBlock::Empty), Some(block));
 
@@ -177,7 +166,7 @@ mod tests {
 
   #[test]
   fn an_unfocused_stats_screen_moves_down_to_the_playbar() {
-    for block in [ActiveBlock::Stats, ActiveBlock::PlaylistSync] {
+    for block in [ActiveBlock::Stats] {
       let mut app = App::default();
       app.set_current_route_state(Some(ActiveBlock::Empty), Some(block));
 
@@ -226,12 +215,12 @@ mod tests {
     let mut app = App::default();
 
     app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
-    app.push_navigation_stack(RouteId::AlbumTracks, ActiveBlock::AlbumTracks);
+    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
     handler(Key::Right, &mut app);
     let current_route = app.get_current_route();
 
-    assert_eq!(current_route.active_block, ActiveBlock::AlbumTracks);
-    assert_eq!(current_route.hovered_block, ActiveBlock::AlbumTracks);
+    assert_eq!(current_route.active_block, ActiveBlock::Home);
+    assert_eq!(current_route.hovered_block, ActiveBlock::Home);
 
     app.push_navigation_stack(RouteId::Search, ActiveBlock::Empty);
     app.set_current_route_state(None, Some(ActiveBlock::MyPlaylists));

@@ -82,93 +82,15 @@ impl std::fmt::Debug for SettingValue {
   }
 }
 
-const STARTUP_ROUTE_SETTING_OPTIONS: &[&str] = &[
-  "home",
-  "recently_played",
-  "podcasts",
-  "discover",
-  "artists",
-  "album_list",
-  "stats",
-];
-
-/// The startup routes that open populated without a Spotify session.
-const STARTUP_ROUTE_SESSION_FREE_OPTIONS: &[&str] = &["home", "stats"];
+const STARTUP_ROUTE_SETTING_OPTIONS: &[&str] = &["home", "stats"];
 
 /// What a settings row needs; an unmet key row stays with a hint, any other unmet row is hidden.
 pub(crate) fn setting_requirement(id: &str) -> Requirement {
   match id {
-    "behavior.playback_poll_seconds"
-    | "behavior.default_sort_saved_albums"
-    | "behavior.default_sort_saved_artists"
-    | "behavior.default_sort_recently_played"
-    | "behavior.pin_community_playlist"
-    | "behavior.liked_icon"
-    | "behavior.episode_played_icon"
-    | "behavior.stop_after_current_track"
-    | "behavior.enable_streaming"
-    | "behavior.streaming_device_name"
-    | "behavior.streaming_bitrate"
-    | "behavior.streaming_audio_cache"
-    | "behavior.streaming_audio_cache_limit"
-    | "behavior.streaming_autoplay"
-    | "behavior.mix_autoplay"
-    | "behavior.playback_engine"
-    | "behavior.soloist_path"
-    | "behavior.soloist_api_key"
-    | "behavior.soloist_audio_quality"
-    | "keys.jump_to_album"
-    | "keys.jump_to_artist_album"
-    | "keys.jump_to_context"
-    | "keys.listening_party"
-    | "keys.copy_song_url"
-    | "keys.copy_album_url" => Requirement::SpotifySession,
-    "keys.like_track" => Requirement::Capability(Capability::Like),
     "keys.search" => Requirement::Capability(Capability::Search),
-    "keys.pin_playlist" => Requirement::SpotifySession,
     _ => Requirement::None,
   }
 }
-
-const PLAYLIST_TRACK_SORT_SETTING_OPTIONS: &[&str] = &[
-  "default",
-  "name",
-  "name:desc",
-  "date_added",
-  "date_added:desc",
-  "artist",
-  "artist:desc",
-  "album",
-  "album:desc",
-  "duration",
-  "duration:desc",
-  "release_date",
-  "release_date:desc",
-];
-
-const SAVED_ALBUM_SORT_SETTING_OPTIONS: &[&str] = &[
-  "default",
-  "name",
-  "name:desc",
-  "date_added",
-  "date_added:desc",
-  "artist",
-  "artist:desc",
-  "release_date",
-  "release_date:desc",
-];
-
-const SAVED_ARTIST_SORT_SETTING_OPTIONS: &[&str] = &["default", "name", "name:desc"];
-
-const RECENTLY_PLAYED_SORT_SETTING_OPTIONS: &[&str] = &[
-  "default",
-  "name",
-  "name:desc",
-  "artist",
-  "artist:desc",
-  "album",
-  "album:desc",
-];
 
 const SIDEBAR_POSITION_SETTING_OPTIONS: &[&str] = &["left", "right", "hidden"];
 
@@ -334,28 +256,12 @@ impl App {
         value: SettingValue::String(self.user_config.behavior.offline_dir.clone()),
       },
       SettingItem {
-        id: "behavior.playback_poll_seconds".to_string(),
-        name: strings.behavior_playback_poll_seconds_name.to_string(),
-        description: strings
-          .behavior_playback_poll_seconds_description
-          .to_string(),
-        value: SettingValue::Number(self.user_config.behavior.playback_poll_seconds as i64),
-      },
-      SettingItem {
         id: "behavior.table_scroll_padding".to_string(),
         name: strings.behavior_table_scroll_padding_name.to_string(),
         description: strings
           .behavior_table_scroll_padding_description
           .to_string(),
         value: SettingValue::Number(self.user_config.behavior.table_scroll_padding as i64),
-      },
-      SettingItem {
-        id: "behavior.like_animation_frames".to_string(),
-        name: strings.behavior_like_animation_frames_name.to_string(),
-        description: strings
-          .behavior_like_animation_frames_description
-          .to_string(),
-        value: SettingValue::Number(self.user_config.behavior.like_animation_frames as i64),
       },
       SettingItem {
         id: "behavior.enable_text_emphasis".to_string(),
@@ -382,12 +288,6 @@ impl App {
         value: SettingValue::Bool(self.user_config.behavior.enforce_wide_search_bar),
       },
       SettingItem {
-        id: "behavior.group_folders_first".to_string(),
-        name: strings.behavior_group_folders_first_name.to_string(),
-        description: strings.behavior_group_folders_first_description.to_string(),
-        value: SettingValue::Bool(self.user_config.behavior.group_folders_first),
-      },
-      SettingItem {
         id: "behavior.disable_mouse_inputs".to_string(),
         name: strings.behavior_disable_mouse_inputs_name.to_string(),
         description: strings
@@ -406,14 +306,6 @@ impl App {
         name: strings.behavior_enable_discord_rpc_name.to_string(),
         description: strings.behavior_enable_discord_rpc_description.to_string(),
         value: SettingValue::Bool(self.user_config.behavior.enable_discord_rpc),
-      },
-      SettingItem {
-        id: "behavior.stop_after_current_track".to_string(),
-        name: strings.behavior_stop_after_current_track_name.to_string(),
-        description: strings
-          .behavior_stop_after_current_track_description
-          .to_string(),
-        value: SettingValue::Bool(self.user_config.behavior.stop_after_current_track),
       },
       SettingItem {
         id: "behavior.keepawake_enabled".to_string(),
@@ -482,63 +374,7 @@ impl App {
         description: strings.behavior_startup_route_description.to_string(),
         value: SettingValue::Cycle(
           self.user_config.behavior.startup_route.clone(),
-          self.startup_route_options(),
-        ),
-      },
-      SettingItem {
-        id: "behavior.default_sort_playlist_tracks".to_string(),
-        name: strings
-          .behavior_default_sort_playlist_tracks_name
-          .to_string(),
-        description: strings
-          .behavior_default_sort_playlist_tracks_description
-          .to_string(),
-        value: SettingValue::Cycle(
-          self
-            .user_config
-            .behavior
-            .default_sort_playlist_tracks
-            .clone(),
-          PLAYLIST_TRACK_SORT_SETTING_OPTIONS,
-        ),
-      },
-      SettingItem {
-        id: "behavior.default_sort_saved_albums".to_string(),
-        name: strings.behavior_default_sort_saved_albums_name.to_string(),
-        description: strings
-          .behavior_default_sort_saved_albums_description
-          .to_string(),
-        value: SettingValue::Cycle(
-          self.user_config.behavior.default_sort_saved_albums.clone(),
-          SAVED_ALBUM_SORT_SETTING_OPTIONS,
-        ),
-      },
-      SettingItem {
-        id: "behavior.default_sort_saved_artists".to_string(),
-        name: strings.behavior_default_sort_saved_artists_name.to_string(),
-        description: strings
-          .behavior_default_sort_saved_artists_description
-          .to_string(),
-        value: SettingValue::Cycle(
-          self.user_config.behavior.default_sort_saved_artists.clone(),
-          SAVED_ARTIST_SORT_SETTING_OPTIONS,
-        ),
-      },
-      SettingItem {
-        id: "behavior.default_sort_recently_played".to_string(),
-        name: strings
-          .behavior_default_sort_recently_played_name
-          .to_string(),
-        description: strings
-          .behavior_default_sort_recently_played_description
-          .to_string(),
-        value: SettingValue::Cycle(
-          self
-            .user_config
-            .behavior
-            .default_sort_recently_played
-            .clone(),
-          RECENTLY_PLAYED_SORT_SETTING_OPTIONS,
+          STARTUP_ROUTE_SETTING_OPTIONS,
         ),
       },
       SettingItem {
@@ -598,14 +434,6 @@ impl App {
           .behavior_enable_monthly_recap_prompt_description
           .to_string(),
         value: SettingValue::Bool(self.user_config.behavior.enable_monthly_recap_prompt),
-      },
-      SettingItem {
-        id: "behavior.pin_community_playlist".to_string(),
-        name: strings.behavior_pin_community_playlist_name.to_string(),
-        description: strings
-          .behavior_pin_community_playlist_description
-          .to_string(),
-        value: SettingValue::Bool(self.user_config.behavior.pin_community_playlist),
       },
       SettingItem {
         id: "behavior.announcement_feed_url".to_string(),
@@ -758,26 +586,6 @@ impl App {
           value: SettingValue::String(self.user_config.behavior.active_source_icon.clone()),
         },
         SettingItem {
-          id: "behavior.episode_played_icon".to_string(),
-          name: strings.behavior_episode_played_icon_name.to_string(),
-          description: strings.behavior_episode_played_icon_description.to_string(),
-          value: SettingValue::String(self.user_config.behavior.episode_played_icon.clone()),
-        },
-        SettingItem {
-          id: "behavior.sort_ascending_icon".to_string(),
-          name: strings.behavior_sort_ascending_icon_name.to_string(),
-          description: strings.behavior_sort_ascending_icon_description.to_string(),
-          value: SettingValue::String(self.user_config.behavior.sort_ascending_icon.clone()),
-        },
-        SettingItem {
-          id: "behavior.sort_descending_icon".to_string(),
-          name: strings.behavior_sort_descending_icon_name.to_string(),
-          description: strings
-            .behavior_sort_descending_icon_description
-            .to_string(),
-          value: SettingValue::String(self.user_config.behavior.sort_descending_icon.clone()),
-        },
-        SettingItem {
           id: "behavior.list_highlight_icon".to_string(),
           name: strings.behavior_list_highlight_icon_name.to_string(),
           description: strings.behavior_list_highlight_icon_description.to_string(),
@@ -914,46 +722,10 @@ impl App {
           value: SettingValue::Key(key_to_config_string(&self.user_config.keys.save_settings)),
         },
         SettingItem {
-          id: "keys.jump_to_album".to_string(),
-          name: strings.keys_jump_to_album_name.to_string(),
-          description: strings.keys_jump_to_album_description.to_string(),
-          value: SettingValue::Key(key_to_config_string(&self.user_config.keys.jump_to_album)),
-        },
-        SettingItem {
-          id: "keys.jump_to_artist_album".to_string(),
-          name: strings.keys_jump_to_artist_album_name.to_string(),
-          description: strings.keys_jump_to_artist_album_description.to_string(),
-          value: SettingValue::Key(key_to_config_string(
-            &self.user_config.keys.jump_to_artist_album,
-          )),
-        },
-        SettingItem {
-          id: "keys.jump_to_context".to_string(),
-          name: strings.keys_jump_to_context_name.to_string(),
-          description: strings.keys_jump_to_context_description.to_string(),
-          value: SettingValue::Key(key_to_config_string(&self.user_config.keys.jump_to_context)),
-        },
-        SettingItem {
           id: "keys.manage_devices".to_string(),
           name: strings.keys_manage_devices_name.to_string(),
           description: strings.keys_manage_devices_description.to_string(),
           value: SettingValue::Key(key_to_config_string(&self.user_config.keys.manage_devices)),
-        },
-        SettingItem {
-          id: "keys.reconnect_native_streaming".to_string(),
-          name: strings.keys_reconnect_native_streaming_name.to_string(),
-          description: strings
-            .keys_reconnect_native_streaming_description
-            .to_string(),
-          value: SettingValue::Key(key_to_config_string(
-            &self.user_config.keys.reconnect_native_streaming,
-          )),
-        },
-        SettingItem {
-          id: "keys.listening_party".to_string(),
-          name: strings.keys_listening_party_name.to_string(),
-          description: strings.keys_listening_party_description.to_string(),
-          value: SettingValue::Key(key_to_config_string(&self.user_config.keys.listening_party)),
         },
         SettingItem {
           id: "keys.decrease_volume".to_string(),
@@ -990,18 +762,6 @@ impl App {
           )),
         },
         SettingItem {
-          id: "keys.like_track".to_string(),
-          name: strings.keys_like_track_name.to_string(),
-          description: strings.keys_like_track_description.to_string(),
-          value: SettingValue::Key(key_to_config_string(&self.user_config.keys.like_track)),
-        },
-        SettingItem {
-          id: "keys.pin_playlist".to_string(),
-          name: strings.keys_pin_playlist_name.to_string(),
-          description: strings.keys_pin_playlist_description.to_string(),
-          value: SettingValue::Key(key_to_config_string(&self.user_config.keys.pin_playlist)),
-        },
-        SettingItem {
           id: "keys.generate_recap".to_string(),
           name: strings.keys_generate_recap_name.to_string(),
           description: strings.keys_generate_recap_description.to_string(),
@@ -1012,12 +772,6 @@ impl App {
           name: strings.keys_copy_song_url_name.to_string(),
           description: strings.keys_copy_song_url_description.to_string(),
           value: SettingValue::Key(key_to_config_string(&self.user_config.keys.copy_song_url)),
-        },
-        SettingItem {
-          id: "keys.copy_album_url".to_string(),
-          name: strings.keys_copy_album_url_name.to_string(),
-          description: strings.keys_copy_album_url_description.to_string(),
-          value: SettingValue::Key(key_to_config_string(&self.user_config.keys.copy_album_url)),
         },
         SettingItem {
           id: "keys.audio_analysis".to_string(),
@@ -1205,16 +959,6 @@ impl App {
         .is_available()
   }
 
-  /// The startup routes the cycle offers; a stored Spotify route stays in it so the cycle cannot strand it.
-  fn startup_route_options(&self) -> &'static [&'static str] {
-    let current = self.user_config.behavior.startup_route.as_str();
-    if self.spotify_connected || !STARTUP_ROUTE_SESSION_FREE_OPTIONS.contains(&current) {
-      STARTUP_ROUTE_SETTING_OPTIONS
-    } else {
-      STARTUP_ROUTE_SESSION_FREE_OPTIONS
-    }
-  }
-
   /// Enter the Settings screen on a fresh, unfiltered view of the current
   /// category. Every front door (keybinding, sidebar click, Lua `navigate`)
   /// goes through here so none of them can carry a stale filter in.
@@ -1312,37 +1056,6 @@ mod tests {
   }
 
   #[test]
-  fn every_sort_field_a_context_offers_is_selectable_in_settings() {
-    use crate::core::sort::{SortContext, SortField};
-    for (context, options) in [
-      (
-        SortContext::PlaylistTracks,
-        PLAYLIST_TRACK_SORT_SETTING_OPTIONS,
-      ),
-      (SortContext::SavedAlbums, SAVED_ALBUM_SORT_SETTING_OPTIONS),
-      (SortContext::SavedArtists, SAVED_ARTIST_SORT_SETTING_OPTIONS),
-      (
-        SortContext::RecentlyPlayed,
-        RECENTLY_PLAYED_SORT_SETTING_OPTIONS,
-      ),
-    ] {
-      let expected: Vec<String> = context
-        .available_fields()
-        .iter()
-        .flat_map(|field| {
-          let token = field.to_config_str();
-          if *field == SortField::Default {
-            vec![token.to_string()]
-          } else {
-            vec![token.to_string(), format!("{token}:desc")]
-          }
-        })
-        .collect();
-      assert_eq!(expected, options, "{context:?}");
-    }
-  }
-
-  #[test]
   fn the_icons_tab_edits_both_repeat_icons() {
     let mut app = App::default();
     app.view.settings_category = SettingsCategory::Icons;
@@ -1402,48 +1115,14 @@ mod tests {
   }
 
   #[test]
-  fn keybinding_rows_show_jump_and_party_keys() {
+  fn keybinding_rows_show_the_jump_keys() {
     let app = keybinding_rows_with_f5_help_and_home_search();
     for (id, value) in [
       ("keys.jump_to_start", "ctrl-a"),
       ("keys.jump_to_end", "ctrl-e"),
-      ("keys.listening_party", "ctrl-p"),
     ] {
       assert_eq!(key_row(&app, id), SettingValue::Key(value.to_string()));
     }
-  }
-
-  #[test]
-  fn editing_jump_and_party_rows_applies_the_new_keys() {
-    let mut app = keybinding_rows_with_f5_help_and_home_search();
-    for (id, value) in [
-      ("keys.jump_to_start", "f6"),
-      ("keys.jump_to_end", "f7"),
-      ("keys.listening_party", "f8"),
-    ] {
-      let item = app
-        .settings_items
-        .iter_mut()
-        .find(|item| item.id == id)
-        .unwrap();
-      item.value = SettingValue::Key(value.to_string());
-    }
-    app.apply_settings_changes();
-    assert_eq!(app.user_config.keys.jump_to_start, Key::F6);
-    assert_eq!(app.user_config.keys.jump_to_end, Key::F7);
-    assert_eq!(app.user_config.keys.listening_party, Key::F8);
-  }
-
-  #[test]
-  fn the_listening_party_key_row_needs_a_spotify_session() {
-    let mut app = keybinding_rows_with_f5_help_and_home_search();
-    let requirement = setting_requirement("keys.listening_party");
-    assert!(!app.availability(requirement).is_available());
-    assert!(offered(&app, "keys.listening_party"));
-    assert_eq!(setting_requirement("keys.jump_to_start"), Requirement::None);
-    assert_eq!(setting_requirement("keys.jump_to_end"), Requirement::None);
-    app.spotify_connected = true;
-    assert!(app.availability(requirement).is_available());
   }
 
   #[test]
@@ -1477,67 +1156,5 @@ mod tests {
       .map(|route| route.to_config_str())
       .collect();
     assert_eq!(STARTUP_ROUTE_SETTING_OPTIONS, expected.as_slice());
-  }
-
-  #[test]
-  fn session_free_startup_routes_are_the_routes_with_no_startup_requirement() {
-    let expected: Vec<&str> = RouteId::STARTUP_OPTIONS
-      .iter()
-      .filter(|route| route.startup_requirement() == Requirement::None)
-      .map(|route| route.to_config_str())
-      .collect();
-    assert_eq!(STARTUP_ROUTE_SESSION_FREE_OPTIONS, expected.as_slice());
-  }
-
-  #[test]
-  fn the_startup_cycle_narrows_without_a_session_unless_the_stored_route_needs_one() {
-    let mut app = App::default();
-    assert_eq!(
-      app.startup_route_options(),
-      STARTUP_ROUTE_SESSION_FREE_OPTIONS
-    );
-    app.user_config.behavior.startup_route = "discover".to_string();
-    assert_eq!(app.startup_route_options(), STARTUP_ROUTE_SETTING_OPTIONS);
-    app.spotify_connected = true;
-    app.user_config.behavior.startup_route = "home".to_string();
-    assert_eq!(app.startup_route_options(), STARTUP_ROUTE_SETTING_OPTIONS);
-  }
-
-  fn offered(app: &App, id: &str) -> bool {
-    let item = app
-      .settings_items
-      .iter()
-      .find(|item| item.id == id)
-      .unwrap_or_else(|| panic!("no row {id}"));
-    app.setting_offered(item)
-  }
-
-  #[test]
-  fn without_a_session_the_spotify_rows_are_hidden_and_the_key_rows_stay() {
-    let mut app = App::default();
-    app.load_settings_for_category();
-    assert!(!offered(&app, "behavior.default_sort_saved_albums"));
-    assert!(offered(&app, "behavior.default_sort_playlist_tracks"));
-    assert!(app.setting_offered(&app.settings_items[app.view.settings_selected_index]));
-
-    app.view.settings_category = SettingsCategory::Keybindings;
-    app.load_settings_for_category();
-    assert!(offered(&app, "keys.like_track"));
-
-    // The rows follow the session live, without a reload.
-    app.view.settings_category = SettingsCategory::Behavior;
-    app.load_settings_for_category();
-    app.spotify_connected = true;
-    assert!(offered(&app, "behavior.default_sort_saved_albums"));
-  }
-
-  #[test]
-  fn without_a_session_the_stop_after_current_track_row_is_hidden() {
-    let mut app = App::default();
-    app.load_settings_for_category();
-    assert!(!offered(&app, "behavior.stop_after_current_track"));
-
-    app.spotify_connected = true;
-    assert!(offered(&app, "behavior.stop_after_current_track"));
   }
 }

@@ -516,7 +516,7 @@ mod recent_card_tests {
   /// "Song" by "Artist" on a YouTube copy.
   fn app_with_one_listen() -> App {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), None);
+    let mut app = App::new(tx, UserConfig::new());
     app.set_home_listens(vec![listen_for_tests(
       "Song",
       "Artist",

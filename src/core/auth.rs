@@ -1,41 +1,8 @@
-//! The Spotify login, as every build sees it, and private file writes.
+//! Private file writes.
 
 use anyhow::{anyhow, Result};
-use std::{fs, path::Path, time::Duration};
+use std::{fs, path::Path};
 
-/// How long the in-app Spotify login waits for approval in the browser.
-pub(crate) const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
-
-/// A cached Spotify login exists. A build without the `spotify-session`
-/// feature never has one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SpotifyLogin(());
-
-impl SpotifyLogin {
-  /// The cached login, if there is one.
-  pub fn cached() -> Option<Self> {
-    None
-  }
-
-  #[cfg(test)]
-  pub(crate) fn new() -> Self {
-    Self(())
-  }
-}
-
-/// Logs in through Spotify's pairing page before the UI starts: shows the
-/// code, opens the browser and waits for the approval.
-pub async fn log_in_to_spotify(
-  onboarding: &dyn crate::core::onboarding::Onboarding,
-) -> Result<SpotifyLogin> {
-  {
-    let _ = onboarding;
-    Err(anyhow!("This build of spotatui has no Spotify support"))
-  }
-}
-
-/// Forgets the cached Spotify login.
-pub async fn forget_spotify_login() {}
 /// Atomically replace `path` with `contents`, written privately (0o600 on Unix).
 ///
 /// The bytes go to a process-unique temporary sibling of the resolved target
@@ -136,18 +103,6 @@ mod tests {
   use std::os::windows::fs::symlink_file;
   use std::path::PathBuf;
 
-  #[test]
-  fn a_test_build_has_no_cached_login() {
-    assert_eq!(SpotifyLogin::cached(), None);
-    assert_eq!(SpotifyLogin::new(), SpotifyLogin::new());
-  }
-
-  #[tokio::test]
-  async fn a_build_without_spotify_cannot_log_in() {
-    let onboarding = crate::core::test_helpers::ScriptedOnboarding::with_answers(&[]);
-    let error = log_in_to_spotify(&onboarding).await.unwrap_err();
-    assert!(error.to_string().contains("no Spotify support"), "{error}");
-  }
   /// A `config.yml` link in one directory to a target in another (the dotfiles
   /// shape); `None` when the platform refuses to create symlinks.
   fn linked_config(seed: Option<&[u8]>) -> Option<(tempfile::TempDir, PathBuf, PathBuf)> {

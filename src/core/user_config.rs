@@ -10,31 +10,6 @@ use std::{fs, path::PathBuf};
 
 const FILE_NAME: &str = "config.yml";
 
-/// The Connect name of a fresh install; on Android with the phone's model, so a
-/// phone and a desktop spotatui on one account have different names.
-fn default_device_name() -> String {
-  #[cfg(target_os = "android")]
-  if let Some(model) = android_model() {
-    return format!("spotatui ({model})");
-  }
-  "spotatui".to_string()
-}
-
-#[cfg(target_os = "android")]
-fn android_model() -> Option<String> {
-  let mut value = [0 as libc::c_char; libc::PROP_VALUE_MAX as usize];
-  // SAFETY: the buffer holds PROP_VALUE_MAX bytes, the most the call writes.
-  let len =
-    unsafe { libc::__system_property_get(c"ro.product.model".as_ptr(), value.as_mut_ptr()) };
-  let bytes = value[..usize::try_from(len).ok()?]
-    .iter()
-    .map(|&c| c as u8)
-    .collect();
-  String::from_utf8(bytes)
-    .ok()
-    .filter(|model| !model.trim().is_empty())
-}
-
 pub const DEFAULT_TICK_RATE_MILLISECONDS: u64 = 250;
 pub const DEFAULT_ANIMATION_TICK_RATE_MILLISECONDS: u64 = 16;
 pub const MAX_TICK_RATE_MILLISECONDS: u64 = 999;
@@ -86,48 +61,6 @@ pub fn validate_tick_rate_milliseconds(value: u64, label: &str) -> Result<u64> {
 
 pub fn normalize_tick_rate_milliseconds(value: i64) -> u64 {
   value.clamp(1, MAX_TICK_RATE_MILLISECONDS as i64) as u64
-}
-
-/// The native streaming bitrates librespot offers, in kbps.
-pub const STREAMING_BITRATES: &[&str] = &["96", "160", "320"];
-const STREAMING_BITRATE_DEFAULT: u16 = 320;
-
-pub fn streaming_bitrate_or_default(bitrate: u16) -> u16 {
-  if STREAMING_BITRATES.contains(&bitrate.to_string().as_str()) {
-    bitrate
-  } else {
-    STREAMING_BITRATE_DEFAULT
-  }
-}
-
-/// Parse an audio cache limit in bytes, with optional binary K, M or G units.
-/// Empty values and zero (with or without a unit) mean unlimited.
-pub fn parse_audio_cache_limit(value: &str) -> Result<Option<u64>, String> {
-  let value = value.trim();
-  if value.is_empty() {
-    return Ok(None);
-  }
-
-  let (amount, multiplier) = match value.as_bytes().last() {
-    Some(b'K' | b'k') => (&value[..value.len() - 1], 1024_u64),
-    Some(b'M' | b'm') => (&value[..value.len() - 1], 1024_u64.pow(2)),
-    Some(b'G' | b'g') => (&value[..value.len() - 1], 1024_u64.pow(3)),
-    _ => (value, 1_u64),
-  };
-  if amount.is_empty() || !amount.bytes().all(|digit| digit.is_ascii_digit()) {
-    return Err("Use a byte count or a K, M or G suffix".to_string());
-  }
-
-  let bytes = amount
-    .bytes()
-    .try_fold(0_u64, |size, digit| {
-      size
-        .checked_mul(10)
-        .and_then(|size| size.checked_add(u64::from(digit - b'0')))
-    })
-    .and_then(|size| size.checked_mul(multiplier))
-    .ok_or_else(|| "Size is too large".to_string())?;
-  Ok(Some(bytes).filter(|&size| size != 0))
 }
 
 pub(crate) fn default_app_config_dir() -> Option<PathBuf> {
@@ -257,20 +190,18 @@ impl PlayerBarVisualizer {
   }
 }
 
-/// Controls the playback state on startup, both for Spotify and for a persisted
-/// non-Spotify session (local/Subsonic/radio/YouTube) that spotatui resumes on
-/// launch.
+/// Controls the playback state on startup for the persisted session that
+/// spotatui resumes on launch.
 #[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StartupBehavior {
-  /// Restore the last state: leave Spotify playback as-is, and resume a persisted
-  /// non-Spotify session to the exact play/pause state it had when spotatui last
-  /// closed (a track playing at exit resumes playing). This is the default.
+  /// Restore the last state: resume the persisted session to the exact
+  /// play/pause state it had when spotatui last closed (a track playing at exit resumes playing). This is the default.
   #[default]
   Continue,
-  /// Always start playing on launch (Spotify, or the restored session).
+  /// Always start playing the restored session on launch.
   Play,
-  /// Always pause on launch (Spotify, or the restored session).
+  /// Always pause the restored session on launch.
   Pause,
 }
 
@@ -294,14 +225,6 @@ impl StartupBehavior {
       _ => StartupBehavior::Continue,
     }
   }
-}
-
-/// What plays the audio behind the native streaming device.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PlaybackEngine {
-  #[default]
-  Librespot,
 }
 
 /// How a track's web page opens (`behavior.web_open`). See `core::web_open` for what each
@@ -532,11 +455,7 @@ pub struct KeyBindingsString {
   previous_page: Option<String>,
   jump_to_start: Option<String>,
   jump_to_end: Option<String>,
-  jump_to_album: Option<String>,
-  jump_to_artist_album: Option<String>,
-  jump_to_context: Option<String>,
   manage_devices: Option<String>,
-  reconnect_native_streaming: Option<String>,
   decrease_volume: Option<String>,
   increase_volume: Option<String>,
   toggle_playback: Option<String>,
@@ -551,7 +470,6 @@ pub struct KeyBindingsString {
   search: Option<String>,
   submit: Option<String>,
   copy_song_url: Option<String>,
-  copy_album_url: Option<String>,
   audio_analysis: Option<String>,
   #[serde(alias = "basic_view")]
   lyrics_view: Option<String>,
@@ -562,9 +480,6 @@ pub struct KeyBindingsString {
   remove_from_queue: Option<String>,
   open_settings: Option<String>,
   save_settings: Option<String>,
-  listening_party: Option<String>,
-  like_track: Option<String>,
-  pin_playlist: Option<String>,
   generate_recap: Option<String>,
   detach_pane: Option<String>,
   close_pane: Option<String>,
@@ -593,11 +508,7 @@ pub struct KeyBindings {
   pub previous_page: Key,
   pub jump_to_start: Key,
   pub jump_to_end: Key,
-  pub jump_to_album: Key,
-  pub jump_to_artist_album: Key,
-  pub jump_to_context: Key,
   pub manage_devices: Key,
-  pub reconnect_native_streaming: Key,
   pub decrease_volume: Key,
   pub increase_volume: Key,
   pub toggle_playback: Key,
@@ -612,7 +523,6 @@ pub struct KeyBindings {
   pub search: Key,
   pub submit: Key,
   pub copy_song_url: Key,
-  pub copy_album_url: Key,
   pub audio_analysis: Key,
   pub lyrics_view: Key,
   pub miniplayer_view: Key,
@@ -622,9 +532,6 @@ pub struct KeyBindings {
   pub remove_from_queue: Key,
   pub open_settings: Key,
   pub save_settings: Key,
-  pub listening_party: Key,
-  pub like_track: Key,
-  pub pin_playlist: Key,
   pub generate_recap: Key,
   pub detach_pane: Key,
   pub close_pane: Key,
@@ -655,7 +562,6 @@ pub struct BehaviorConfigString {
   pub banner_gradient: Option<bool>,
   pub show_loading_indicator: Option<bool>,
   pub enforce_wide_search_bar: Option<bool>,
-  pub group_folders_first: Option<bool>,
   pub disable_mouse_inputs: Option<bool>,
   pub enable_discord_rpc: Option<bool>,
   pub discord_rpc_client_id: Option<String>,
@@ -664,7 +570,6 @@ pub struct BehaviorConfigString {
   pub announcement_feed_url: Option<String>,
   pub enable_monthly_recap_prompt: Option<bool>,
   pub now_playing_panel_on_startup: Option<bool>,
-  pub pin_community_playlist: Option<bool>,
   pub liked_icon: Option<String>,
   pub shuffle_icon: Option<String>,
   pub repeat_track_icon: Option<String>,
@@ -675,7 +580,6 @@ pub struct BehaviorConfigString {
   pub visualizer_style: Option<VisualizerStyle>,
   pub player_bar_visualizer: Option<PlayerBarVisualizer>,
   pub relay_server_url: Option<String>,
-  pub stop_after_current_track: Option<bool>,
   pub startup_behavior: Option<StartupBehavior>,
   #[cfg(feature = "art-decode")]
   pub draw_cover_art: Option<bool>,
@@ -696,12 +600,6 @@ pub struct BehaviorConfigString {
   pub keepawake_enabled: Option<bool>,
   pub enable_media_keys: Option<bool>,
   pub volume_follows_system: Option<bool>,
-  pub enable_streaming: Option<bool>,
-  pub streaming_device_name: Option<String>,
-  pub streaming_bitrate: Option<u16>,
-  pub streaming_audio_cache: Option<bool>,
-  pub streaming_audio_cache_limit: Option<String>,
-  pub streaming_autoplay: Option<bool>,
   pub mix_autoplay: Option<bool>,
   pub mix_weights: Option<crate::core::mix::MixWeights>,
   pub crossfeed_enabled: Option<bool>,
@@ -713,17 +611,13 @@ pub struct BehaviorConfigString {
   /// The browser yt-dlp reads sign-ins from, as `--cookies-from-browser` takes it; empty turns it off.
   pub cookies_from_browser: Option<String>,
   pub offline_dir: Option<String>,
-  pub playback_engine: Option<PlaybackEngine>,
-  // --- Phase 2: icons / glyphs / labels (defaults = today's glyphs) ---
+  // --- icons, glyphs and labels ---
   pub gauge_filled_icon: Option<String>,
   pub gauge_unfilled_icon: Option<String>,
   pub active_source_icon: Option<String>,
-  pub episode_played_icon: Option<String>,
-  pub sort_ascending_icon: Option<String>,
-  pub sort_descending_icon: Option<String>,
   pub list_highlight_icon: Option<String>,
   pub playbar_control_labels: Option<HashMap<String, String>>,
-  // --- Phase 3: behavior constants / startup / sort ---
+  // --- behavior constants and startup ---
   pub status_message_ttl_percent: Option<u16>,
   /// How a track's web page opens. Absent in configs written before the presets, which
   /// load a non-empty `web_open_command` as `custom`.
@@ -734,15 +628,9 @@ pub struct BehaviorConfigString {
   pub web_open_browser: Option<String>,
   /// The program that opens a track page as `<program> <site> <url>`; empty opens the system browser.
   pub web_open_command: Option<String>,
-  pub playback_poll_seconds: Option<u64>,
   pub table_scroll_padding: Option<u16>,
-  pub like_animation_frames: Option<u8>,
   pub startup_route: Option<String>,
-  pub default_sort_playlist_tracks: Option<String>,
-  pub default_sort_saved_albums: Option<String>,
-  pub default_sort_saved_artists: Option<String>,
-  pub default_sort_recently_played: Option<String>,
-  // --- Phase 6: layout arrangement ---
+  // --- layout arrangement ---
   pub sidebar_position: Option<String>,
   pub playbar_position: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -772,7 +660,6 @@ pub struct BehaviorConfig {
   pub banner_gradient: bool,
   pub show_loading_indicator: bool,
   pub enforce_wide_search_bar: bool,
-  pub group_folders_first: bool,
   pub disable_mouse_inputs: bool,
   pub enable_discord_rpc: bool,
   pub discord_rpc_client_id: Option<String>,
@@ -783,9 +670,6 @@ pub struct BehaviorConfig {
   /// Open the terminal app's now playing panel (Enter on the playbar) at
   /// startup instead of leaving it closed.
   pub now_playing_panel_on_startup: bool,
-  /// Pin the public "spotatui community" playlist to the top of the Spotify
-  /// playlists sidebar.
-  pub pin_community_playlist: bool,
   pub liked_icon: String,
   pub shuffle_icon: String,
   pub repeat_track_icon: String,
@@ -796,7 +680,6 @@ pub struct BehaviorConfig {
   pub visualizer_style: VisualizerStyle,
   pub player_bar_visualizer: PlayerBarVisualizer,
   pub relay_server_url: String,
-  pub stop_after_current_track: bool,
   pub startup_behavior: StartupBehavior,
   #[cfg(feature = "art-decode")]
   pub draw_cover_art: bool,
@@ -830,19 +713,6 @@ pub struct BehaviorConfig {
   pub enable_media_keys: bool,
   /// Use the default sink's system volume as the volume (Linux, through `wpctl`).
   pub volume_follows_system: bool,
-  /// Register spotatui as a Spotify Connect device and play through librespot.
-  pub enable_streaming: bool,
-  /// The Connect device name other Spotify apps show.
-  pub streaming_device_name: String,
-  /// Native streaming bitrate in kbps: 96, 160 or 320.
-  pub streaming_bitrate: u16,
-  /// Keep played audio in the cache directory.
-  pub streaming_audio_cache: bool,
-  /// Maximum size of the native streaming audio cache, e.g. "1G". Empty or "0" means unlimited.
-  pub streaming_audio_cache_limit: String,
-  /// Play related songs when a list ends. Spotify keeps this per device,
-  /// so librespot cannot read it from the account.
-  pub streaming_autoplay: bool,
   /// Keep playing when the native queue runs out: fetch a mix of related
   /// tracks from the recent listens. Off by default.
   pub mix_autoplay: bool,
@@ -874,20 +744,15 @@ pub struct BehaviorConfig {
   pub cookies_from_browser: String,
   /// Folder that keeps the offline copies of playlists. A leading `~` is the home directory.
   pub offline_dir: String,
-  /// What plays behind the Native Streaming device; a change in Settings switches at once.
-  pub playback_engine: PlaybackEngine,
-  // --- Phase 2: icons / glyphs / labels ---
+  // --- icons, glyphs and labels ---
   pub gauge_filled_icon: String,
   pub gauge_unfilled_icon: String,
   pub active_source_icon: String,
-  pub episode_played_icon: String,
-  pub sort_ascending_icon: String,
-  pub sort_descending_icon: String,
   pub list_highlight_icon: String,
   /// Optional override of playbar control button labels, keyed by
   /// `prev`/`play_pause`/`next`/`shuffle`/`repeat`/`like`/`vol_down`/`vol_up`.
   pub playbar_control_labels: HashMap<String, String>,
-  // --- Phase 3: behavior constants / startup / sort ---
+  // --- behavior constants and startup ---
   pub status_message_ttl_percent: u16,
   /// How a track's web page opens (see [`WebOpen`]).
   pub web_open: WebOpen,
@@ -897,15 +762,9 @@ pub struct BehaviorConfig {
   pub web_open_browser: String,
   /// The program that opens a track page as `<program> <site> <url>`; empty opens the system browser.
   pub web_open_command: String,
-  pub playback_poll_seconds: u64,
   pub table_scroll_padding: u16,
-  pub like_animation_frames: u8,
   pub startup_route: String,
-  pub default_sort_playlist_tracks: String,
-  pub default_sort_saved_albums: String,
-  pub default_sort_saved_artists: String,
-  pub default_sort_recently_played: String,
-  // --- Phase 6: layout arrangement ---
+  // --- layout arrangement ---
   pub sidebar_position: String,
   pub playbar_position: String,
   /// User-configured initial pane-size defaults. They seed `state.yml` only
@@ -923,17 +782,14 @@ impl BehaviorConfig {
   // `Modifier` type, which core no longer names).
 }
 
-// ===== Phase 4: format templates =====
+// ===== format templates =====
 
 /// Placeholder keys available to every format template, in index order.
-pub const FORMAT_KEYS: &[&str] = &[
-  "state", "device", "source", "queue", "shuffle", "repeat", "volume", "party",
-];
+pub const FORMAT_KEYS: &[&str] = &["state", "source", "queue", "shuffle", "repeat", "volume"];
 
 /// On-disk format config: all templates optional, defaulting to today's output.
 #[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FormatConfigString {
-  pub playbar_status: Option<String>,
   pub playbar_status_source: Option<String>,
   pub window_title: Option<String>,
 }
@@ -942,9 +798,7 @@ pub struct FormatConfigString {
 /// byte-for-byte.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FormatConfig {
-  /// Spotify playbar title: `"{state} ({device} | Shuffle: {shuffle} | Repeat: {repeat} | Volume: {volume}%){party}"`
-  pub playbar_status: Template,
-  /// Local-source playbar title: `"{state} ({source}{queue}{shuffle}{repeat} | Volume: {volume}%)"`.
+  /// Playbar title: `"{state} ({source}{queue}{shuffle}{repeat} | Volume: {volume}%)"`.
   /// The `{shuffle}` / `{repeat}` placeholders carry their own ` | Label: value`
   /// prefix (like `{artist}` in the window title) and render empty for sources
   /// without the controls (internet radio, native queue slots), so their labels
@@ -955,9 +809,6 @@ pub struct FormatConfig {
 }
 
 impl FormatConfig {
-  /// Today's hardcoded Spotify playbar format string.
-  pub const DEFAULT_PLAYBAR_STATUS: &'static str =
-    "{state} ({device} | Shuffle: {shuffle} | Repeat: {repeat} | Volume: {volume}%){party}";
   /// Today's hardcoded local-source playbar format string. `{shuffle}` and
   /// `{repeat}` include their own ` | Label: value` prefix so they can render
   /// empty (hiding the whole segment) for sources without those controls.
@@ -973,8 +824,6 @@ impl FormatConfig {
 
   pub fn default_templates() -> Self {
     Self {
-      playbar_status: Template::parse(Self::DEFAULT_PLAYBAR_STATUS, FORMAT_KEYS)
-        .expect("default playbar_status template must parse"),
       playbar_status_source: Template::parse(Self::DEFAULT_PLAYBAR_STATUS_SOURCE, FORMAT_KEYS)
         .expect("default playbar_status_source template must parse"),
       window_title: Template::parse(Self::DEFAULT_WINDOW_TITLE, Self::WINDOW_TITLE_KEYS)
@@ -1059,7 +908,7 @@ fn field_names<T: serde::de::DeserializeOwned>() -> &'static [&'static str] {
   fields.get()
 }
 
-// ===== Phase 5: table columns =====
+// ===== table columns =====
 
 /// A single on-disk column spec. `header` overrides the default display text.
 /// Exactly one of `width_percent` / `width` may be set; both set (or neither
@@ -1079,11 +928,6 @@ pub struct ColumnSpec {
 #[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TablesConfigString {
   pub songs: Option<Vec<ColumnSpec>>,
-  pub album_tracks: Option<Vec<ColumnSpec>>,
-  pub albums: Option<Vec<ColumnSpec>>,
-  pub podcasts: Option<Vec<ColumnSpec>>,
-  pub episodes: Option<Vec<ColumnSpec>>,
-  pub recently_played: Option<Vec<ColumnSpec>>,
 }
 
 /// Validated (but not yet render-bound) per-table column lists. Defaults are
@@ -1093,11 +937,6 @@ pub struct TablesConfigString {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct TablesConfig {
   pub songs: Vec<ColumnSpec>,
-  pub album_tracks: Vec<ColumnSpec>,
-  pub albums: Vec<ColumnSpec>,
-  pub podcasts: Vec<ColumnSpec>,
-  pub episodes: Vec<ColumnSpec>,
-  pub recently_played: Vec<ColumnSpec>,
 }
 
 #[derive(Clone)]
@@ -1112,13 +951,9 @@ pub struct UserConfig {
   pub path_to_config: Option<UserConfigPaths>,
   /// Keybindings for plugin commands: key -> command name.
   pub plugin_command_keys: HashMap<Key, String>,
-  /// Whether the config named `reconnect_native_streaming` itself. The F8
-  /// default must yield to bindings that predate it (see `load_keybindings`);
-  /// an explicitly configured key must not be moved.
-  reconnect_key_explicit: bool,
-  /// Parsed format templates (Phase 4).
+  /// Parsed format templates
   pub format: FormatConfig,
-  /// Resolved per-table column layouts (Phase 5).
+  /// Resolved per-table column layouts
   pub tables: TablesConfig,
 }
 
@@ -1146,7 +981,6 @@ impl UserConfig {
         previous_page: Key::Ctrl('u'),
         jump_to_start: Key::Ctrl('a'),
         jump_to_end: Key::Ctrl('e'),
-        jump_to_album: Key::Char('a'),
         // Ctrl+O for "only new". The readline-ish keys the DJ prompt implements
         // (Ctrl+A/B/D/E/F/H/U) are all spoken for, and this has to work while the
         // prompt has focus.
@@ -1155,10 +989,7 @@ impl UserConfig {
         // `down_event` for every list in the app, and Ctrl+K / Ctrl+W kill a line in
         // the search input. Needs a modifier at all because the DJ prompt takes
         // every bare character.
-        jump_to_artist_album: Key::Char('A'),
-        jump_to_context: Key::Char('o'),
         manage_devices: Key::Char('d'),
-        reconnect_native_streaming: Key::F8,
         decrease_volume: Key::Char('-'),
         increase_volume: Key::Char('+'),
         toggle_playback: Key::Char(' '),
@@ -1173,7 +1004,6 @@ impl UserConfig {
         search: Key::Char('/'),
         submit: Key::Enter,
         copy_song_url: Key::Char('c'),
-        copy_album_url: Key::Char('C'),
         audio_analysis: Key::Char('v'),
         lyrics_view: Key::Char('B'),
         miniplayer_view: Key::Char('T'),
@@ -1189,9 +1019,6 @@ impl UserConfig {
           Key::Alt(',')
         },
         save_settings: Key::Alt('s'),
-        listening_party: Key::Ctrl('p'),
-        like_track: Key::Char('F'),
-        pin_playlist: Key::Char('t'),
         generate_recap: Key::Unknown,
         detach_pane: Key::Alt('d'),
         close_pane: Key::Alt('x'),
@@ -1209,7 +1036,6 @@ impl UserConfig {
         reset_panes: Key::Alt('0'),
       },
       plugin_command_keys: HashMap::new(),
-      reconnect_key_explicit: false,
       behavior: BehaviorConfig {
         language: crate::core::i18n::Language::Auto,
         seek_milliseconds: 5 * 1000,
@@ -1221,7 +1047,6 @@ impl UserConfig {
         banner_gradient: true,
         show_loading_indicator: true,
         enforce_wide_search_bar: false,
-        group_folders_first: false,
         disable_mouse_inputs: false,
         enable_discord_rpc: true,
         discord_rpc_client_id: None,
@@ -1230,7 +1055,6 @@ impl UserConfig {
         announcement_feed_url: None,
         enable_monthly_recap_prompt: true,
         now_playing_panel_on_startup: false,
-        pin_community_playlist: true,
         liked_icon: "♥".to_string(),
         shuffle_icon: "🔀".to_string(),
         repeat_track_icon: "🔂".to_string(),
@@ -1241,7 +1065,6 @@ impl UserConfig {
         visualizer_style: VisualizerStyle::default(),
         player_bar_visualizer: PlayerBarVisualizer::default(),
         relay_server_url: "wss://spotatui-party.spotatui.workers.dev/ws".to_string(),
-        stop_after_current_track: false,
         startup_behavior: StartupBehavior::Continue,
         #[cfg(feature = "art-decode")]
         draw_cover_art: true,
@@ -1266,12 +1089,6 @@ impl UserConfig {
         keepawake_enabled: true,
         enable_media_keys: true,
         volume_follows_system: cfg!(target_os = "linux"),
-        enable_streaming: false,
-        streaming_device_name: default_device_name(),
-        streaming_bitrate: STREAMING_BITRATE_DEFAULT,
-        streaming_audio_cache: false,
-        streaming_audio_cache_limit: String::new(),
-        streaming_autoplay: true,
         mix_autoplay: false,
         mix_weights: crate::core::mix::MixWeights::default(),
         crossfeed_enabled: false,
@@ -1281,31 +1098,21 @@ impl UserConfig {
         credential_command: "webtoken get".to_string(),
         cookies_from_browser: String::new(),
         offline_dir: crate::core::cross_playlists::offline::DEFAULT_OFFLINE_DIR.to_string(),
-        playback_engine: PlaybackEngine::Librespot,
-        // --- Phase 2: icons / glyphs / labels (defaults = today's glyphs) ---
+        // --- icons, glyphs and labels ---
         gauge_filled_icon: "⣿".to_string(),
         gauge_unfilled_icon: "⣉".to_string(),
         active_source_icon: "●".to_string(),
-        episode_played_icon: "✔".to_string(),
-        sort_ascending_icon: "↑".to_string(),
-        sort_descending_icon: "↓".to_string(),
         list_highlight_icon: "▶".to_string(),
         playbar_control_labels: HashMap::new(),
-        // --- Phase 3: behavior constants / startup / sort ---
+        // --- behavior constants and startup ---
         status_message_ttl_percent: 100,
         web_open: WebOpen::System,
         web_open_profile: String::new(),
         web_open_browser: "chromium".to_string(),
         web_open_command: String::new(),
-        playback_poll_seconds: 5,
         table_scroll_padding: 5,
-        like_animation_frames: 10,
         startup_route: "home".to_string(),
-        default_sort_playlist_tracks: "default".to_string(),
-        default_sort_saved_albums: "default".to_string(),
-        default_sort_saved_artists: "default".to_string(),
-        default_sort_recently_played: "default".to_string(),
-        // --- Phase 6: layout arrangement ---
+        // --- layout arrangement ---
         sidebar_position: "left".to_string(),
         playbar_position: "bottom".to_string(),
         sidebar_width_percent: None,
@@ -1315,7 +1122,7 @@ impl UserConfig {
         small_terminal_height: 45,
       },
       path_to_config: None,
-      // Phase 4 / 5: parsed templates + resolved columns default to today's
+      // Parsed templates + resolved columns default to today's
       // built-in output (empty TablesConfig == built-in default columns).
       format: FormatConfig::default_templates(),
       tables: TablesConfig::default(),
@@ -1333,8 +1140,6 @@ impl UserConfig {
   }
 
   pub fn load_keybindings(&mut self, keybindings: KeyBindingsString) -> Result<()> {
-    // Set below, only once a reconnect value actually parses.
-    self.reconnect_key_explicit = false;
     macro_rules! to_keys {
       ($name: ident) => {
         if let Some(key_string) = keybindings.$name {
@@ -1361,22 +1166,7 @@ impl UserConfig {
     to_keys!(previous_page);
     to_keys!(jump_to_start);
     to_keys!(jump_to_end);
-    to_keys!(jump_to_album);
-    to_keys!(jump_to_artist_album);
-    to_keys!(jump_to_context);
     to_keys!(manage_devices);
-    // Not `to_keys!`: explicit only once a value is applied.
-    if let Some(key_string) = keybindings.reconnect_native_streaming {
-      match parse_key(key_string) {
-        Ok(key) => {
-          self.keys.reconnect_native_streaming = key;
-          self.reconnect_key_explicit = true;
-        }
-        Err(e) => {
-          log::warn!("[config] keybindings.reconnect_native_streaming: {e}; keeping the default")
-        }
-      }
-    }
     to_keys!(decrease_volume);
     to_keys!(increase_volume);
     to_keys!(toggle_playback);
@@ -1391,7 +1181,6 @@ impl UserConfig {
     to_keys!(search);
     to_keys!(submit);
     to_keys!(copy_song_url);
-    to_keys!(copy_album_url);
     to_keys!(audio_analysis);
     to_keys!(lyrics_view);
     to_keys!(miniplayer_view);
@@ -1401,9 +1190,6 @@ impl UserConfig {
     to_keys!(remove_from_queue);
     to_keys!(open_settings);
     to_keys!(save_settings);
-    to_keys!(listening_party);
-    to_keys!(like_track);
-    to_keys!(pin_playlist);
     to_keys!(generate_recap);
     to_keys!(detach_pane);
     to_keys!(close_pane);
@@ -1419,35 +1205,6 @@ impl UserConfig {
     to_keys!(grow_pane);
     to_keys!(shrink_pane);
     to_keys!(reset_panes);
-
-    // The reconnect default is F8, a key an older config may already bind
-    // (help is the obvious one). Handler order would silently shadow that
-    // binding, so a defaulted reconnect key yields to an unused function
-    // key instead; an explicitly configured reconnect key is left alone.
-    // No free function key: disable rather than shadow the older binding.
-    if !self.reconnect_key_explicit && self.keys.reconnect_native_streaming == Key::F8 {
-      let named = self.named_action_keys();
-      if named.iter().filter(|key| **key == Key::F8).count() > 1 {
-        match Self::reconnect_fallback_key(&named) {
-          Some(fallback) => {
-            log::warn!(
-              "[config] keybindings.reconnect_native_streaming: f8 is already bound; \
-               using {} for native streaming reconnect",
-              key_to_config_string(&fallback)
-            );
-            self.keys.reconnect_native_streaming = fallback;
-          }
-          None => {
-            log::warn!(
-              "[config] keybindings.reconnect_native_streaming: f8 is already bound and no \
-               function key is free; disabling native streaming reconnect \
-               (bind reconnect_native_streaming to re-enable it)"
-            );
-            self.keys.reconnect_native_streaming = Key::Unknown;
-          }
-        }
-      }
-    }
 
     Ok(())
   }
@@ -1613,10 +1370,6 @@ impl UserConfig {
       self.behavior.enforce_wide_search_bar = wide_search_bar;
     }
 
-    if let Some(group_folders_first) = behavior_config.group_folders_first {
-      self.behavior.group_folders_first = group_folders_first;
-    }
-
     if let Some(liked_icon) = behavior_config.liked_icon {
       self.behavior.liked_icon = liked_icon;
     }
@@ -1665,10 +1418,6 @@ impl UserConfig {
       self.behavior.now_playing_panel_on_startup = now_playing_panel_on_startup;
     }
 
-    if let Some(pin_community_playlist) = behavior_config.pin_community_playlist {
-      self.behavior.pin_community_playlist = pin_community_playlist;
-    }
-
     if let Some(announcement_feed_url) = behavior_config.announcement_feed_url {
       let trimmed = announcement_feed_url.trim();
       self.behavior.announcement_feed_url = if trimmed.is_empty() {
@@ -1705,9 +1454,6 @@ impl UserConfig {
       } else {
         self.behavior.sync_token = Some(trimmed.to_string());
       }
-    }
-    if let Some(stop_after_current_track) = behavior_config.stop_after_current_track {
-      self.behavior.stop_after_current_track = stop_after_current_track;
     }
 
     if let Some(sidebar_width_percent) = behavior_config.sidebar_width_percent {
@@ -1774,38 +1520,6 @@ impl UserConfig {
     if let Some(volume_follows_system) = behavior_config.volume_follows_system {
       self.behavior.volume_follows_system = volume_follows_system;
     }
-    if let Some(enable_streaming) = behavior_config.enable_streaming {
-      // A phone always runs the player and has no row to turn it back on.
-      self.behavior.enable_streaming =
-        enable_streaming || cfg!(any(target_os = "android", target_os = "ios"));
-    }
-    if let Some(name) = behavior_config.streaming_device_name {
-      let name = name.trim();
-      if !name.is_empty() {
-        self.behavior.streaming_device_name = name.to_string();
-      }
-    }
-    if let Some(bitrate) = behavior_config.streaming_bitrate {
-      self.behavior.streaming_bitrate = streaming_bitrate_or_default(bitrate);
-    }
-    if let Some(audio_cache) = behavior_config.streaming_audio_cache {
-      self.behavior.streaming_audio_cache = audio_cache;
-    }
-    if let Some(limit) = behavior_config.streaming_audio_cache_limit {
-      // Invalid values warn and fall back to unlimited, like most settings.
-      self.behavior.streaming_audio_cache_limit = match parse_audio_cache_limit(&limit) {
-        Ok(_) => limit.trim().to_string(),
-        Err(e) => {
-          log::warn!(
-            "[config] behavior.streaming_audio_cache_limit: {e}; using no cache size limit"
-          );
-          String::new()
-        }
-      };
-    }
-    if let Some(autoplay) = behavior_config.streaming_autoplay {
-      self.behavior.streaming_autoplay = autoplay;
-    }
     if let Some(mix_autoplay) = behavior_config.mix_autoplay {
       self.behavior.mix_autoplay = mix_autoplay;
     }
@@ -1843,10 +1557,7 @@ impl UserConfig {
     if let Some(offline_dir) = trim_to_none(behavior_config.offline_dir) {
       self.behavior.offline_dir = offline_dir;
     }
-    if let Some(playback_engine) = behavior_config.playback_engine {
-      self.behavior.playback_engine = playback_engine;
-    }
-    // ===== Phase 2: icons / glyphs / labels =====
+    // ===== icons, glyphs and labels =====
     // Width-restricted glyphs (column math depends on them) are validated to
     // exactly one terminal column; free-form labels are accepted as-is.
     // A bad glyph degrades to the built-in default with a warning rather than
@@ -1899,25 +1610,6 @@ impl UserConfig {
         self.behavior.list_highlight_icon = icon;
       }
     }
-    // episode_played_icon renders in a width-2 "played" column (tables.rs),
-    // so it must be exactly one column wide (the leading space is added at
-    // the call site).
-    load_width1_icon(
-      &mut self.behavior.episode_played_icon,
-      behavior_config.episode_played_icon,
-      "episode_played_icon",
-    );
-    // sort direction icons render in a width-1 column.
-    load_width1_icon(
-      &mut self.behavior.sort_ascending_icon,
-      behavior_config.sort_ascending_icon,
-      "sort_ascending_icon",
-    );
-    load_width1_icon(
-      &mut self.behavior.sort_descending_icon,
-      behavior_config.sort_descending_icon,
-      "sort_descending_icon",
-    );
     // playbar control labels: free-form strings keyed by control id. Keep only
     // the known keys so typos don't silently no-op; empty values are dropped
     // (falling back to the built-in label).
@@ -1952,7 +1644,7 @@ impl UserConfig {
       self.behavior.playbar_control_labels = kept;
     }
 
-    // ===== Phase 3: behavior constants / startup / sort =====
+    // ===== behavior constants and startup =====
     if let Some(pct) = behavior_config.status_message_ttl_percent {
       self.behavior.status_message_ttl_percent = pct.clamp(10, 1000);
     }
@@ -1971,24 +1663,8 @@ impl UserConfig {
     if let Some(browser) = trim_to_none(behavior_config.web_open_browser) {
       self.behavior.web_open_browser = browser;
     }
-    if let Some(secs) = behavior_config.playback_poll_seconds {
-      if secs < 1 {
-        return Err(anyhow!(
-          "playback_poll_seconds must be at least 1, is {secs}"
-        ));
-      }
-      self.behavior.playback_poll_seconds = secs;
-    }
     if let Some(padding) = behavior_config.table_scroll_padding {
       self.behavior.table_scroll_padding = padding;
-    }
-    if let Some(frames) = behavior_config.like_animation_frames {
-      if frames < 1 {
-        return Err(anyhow!(
-          "like_animation_frames must be at least 1, is {frames}"
-        ));
-      }
-      self.behavior.like_animation_frames = frames;
     }
     if let Some(route) = behavior_config.startup_route {
       let route = route.trim().to_string();
@@ -1999,50 +1675,7 @@ impl UserConfig {
         self.behavior.startup_route = route;
       }
     }
-    // Per-context default sort: "<field>" or "<field>:desc". Validate against
-    // the context's available fields; a typo degrades to the default order
-    // with a warning rather than failing config load.
-    let load_sort_default = |dest: &mut String,
-                             value: Option<String>,
-                             ctx: crate::core::sort::SortContext,
-                             field: &str| {
-      if let Some(spec) = value {
-        let spec = spec.trim().to_string();
-        if spec.is_empty() {
-          return;
-        }
-        match crate::core::sort::SortState::parse(&spec, ctx) {
-          Ok(_) => *dest = spec,
-          Err(e) => log::warn!("[config] {field}: {e}; using default sort"),
-        }
-      }
-    };
-    load_sort_default(
-      &mut self.behavior.default_sort_playlist_tracks,
-      behavior_config.default_sort_playlist_tracks,
-      crate::core::sort::SortContext::PlaylistTracks,
-      "default_sort_playlist_tracks",
-    );
-    load_sort_default(
-      &mut self.behavior.default_sort_saved_albums,
-      behavior_config.default_sort_saved_albums,
-      crate::core::sort::SortContext::SavedAlbums,
-      "default_sort_saved_albums",
-    );
-    load_sort_default(
-      &mut self.behavior.default_sort_saved_artists,
-      behavior_config.default_sort_saved_artists,
-      crate::core::sort::SortContext::SavedArtists,
-      "default_sort_saved_artists",
-    );
-    load_sort_default(
-      &mut self.behavior.default_sort_recently_played,
-      behavior_config.default_sort_recently_played,
-      crate::core::sort::SortContext::RecentlyPlayed,
-      "default_sort_recently_played",
-    );
-
-    // ===== Phase 6: layout arrangement =====
+    // ===== layout arrangement =====
     if let Some(pos) = behavior_config.sidebar_position {
       let pos = pos.trim().to_string();
       match pos.as_str() {
@@ -2070,25 +1703,6 @@ impl UserConfig {
     Ok(())
   }
 
-  /// The first function key not in `taken`, for a displaced reconnect default.
-  fn reconnect_fallback_key(taken: &[Key]) -> Option<Key> {
-    [
-      Key::F9,
-      Key::F10,
-      Key::F11,
-      Key::F12,
-      Key::F7,
-      Key::F6,
-      Key::F5,
-      Key::F4,
-      Key::F3,
-      Key::F2,
-      Key::F1,
-    ]
-    .into_iter()
-    .find(|candidate| !taken.contains(candidate))
-  }
-
   fn named_action_keys(&self) -> Vec<Key> {
     let k = &self.keys;
     vec![
@@ -2101,11 +1715,7 @@ impl UserConfig {
       k.previous_page,
       k.jump_to_start,
       k.jump_to_end,
-      k.jump_to_album,
-      k.jump_to_artist_album,
-      k.jump_to_context,
       k.manage_devices,
-      k.reconnect_native_streaming,
       k.decrease_volume,
       k.increase_volume,
       k.toggle_playback,
@@ -2120,7 +1730,6 @@ impl UserConfig {
       k.search,
       k.submit,
       k.copy_song_url,
-      k.copy_album_url,
       k.audio_analysis,
       k.lyrics_view,
       k.miniplayer_view,
@@ -2130,9 +1739,6 @@ impl UserConfig {
       k.remove_from_queue,
       k.open_settings,
       k.save_settings,
-      k.listening_party,
-      k.like_track,
-      k.pin_playlist,
       k.generate_recap,
       k.detach_pane,
       k.close_pane,
@@ -2152,7 +1758,7 @@ impl UserConfig {
   }
 
   pub fn load_plugin_commands(&mut self, entries: HashMap<String, String>) {
-    let mut named_keys = self.named_action_keys();
+    let named_keys = self.named_action_keys();
     let mut result: HashMap<Key, String> = HashMap::new();
     for (cmd_name, key_str) in entries {
       let key = match parse_key(key_str.clone()) {
@@ -2169,46 +1775,10 @@ impl UserConfig {
         continue;
       }
       if named_keys.contains(&key) {
-        // A plugin predating the reconnect default keeps its key: only a
-        // defaulted (never an explicitly configured) reconnect key, and
-        // only when it is the sole named holder, yields.
-        let yield_reconnect = !self.reconnect_key_explicit
-          && key == self.keys.reconnect_native_streaming
-          && named_keys.iter().filter(|k| **k == key).count() == 1;
-        let mut taken = named_keys.clone();
-        taken.extend(result.keys().copied());
-        match yield_reconnect
-          .then(|| Self::reconnect_fallback_key(&taken))
-          .flatten()
-        {
-          Some(fallback) => {
-            log::warn!(
-              "[config] plugin_commands: '{cmd_name}' keeps '{key_str}'; \
-               using {} for native streaming reconnect",
-              key_to_config_string(&fallback)
-            );
-            self.keys.reconnect_native_streaming = fallback;
-            if let Some(slot) = named_keys.iter_mut().find(|k| **k == key) {
-              *slot = fallback;
-            }
-          }
-          None if yield_reconnect => {
-            log::warn!(
-              "[config] plugin_commands: '{cmd_name}' keeps '{key_str}'; disabling native \
-               streaming reconnect (no function key is free)"
-            );
-            self.keys.reconnect_native_streaming = Key::Unknown;
-            if let Some(slot) = named_keys.iter_mut().find(|k| **k == key) {
-              *slot = Key::Unknown;
-            }
-          }
-          None => {
-            log::warn!(
-              "[config] plugin_commands: skipping '{cmd_name}': key '{key_str}' collides with a named action"
-            );
-            continue;
-          }
-        }
+        log::warn!(
+          "[config] plugin_commands: skipping '{cmd_name}': key '{key_str}' collides with a named action"
+        );
+        continue;
       }
       result.insert(key, cmd_name);
     }
@@ -2264,17 +1834,11 @@ impl UserConfig {
     }
   }
 
-  /// Validate and apply format templates (Phase 4). Each template is parsed
+  /// Validate and apply format templates. Each template is parsed
   /// against `FORMAT_KEYS` (or the window-title subset); a parse error
   /// degrades that template to the built-in default with a warning listing
   /// the valid keys, so a typo never blocks app launch.
   pub fn load_formatconfig(&mut self, format: FormatConfigString) {
-    if let Some(s) = format.playbar_status {
-      match Template::parse(s.trim(), FORMAT_KEYS) {
-        Ok(t) => self.format.playbar_status = t,
-        Err(e) => log::warn!("[config] format.playbar_status: {e}; using default"),
-      }
-    }
     if let Some(s) = format.playbar_status_source {
       match Template::parse(s.trim(), FORMAT_KEYS) {
         Ok(t) => self.format.playbar_status_source = t,
@@ -2289,28 +1853,20 @@ impl UserConfig {
     }
   }
 
-  /// Validate and apply table column specs (Phase 5). Unknown / duplicate
+  /// Validate and apply table column specs. Unknown / duplicate
   /// ids, empty lists, or both-widths-set degrade that table to its built-in
   /// default columns with a warning listing valid ids, so a typo never
   /// blocks app launch.
   pub fn load_tablesconfig(&mut self, tables: TablesConfigString) {
     // Each table is validated against its registry of valid column ids (kept
     // in the rendering layer). Empty specs are dropped (== built-in defaults).
-    let load = |table: &'static str, specs: Option<Vec<ColumnSpec>>| -> Vec<ColumnSpec> {
-      match resolve_table_specs(table, specs) {
-        Ok(specs) => specs,
-        Err(e) => {
-          log::warn!("[config] {e}; using default columns");
-          Vec::new()
-        }
+    self.tables.songs = match resolve_table_specs("songs", tables.songs) {
+      Ok(specs) => specs,
+      Err(e) => {
+        log::warn!("[config] {e}; using default columns");
+        Vec::new()
       }
     };
-    self.tables.songs = load("songs", tables.songs);
-    self.tables.album_tracks = load("album_tracks", tables.album_tracks);
-    self.tables.albums = load("albums", tables.albums);
-    self.tables.podcasts = load("podcasts", tables.podcasts);
-    self.tables.episodes = load("episodes", tables.episodes);
-    self.tables.recently_played = load("recently_played", tables.recently_played);
   }
 
   /// Save the current configuration to the config file
@@ -2332,7 +1888,6 @@ impl UserConfig {
       banner_gradient: Some(self.behavior.banner_gradient),
       show_loading_indicator: Some(self.behavior.show_loading_indicator),
       enforce_wide_search_bar: Some(self.behavior.enforce_wide_search_bar),
-      group_folders_first: Some(self.behavior.group_folders_first),
       disable_mouse_inputs: Some(self.behavior.disable_mouse_inputs),
       enable_discord_rpc: Some(self.behavior.enable_discord_rpc),
       discord_rpc_client_id: self.behavior.discord_rpc_client_id.clone(),
@@ -2341,7 +1896,6 @@ impl UserConfig {
       announcement_feed_url: self.behavior.announcement_feed_url.clone(),
       enable_monthly_recap_prompt: Some(self.behavior.enable_monthly_recap_prompt),
       now_playing_panel_on_startup: Some(self.behavior.now_playing_panel_on_startup),
-      pin_community_playlist: Some(self.behavior.pin_community_playlist),
       liked_icon: Some(self.behavior.liked_icon.clone()),
       shuffle_icon: Some(self.behavior.shuffle_icon.clone()),
       repeat_track_icon: Some(self.behavior.repeat_track_icon.clone()),
@@ -2356,8 +1910,6 @@ impl UserConfig {
       credential_command: Some(self.behavior.credential_command.clone()),
       cookies_from_browser: Some(self.behavior.cookies_from_browser.clone()),
       offline_dir: Some(self.behavior.offline_dir.clone()),
-      playback_engine: Some(self.behavior.playback_engine),
-      stop_after_current_track: Some(self.behavior.stop_after_current_track),
       startup_behavior: Some(self.behavior.startup_behavior),
       player_bar_visualizer: Some(self.behavior.player_bar_visualizer),
       #[cfg(feature = "art-decode")]
@@ -2385,23 +1937,14 @@ impl UserConfig {
       keepawake_enabled: Some(self.behavior.keepawake_enabled),
       enable_media_keys: Some(self.behavior.enable_media_keys),
       volume_follows_system: Some(self.behavior.volume_follows_system),
-      enable_streaming: Some(self.behavior.enable_streaming),
-      streaming_device_name: Some(self.behavior.streaming_device_name.clone()),
-      streaming_bitrate: Some(self.behavior.streaming_bitrate),
-      streaming_audio_cache: Some(self.behavior.streaming_audio_cache),
-      streaming_audio_cache_limit: Some(self.behavior.streaming_audio_cache_limit.clone()),
-      streaming_autoplay: Some(self.behavior.streaming_autoplay),
       mix_autoplay: Some(self.behavior.mix_autoplay),
       mix_weights: Some(self.behavior.mix_weights),
-      // --- Phase 2/3/6 new fields (persist whatever the user set) ---
+      // --- icons, labels and layout (persist whatever the user set) ---
       gauge_filled_icon: Some(self.behavior.gauge_filled_icon.clone()),
       gauge_unfilled_icon: Some(self.behavior.gauge_unfilled_icon.clone()),
       crossfeed_enabled: Some(self.behavior.crossfeed_enabled),
       crossfeed_dry_run: Some(self.behavior.crossfeed_dry_run),
       active_source_icon: Some(self.behavior.active_source_icon.clone()),
-      episode_played_icon: Some(self.behavior.episode_played_icon.clone()),
-      sort_ascending_icon: Some(self.behavior.sort_ascending_icon.clone()),
-      sort_descending_icon: Some(self.behavior.sort_descending_icon.clone()),
       list_highlight_icon: Some(self.behavior.list_highlight_icon.clone()),
       playbar_control_labels: if self.behavior.playbar_control_labels.is_empty() {
         None
@@ -2413,14 +1956,8 @@ impl UserConfig {
       web_open_profile: Some(self.behavior.web_open_profile.clone()),
       web_open_browser: Some(self.behavior.web_open_browser.clone()),
       web_open_command: Some(self.behavior.web_open_command.clone()),
-      playback_poll_seconds: Some(self.behavior.playback_poll_seconds),
       table_scroll_padding: Some(self.behavior.table_scroll_padding),
-      like_animation_frames: Some(self.behavior.like_animation_frames),
       startup_route: Some(self.behavior.startup_route.clone()),
-      default_sort_playlist_tracks: Some(self.behavior.default_sort_playlist_tracks.clone()),
-      default_sort_saved_albums: Some(self.behavior.default_sort_saved_albums.clone()),
-      default_sort_saved_artists: Some(self.behavior.default_sort_saved_artists.clone()),
-      default_sort_recently_played: Some(self.behavior.default_sort_recently_played.clone()),
       sidebar_position: Some(self.behavior.sidebar_position.clone()),
       playbar_position: Some(self.behavior.playbar_position.clone()),
       sidebar_width_percent: self.behavior.sidebar_width_percent,
@@ -2444,13 +1981,8 @@ impl UserConfig {
       previous_page: Some(key_to_config_string(self.keys.previous_page)),
       jump_to_start: Some(key_to_config_string(self.keys.jump_to_start)),
       jump_to_end: Some(key_to_config_string(self.keys.jump_to_end)),
-      jump_to_album: Some(key_to_config_string(self.keys.jump_to_album)),
-      jump_to_artist_album: Some(key_to_config_string(self.keys.jump_to_artist_album)),
-      jump_to_context: Some(key_to_config_string(self.keys.jump_to_context)),
       manage_devices: Some(key_to_config_string(self.keys.manage_devices)),
       // A disabled (Unknown) binding is implicit; don't persist "unknown".
-      reconnect_native_streaming: (self.keys.reconnect_native_streaming != Key::Unknown)
-        .then(|| key_to_config_string(self.keys.reconnect_native_streaming)),
       decrease_volume: Some(key_to_config_string(self.keys.decrease_volume)),
       increase_volume: Some(key_to_config_string(self.keys.increase_volume)),
       toggle_playback: Some(key_to_config_string(self.keys.toggle_playback)),
@@ -2465,7 +1997,6 @@ impl UserConfig {
       search: Some(key_to_config_string(self.keys.search)),
       submit: Some(key_to_config_string(self.keys.submit)),
       copy_song_url: Some(key_to_config_string(self.keys.copy_song_url)),
-      copy_album_url: Some(key_to_config_string(self.keys.copy_album_url)),
       audio_analysis: Some(key_to_config_string(self.keys.audio_analysis)),
       lyrics_view: Some(key_to_config_string(self.keys.lyrics_view)),
       miniplayer_view: Some(key_to_config_string(self.keys.miniplayer_view)),
@@ -2475,9 +2006,6 @@ impl UserConfig {
       remove_from_queue: Some(key_to_config_string(self.keys.remove_from_queue)),
       open_settings: Some(key_to_config_string(self.keys.open_settings)),
       save_settings: Some(key_to_config_string(self.keys.save_settings)),
-      listening_party: Some(key_to_config_string(self.keys.listening_party)),
-      like_track: Some(key_to_config_string(self.keys.like_track)),
-      pin_playlist: Some(key_to_config_string(self.keys.pin_playlist)),
       generate_recap: Some(key_to_config_string(self.keys.generate_recap)),
       detach_pane: Some(key_to_config_string(self.keys.detach_pane)),
       close_pane: Some(key_to_config_string(self.keys.close_pane)),
@@ -2551,7 +2079,7 @@ impl UserConfig {
 
     // Serialize to a String/bytes first, then write via a private-file helper
     // (0o600 on Unix — this file can carry the Subsonic password in
-    // cleartext, so it deserves the same protection as the Spotify token
+    // cleartext, so it deserves the same protection as a password
     // cache) using a temp-file + atomic rename, so a crash mid-write can't
     // corrupt the config. Do not log `content_yml`: it may contain plaintext
     // credentials.
@@ -2566,9 +2094,6 @@ impl UserConfig {
     crate::core::auth::write_private_file_atomic(&paths.config_file_path, content_yml.as_bytes())?;
 
     Ok(())
-  }
-  pub fn padded_liked_icon(&self) -> String {
-    format!("{} ", self.behavior.liked_icon)
   }
 
   /// The configured `playing_icon` followed by a single trailing space, for
@@ -2598,12 +2123,9 @@ impl UserConfig {
 /// registry; the round-trip test guards the two staying in sync.
 pub fn valid_column_ids(table: &str) -> &'static [&'static str] {
   match table {
-    "songs" | "album_tracks" | "recently_played" => &[
+    "songs" => &[
       "liked", "index", "title", "artist", "album", "length", "year",
     ],
-    "albums" => &["title", "artist", "date", "liked"],
-    "podcasts" => &["title", "publisher"],
-    "episodes" => &["played", "date", "title", "duration"],
     _ => &[],
   }
 }
@@ -2740,38 +2262,6 @@ mod tests {
       app_config_dir.join(super::FILE_NAME)
     );
     assert!(app_config_dir.is_dir());
-  }
-
-  #[test]
-  fn the_playlist_pin_key_is_free_by_default_and_round_trips_config() {
-    use super::{KeyBindingsString, UserConfig};
-    use crate::core::input::Key;
-    let dir = tempfile::tempdir().unwrap();
-    let mut config = UserConfig::new();
-    assert_eq!(config.keys.pin_playlist, Key::Char('t'));
-    assert_eq!(
-      config
-        .named_action_keys()
-        .iter()
-        .filter(|key| **key == Key::Char('t'))
-        .count(),
-      1
-    );
-    config.path_to_config = Some(super::UserConfigPaths {
-      config_file_path: dir.path().join("config.yml"),
-    });
-    config
-      .load_keybindings(KeyBindingsString {
-        pin_playlist: Some("u".into()),
-        ..Default::default()
-      })
-      .unwrap();
-    assert_eq!(config.keys.pin_playlist, Key::Char('u'));
-    config.save_config().unwrap();
-    let saved: serde_yaml::Value =
-      serde_yaml::from_str(&std::fs::read_to_string(dir.path().join("config.yml")).unwrap())
-        .unwrap();
-    assert_eq!(saved["keybindings"]["pin_playlist"].as_str(), Some("u"));
   }
 
   #[test]
@@ -3345,129 +2835,6 @@ mod tests {
     }
   }
 
-  #[test]
-  fn audio_cache_limit_accepts_byte_counts_and_binary_units() {
-    use super::parse_audio_cache_limit;
-
-    for (value, expected) in [
-      ("1G", 1_073_741_824),
-      ("512M", 536_870_912),
-      ("10K", 10_240),
-      ("1048576", 1_048_576),
-      ("1g", 1_073_741_824),
-      ("512m", 536_870_912),
-      ("10k", 10_240),
-      (" 1G ", 1_073_741_824),
-      ("18446744073709551615", u64::MAX),
-    ] {
-      assert_eq!(
-        parse_audio_cache_limit(value),
-        Ok(Some(expected)),
-        "{value}"
-      );
-    }
-  }
-
-  #[test]
-  fn audio_cache_limit_treats_empty_and_zero_as_unlimited() {
-    use super::parse_audio_cache_limit;
-
-    for value in ["", "  ", "0", "0K", "0M", "0G", "0k", "0m", "0g"] {
-      assert_eq!(parse_audio_cache_limit(value), Ok(None), "{value:?}");
-    }
-  }
-
-  #[test]
-  fn audio_cache_limit_rejects_invalid_sizes_and_overflow() {
-    use super::parse_audio_cache_limit;
-
-    for value in [
-      "abc",
-      "1.5G",
-      "-1",
-      "+1",
-      "1T",
-      "G",
-      "1 G",
-      "18446744073709551616",
-      "18446744073709551615G",
-    ] {
-      assert!(parse_audio_cache_limit(value).is_err(), "{value}");
-    }
-  }
-
-  #[test]
-  fn audio_cache_limit_loads_and_round_trips() {
-    use super::{BehaviorConfigString, UserConfig, UserConfigPaths, UserConfigString};
-
-    let mut config = UserConfig::new();
-    assert!(config.behavior.streaming_audio_cache_limit.is_empty());
-    let behavior: BehaviorConfigString =
-      serde_yaml::from_str("streaming_audio_cache: true\nstreaming_audio_cache_limit: 1G\n")
-        .unwrap();
-    config.load_behaviorconfig(behavior).unwrap();
-    assert!(config.behavior.streaming_audio_cache);
-    assert_eq!(config.behavior.streaming_audio_cache_limit, "1G");
-
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("config.yml");
-    config.path_to_config = Some(UserConfigPaths {
-      config_file_path: path.clone(),
-    });
-    config.save_config().unwrap();
-    let saved: UserConfigString =
-      serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    assert_eq!(
-      saved
-        .behavior
-        .unwrap()
-        .streaming_audio_cache_limit
-        .as_deref(),
-      Some("1G")
-    );
-
-    let behavior: BehaviorConfigString =
-      serde_yaml::from_str("streaming_audio_cache_limit: ' 512M '\n").unwrap();
-    config.load_behaviorconfig(behavior).unwrap();
-    assert_eq!(config.behavior.streaming_audio_cache_limit, "512M");
-  }
-
-  #[test]
-  fn invalid_audio_cache_limit_warns_and_falls_back_to_unlimited() {
-    use super::{BehaviorConfigString, UserConfig};
-
-    let mut config = UserConfig::new();
-    let behavior: BehaviorConfigString =
-      serde_yaml::from_str("streaming_audio_cache_limit: 1G").unwrap();
-    config.load_behaviorconfig(behavior).unwrap();
-    assert_eq!(config.behavior.streaming_audio_cache_limit, "1G");
-
-    for cache_enabled in [false, true] {
-      for invalid in ["abc", "18446744073709551616"] {
-        let behavior: BehaviorConfigString = serde_yaml::from_str(&format!(
-          "streaming_audio_cache: {cache_enabled}\nstreaming_audio_cache_limit: {invalid}\n"
-        ))
-        .unwrap();
-        config.load_behaviorconfig(behavior).unwrap();
-        assert!(config.behavior.streaming_audio_cache_limit.is_empty());
-
-        // Reloading a valid value afterwards stores it again.
-        let behavior: BehaviorConfigString =
-          serde_yaml::from_str("streaming_audio_cache_limit: 512M").unwrap();
-        config.load_behaviorconfig(behavior).unwrap();
-        assert_eq!(config.behavior.streaming_audio_cache_limit, "512M");
-
-        let behavior: BehaviorConfigString = serde_yaml::from_str(&format!(
-          "streaming_audio_cache: {cache_enabled}\nstreaming_audio_cache_limit: {invalid}\n"
-        ))
-        .unwrap();
-        config.load_behaviorconfig(behavior).unwrap();
-        assert!(config.behavior.streaming_audio_cache_limit.is_empty());
-        assert_eq!(config.behavior.streaming_audio_cache, cache_enabled);
-      }
-    }
-  }
-
   #[cfg(feature = "art-decode")]
   #[test]
   fn missing_playbar_cover_art_size_keeps_default() {
@@ -3508,6 +2875,60 @@ mod tests {
       serde_yaml::from_str("playbar_cover_art_size_percent: 250").unwrap();
     config.load_behaviorconfig(behavior).unwrap();
     assert_eq!(config.behavior.playbar_cover_art_size_percent, 200);
+  }
+
+  /// A config.yml written before the Spotify layer was removed still loads:
+  /// its Spotify, device, playlist-sort, playlist-sync and extra-table keys are
+  /// ignored, and the keys that remain keep their values.
+  #[test]
+  fn an_old_config_file_with_spotify_keys_still_loads() {
+    use super::{UserConfig, UserConfigString};
+
+    let yaml = "
+behavior:
+  volume_increment: 7
+  enable_streaming: true
+  streaming_device_name: desk
+  streaming_bitrate: 320
+  stop_after_current_track: true
+  playlist_sort_field: name
+  liked_animation: true
+  playback_poll_seconds: 5
+  episode_played_icon: x
+  playlist_sync_enabled: true
+keybindings:
+  next_track: n
+  reconnect_native_streaming: F8
+  listening_party: ctrl-p
+  copy_album_url: B
+  pin_playlist: P
+format:
+  playbar_status: '{state} on {device}'
+  playbar_status_source: '{state} {source}'
+tables:
+  albums:
+    - id: name
+  songs:
+    - id: title
+theme:
+  preset: Spotify
+plugin_commands:
+  old_command: ctrl-x
+";
+    let parsed: UserConfigString =
+      serde_yaml::from_str(yaml).expect("unknown keys must not fail the parse");
+    let mut config = UserConfig::new();
+    config
+      .load_behaviorconfig(parsed.behavior.expect("behavior section"))
+      .expect("the behavior section loads");
+    config
+      .load_keybindings(parsed.keybindings.expect("keybindings section"))
+      .expect("the keybindings section loads");
+    config.load_formatconfig(parsed.format.expect("format section"));
+    config.load_tablesconfig(parsed.tables.expect("tables section"));
+
+    assert_eq!(config.behavior.volume_increment, 7);
+    assert_eq!(config.keys.next_track, crate::core::input::Key::Char('n'));
   }
 
   /// A config written by a build *with* the DJ features must still load in a
@@ -3671,202 +3092,6 @@ volume_increment: 5
   }
 
   #[test]
-  fn plugin_commands_cannot_shadow_the_default_or_rebound_playlist_pin_key() {
-    use super::{KeyBindingsString, UserConfig};
-    use crate::core::input::Key;
-    use std::collections::HashMap;
-
-    for (pin_key, free_key) in [('t', 'u'), ('u', 't')] {
-      let mut config = UserConfig::new();
-      config
-        .load_keybindings(KeyBindingsString {
-          pin_playlist: Some(pin_key.to_string()),
-          ..Default::default()
-        })
-        .unwrap();
-      config.load_plugin_commands(HashMap::from([
-        ("pin_collision".to_string(), pin_key.to_string()),
-        ("free_command".to_string(), free_key.to_string()),
-      ]));
-
-      assert!(!config.plugin_command_keys.contains_key(&Key::Char(pin_key)));
-      assert_eq!(
-        config.plugin_command_keys.get(&Key::Char(free_key)),
-        Some(&"free_command".to_string())
-      );
-    }
-  }
-
-  #[test]
-  fn loading_a_navigation_key_on_t_preserves_the_configured_binding() {
-    use super::{KeyBindingsString, UserConfig};
-    use crate::core::input::Key;
-
-    let mut config = UserConfig::new();
-    config
-      .load_keybindings(KeyBindingsString {
-        move_up: Some("t".into()),
-        ..Default::default()
-      })
-      .unwrap();
-
-    assert_eq!(config.keys.move_up, Key::Char('t'));
-    assert_eq!(config.keys.pin_playlist, Key::Char('t'));
-  }
-
-  #[test]
-  fn an_existing_f8_help_binding_keeps_f8_when_reconnect_is_defaulted() {
-    use super::{KeyBindingsString, UserConfig};
-    use crate::core::input::Key;
-
-    // A pre-upgrade config: help on F8, no reconnect_native_streaming key,
-    // and F9 taken too. The defaulted reconnect key yields to F10 instead
-    // of shadowing help.
-    let mut config = UserConfig::new();
-    config
-      .load_keybindings(KeyBindingsString {
-        help: Some("f8".into()),
-        audio_analysis: Some("f9".into()),
-        ..Default::default()
-      })
-      .unwrap();
-
-    assert_eq!(config.keys.help, Key::F8);
-    assert_eq!(config.keys.reconnect_native_streaming, Key::F10);
-  }
-
-  #[test]
-  fn an_explicit_f8_reconnect_binding_is_not_moved_for_an_existing_f8_binding() {
-    use super::{KeyBindingsString, UserConfig};
-    use crate::core::input::Key;
-
-    let mut config = UserConfig::new();
-    config
-      .load_keybindings(KeyBindingsString {
-        help: Some("f8".into()),
-        reconnect_native_streaming: Some("f8".into()),
-        ..Default::default()
-      })
-      .unwrap();
-
-    assert_eq!(config.keys.help, Key::F8);
-    assert_eq!(config.keys.reconnect_native_streaming, Key::F8);
-  }
-
-  #[test]
-  fn a_rejected_reconnect_binding_keeps_the_default_conflict_behavior() {
-    use super::{KeyBindingsString, UserConfig};
-    use crate::core::input::Key;
-
-    let mut config = UserConfig::new();
-    config
-      .load_keybindings(KeyBindingsString {
-        help: Some("f8".into()),
-        reconnect_native_streaming: Some("ctrl-".into()),
-        ..Default::default()
-      })
-      .unwrap();
-
-    assert_eq!(config.keys.help, Key::F8);
-    assert_eq!(config.keys.reconnect_native_streaming, Key::F9);
-  }
-
-  #[test]
-  fn a_defaulted_reconnect_key_is_disabled_when_no_function_key_is_free() {
-    use super::{KeyBindingsString, UserConfig};
-    use crate::core::input::Key;
-
-    let mut config = UserConfig::new();
-    config
-      .load_keybindings(KeyBindingsString {
-        help: Some("f8".into()),
-        audio_analysis: Some("f9".into()),
-        lyrics_view: Some("f10".into()),
-        miniplayer_view: Some("f11".into()),
-        cover_art_view: Some("f12".into()),
-        add_item_to_queue: Some("f7".into()),
-        show_queue: Some("f6".into()),
-        remove_from_queue: Some("f5".into()),
-        open_settings: Some("f4".into()),
-        save_settings: Some("f3".into()),
-        listening_party: Some("f2".into()),
-        like_track: Some("f1".into()),
-        ..Default::default()
-      })
-      .unwrap();
-
-    assert_eq!(config.keys.help, Key::F8);
-    assert_eq!(config.keys.reconnect_native_streaming, Key::Unknown);
-  }
-
-  #[test]
-  fn a_plugin_command_on_f8_moves_the_defaulted_reconnect_key() {
-    use super::UserConfig;
-    use crate::core::input::Key;
-    use std::collections::HashMap;
-
-    let mut config = UserConfig::new();
-    config.load_plugin_commands(HashMap::from([("my_cmd".to_string(), "f8".to_string())]));
-
-    assert_eq!(
-      config.plugin_command_keys.get(&Key::F8),
-      Some(&"my_cmd".to_string())
-    );
-    assert_eq!(config.keys.reconnect_native_streaming, Key::F9);
-  }
-
-  #[test]
-  fn a_plugin_command_on_f8_cannot_move_an_explicit_reconnect_key() {
-    use super::{KeyBindingsString, UserConfig};
-    use crate::core::input::Key;
-    use std::collections::HashMap;
-
-    let mut config = UserConfig::new();
-    config
-      .load_keybindings(KeyBindingsString {
-        reconnect_native_streaming: Some("f8".into()),
-        ..Default::default()
-      })
-      .unwrap();
-    config.load_plugin_commands(HashMap::from([("my_cmd".to_string(), "f8".to_string())]));
-
-    assert!(config.plugin_command_keys.is_empty());
-    assert_eq!(config.keys.reconnect_native_streaming, Key::F8);
-  }
-
-  #[test]
-  fn a_plugin_command_on_f8_is_kept_when_no_function_key_is_free() {
-    use super::{KeyBindingsString, UserConfig};
-    use crate::core::input::Key;
-    use std::collections::HashMap;
-
-    let mut config = UserConfig::new();
-    config
-      .load_keybindings(KeyBindingsString {
-        audio_analysis: Some("f9".into()),
-        lyrics_view: Some("f10".into()),
-        miniplayer_view: Some("f11".into()),
-        cover_art_view: Some("f12".into()),
-        add_item_to_queue: Some("f7".into()),
-        show_queue: Some("f6".into()),
-        remove_from_queue: Some("f5".into()),
-        open_settings: Some("f4".into()),
-        save_settings: Some("f3".into()),
-        listening_party: Some("f2".into()),
-        like_track: Some("f1".into()),
-        ..Default::default()
-      })
-      .unwrap();
-    config.load_plugin_commands(HashMap::from([("my_cmd".to_string(), "f8".to_string())]));
-
-    assert_eq!(
-      config.plugin_command_keys.get(&Key::F8),
-      Some(&"my_cmd".to_string())
-    );
-    assert_eq!(config.keys.reconnect_native_streaming, Key::Unknown);
-  }
-
-  #[test]
   fn plugin_commands_invalid_key_string_is_skipped() {
     use super::UserConfig;
     use std::collections::HashMap;
@@ -4007,11 +3232,6 @@ library_height_percent: 101
     // Every documented table resolves to its example columns (an empty Vec
     // would mean that table's spec was rejected and fell back to defaults).
     assert_eq!(config.tables.songs.len(), 5);
-    assert_eq!(config.tables.album_tracks.len(), 5);
-    assert_eq!(config.tables.albums.len(), 3);
-    assert_eq!(config.tables.podcasts.len(), 2);
-    assert_eq!(config.tables.episodes.len(), 4);
-    assert_eq!(config.tables.recently_played.len(), 4);
     assert_eq!(
       config.tables.songs[2].header.as_deref(),
       Some("Band"),
@@ -4023,13 +3243,12 @@ library_height_percent: 101
   fn structural_behavior_errors_degrade_to_defaults_instead_of_failing_load() {
     use super::{BehaviorConfigString, UserConfig};
 
-    // A two-column playing icon, an empty gauge icon, an invalid sort field,
-    // and an unknown playbar label key must all warn-and-fallback: the app
-    // must stay launchable on a config typo.
+    // A two-column playing icon, an empty gauge icon and an unknown playbar
+    // label key must all warn-and-fallback: the app must stay launchable on a
+    // config typo.
     let yaml = r#"
 playing_icon: "WW"
 gauge_filled_icon: ""
-default_sort_saved_albums: "dtae_added"
 playbar_control_labels:
   bogus_key: "x"
   play_pause: "PLAY"
@@ -4044,10 +3263,6 @@ playbar_control_labels:
     assert_eq!(
       config.behavior.gauge_filled_icon,
       defaults.behavior.gauge_filled_icon
-    );
-    assert_eq!(
-      config.behavior.default_sort_saved_albums,
-      defaults.behavior.default_sort_saved_albums
     );
     // The unknown key is skipped, the valid one is kept.
     assert_eq!(
@@ -4077,13 +3292,16 @@ playbar_control_labels:
     let mut config = UserConfig::new();
     config.load_formatconfig(FormatConfigString {
       window_title: Some("{bogus}".to_string()),
-      playbar_status: Some("{unbalanced".to_string()),
+      playbar_status_source: Some("{unbalanced".to_string()),
       ..Default::default()
     });
 
     let defaults = FormatConfig::default();
     assert_eq!(config.format.window_title, defaults.window_title);
-    assert_eq!(config.format.playbar_status, defaults.playbar_status);
+    assert_eq!(
+      config.format.playbar_status_source,
+      defaults.playbar_status_source
+    );
   }
 
   #[test]
@@ -4096,17 +3314,18 @@ playbar_control_labels:
         id: "bogus".to_string(),
         ..Default::default()
       }]),
-      albums: Some(vec![ColumnSpec {
+    });
+
+    // The bad table degrades to defaults (empty == built-in columns).
+    assert!(config.tables.songs.is_empty());
+
+    config.load_tablesconfig(TablesConfigString {
+      songs: Some(vec![ColumnSpec {
         id: "title".to_string(),
         ..Default::default()
       }]),
-      ..Default::default()
     });
-
-    // The bad table degrades to defaults (empty == built-in columns); the
-    // valid table is kept.
-    assert!(config.tables.songs.is_empty());
-    assert_eq!(config.tables.albums.len(), 1);
+    assert_eq!(config.tables.songs.len(), 1);
   }
 
   #[test]
@@ -4152,6 +3371,21 @@ playbar_control_labels:
       ])
     )
     .is_ok());
+  }
+  #[test]
+  fn loading_a_navigation_key_on_t_preserves_the_configured_binding() {
+    use super::{KeyBindingsString, UserConfig};
+    use crate::core::input::Key;
+
+    let mut config = UserConfig::new();
+    config
+      .load_keybindings(KeyBindingsString {
+        move_up: Some("t".into()),
+        ..Default::default()
+      })
+      .unwrap();
+
+    assert_eq!(config.keys.move_up, Key::Char('t'));
   }
 }
 

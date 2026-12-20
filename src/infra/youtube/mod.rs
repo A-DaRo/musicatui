@@ -31,7 +31,6 @@ use anyhow::{anyhow, bail, Context, Result};
 use tokio::io::AsyncReadExt;
 
 use crate::core::i18n::status_infra::{self, InfraStatusStrings};
-use crate::core::playlist_sync::SyncTrack;
 use crate::core::plugin_api::{SearchResults, TrackInfo};
 use crate::core::source::Searcher;
 use crate::infra::audio::LocalPlayer;
@@ -115,7 +114,7 @@ pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// The active YouTube playback session — same decoupled shape as the Subsonic
 /// one: it owns the live [`LocalPlayer`], the queue of searched videos with
 /// the current index, and the downloaded tempfile for the playing track. It
-/// never writes Spotify/librespot fields; the playbar reads progress/pause
+/// never writes other sources' fields; the playbar reads progress/pause
 /// live from `player`.
 pub struct YouTubePlaybackState {
   pub player: Arc<LocalPlayer>,
@@ -434,17 +433,6 @@ impl YouTubeSource {
         .lines()
         .filter_map(|line| serde_json::from_str::<YtVideo>(line).ok())
         .filter(|v| !v.id.is_empty())
-        .collect(),
-    )
-  }
-
-  pub(crate) async fn sync_search(&self, query: &str) -> Result<Vec<SyncTrack>> {
-    Ok(
-      self
-        .search_tracks(query)
-        .await?
-        .into_iter()
-        .map(track_info_to_sync_track)
         .collect(),
     )
   }
@@ -944,10 +932,7 @@ impl Searcher for YouTubeSource {
   async fn search(&self, query: &str) -> Result<SearchResults> {
     Ok(SearchResults {
       tracks: self.search_tracks(query).await?,
-      albums: vec![],
-      artists: vec![],
       playlists: vec![],
-      shows: vec![],
     })
   }
 }
@@ -1046,17 +1031,6 @@ fn track_from_download_output(stdout: &str, video_id: &str) -> Option<TrackInfo>
     .find(|v| v.id == video_id && !v.title.trim().is_empty())
     .filter(|v| v.duration.is_some_and(|secs| secs > 0.0))
     .map(|v| video_to_track_info(&v))
-}
-
-/// Map a search row onto the sync currency with its first artist; an absent duration stays absent.
-fn track_info_to_sync_track(t: TrackInfo) -> SyncTrack {
-  SyncTrack {
-    key: t.id.unwrap_or_default(),
-    isrc: None,
-    title: t.name,
-    artist: t.artists.into_iter().next().unwrap_or_default(),
-    duration_ms: (t.duration_ms > 0).then_some(t.duration_ms),
-  }
 }
 
 /// Deterministic YouTube thumbnail URL for a video id. `hqdefault.jpg` exists
@@ -1165,7 +1139,7 @@ mod tests {
     assert!(video_id_from_uri("youtube:id&x=1").is_err());
     assert!(video_id_from_uri("youtube:a b").is_err());
     assert!(video_id_from_uri("youtube:").is_err());
-    assert!(video_id_from_uri("spotify:track:x").is_err());
+    assert!(video_id_from_uri("unknown:track:x").is_err());
     assert!(!is_youtube_uri("radio:https://x.example/s"));
     // A leading dash alone is caught by charset? No — '-' is allowed in ids,
     // so bare "-flag" survives charset checks. It is defused structurally:
@@ -1356,16 +1330,6 @@ mod tests {
       error_detail(&status_infra::EN, &error).contains("install yt-dlp"),
       "{error}"
     );
-    server.await.unwrap();
-  }
-
-  #[tokio::test]
-  async fn a_rate_limited_music_search_does_not_fall_back_to_ytdlp() {
-    let (base_url, server) =
-      music::tests::serve(vec![("429 Too Many Requests", "text/html", "slow")]).await;
-    let (_dir, source) = source_without_ytdlp(&base_url);
-    let error = source.sync_search("song").await.unwrap_err();
-    assert!(error.is::<music::RateLimited>(), "{error}");
     server.await.unwrap();
   }
 

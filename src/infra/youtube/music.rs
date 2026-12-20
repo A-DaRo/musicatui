@@ -1057,9 +1057,6 @@ pub(super) mod tests {
     for _ in 0..2 {
       let error = search.search_songs("song").await.unwrap_err();
       assert!(error.is::<RateLimited>());
-      assert!(crate::infra::network::requests::is_rate_limited_error(
-        &error
-      ));
     }
     assert_eq!(server.await.unwrap().len(), 1);
   }

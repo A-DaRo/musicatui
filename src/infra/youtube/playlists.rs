@@ -30,6 +30,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
+#[cfg(test)]
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 
@@ -180,6 +181,7 @@ pub fn save(path: &Path, file: &PlaylistsFile) -> Result<()> {
 // CRUD (pure, on the in-memory file; callers load → mutate → save)
 // ---------------------------------------------------------------------------
 
+#[cfg(test)]
 /// Generate a 12-character random alphanumeric playlist id, unique within
 /// `file`.
 fn generate_id(file: &PlaylistsFile) -> String {
@@ -195,6 +197,7 @@ fn generate_id(file: &PlaylistsFile) -> String {
   }
 }
 
+#[cfg(test)]
 /// Create a playlist named `name`, returning its new id. Duplicate names are
 /// allowed (ids disambiguate), but blank names are not.
 pub fn create_playlist(file: &mut PlaylistsFile, name: &str) -> Result<String> {

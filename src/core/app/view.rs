@@ -64,11 +64,6 @@ pub struct ViewState {
   /// The play queue screen's row under the highlight: user rows first, then the algo buffer.
   pub play_queue_cursor: usize,
   pub selected_playlist_index: Option<usize>,
-  pub saved_album_tracks_index: usize,
-  pub album_list_index: usize,
-  pub artists_list_index: usize,
-  pub shows_list_index: usize,
-  pub episode_list_index: usize,
   pub queue_selected_index: usize,
   /// Cursor in the Local Files folder list.
   /// Hold the last sidebar block the user was on.
@@ -88,14 +83,9 @@ pub struct ViewState {
   pub track_table_scroll_offset: Cell<usize>,
   /// The sidebar row the cursor is on, by identity.
   pub library_selected: LibraryTarget,
-  /// The row under the cursor in the Recently Played table.
-  pub recently_played_index: usize,
   // The search screen: one cursor per result block, plus its focus.
-  pub search_selected_album_index: Option<usize>,
-  pub search_selected_artists_index: Option<usize>,
   pub search_selected_playlists_index: Option<usize>,
   pub search_selected_tracks_index: Option<usize>,
-  pub search_selected_shows_index: Option<usize>,
   pub search_hovered_block: SearchResultBlock,
   pub search_selected_block: SearchResultBlock,
   /// The combined search: the box that has focus (its index in `SearchSite::ALL`)...
@@ -105,12 +95,9 @@ pub struct ViewState {
   /// The track under the cursor of the Album/set detail.
   pub collection_cursor: Option<usize>,
 
-  // The `d` device/source picker
-  pub selected_device_index: Option<usize>,
-  /// Cursor within the Source panel of the `d` picker (index into [`Source::picker_sources`]).
+  // The `d` source picker
+  /// Cursor within the picker (index into [`Source::picker_sources`]).
   pub source_list_index: usize,
-  /// Which panel of the `d` picker currently has focus.
-  pub source_device_focus: SourceFocus,
 
   // Help menu
   pub help_docs_size: u32,
@@ -153,45 +140,16 @@ pub struct ViewState {
   /// prompt opens; only read while the prompt is visible.
   pub settings_unsaved_prompt_save_selected: bool,
 
-  // Discover and Stats screens
-  /// Selected index in the Discover view
-  pub discover_selected_index: usize,
+  // Stats screen
   /// Selected index in the Stats screen's Top Tracks list
   pub stats_selected_track: usize,
 
-  // Playlist sync screen and its picker
-  /// Cursor in the link list.
-  pub playlist_sync_selected_link: usize,
-  /// Cursor in the mirror picker dialog.
-  pub playlist_sync_picker_index: usize,
-
-  // Sort menu state
-  /// Whether the sort menu popup is visible
-  pub sort_menu_visible: bool,
-  /// Currently selected sort option in the menu
-  pub sort_menu_selected: usize,
-  /// Current sort context (what we're sorting)
-  pub sort_context: Option<SortContext>,
-
-  // Animation
-  /// Animation frame counter for the "Liked" heart flash effect (0-10)
-  pub liked_song_animation_frame: Option<u8>,
   /// Global animation tick counter, incremented every tick.
   pub animation_tick: u64,
-
-  // Listening party inputs
-  /// Input buffer for the party join code
-  pub party_input: Vec<char>,
-  /// Cursor position in party code input
-  pub party_input_idx: usize,
-  /// Input buffer for the required party guest name
-  pub party_join_name: Vec<char>,
 
   // Add-to-playlist picker dialog
   /// Selected playlist index in the add-to-playlist picker dialog
   pub playlist_picker_selected_index: usize,
-  /// Folder ID the add-to-playlist picker dialog is viewing (0 = root)
-  pub playlist_picker_folder_id: usize,
   /// Search query narrowing the add-to-playlist picker to matching playlists
   pub playlist_picker_filter: String,
   /// Whether typed keys are currently editing [`Self::playlist_picker_filter`]
@@ -215,34 +173,14 @@ pub struct ViewState {
   /// Selected row in the user-search results list
   pub friend_user_search_selected: usize,
 
-  // Create Playlist form state
-  pub create_playlist_name: Vec<char>,
-  pub create_playlist_name_idx: usize,
-  pub create_playlist_name_cursor: u16,
-  pub create_playlist_stage: CreatePlaylistStage,
-  pub create_playlist_search_input: Vec<char>,
-  pub create_playlist_search_idx: usize,
-  pub create_playlist_search_cursor: u16,
-  pub create_playlist_selected_result: usize,
-  pub create_playlist_focus: CreatePlaylistFocus,
-
   // Plugin surfaces
   /// Vertical scroll for the focused plugin screen.
   pub plugin_screen_scroll: u16,
   /// Scroll offset for the plugin popup.
   pub plugin_popup_scroll: u16,
 
-  pub search_tracks_scroll_offset: Cell<usize>,
-  pub search_artists_scroll_offset: Cell<usize>,
-  pub search_albums_scroll_offset: Cell<usize>,
-  pub search_playlists_scroll_offset: Cell<usize>,
-  pub search_shows_scroll_offset: Cell<usize>,
   pub library_scroll_offset: Cell<usize>,
   pub playlist_scroll_offset: Cell<usize>,
-  pub artist_top_tracks_scroll_offset: Cell<usize>,
-  pub artist_albums_scroll_offset: Cell<usize>,
-  pub artist_related_artists_scroll_offset: Cell<usize>,
-  pub playlist_sync_scroll_offset: Cell<usize>,
   pub settings_scroll_offset: Cell<usize>,
   /// The areas the last frame drew for the mouse, each with what a click on it acts on. Written
   /// by the draw functions and read by the mouse handler; cleared at the start of every frame.

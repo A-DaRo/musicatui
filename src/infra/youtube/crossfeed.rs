@@ -734,7 +734,7 @@ mod tests {
       ]
     );
     assert!(jobs_for(&listen("youtube:aaaaaaaaaaa", 320_000, 10_000), &[]).is_empty());
-    assert!(jobs_for(&listen("spotify:track:x", 320_000, 320_000), &[]).is_empty());
+    assert!(jobs_for(&listen("unknown:track:x", 320_000, 320_000), &[]).is_empty());
   }
 
   #[test]

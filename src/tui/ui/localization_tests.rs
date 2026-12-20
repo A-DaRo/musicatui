@@ -12,7 +12,7 @@ type AreaRenderer = fn(&mut Frame<'_>, &App, Rect);
 
 fn localized_app(language: Language, connected: bool) -> App {
   let mut app = if connected {
-    App::default_connected()
+    App::default()
   } else {
     App::default()
   };
@@ -81,13 +81,11 @@ fn chinese_help_filter_keeps_shortcuts_aligned_on_narrow_terminals() {
 
 #[test]
 fn chinese_help_availability_hints_follow_the_source_and_keep_fixed_keys_hidden() {
-  for (language, missing, unavailable) in [
-    (Language::ZhHans, "需要 Spotify", "Bandcamp 不支持"),
-    (Language::ZhHant, "需要 Spotify", "Bandcamp 不支援"),
+  for (language, unavailable) in [
+    (Language::ZhHans, "Bandcamp 不支持"),
+    (Language::ZhHant, "Bandcamp 不支援"),
   ] {
     let mut app = localized_app(language, false);
-    let rows = crate::tui::keymap::help_rows(&app);
-    assert!(rows.iter().any(|row| row[0].contains(missing)));
     app.active_source = Source::Bandcamp;
     let rows = crate::tui::keymap::help_rows(&app);
     assert!(rows.iter().any(|row| row[0].contains(unavailable)));
@@ -196,14 +194,8 @@ fn chinese_main_routes_render_in_tiny_and_practical_viewports() {
   let routes = [
     (RouteId::Home, ActiveBlock::Home),
     (RouteId::TrackTable, ActiveBlock::TrackTable),
-    (RouteId::AlbumList, ActiveBlock::AlbumList),
-    (RouteId::RecentlyPlayed, ActiveBlock::RecentlyPlayed),
-    (RouteId::Artists, ActiveBlock::Artists),
-    (RouteId::Podcasts, ActiveBlock::Podcasts),
     (RouteId::Stats, ActiveBlock::Stats),
-    (RouteId::PlaylistSync, ActiveBlock::PlaylistSync),
     (RouteId::Friends, ActiveBlock::Friends),
-    (RouteId::Discover, ActiveBlock::Discover),
     (RouteId::Search, ActiveBlock::SearchResultBlock),
   ];
   for language in [Language::ZhHans, Language::ZhHant] {
@@ -228,22 +220,10 @@ fn chinese_main_routes_render_in_tiny_and_practical_viewports() {
 #[test]
 fn chinese_empty_main_tables_show_translated_titles_at_narrow_widths() {
   type Title = fn(&App) -> &'static str;
-  let renderers: &[(AreaRenderer, &str, Title)] = &[
-    (super::tables::draw_song_table, "Songs", |app| {
+  let renderers: &[(AreaRenderer, &str, Title)] =
+    &[(super::tables::draw_song_table, "Songs", |app| {
       app.strings().screens.songs
-    }),
-    (super::tables::draw_album_list, "Albums", |app| {
-      app.strings().screens.saved_albums
-    }),
-    (super::tables::draw_artist_table, "Artists", |app| {
-      app.strings().screens.artists
-    }),
-    (
-      super::tables::draw_recently_played_table,
-      "Recently Played",
-      |app| app.strings().screens.recent_tracks,
-    ),
-  ];
+    })];
   for language in [Language::ZhHans, Language::ZhHant] {
     for width in [24, 40] {
       let app = localized_app(language, false);

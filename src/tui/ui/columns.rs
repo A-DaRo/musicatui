@@ -6,18 +6,12 @@ use super::util::get_percentage_width;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TableColumnSet {
   Songs,
-  AlbumTracks,
-  Albums,
-  Podcasts,
-  Episodes,
-  RecentlyPlayed,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum WidthSpec {
   Fixed(u16),
   Percent(f32),
-  PercentMinus(f32, u16),
 }
 
 #[derive(Clone, Copy)]
@@ -57,7 +51,7 @@ pub fn resolve_columns_localized(
         header: spec
           .header
           .clone()
-          .unwrap_or_else(|| localized_header(table, &def, strings).to_string()),
+          .unwrap_or_else(|| localized_header(&def, strings).to_string()),
         width: spec.width.unwrap_or_else(|| {
           spec.width_percent.map_or_else(
             || resolve_width(layout_width, def.width),
@@ -80,27 +74,15 @@ pub fn resolve_columns(
 }
 
 fn localized_header<'a>(
-  table: TableColumnSet,
   def: &ColumnDef,
   strings: &'a crate::core::i18n::screens::ScreenStrings,
 ) -> &'a str {
   match def.id {
-    "title" => match table {
-      TableColumnSet::Albums | TableColumnSet::Podcasts | TableColumnSet::Episodes => {
-        strings.column_name
-      }
-      TableColumnSet::Songs | TableColumnSet::AlbumTracks | TableColumnSet::RecentlyPlayed => {
-        strings.column_title
-      }
-    },
+    "title" => strings.column_title,
     "artist" => strings.column_artist,
     "album" => strings.column_album,
     "length" => strings.column_length,
     "year" => strings.column_year,
-    "date" if table == TableColumnSet::Albums => strings.column_release_date,
-    "date" => strings.column_date,
-    "duration" => strings.column_duration,
-    "publisher" => strings.column_publisher,
     _ => def.header,
   }
 }
@@ -118,11 +100,6 @@ fn default_specs(table: TableColumnSet) -> Vec<ColumnSpec> {
 fn default_column_ids(table: TableColumnSet) -> &'static [&'static str] {
   match table {
     TableColumnSet::Songs => &["liked", "title", "artist", "album", "length"],
-    TableColumnSet::AlbumTracks => &["liked", "index", "title", "artist", "length"],
-    TableColumnSet::Albums => &["title", "artist", "date"],
-    TableColumnSet::Podcasts => &["title", "publisher"],
-    TableColumnSet::Episodes => &["played", "date", "title", "duration"],
-    TableColumnSet::RecentlyPlayed => &["liked", "title", "artist", "length"],
   }
 }
 
@@ -130,9 +107,6 @@ fn resolve_width(layout_width: u16, spec: WidthSpec) -> u16 {
   match spec {
     WidthSpec::Fixed(width) => width,
     WidthSpec::Percent(percent) => get_percentage_width(layout_width, percent),
-    WidthSpec::PercentMinus(percent, minus) => {
-      get_percentage_width(layout_width, percent).saturating_sub(minus)
-    }
   }
 }
 
@@ -143,85 +117,16 @@ fn column_def(table: TableColumnSet, id: &str) -> Option<ColumnDef> {
 fn column_defs(table: TableColumnSet) -> &'static [ColumnDef] {
   match table {
     TableColumnSet::Songs => &SONG_COLUMNS,
-    TableColumnSet::AlbumTracks => &ALBUM_TRACK_COLUMNS,
-    TableColumnSet::Albums => &ALBUM_COLUMNS,
-    TableColumnSet::Podcasts => &PODCAST_COLUMNS,
-    TableColumnSet::Episodes => &EPISODE_COLUMNS,
-    TableColumnSet::RecentlyPlayed => &RECENTLY_PLAYED_COLUMNS,
   }
 }
 
 const SONG_COLUMNS: [ColumnDef; 7] = [
   liked_column(),
   index_column(),
-  title_column(WidthSpec::Percent(0.3), "Title"),
+  title_column(WidthSpec::Percent(0.3)),
   artist_column(WidthSpec::Percent(0.3)),
   album_column(WidthSpec::Percent(0.3)),
-  length_column(WidthSpec::Percent(0.1), "Length"),
-  year_column(),
-];
-
-const ALBUM_TRACK_COLUMNS: [ColumnDef; 7] = [
-  liked_column(),
-  index_column(),
-  title_column(WidthSpec::PercentMinus(2.0 / 5.0, 5), "Title"),
-  artist_column(WidthSpec::Percent(2.0 / 5.0)),
-  album_column(WidthSpec::Percent(0.3)),
-  length_column(WidthSpec::Percent(1.0 / 5.0), "Length"),
-  year_column(),
-];
-
-const ALBUM_COLUMNS: [ColumnDef; 4] = [
-  title_column(WidthSpec::Percent(2.0 / 5.0), "Name"),
-  artist_column(WidthSpec::Percent(2.0 / 5.0)),
-  ColumnDef {
-    id: "date",
-    header: "Release Date",
-    width: WidthSpec::Percent(1.0 / 5.0),
-    column_id: ColumnId::None,
-  },
-  liked_column(),
-];
-
-const PODCAST_COLUMNS: [ColumnDef; 2] = [
-  title_column(WidthSpec::Percent(2.0 / 5.0), "Name"),
-  ColumnDef {
-    id: "publisher",
-    header: "Publisher(s)",
-    width: WidthSpec::Percent(2.0 / 5.0),
-    column_id: ColumnId::None,
-  },
-];
-
-const EPISODE_COLUMNS: [ColumnDef; 4] = [
-  ColumnDef {
-    id: "played",
-    header: "",
-    width: WidthSpec::Fixed(2),
-    column_id: ColumnId::None,
-  },
-  ColumnDef {
-    id: "date",
-    header: "Date",
-    width: WidthSpec::PercentMinus(0.5 / 5.0, 2),
-    column_id: ColumnId::None,
-  },
-  title_column(WidthSpec::Percent(3.5 / 5.0), "Name"),
-  ColumnDef {
-    id: "duration",
-    header: "Duration",
-    width: WidthSpec::Percent(1.0 / 5.0),
-    column_id: ColumnId::None,
-  },
-];
-
-const RECENTLY_PLAYED_COLUMNS: [ColumnDef; 7] = [
-  liked_column(),
-  index_column(),
-  title_column(WidthSpec::PercentMinus(2.0 / 5.0, 2), "Title"),
-  artist_column(WidthSpec::Percent(2.0 / 5.0)),
-  album_column(WidthSpec::Percent(0.3)),
-  length_column(WidthSpec::Percent(1.0 / 5.0), "Length"),
+  length_column(WidthSpec::Percent(0.1)),
   year_column(),
 ];
 
@@ -243,10 +148,10 @@ const fn index_column() -> ColumnDef {
   }
 }
 
-const fn title_column(width: WidthSpec, header: &'static str) -> ColumnDef {
+const fn title_column(width: WidthSpec) -> ColumnDef {
   ColumnDef {
     id: "title",
-    header,
+    header: "Title",
     width,
     column_id: ColumnId::Title,
   }
@@ -270,7 +175,7 @@ const fn album_column(width: WidthSpec) -> ColumnDef {
   }
 }
 
-/// The album's release year: opt-in through `tables`, in no default list.
+/// The track's release year: opt-in through `tables`, in no default list.
 const fn year_column() -> ColumnDef {
   ColumnDef {
     id: "year",
@@ -280,10 +185,10 @@ const fn year_column() -> ColumnDef {
   }
 }
 
-const fn length_column(width: WidthSpec, header: &'static str) -> ColumnDef {
+const fn length_column(width: WidthSpec) -> ColumnDef {
   ColumnDef {
     id: "length",
-    header,
+    header: "Length",
     width,
     column_id: ColumnId::None,
   }
@@ -304,11 +209,7 @@ mod tests {
 
   #[test]
   fn the_year_column_is_in_no_default_column_list() {
-    for table in [
-      TableColumnSet::Songs,
-      TableColumnSet::AlbumTracks,
-      TableColumnSet::RecentlyPlayed,
-    ] {
+    for table in [TableColumnSet::Songs] {
       let columns = resolve_columns(table, 100, &[]);
       assert!(columns.iter().all(|c| c.id != "year"));
     }
@@ -320,11 +221,7 @@ mod tests {
       id: "year".to_string(),
       ..Default::default()
     };
-    for (table, name) in [
-      (TableColumnSet::Songs, "songs"),
-      (TableColumnSet::AlbumTracks, "album_tracks"),
-      (TableColumnSet::RecentlyPlayed, "recently_played"),
-    ] {
+    for (table, name) in [(TableColumnSet::Songs, "songs")] {
       assert!(crate::core::user_config::valid_column_ids(name).contains(&"year"));
       let columns = resolve_columns(table, 100, std::slice::from_ref(&year));
       assert_eq!(columns.len(), 1, "{name}");

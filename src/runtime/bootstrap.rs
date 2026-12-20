@@ -1,14 +1,10 @@
 //! The frontend-neutral bootstrap: logging, the panic hook, the ALSA error
-//! silencer, config/state loading with migrations, Spotify authentication,
-//! and `App` construction. `boot()` is the one entry point; `run_cli()` and
+//! silencer, config/state loading with migrations, and `App` construction. `boot()` is the one entry point; `run_cli()` and
 //! `run_gui()` call it.
 
 use crate::core::app::App;
-use crate::core::auth::{self, SpotifyLogin};
 use crate::core::limits::MAX_PLAYBAR_ROWS;
-use crate::core::migrations::{
-  apply_legacy_client_config_migration, apply_legacy_config_runtime_state_migration,
-};
+use crate::core::migrations::apply_legacy_config_runtime_state_migration;
 use crate::core::onboarding::Onboarding;
 use crate::core::state::{PersistedRuntimeState, RuntimeState};
 use crate::core::user_config::{
@@ -157,35 +153,6 @@ pub(super) fn install_panic_hook() {
   }));
 }
 
-/// How boot obtains a Spotify session.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum SpotifyAuthMode {
-  /// Log in through Spotify's pairing page now.
-  Interactive,
-  /// A cached login with a live session, or a failed boot with a clear message.
-  CachedOrFail,
-  /// A cached login or no session; the frontend offers the login.
-  CachedOrNone,
-}
-
-/// Interactive only when the user just asked for Spotify (`--reconfigure-auth`,
-/// or Spotify picked on the first run). Most subcommands need a session; `sync`
-/// and a UI launch do not.
-fn spotify_auth_mode(
-  subcommand: Option<&str>,
-  reconfigure_auth: bool,
-  picked_spotify: bool,
-) -> SpotifyAuthMode {
-  if reconfigure_auth || picked_spotify {
-    SpotifyAuthMode::Interactive
-  } else {
-    match subcommand {
-      Some("sync") | None => SpotifyAuthMode::CachedOrNone,
-      Some(_) => SpotifyAuthMode::CachedOrFail,
-    }
-  }
-}
-
 fn apply_configured_runtime_defaults(
   runtime_state: &mut RuntimeState,
   persisted_state: &PersistedRuntimeState,
@@ -233,7 +200,6 @@ pub(super) struct Boot {
   #[cfg_attr(not(feature = "tui"), allow(dead_code))]
   pub(super) sync_io_rx: std::sync::mpsc::Receiver<IoEvent>,
   pub(super) user_config: UserConfig,
-  pub(super) spotify: Option<SpotifyLogin>,
   /// Read after boot only by the frontend launch's streaming startup.
   #[allow(dead_code)]
   pub(super) runtime_state: RuntimeState,
@@ -244,26 +210,18 @@ pub(super) struct Boot {
   #[cfg_attr(not(feature = "tui"), allow(dead_code))]
   pub(super) restore_play_queue: Option<crate::core::persisted_playback::PersistedPlayQueue>,
   #[cfg_attr(not(feature = "tui"), allow(dead_code))]
-  pub(super) initial_shuffle_enabled: bool,
-  #[cfg_attr(not(feature = "tui"), allow(dead_code))]
   pub(super) initial_startup_behavior: StartupBehavior,
-  /// A status line for the first frame, such as a failed boot login.
-  #[cfg_attr(not(feature = "tui"), allow(dead_code))]
-  pub(super) startup_notice: Option<String>,
 }
 /// The launch inputs `boot` reads, built from the command line by `cli::boot_options`.
 pub(super) struct BootOptions {
   pub(super) system_language: Option<crate::core::i18n::Language>,
   pub(super) config_path: Option<PathBuf>,
   pub(super) tick_rate: Option<u64>,
-  pub(super) subcommand: Option<String>,
-  pub(super) reconfigure_auth: bool,
   pub(super) play_file: Option<String>,
 }
 
 /// The shared bootstrap sequence: user config, runtime state, the persisted
-/// playback session, client credentials, Spotify authentication (joined with
-/// the auto-update check), and `App` construction. Frontend-neutral: every
+/// playback session and `App` construction. Frontend-neutral: every
 /// interactive step goes through `onboarding`.
 pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) -> Result<Boot> {
   // On Android librespot's TLS brings rustls' ring provider next to our aws-lc-rs one,
@@ -289,18 +247,10 @@ pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) 
       .unwrap_or(crate::infra::credentials::DEFAULT_YTDLP),
   );
   crate::infra::audio::system_volume::set_following(user_config.behavior.volume_follows_system);
-  let system_language = if options.subcommand.is_some() {
-    crate::core::i18n::Language::En
-  } else {
-    options
-      .system_language
-      .unwrap_or_else(crate::core::i18n::system_language)
-  };
-  let language = if options.subcommand.is_some() {
-    crate::core::i18n::Language::En
-  } else {
-    user_config.behavior.language.resolve(system_language)
-  };
+  let system_language = options
+    .system_language
+    .unwrap_or_else(crate::core::i18n::system_language);
+  let language = user_config.behavior.language.resolve(system_language);
   onboarding.set_language(language);
   let mut runtime_state = RuntimeState::default();
   let mut persisted_state = PersistedRuntimeState::default();
@@ -308,11 +258,10 @@ pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) 
   let mut should_save_initial_state = false;
   let mut can_save_initial_state = false;
   let mut first_run = false;
-  let legacy_client_path = crate::core::paths::legacy_client_config_path();
   match crate::core::state::default_state_path() {
     Ok(path) => {
       let state_file_exists = path.exists();
-      first_run = crate::core::first_run::is_first_run(&path, legacy_client_path.as_deref());
+      first_run = crate::core::first_run::is_first_run(&path);
       match crate::core::state::load(&path) {
         Ok(state) => {
           persisted_state = state;
@@ -353,31 +302,8 @@ pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) 
     },
     None => PersistedRuntimeState::default(),
   };
-  let legacy_client_fields = match (
-    legacy_client_path.as_deref(),
-    user_config
-      .path_to_config
-      .as_ref()
-      .map(|paths| paths.config_file_path.clone()),
-  ) {
-    (Some(client_path), Some(config_path)) => match apply_legacy_client_config_migration(
-      client_path,
-      &config_path,
-      &mut user_config.behavior,
-      &mut runtime_state,
-      &persisted_state,
-    ) {
-      Ok(fields) => fields,
-      Err(e) => {
-        log::warn!("[state] failed to read the legacy client.yml: {e}");
-        PersistedRuntimeState::default()
-      }
-    },
-    _ => PersistedRuntimeState::default(),
-  };
   let mut state = default_fields;
   state.merge_patch(&legacy_runtime_fields);
-  state.merge_patch(&legacy_client_fields);
   // Pin the legacy decision once. Future saves must distinguish an old saved
   // source from the default source written before the first picker completes.
   if persisted_state.first_run_complete.is_none() {
@@ -397,15 +323,13 @@ pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) 
   }
   info!("user config loaded successfully");
 
-  let initial_shuffle_enabled = runtime_state.shuffle_enabled;
   let initial_startup_behavior = user_config.behavior.startup_behavior;
 
-  // Load the persisted non-Spotify playback session so the last song can resume
-  // on launch. The file's mere existence means a non-Spotify source was playing
-  // at the last save: the runner clears it whenever playback stops or switches
-  // to Spotify, so a present file is always something worth resuming — even when
-  // the browse source was later switched to Spotify while the song kept playing
-  // (browse-source and playback-source are deliberately decoupled). A session
+  // Load the persisted playback session so the last song can resume
+  // on launch. The file's mere existence means a source was playing
+  // at the last save: the runner clears it whenever playback stops, so a present
+  // file is always something worth resuming (browse source and playback source
+  // are deliberately decoupled). A session
   // whose source feature isn't compiled into this build is a no-op on restore.
   let restore_session: Option<crate::core::persisted_playback::PersistedSession> =
     match crate::core::persisted_playback::default_session_path()
@@ -419,7 +343,7 @@ pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) 
     };
   // Split the session: the playback (if any) drives the source resume, while the
   // native queue is restored into app state regardless of whether a source is
-  // resumed (a queue-only session must not suppress Spotify's device transfer).
+  // resumed.
   let (restore_playback, restore_queue, restore_play_queue): (
     Option<crate::core::persisted_playback::PersistedPlayback>,
     Vec<crate::core::plugin_api::TrackInfo>,
@@ -436,7 +360,7 @@ pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) 
 
   // First launch has one source to start on, so setup completes at once and the
   // Welcome screen is skipped.
-  if first_run && options.subcommand.is_none() {
+  if first_run {
     runtime_state.active_source = crate::core::first_run::compiled_in_sources()
       .first()
       .copied()
@@ -448,23 +372,8 @@ pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) 
       onboarding.as_ref(),
     )?;
   }
-  let reconfigure_auth = options.reconfigure_auth;
-  if reconfigure_auth {
-    onboarding.info(onboarding.strings().status.runtime.forgetting_spotify_login);
-    auth::forget_spotify_login().await;
-  }
-  // A build without Spotify support has nothing to log in to.
-  let auth_mode = spotify_auth_mode(options.subcommand.as_deref(), reconfigure_auth, false);
-
-  let (spotify, startup_notice) = spotify_login_with(
-    auth_mode,
-    options.subcommand.is_none(),
-    onboarding.as_ref(),
-    language.strings(),
-  )
-  .await?;
-  // A saved source this build does not compile in (Spotify without `spotify-session`,
-  // Local without `local-files`, ...) starts on the first compiled-in source instead,
+  // A saved source this build does not compile in (every source needs the
+  // `youtube` feature) starts on the first compiled-in source instead,
   // and the correction is saved so the next launch does not repeat it.
   if let Some(fallback) = crate::core::first_run::boot_source_fallback(
     runtime_state.active_source,
@@ -490,13 +399,8 @@ pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) 
     user_config.clone(),
     runtime_state.clone(),
     state_path.clone(),
-    spotify.is_some(),
     system_language,
   )));
-
-  if options.subcommand.is_some() {
-    app.lock().await.use_english_messages();
-  }
 
   // `--play-file <PATH>`: queue a local file to start once the UI is up. The
   // path is canonicalised to an absolute `file://` URI so the local-files
@@ -520,65 +424,17 @@ pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) 
     app,
     sync_io_rx,
     user_config,
-    spotify,
     runtime_state,
     restore_playback,
     restore_queue,
     restore_play_queue,
-    initial_shuffle_enabled,
     initial_startup_behavior,
-    startup_notice,
   })
-}
-
-/// The Spotify login `mode` asks for, plus a status line for the first frame.
-/// A failed login on a UI launch is that line; the app starts without Spotify.
-#[cfg(test)]
-async fn spotify_login(
-  mode: SpotifyAuthMode,
-  ui_launch: bool,
-  onboarding: &dyn Onboarding,
-) -> Result<(Option<SpotifyLogin>, Option<String>)> {
-  spotify_login_with(mode, ui_launch, onboarding, &crate::core::i18n::EN).await
-}
-
-async fn spotify_login_with(
-  mode: SpotifyAuthMode,
-  ui_launch: bool,
-  onboarding: &dyn Onboarding,
-  strings: &crate::core::i18n::Strings,
-) -> Result<(Option<SpotifyLogin>, Option<String>)> {
-  match mode {
-    SpotifyAuthMode::Interactive => match auth::log_in_to_spotify(onboarding).await {
-      Ok(login) => Ok((Some(login), None)),
-      Err(e) if ui_launch => {
-        log::warn!("Spotify login failed: {e}. Press `d` and pick Spotify to try again.");
-        Ok((
-          None,
-          Some(strings.status.runtime.spotify_login_failed(&e.to_string())),
-        ))
-      }
-      Err(e) => Err(e.context("Spotify login failed")),
-    },
-    SpotifyAuthMode::CachedOrFail => live_spotify_session()
-      .await
-      .map(|login| (Some(login), None)),
-    SpotifyAuthMode::CachedOrNone => Ok((SpotifyLogin::cached(), None)),
-  }
-}
-
-/// A subcommand needs Spotify now: the cached login must connect.
-async fn live_spotify_session() -> Result<SpotifyLogin> {
-  Err(anyhow::anyhow!(
-    "This build of spotatui has no Spotify support"
-  ))
 }
 
 #[cfg(test)]
 mod tests {
-  use super::{
-    apply_configured_runtime_defaults, spotify_auth_mode, spotify_login, SpotifyAuthMode,
-  };
+  use super::apply_configured_runtime_defaults;
   use crate::core::limits::MAX_PLAYBAR_ROWS;
   use crate::core::state::{PersistedRuntimeState, RuntimeState};
   use crate::core::test_helpers::ScriptedOnboarding;
@@ -641,55 +497,21 @@ mod tests {
     assert_eq!(runtime.library_height_percent, 60);
   }
 
-  fn boot_options(subcommand: Option<&str>) -> super::BootOptions {
+  fn boot_options() -> super::BootOptions {
     super::BootOptions {
       system_language: Some(crate::core::i18n::Language::En),
       config_path: None,
       tick_rate: None,
-      subcommand: subcommand.map(str::to_string),
-      reconfigure_auth: false,
       play_file: None,
     }
-  }
-
-  #[test]
-  fn a_legacy_client_install_stays_complete_across_repeated_boots() {
-    if !crate::core::test_helpers::in_isolated_process(
-      "runtime::bootstrap::tests::a_legacy_client_install_stays_complete_across_repeated_boots",
-      "config",
-    ) {
-      return;
-    }
-    let client = crate::core::paths::legacy_client_config_path().unwrap();
-    std::fs::create_dir_all(client.parent().unwrap()).unwrap();
-    tokio::runtime::Runtime::new().unwrap().block_on(async {
-      for contents in [
-        "streaming_device_name: Desk\ndevice_id: saved-device\n",
-        "streaming_device_name: Other\ndevice_id: other-device\n",
-      ] {
-        std::fs::write(&client, contents).unwrap();
-        let onboarding = std::sync::Arc::new(ScriptedOnboarding::with_answers(&[]));
-        let booted = super::boot(boot_options(Some("sync")), onboarding)
-          .await
-          .unwrap();
-        let app = booted.app.lock().await;
-        assert_eq!(app.user_config.behavior.streaming_device_name, "Desk");
-        assert_eq!(std::fs::read_to_string(&client).unwrap(), contents);
-        let path = crate::core::state::default_state_path().unwrap();
-        assert!(!crate::core::first_run::is_first_run(&path, Some(&client)));
-        let saved = crate::core::state::load(&path).unwrap();
-        assert_eq!(saved.first_run_complete, Some(true));
-        assert_eq!(saved.spotify_device_id.as_deref(), Some("saved-device"));
-      }
-    });
   }
 
   /// A first launch asks nothing: setup completes with the one
   /// source compiled in, and the picker and consent prompts never run.
   #[test]
-  fn a_first_launch_without_spotify_asks_nothing_and_completes_setup() {
+  fn a_first_launch_asks_nothing_and_completes_setup() {
     if !crate::core::test_helpers::in_isolated_process(
-      "runtime::bootstrap::tests::a_first_launch_without_spotify_asks_nothing_and_completes_setup",
+      "runtime::bootstrap::tests::a_first_launch_asks_nothing_and_completes_setup",
       "config",
     ) {
       return;
@@ -697,7 +519,7 @@ mod tests {
 
     tokio::runtime::Runtime::new().unwrap().block_on(async {
       let onboarding = std::sync::Arc::new(ScriptedOnboarding::with_answers(&[]));
-      let booted = super::boot(boot_options(None), onboarding.clone())
+      let booted = super::boot(boot_options(), onboarding.clone())
         .await
         .unwrap();
       assert!(booted.runtime_state.first_run_complete);
@@ -727,13 +549,10 @@ mod tests {
     let state = crate::core::state::default_state_path().unwrap();
     std::fs::create_dir_all(state.parent().unwrap()).unwrap();
     std::fs::write(&state, "volume_percent: 300\n").unwrap();
-    assert!(!crate::core::paths::legacy_client_config_path()
-      .unwrap()
-      .exists());
 
     tokio::runtime::Runtime::new().unwrap().block_on(async {
       let initial = super::boot(
-        boot_options(Some("sync")),
+        boot_options(),
         std::sync::Arc::new(ScriptedOnboarding::with_answers(&[])),
       )
       .await
@@ -742,7 +561,7 @@ mod tests {
       crate::core::state::save(&state, &PersistedRuntimeState::volume_percent(42)).unwrap();
 
       let onboarding = std::sync::Arc::new(ScriptedOnboarding::with_answers(&[]));
-      let rebooted = super::boot(boot_options(None), onboarding.clone())
+      let rebooted = super::boot(boot_options(), onboarding.clone())
         .await
         .unwrap();
       assert!(rebooted.runtime_state.first_run_complete);
@@ -751,50 +570,5 @@ mod tests {
         Some(true)
       );
     });
-  }
-
-  #[test]
-  fn the_boot_auth_mode_follows_the_picker_and_the_subcommand() {
-    let cases = [
-      (None, true, false, SpotifyAuthMode::Interactive),
-      (Some("play"), true, false, SpotifyAuthMode::Interactive),
-      (None, false, true, SpotifyAuthMode::Interactive),
-      (Some("play"), false, false, SpotifyAuthMode::CachedOrFail),
-      (Some("sync"), false, false, SpotifyAuthMode::CachedOrNone),
-      (None, false, false, SpotifyAuthMode::CachedOrNone),
-    ];
-
-    for (subcommand, reconfigure_auth, picked_spotify, expected) in cases {
-      assert_eq!(
-        spotify_auth_mode(subcommand, reconfigure_auth, picked_spotify),
-        expected,
-        "subcommand={subcommand:?} reconfigure_auth={reconfigure_auth} picked_spotify={picked_spotify}"
-      );
-    }
-  }
-
-  /// A subcommand without a session must fail with a way out; the unit-test
-  /// session never connects.
-  #[tokio::test]
-  async fn a_subcommand_without_a_session_fails_with_the_way_to_log_in() {
-    let onboarding = ScriptedOnboarding::with_answers(&[]);
-    let error = spotify_login(SpotifyAuthMode::CachedOrFail, false, &onboarding)
-      .await
-      .unwrap_err()
-      .to_string();
-    assert!(
-      error.contains("log in") || error.contains("no Spotify support"),
-      "{error}"
-    );
-  }
-
-  #[tokio::test]
-  async fn a_failed_login_on_a_ui_launch_starts_without_spotify() {
-    let onboarding = ScriptedOnboarding::with_answers(&[]);
-    let (login, notice) = spotify_login(SpotifyAuthMode::Interactive, true, &onboarding)
-      .await
-      .unwrap();
-    assert!(login.is_none());
-    assert!(notice.is_some_and(|line| line.contains("Press `d`")));
   }
 }

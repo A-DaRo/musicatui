@@ -10,30 +10,17 @@ behavior:
   language: auto
   # --- Timing / behavior constants ---
   status_message_ttl_percent: 100 # 10..=1000; 200 = status messages last twice as long
-  playback_poll_seconds: 5        # min 1; playback-state poll interval
   table_scroll_padding: 5         # rows kept visible below the selection while scrolling
-  like_animation_frames: 10       # min 1; length of the heart burst when liking a track
 
   # --- Startup ---
-  # home | recently_played | podcasts | discover | artists | album_list | stats
+  # home | stats
   startup_route: home
 
   # --- Toggles ---
   enable_lyrics: true
   enable_media_keys: true
-  stop_after_current_track: false # pause native Spotify streaming at track end
   disable_mouse_inputs: false    # true for keyboard-only navigation
   startup_behavior: continue     # continue | play | pause
-
-  # --- Default sorting ("<field>" or "<field>:desc") ---
-  # playlist_tracks: default | name | date_added | artist | album | duration
-  # saved_albums:    default | name | date_added | artist | release_date
-  # saved_artists:   default | name
-  # recently_played: default | name | artist | album
-  default_sort_playlist_tracks: default
-  default_sort_saved_albums: default
-  default_sort_saved_artists: default
-  default_sort_recently_played: default
 
   # --- Layout ---
   sidebar_position: left   # left | right | hidden (auto-reveals when focused)
@@ -48,7 +35,7 @@ behavior:
   # cover_art_dither_pixel_scale: 1      # 1..=3; one output pixel/dot at 1
 
   # --- Icons ---
-  # Fixed-cell icons (playing/gauge/episode/sort) must be exactly one terminal
+  # Fixed-cell icons (playing/gauge) must be exactly one terminal
   # column wide; invalid glyphs fall back to the defaults with a warning.
   # Note: some glyphs below (e.g. ↑ ↓ ● ▶) are Unicode "East Asian Ambiguous"
   # width — terminals configured to render ambiguous-width characters as wide
@@ -64,9 +51,6 @@ behavior:
   gauge_filled_icon: "⣿"
   gauge_unfilled_icon: "⣉"
   active_source_icon: "●"
-  episode_played_icon: "✔"
-  sort_ascending_icon: "↑"
-  sort_descending_icon: "↓"
   list_highlight_icon: "▶"
 
   # --- Playbar button labels (config-only) ---
@@ -93,14 +77,13 @@ behavior:
 # --- Status line & window title templates (config-only) ---
 # {key} placeholders, {{ / }} for literal braces. Unknown keys fall back to
 # the default template with a warning listing the valid keys.
-# playbar keys: state, device, source, queue, shuffle, repeat, volume, party
+# playbar keys: state, source, queue, shuffle, repeat, volume
 # window_title keys: title, artist ({artist} includes its own " — " separator
 # and renders empty when unknown)
 # In playbar_status_source only, {shuffle} and {repeat} carry their own
 # " | Label: value" prefix and render empty for sources without those controls
 # (internet radio, native queue slots), so their labels never show up blank.
 format:
-  playbar_status: "{state} ({device} | Shuffle: {shuffle} | Repeat: {repeat} | Volume: {volume}%){party}"
   playbar_status_source: "{state} ({source}{queue}{shuffle}{repeat} | Volume: {volume}%)"
   window_title: "{title}{artist}"
 
@@ -108,38 +91,12 @@ format:
 # Reorder, remove, rename (header:) and resize (width_percent: or width:, not
 # both, no zeros, percents may not sum past 100). Omit a table for defaults.
 # Valid ids:
-#   songs / album_tracks / recently_played: liked, index, title, artist, album, length,
-#     year (the album's release year; in no default list)
-#   albums:   title, artist, date, liked
-#   podcasts: title, publisher
-#   episodes: played, date, title, duration
+#   songs: liked, index, title, artist, album, length,
+#     year (the release year; in no default list)
 tables:
   songs:
     - { id: liked }
     - { id: title, width_percent: 40 }
     - { id: artist, header: "Band", width_percent: 30 }
     - { id: album }
-    - { id: length }
-  album_tracks:
-    - { id: liked }
-    - { id: index }
-    - { id: title }
-    - { id: artist }
-    - { id: length }
-  albums:
-    - { id: title }
-    - { id: artist }
-    - { id: date }
-  podcasts:
-    - { id: title }
-    - { id: publisher }
-  episodes:
-    - { id: played }
-    - { id: date }
-    - { id: title }
-    - { id: duration }
-  recently_played:
-    - { id: liked }
-    - { id: title }
-    - { id: artist }
     - { id: length }

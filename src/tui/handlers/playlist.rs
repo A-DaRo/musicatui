@@ -2,22 +2,19 @@ use super::common_key_events;
 use crate::core::action::{Action, OpenTarget};
 use crate::core::app::{ActiveBlock, RouteId, SidebarBlock};
 use crate::core::app::{App, DialogContext};
-use crate::core::requirement::{Capability, Requirement};
 use crate::core::source::Source;
 use crate::tui::event::Key;
 
-/// Total rows in the sidebar Playlists panel. For Spotify this is the leading
-/// "+ Add Playlist" row + playlists/folders; for Local it is the folder count
-/// (no write capability, so no "Add Playlist").
+/// Total rows in the sidebar Playlists panel: the local YouTube playlists, then the cross
+/// playlists. The other sources have none.
 pub(crate) fn total_display_count(app: &App) -> usize {
   match app.active_source {
-    // Local YouTube playlists + the "+ New Playlist" entry.
-    Source::YouTube => app.youtube_playlists().len() + app.cross_playlists().len() + 1,
+    Source::YouTube => app.youtube_playlists().len() + app.cross_playlists().len(),
     Source::Bandcamp | Source::SoundCloud => 0,
   }
 }
 
-/// Open a non-Spotify playlist's tracks in the shared track table.
+/// Open a source playlist's tracks in the shared track table.
 pub(super) fn open_source_playlist(app: &mut App, uri: Option<String>) {
   if let Some(uri) = uri {
     app.apply(Action::Open(OpenTarget::SourcePlaylist(uri)));
@@ -40,9 +37,8 @@ fn cross_row_address(app: &App) -> Option<String> {
   ))
 }
 
-/// YouTube: open the highlighted local playlist's saved videos in the shared
-/// track table, or the create-playlist form on the trailing "+ New Playlist"
-/// entry.
+/// YouTube: open the highlighted local playlist's saved videos in the shared track table, or
+/// play the highlighted cross playlist.
 fn open_youtube_playlist(app: &mut App) {
   let Some(idx) = app.view.selected_playlist_index else {
     return;
@@ -64,12 +60,6 @@ fn open_youtube_playlist(app: &mut App) {
     }
     return;
   }
-  if idx == local + cross {
-    // "+ New Playlist" — reuse the create form; its name stage dispatches
-    // CreateYouTubePlaylist under the YouTube source.
-    app.push_navigation_stack(RouteId::CreatePlaylist, ActiveBlock::CreatePlaylistForm);
-    return;
-  }
   let uri = app
     .youtube_playlists()
     .get(idx)
@@ -79,9 +69,6 @@ fn open_youtube_playlist(app: &mut App) {
 
 pub fn handler(key: Key, app: &mut App) {
   match key {
-    Key::Char(',') if app.availability(Requirement::SpotifySession).is_available() => {
-      super::sort_menu::open_sort_menu(app, crate::core::sort::SortContext::SidebarPlaylists);
-    }
     // Right on a cross playlist row opens its entries; Enter plays it.
     k if common_key_events::right_event(k, &app.user_config.keys)
       && cross_row_address(app).is_some() =>
@@ -107,7 +94,7 @@ pub fn handler(key: Key, app: &mut App) {
       common_key_events::remember_sidebar_block(app, ActiveBlock::MyPlaylists);
       activate_selected(app);
     }
-    // Deleting a local YouTube playlist: same confirm dialog UX as Spotify.
+    // Deleting a local YouTube playlist asks first.
     Key::Char('D') if app.active_source == Source::YouTube => {
       if let Some(playlist) = app
         .view
@@ -120,30 +107,6 @@ pub fn handler(key: Key, app: &mut App) {
           RouteId::Dialog,
           ActiveBlock::Dialog(DialogContext::YouTubePlaylistWindow),
         );
-      }
-    }
-    Key::Char('M')
-      if app
-        .availability(Requirement::Capability(Capability::PlaylistSync))
-        .is_available() =>
-    {
-      app.apply(Action::OpenPlaylistSyncPicker);
-    }
-    // Config files may bind pinning to an existing sidebar key. Keep navigation
-    // and the other sidebar actions above it so those bindings retain priority.
-    k if k == app.user_config.keys.pin_playlist
-      && app.availability(Requirement::SpotifySession).is_available() =>
-    {
-      let uri = app
-        .view
-        .selected_playlist_index
-        .and_then(|row| row.checked_sub(1))
-        .and_then(|index| app.get_playlist_display_item_at(index))
-        .and_then(|item| app.get_playlist_for_item(item))
-        .map(|playlist| playlist.uri.clone());
-      if let Some(uri) = uri {
-        let pinned = !app.is_playlist_pinned(&uri);
-        app.apply(Action::SetPlaylistPinned { uri, pinned });
       }
     }
     _ => {}

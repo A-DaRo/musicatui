@@ -8,173 +8,27 @@
 //! wildcard arms.
 
 use std::sync::mpsc::{channel, Receiver};
-use std::time::SystemTime;
 
 use super::{Action, NavTarget, RepeatSetting};
-use crate::core::app::{App, DisplayDomain, RouteId, UserInfo, NOTHING_PLAYING_STATUS};
+use crate::core::app::{App, DisplayDomain, RouteId, NOTHING_PLAYING_STATUS};
 use crate::core::theme::{Color, Theme, ThemeField};
 use crate::core::user_config::UserConfig;
 use crate::infra::network::IoEvent;
 
 fn app_with_channel() -> (App, Receiver<IoEvent>) {
   let (tx, rx) = channel();
-  let app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+  let app = App::new(tx, UserConfig::new());
   (app, rx)
 }
 
-/// The same fixture with no Spotify session (`spotify_connected == false`).
+/// The same fixture with nothing playing.
 fn session_free_app_with_channel() -> (App, Receiver<IoEvent>) {
   let (tx, rx) = channel();
-  let app = App::new(tx, UserConfig::new(), None);
+  let app = App::new(tx, UserConfig::new());
   (app, rx)
-}
-
-#[allow(deprecated)]
-fn playback_context(
-  is_playing: bool,
-  shuffle_state: bool,
-) -> rspotify::model::CurrentPlaybackContext {
-  use rspotify::model::{
-    context::{Actions, CurrentPlaybackContext},
-    CurrentlyPlayingType, Device, DeviceType, RepeatState,
-  };
-  CurrentPlaybackContext {
-    device: Device {
-      id: Some("dev-test".to_string()),
-      is_active: true,
-      is_private_session: false,
-      is_restricted: false,
-      name: "Test Device".to_string(),
-      _type: DeviceType::Computer,
-      volume_percent: Some(50),
-    },
-    repeat_state: RepeatState::Off,
-    shuffle_state,
-    context: None,
-    timestamp: chrono::Utc::now(),
-    progress: None,
-    is_playing,
-    item: None,
-    currently_playing_type: CurrentlyPlayingType::Unknown,
-    actions: Actions::default(),
-  }
-}
-
-#[allow(deprecated)]
-fn playback_context_with_track(is_playing: bool) -> rspotify::model::CurrentPlaybackContext {
-  use crate::core::test_helpers::full_track;
-  use rspotify::model::idtypes::ArtistId;
-  use rspotify::model::PlayableItem;
-  let mut ctx = playback_context(is_playing, false);
-  ctx.progress = Some(chrono::Duration::milliseconds(0));
-  let mut track = full_track("4uLU6hMCjMI75M1A2tKUQC", "Test Song");
-  // `full_track` leaves the artist id unset; the jump-to-artist arm needs one.
-  track.artists[0].id = Some(
-    ArtistId::from_id("0OdUWJ0sBjDrqHygGUXeCF")
-      .unwrap()
-      .into_static(),
-  );
-  ctx.item = Some(PlayableItem::Track(track));
-  ctx.currently_playing_type = rspotify::model::CurrentlyPlayingType::Track;
-  ctx
 }
 
 // --- transport ---
-
-#[test]
-fn play_when_paused_dispatches_start_playback() {
-  let (mut app, rx) = app_with_channel();
-  app.current_playback_context = Some(playback_context(false, false));
-
-  app.apply(Action::Play);
-
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::StartPlayback(None, None, None))
-  ));
-}
-
-#[test]
-fn play_when_already_playing_is_a_noop() {
-  let (mut app, rx) = app_with_channel();
-  app.current_playback_context = Some(playback_context(true, false));
-
-  app.apply(Action::Play);
-
-  assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-}
-
-#[test]
-fn pause_when_playing_dispatches_pause_playback() {
-  let (mut app, rx) = app_with_channel();
-  app.current_playback_context = Some(playback_context(true, false));
-
-  app.apply(Action::Pause);
-
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::PausePlayback)));
-}
-
-#[test]
-fn pause_when_already_paused_is_a_noop() {
-  let (mut app, rx) = app_with_channel();
-  app.current_playback_context = Some(playback_context(false, false));
-
-  app.apply(Action::Pause);
-
-  assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-}
-
-#[test]
-fn next_track_routes_through_the_transport_method() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::NextTrack);
-
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::NextTrack)));
-}
-
-#[test]
-fn previous_track_routes_through_the_transport_method() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::PreviousTrack);
-
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::PreviousTrack)));
-}
-
-#[test]
-fn seek_to_with_a_track_context_dispatches_seek() {
-  let (mut app, rx) = app_with_channel();
-  app.current_playback_context = Some(playback_context_with_track(true));
-
-  app.apply(Action::SeekTo(30_000));
-
-  match rx.try_recv() {
-    Ok(IoEvent::Seek(ms)) => assert_eq!(ms, 30_000),
-    _other => panic!("expected Seek(30000) (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn set_volume_sets_pending_volume() {
-  let (mut app, _rx) = app_with_channel();
-
-  app.apply(Action::SetVolume(80));
-
-  assert_eq!(app.pending_volume, Some(80));
-}
-
-#[test]
-fn set_shuffle_dispatches_only_when_state_differs() {
-  let (mut app, rx) = app_with_channel();
-  app.current_playback_context = Some(playback_context(false, false));
-
-  app.apply(Action::SetShuffle(true));
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::Shuffle(true))));
-
-  app.apply(Action::SetShuffle(false));
-  assert!(rx.try_recv().is_err(), "same state must not dispatch");
-}
 
 #[test]
 fn cycle_repeat_without_playback_context_is_a_noop() {
@@ -185,117 +39,7 @@ fn cycle_repeat_without_playback_context_is_a_noop() {
   assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
 }
 
-#[test]
-fn set_repeat_dispatches_the_absolute_repeat_state() {
-  use rspotify::model::RepeatState;
-  for (setting, expected) in [
-    (RepeatSetting::Off, RepeatState::Off),
-    (RepeatSetting::Track, RepeatState::Track),
-    (RepeatSetting::Context, RepeatState::Context),
-  ] {
-    let (mut app, rx) = app_with_channel();
-    app.apply(Action::SetRepeat(setting));
-    match rx.try_recv() {
-      Ok(IoEvent::Repeat(state)) => assert_eq!(state, expected),
-      _other => panic!("expected Repeat (IoEvent is not Debug)"),
-    }
-  }
-}
-
-#[test]
-fn toggle_playback_pauses_when_playing_and_starts_when_paused() {
-  let (mut app, rx) = app_with_channel();
-  app.current_playback_context = Some(playback_context(true, false));
-
-  app.apply(Action::TogglePlayback);
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::PausePlayback)));
-
-  app.current_playback_context = Some(playback_context(false, false));
-  app.apply(Action::TogglePlayback);
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::StartPlayback(None, None, None))
-  ));
-}
-
-#[test]
-fn force_previous_track_dispatches_the_force_event() {
-  let (mut app, rx) = app_with_channel();
-  app.song_progress_ms = 20_000;
-
-  app.apply(Action::ForcePreviousTrack);
-
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::ForcePreviousTrack)));
-  assert_eq!(app.song_progress_ms, 0, "a forced previous restarts at 0");
-}
-
-#[test]
-fn seek_actions_move_by_the_configured_step() {
-  // Start one step in, so forward lands at `2 * step + 1_000` and backward
-  // lands at `1_000`.
-  for (action, forward) in [(Action::SeekForward, true), (Action::SeekBackward, false)] {
-    let (mut app, _rx) = app_with_channel();
-    app.current_playback_context = Some(playback_context_with_track(true));
-    let step = app.user_config.behavior.seek_milliseconds as u128;
-    app.song_progress_ms = step + 1_000;
-
-    app.apply(action);
-
-    let expected = if forward { 2 * step + 1_000 } else { 1_000 };
-    assert_eq!(app.song_progress_ms, expected);
-  }
-}
-
-#[test]
-fn volume_actions_dispatch_the_stepped_volume() {
-  for (action, up) in [(Action::VolumeUp, true), (Action::VolumeDown, false)] {
-    let (mut app, rx) = app_with_channel();
-    app.current_playback_context = Some(playback_context(true, false));
-
-    app.apply(action);
-
-    let increment = app.user_config.behavior.volume_increment;
-    let expected = if up { 50 + increment } else { 50 - increment };
-    match rx.try_recv() {
-      Ok(IoEvent::ChangeVolume(v)) => assert_eq!(v, expected),
-      _other => panic!("expected ChangeVolume (IoEvent is not Debug)"),
-    }
-  }
-}
-
-#[test]
-fn toggle_shuffle_flips_the_spotify_shuffle_state() {
-  let (mut app, rx) = app_with_channel();
-  app.current_playback_context = Some(playback_context(true, false));
-
-  app.apply(Action::ToggleShuffle);
-
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::Shuffle(true))));
-}
-
-#[test]
-fn cycle_repeat_on_a_remote_device_dispatches_the_next_state() {
-  use rspotify::model::RepeatState;
-  for (current, next) in [
-    (RepeatState::Off, RepeatState::Context),
-    (RepeatState::Context, RepeatState::Track),
-    (RepeatState::Track, RepeatState::Off),
-  ] {
-    let (mut app, rx) = app_with_channel();
-    let mut ctx = playback_context(true, false);
-    ctx.repeat_state = current;
-    app.current_playback_context = Some(ctx);
-
-    app.apply(Action::CycleRepeat);
-
-    match rx.try_recv() {
-      Ok(IoEvent::Repeat(state)) => assert_eq!(state, next),
-      _other => panic!("expected Repeat (IoEvent is not Debug)"),
-    }
-  }
-}
-
-// --- transport without a Spotify session ---
+// --- transport with nothing playing ---
 
 #[test]
 fn next_track_without_a_session_reports_nothing_playing() {
@@ -318,19 +62,6 @@ fn toggle_playback_without_a_session_reports_nothing_playing() {
 }
 
 #[test]
-fn volume_down_without_a_session_leaves_no_latch() {
-  // The fixture starts at 100%, so only a decrease reaches the API fallback.
-  let (mut app, rx) = session_free_app_with_channel();
-
-  app.apply(Action::VolumeDown);
-
-  assert!(rx.try_recv().is_err());
-  assert_eq!(app.status_message(), Some(NOTHING_PLAYING_STATUS));
-  assert!(!app.is_volume_change_in_flight);
-  assert!(app.pending_volume.is_none());
-}
-
-#[test]
 fn set_repeat_without_a_session_reports_nothing_playing() {
   let (mut app, rx) = session_free_app_with_channel();
 
@@ -340,81 +71,7 @@ fn set_repeat_without_a_session_reports_nothing_playing() {
   assert_eq!(app.status_message(), Some(NOTHING_PLAYING_STATUS));
 }
 
-#[test]
-fn flush_pending_volume_without_a_session_clears_the_pending_value() {
-  let (mut app, rx) = session_free_app_with_channel();
-  app.pending_volume = Some(40);
-
-  app.flush_pending_volume();
-
-  assert!(rx.try_recv().is_err());
-  assert!(app.pending_volume.is_none());
-}
-
 // --- jump-to navigation ---
-
-#[test]
-fn jump_to_album_opens_the_current_tracks_album() {
-  let (mut app, rx) = app_with_channel();
-  app.current_playback_context = Some(playback_context_with_track(false));
-
-  app.apply(Action::JumpToAlbum);
-
-  match rx.try_recv() {
-    Ok(IoEvent::GetAlbumTracks(album)) => assert_eq!(album.name, "Test Album"),
-    _other => panic!("expected GetAlbumTracks (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn jump_to_album_without_playback_reports_nothing_playing() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::JumpToAlbum);
-
-  assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-  assert_eq!(app.status_message(), Some(NOTHING_PLAYING_STATUS));
-}
-
-#[test]
-fn jump_to_artist_opens_the_first_artists_albums() {
-  let (mut app, rx) = app_with_channel();
-  app.current_playback_context = Some(playback_context_with_track(false));
-
-  app.apply(Action::JumpToArtist);
-
-  match rx.try_recv() {
-    Ok(IoEvent::GetArtist(id, name, _country)) => {
-      assert_eq!(id, "0OdUWJ0sBjDrqHygGUXeCF");
-      assert_eq!(name, "Test Artist");
-    }
-    _other => panic!("expected GetArtist (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn jump_to_context_opens_the_playlist_context() {
-  use rspotify::model::{context::Context, enums::Type};
-  let (mut app, rx) = app_with_channel();
-  let mut ctx = playback_context_with_track(true);
-  ctx.context = Some(Context {
-    uri: "spotify:playlist:37i9dQZF1DX4WYpdgoIcn6".to_string(),
-    href: String::new(),
-    external_urls: std::collections::HashMap::new(),
-    _type: Type::Playlist,
-  });
-  app.current_playback_context = Some(ctx);
-
-  app.apply(Action::JumpToContext);
-
-  assert_eq!(app.get_current_route().id, RouteId::TrackTable);
-  match rx.try_recv() {
-    Ok(IoEvent::GetPlaylistItems(id, _offset)) => {
-      assert_eq!(id, "37i9dQZF1DX4WYpdgoIcn6");
-    }
-    _other => panic!("expected GetPlaylistItems (IoEvent is not Debug)"),
-  }
-}
 
 // --- recap ---
 
@@ -447,13 +104,13 @@ fn play_uris_dispatches_a_uri_list_start() {
   let (mut app, rx) = app_with_channel();
 
   app.apply(Action::PlayUris {
-    uris: vec!["spotify:track:abc".to_string()],
+    uris: vec!["youtube:abc".to_string()],
     offset: None,
   });
 
   match rx.try_recv() {
     Ok(IoEvent::StartPlayback(None, Some(uris), None)) => {
-      assert_eq!(uris, vec!["spotify:track:abc".to_string()]);
+      assert_eq!(uris, vec!["youtube:abc".to_string()]);
     }
     _other => panic!("expected a uri-list StartPlayback (IoEvent is not Debug)"),
   }
@@ -464,7 +121,7 @@ fn play_uris_carries_the_offset() {
   let (mut app, rx) = app_with_channel();
 
   app.apply(Action::PlayUris {
-    uris: vec!["spotify:track:abc".to_string()],
+    uris: vec!["youtube:abc".to_string()],
     offset: Some(0),
   });
 
@@ -486,153 +143,7 @@ fn play_uris_with_an_empty_list_dispatches_nothing() {
   assert!(rx.try_recv().is_err());
 }
 
-#[test]
-fn play_context_dispatches_a_context_start() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::PlayContext {
-    uri: "spotify:playlist:p1".to_string(),
-    offset: Some(5),
-  });
-
-  match rx.try_recv() {
-    Ok(IoEvent::StartPlayback(Some(ctx), None, Some(offset))) => {
-      assert_eq!(ctx, "spotify:playlist:p1");
-      assert_eq!(offset, 5);
-    }
-    _other => panic!("expected a context StartPlayback (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn transfer_playback_carries_device_and_persist() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::TransferPlayback {
-    device_id: "dev-1".to_string(),
-    persist: false,
-  });
-
-  match rx.try_recv() {
-    Ok(IoEvent::TransferPlaybackToDevice(id, persist)) => {
-      assert_eq!(id, "dev-1");
-      assert!(!persist);
-    }
-    _other => panic!("expected TransferPlaybackToDevice (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn transfer_playback_is_refused_while_a_decoded_source_owns_the_sink() {
-  let (mut app, rx) = app_with_channel();
-  app.claim_decoded_sink(Source::YouTube);
-
-  app.apply(Action::TransferPlayback {
-    device_id: "dev-1".to_string(),
-    persist: true,
-  });
-
-  assert!(rx.try_recv().is_err());
-  assert_eq!(app.status_message(), Some("Another source owns playback"));
-}
-
-#[test]
-fn reconnect_native_streaming_without_a_supervisor_explains_instead_of_waiting() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::ReconnectNativeStreaming);
-
-  assert_eq!(
-    app.status_message(),
-    Some("Native streaming isn't running in this session, so there is nothing to reconnect.")
-  );
-  assert!(rx.try_recv().is_err());
-}
-
-#[test]
-fn add_to_queue_dispatches_add_item() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::AddToQueue("spotify:track:t1".to_string()));
-
-  match rx.try_recv() {
-    Ok(IoEvent::AddItemToQueue(uri)) => assert_eq!(uri, "spotify:track:t1"),
-    _other => panic!("expected AddItemToQueue (IoEvent is not Debug)"),
-  }
-}
-
 // --- library / playlists ---
-
-#[test]
-fn search_resolves_the_user_country_at_apply_time() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::Search("daft punk".to_string()));
-
-  match rx.try_recv() {
-    Ok(IoEvent::GetSearchResults(query, country, _)) => {
-      assert_eq!(query, "daft punk");
-      assert_eq!(country, None, "no user loaded, so no market");
-    }
-    _other => panic!("expected GetSearchResults (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn create_playlist_dispatches_create() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::CreatePlaylist {
-    name: "Mix".to_string(),
-    track_uris: vec!["spotify:track:a".to_string(), "spotify:track:b".to_string()],
-  });
-
-  match rx.try_recv() {
-    Ok(IoEvent::CreateNewPlaylist(name, uris)) => {
-      assert_eq!(name, "Mix");
-      assert_eq!(uris.len(), 2);
-    }
-    _other => panic!("expected CreateNewPlaylist (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn add_track_to_playlist_dispatches() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::AddTrackToPlaylist {
-    playlist: "p1".to_string(),
-    track: "t1".to_string(),
-  });
-
-  match rx.try_recv() {
-    Ok(IoEvent::AddTrackToPlaylist(playlist, track)) => {
-      assert_eq!(playlist, "p1");
-      assert_eq!(track, "t1");
-    }
-    _other => panic!("expected AddTrackToPlaylist (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn remove_track_from_playlist_dispatches_with_position() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::RemoveTrackFromPlaylist {
-    playlist: "p1".to_string(),
-    track: "t1".to_string(),
-    position: 3,
-  });
-
-  match rx.try_recv() {
-    Ok(IoEvent::RemoveTrackFromPlaylistAtPosition(playlist, track, position)) => {
-      assert_eq!(playlist, "p1");
-      assert_eq!(track, "t1");
-      assert_eq!(position, 3);
-    }
-    _other => panic!("expected RemoveTrackFromPlaylistAtPosition (IoEvent is not Debug)"),
-  }
-}
 
 #[test]
 fn add_track_to_playlist_routes_a_youtube_playlist_to_the_local_edit() {
@@ -653,24 +164,6 @@ fn add_track_to_playlist_routes_a_youtube_playlist_to_the_local_edit() {
 }
 
 #[test]
-fn add_track_to_playlist_keeps_a_spotify_uri_on_the_web_api() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::AddTrackToPlaylist {
-    playlist: "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M".to_string(),
-    track: "t1".to_string(),
-  });
-
-  match rx.try_recv() {
-    Ok(IoEvent::AddTrackToPlaylist(playlist, track)) => {
-      assert_eq!(playlist, "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M");
-      assert_eq!(track, "t1");
-    }
-    _other => panic!("expected AddTrackToPlaylist (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
 fn remove_track_from_playlist_routes_a_youtube_playlist_to_the_local_edit() {
   let (mut app, rx) = app_with_channel();
 
@@ -687,105 +180,6 @@ fn remove_track_from_playlist_routes_a_youtube_playlist_to_the_local_edit() {
       assert_eq!(track, "v1");
     }
     _other => panic!("expected RemoveTrackFromYouTubePlaylist (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn follow_playlist_uses_the_unknown_owner_fallback() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::FollowPlaylist("p1".to_string()));
-
-  match rx.try_recv() {
-    Ok(IoEvent::UserFollowPlaylist(owner, playlist, public)) => {
-      assert_eq!(owner, "unknown");
-      assert_eq!(playlist, "p1");
-      assert_eq!(public, None);
-    }
-    _other => panic!("expected UserFollowPlaylist (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn unfollow_playlist_resolves_the_current_user() {
-  let (mut app, rx) = app_with_channel();
-  *app.user_mut() = Some(UserInfo {
-    id: "me-123".to_string(),
-    display_name: None,
-    country: None,
-  });
-
-  app.apply(Action::UnfollowPlaylist("p1".to_string()));
-
-  match rx.try_recv() {
-    Ok(IoEvent::UserUnfollowPlaylist(user_id, playlist_id)) => {
-      assert_eq!(user_id, "me-123");
-      assert_eq!(playlist_id, "p1");
-    }
-    _other => panic!("expected UserUnfollowPlaylist (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn unfollow_playlist_without_a_user_sets_an_error_status() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::UnfollowPlaylist("p1".to_string()));
-
-  assert!(rx.try_recv().is_err(), "no IoEvent expected");
-  assert!(app.status_message_is_error());
-  assert_eq!(
-    app.status_message(),
-    Some("Cannot unfollow: user profile not loaded yet")
-  );
-}
-
-#[test]
-fn save_and_follow_actions_dispatch_their_events() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::ToggleSaveTrack("spotify:track:t1".to_string()));
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::ToggleSaveTrack(_))));
-
-  app.apply(Action::SaveAlbum("a1".to_string()));
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::CurrentUserSavedAlbumAdd(_))
-  ));
-
-  app.apply(Action::UnsaveAlbum("a1".to_string()));
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::CurrentUserSavedAlbumDelete(_))
-  ));
-
-  app.apply(Action::SaveShow("s1".to_string()));
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::CurrentUserSavedShowAdd(_))
-  ));
-
-  app.apply(Action::UnsaveShow("s1".to_string()));
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::CurrentUserSavedShowDelete(_))
-  ));
-}
-
-#[test]
-fn follow_artist_wraps_the_id_in_a_batch_event() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::FollowArtist("ar1".to_string()));
-  match rx.try_recv() {
-    Ok(IoEvent::UserFollowArtists(ids)) => assert_eq!(ids, vec!["ar1".to_string()]),
-    _other => panic!("expected UserFollowArtists (IoEvent is not Debug)"),
-  }
-
-  app.apply(Action::UnfollowArtist("ar1".to_string()));
-  match rx.try_recv() {
-    Ok(IoEvent::UserUnfollowArtists(ids)) => assert_eq!(ids, vec!["ar1".to_string()]),
-    _other => panic!("expected UserUnfollowArtists (IoEvent is not Debug)"),
   }
 }
 
@@ -826,47 +220,12 @@ fn navigate_home_returns_to_the_home_route() {
 }
 
 #[test]
-fn navigate_queue_pushes_the_route_and_fetches() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::Navigate(NavTarget::Queue));
-
-  assert_eq!(app.get_current_route().id, RouteId::Queue);
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::GetQueue)));
-}
-
-#[test]
 fn navigate_settings_opens_the_settings_screen() {
   let (mut app, _rx) = app_with_channel();
 
   app.apply(Action::Navigate(NavTarget::Settings));
 
   assert_eq!(app.get_current_route().id, RouteId::Settings);
-}
-
-#[test]
-fn navigate_help_lyrics_and_party_push_their_routes() {
-  let (mut app, _rx) = app_with_channel();
-
-  app.apply(Action::Navigate(NavTarget::Help));
-  assert_eq!(app.get_current_route().id, RouteId::HelpMenu);
-
-  app.apply(Action::Navigate(NavTarget::Lyrics));
-  assert_eq!(app.get_current_route().id, RouteId::LyricsView);
-
-  app.apply(Action::Navigate(NavTarget::Party));
-  assert_eq!(app.get_current_route().id, RouteId::Party);
-}
-
-#[test]
-fn navigate_recently_played_only_dispatches() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::Navigate(NavTarget::RecentlyPlayed));
-
-  // The network handler pushes the route once the data arrives.
-  assert_eq!(app.get_current_route().id, RouteId::Home);
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::GetRecentlyPlayed)));
 }
 
 #[test]
@@ -1165,480 +524,21 @@ mod dj_actions {
 
 // --- pagination, open family, source-routed search, library rows, dialogs ---
 
-use super::{LibraryTarget, ListTarget, OpenTarget};
-use crate::core::app::{ActiveBlock, DialogContext, PendingTrackSelection, RecommendationsContext};
-use crate::core::pagination::Paged;
-use crate::core::plugin_api::{AlbumInfo, PlaylistInfo, SavedAlbumInfo, TrackInfo};
+use super::{LibraryTarget, OpenTarget};
+use crate::core::app::{ActiveBlock, DialogContext};
+use crate::core::plugin_api::{PlaylistInfo, TrackInfo};
 use crate::core::source::Source;
-use crate::core::test_helpers::{full_track, playlist_info};
+use crate::core::test_helpers::playlist_info;
 
 fn track(id: &str, name: &str) -> TrackInfo {
-  TrackInfo::from(&full_track(id, name))
-}
-
-fn track_page(offset: u32, ids: &[&str], has_next: bool) -> Paged<TrackInfo> {
-  Paged {
-    items: ids
-      .iter()
-      .enumerate()
-      .map(|(i, id)| track(id, &format!("Track {offset}-{i}")))
-      .collect(),
-    offset,
-    limit: ids.len() as u32,
-    total: 4,
-    next: has_next.then(|| "https://example.com/next".to_string()),
-    previous: None,
-  }
-}
-
-/// A saved-albums row with `cached` of `total` tracks embedded.
-fn saved_albums_page(cached: usize, total: u32) -> Paged<SavedAlbumInfo> {
-  Paged {
-    items: vec![SavedAlbumInfo {
-      album: AlbumInfo {
-        id: Some("5gzLOflH95LkKYE6XSXE9k".to_string()),
-        uri: Some("spotify:album:5gzLOflH95LkKYE6XSXE9k".to_string()),
-        name: "One Wayne G".to_string(),
-        total_tracks: Some(total),
-        tracks: (0..cached)
-          .map(|i| track("0000000000000000000001", &format!("Track {i}")))
-          .collect(),
-        ..AlbumInfo::default()
-      },
-      added_at: String::new(),
-    }],
-    offset: 0,
-    limit: 1,
-    total: 1,
-    next: None,
-    previous: None,
-  }
-}
-
-/// The playlist track table's page type carries snapshot positions.
-fn playlist_items_page(has_next: bool) -> Paged<(u32, crate::core::plugin_api::PlayableInfo)> {
-  Paged {
-    items: vec![(
-      0,
-      crate::core::plugin_api::PlayableInfo::Track(track("0000000000000000000001", "T1")),
-    )],
-    offset: 0,
-    limit: 1,
-    total: 4,
-    next: has_next.then(|| "https://example.com/next".to_string()),
-    previous: None,
-  }
+  crate::core::test_helpers::track_info(id, name)
 }
 
 // --- LoadMore ---
 
-#[test]
-fn load_more_playlist_tracks_dispatches_the_next_page_fetch() {
-  let (mut app, rx) = app_with_channel();
-  app.playlist_track_table_id = Some(
-    rspotify::model::idtypes::PlaylistId::from_id("37i9dQZF1DX4WYpdgoIcn6")
-      .unwrap()
-      .into_static(),
-  );
-  let page = playlist_items_page(true);
-  app.track_table.context = Some(crate::core::app::TrackTableContext::MyPlaylists);
-  app.playlist_tracks = Some(page.clone());
-  app.playlist_track_pages.upsert_page_by_offset(page);
-
-  app.apply(Action::LoadMore(ListTarget::PlaylistTracks));
-
-  match rx.try_recv() {
-    Ok(IoEvent::GetPlaylistItems(id, offset)) => {
-      assert_eq!(id, "37i9dQZF1DX4WYpdgoIcn6");
-      assert_eq!(offset, 1);
-    }
-    _other => panic!("expected GetPlaylistItems"),
-  }
-}
-
-#[test]
-fn load_more_playlist_tracks_is_a_noop_under_an_active_filter() {
-  let (mut app, rx) = app_with_channel();
-  app.playlist_track_table_id = Some(
-    rspotify::model::idtypes::PlaylistId::from_id("37i9dQZF1DX4WYpdgoIcn6")
-      .unwrap()
-      .into_static(),
-  );
-  let page = playlist_items_page(true);
-  app.track_table.context = Some(crate::core::app::TrackTableContext::MyPlaylists);
-  app.playlist_tracks = Some(page.clone());
-  app.playlist_track_pages.upsert_page_by_offset(page);
-  app.active_playlist_track_filter = Some("query".to_string());
-
-  app.apply(Action::LoadMore(ListTarget::PlaylistTracks));
-
-  assert!(rx.try_recv().is_err(), "filtered playlists never paginate");
-}
-
-#[test]
-fn load_more_saved_tracks_fetches_the_missing_continuous_page() {
-  let (mut app, rx) = app_with_channel();
-  let page = track_page(
-    0,
-    &["0000000000000000000001", "0000000000000000000002"],
-    true,
-  );
-  app.library_mut().saved_tracks.upsert_page_by_offset(page);
-
-  app.apply(Action::LoadMore(ListTarget::SavedTracks));
-
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::GetCurrentSavedTracks(Some(2)))
-  ));
-}
-
-#[test]
-fn load_more_saved_artists_fetches_the_next_cursor_page() {
-  let (mut app, rx) = app_with_channel();
-  app
-    .library_mut()
-    .saved_artists
-    .add_pages(crate::core::pagination::CursorPaged {
-      items: vec![crate::core::plugin_api::ArtistInfo::default()],
-      next: Some("next".to_string()),
-      cursor_after: Some("a2".to_string()),
-      ..Default::default()
-    });
-
-  app.apply(Action::LoadMore(ListTarget::SavedArtists));
-
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::GetFollowedArtists(Some(cursor))) if cursor == "a2"
-  ));
-}
-
-#[test]
-fn load_more_saved_tracks_is_a_noop_at_the_end_of_the_list() {
-  let (mut app, rx) = app_with_channel();
-  let page = track_page(0, &["0000000000000000000001"], false);
-  app.library_mut().saved_tracks.upsert_page_by_offset(page);
-
-  app.apply(Action::LoadMore(ListTarget::SavedTracks));
-
-  assert!(rx.try_recv().is_err());
-}
-
-#[test]
-fn load_more_does_not_touch_pending_track_table_selection() {
-  let (mut app, rx) = app_with_channel();
-  let page = track_page(0, &["0000000000000000000001"], false);
-  app.library_mut().saved_tracks.upsert_page_by_offset(page);
-  app.select_row_when_next_page_lands(9);
-
-  app.apply(Action::LoadMore(ListTarget::SavedTracks));
-
-  assert_eq!(
-    app.pending_track_table_selection(),
-    Some(PendingTrackSelection::Index(9)),
-    "the cursor-follow side effect belongs to the caller, not to LoadMore"
-  );
-  assert!(rx.try_recv().is_err());
-}
-
-#[test]
-fn load_more_saved_tracks_does_not_refetch_an_in_flight_page() {
-  let (mut app, rx) = app_with_channel();
-  let page = track_page(
-    0,
-    &["0000000000000000000001", "0000000000000000000002"],
-    true,
-  );
-  app.library_mut().saved_tracks.upsert_page_by_offset(page);
-
-  app.apply(Action::LoadMore(ListTarget::SavedTracks));
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::GetCurrentSavedTracks(Some(2)))
-  ));
-
-  // The fetch marked offset 2 as in flight; a second apply must not
-  // re-dispatch it (the prefetch dedupe the arm inherits).
-  app.apply(Action::LoadMore(ListTarget::SavedTracks));
-  assert!(rx.try_recv().is_err());
-}
-
-#[test]
-fn load_more_playlist_tracks_does_not_refetch_an_in_flight_page() {
-  let (mut app, rx) = app_with_channel();
-  app.playlist_track_table_id = Some(
-    rspotify::model::idtypes::PlaylistId::from_id("37i9dQZF1DX4WYpdgoIcn6")
-      .unwrap()
-      .into_static(),
-  );
-  app.track_table.context = Some(crate::core::app::TrackTableContext::MyPlaylists);
-  let page = playlist_items_page(true);
-  app.playlist_tracks = Some(page.clone());
-  app.playlist_track_pages.upsert_page_by_offset(page);
-
-  app.apply(Action::LoadMore(ListTarget::PlaylistTracks));
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::GetPlaylistItems(_, 1))));
-
-  app.apply(Action::LoadMore(ListTarget::PlaylistTracks));
-  assert!(
-    rx.try_recv().is_err(),
-    "the in-flight page is not refetched"
-  );
-}
-
 // --- Open family ---
 
-#[test]
-fn open_album_without_from_search_leaves_the_track_table_alone() {
-  let (mut app, rx) = app_with_channel();
-  app.track_table.context = Some(crate::core::app::TrackTableContext::SavedTracks);
-
-  app.apply(Action::Open(OpenTarget::Album {
-    id: "5gzLOflH95LkKYE6XSXE9k".to_string(),
-    from_search: false,
-  }));
-
-  assert_eq!(
-    app.track_table.context,
-    Some(crate::core::app::TrackTableContext::SavedTracks),
-    "a plain album open never restamps the table context"
-  );
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::GetAlbum(id)) if id == "5gzLOflH95LkKYE6XSXE9k"
-  ));
-}
-
-#[test]
-fn open_album_from_search_pins_the_album_search_context() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::Open(OpenTarget::Album {
-    id: "5gzLOflH95LkKYE6XSXE9k".to_string(),
-    from_search: true,
-  }));
-
-  assert_eq!(
-    app.track_table.context,
-    Some(crate::core::app::TrackTableContext::AlbumSearch)
-  );
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::GetAlbum(id)) if id == "5gzLOflH95LkKYE6XSXE9k"
-  ));
-}
-
-#[test]
-fn open_saved_album_with_a_complete_cached_tracklist_opens_from_the_cache() {
-  let (mut app, rx) = app_with_channel();
-  app
-    .library_mut()
-    .saved_albums
-    .upsert_page_by_offset(saved_albums_page(2, 2));
-
-  app.apply(Action::Open(OpenTarget::SavedAlbum(
-    "5gzLOflH95LkKYE6XSXE9k".to_string(),
-  )));
-
-  assert!(app.selected_album_full.is_some());
-  assert_eq!(
-    app.album_table_context,
-    crate::core::app::AlbumTableContext::Full
-  );
-  assert_eq!(app.get_current_route().id, RouteId::AlbumTracks);
-  assert!(
-    rx.try_recv().is_err(),
-    "a complete cached tracklist needs no round trip"
-  );
-}
-
-#[test]
-fn open_saved_album_with_a_truncated_cached_tracklist_refetches_the_full_album() {
-  let (mut app, rx) = app_with_channel();
-  app
-    .library_mut()
-    .saved_albums
-    .upsert_page_by_offset(saved_albums_page(50, 199));
-
-  app.apply(Action::Open(OpenTarget::SavedAlbum(
-    "5gzLOflH95LkKYE6XSXE9k".to_string(),
-  )));
-
-  // GetAlbum fetches the whole tracklist and pushes the route itself.
-  assert!(app.selected_album_full.is_none());
-  assert_ne!(app.get_current_route().id, RouteId::AlbumTracks);
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::GetAlbum(id)) if id == "5gzLOflH95LkKYE6XSXE9k"
-  ));
-}
-
-#[test]
-fn open_saved_album_with_an_unknown_id_is_a_silent_noop() {
-  let (mut app, rx) = app_with_channel();
-  app
-    .library_mut()
-    .saved_albums
-    .upsert_page_by_offset(saved_albums_page(2, 2));
-
-  app.apply(Action::Open(OpenTarget::SavedAlbum(
-    "0000000000000000000000".to_string(),
-  )));
-
-  assert!(app.selected_album_full.is_none());
-  assert_ne!(app.get_current_route().id, RouteId::AlbumTracks);
-  assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-}
-
-#[test]
-fn open_show_episodes_dispatches_the_show_snapshot() {
-  let (mut app, rx) = app_with_channel();
-  let show = crate::core::plugin_api::ShowInfo {
-    id: Some("3aNsrV6lkzmcU1w8u8kA7N".to_string()),
-    name: "A Podcast".to_string(),
-    ..Default::default()
-  };
-
-  app.apply(Action::OpenShowEpisodes(show));
-
-  match rx.try_recv() {
-    Ok(IoEvent::GetShowEpisodes(show)) => {
-      assert_eq!(show.id.as_deref(), Some("3aNsrV6lkzmcU1w8u8kA7N"));
-      assert_eq!(show.name, "A Podcast");
-    }
-    _other => panic!("expected GetShowEpisodes"),
-  }
-}
-
-#[test]
-fn open_artist_resolves_the_country_and_dispatches_get_artist() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::Open(OpenTarget::Artist {
-    id: "2ye2Wgw4gimLv2eAKyk1NB".to_string(),
-    name: String::new(),
-  }));
-
-  match rx.try_recv() {
-    Ok(IoEvent::GetArtist(id, name, country)) => {
-      assert_eq!(id, "2ye2Wgw4gimLv2eAKyk1NB");
-      assert_eq!(name, "");
-      assert_eq!(country, None, "no user loaded, so no market");
-    }
-    _other => panic!("expected GetArtist"),
-  }
-}
-
-#[test]
-fn open_track_album_dispatches_get_album_for_track() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::Open(OpenTarget::TrackAlbum(
-    "10igKaIKsSB6ZnWxPxPvKO".to_string(),
-  )));
-
-  assert!(
-    matches!(
-      rx.try_recv(),
-      Ok(IoEvent::GetAlbumForTrack(id)) if id == "10igKaIKsSB6ZnWxPxPvKO"
-    ),
-    "the track id rides through unchanged"
-  );
-}
-
-#[test]
-fn open_show_dispatches_get_show() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::Open(OpenTarget::Show(
-    "3aNsrV6lkzmcU1w8u8kA7N".to_string(),
-  )));
-
-  assert!(
-    matches!(
-      rx.try_recv(),
-      Ok(IoEvent::GetShow(id)) if id == "3aNsrV6lkzmcU1w8u8kA7N"
-    ),
-    "the show id rides through unchanged"
-  );
-}
-
-#[test]
-fn open_playlist_opens_the_track_table_in_the_playlists_context() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::Open(OpenTarget::Playlist {
-    id: "37i9dQZF1DX4WYpdgoIcn6".to_string(),
-    from_search: false,
-  }));
-
-  assert_eq!(app.get_current_route().id, RouteId::TrackTable);
-  assert_eq!(
-    app.track_table.context,
-    Some(crate::core::app::TrackTableContext::MyPlaylists)
-  );
-  assert_eq!(
-    app.pending_playlist_open.as_deref(),
-    Some("37i9dQZF1DX4WYpdgoIcn6")
-  );
-  match rx.try_recv() {
-    Ok(IoEvent::GetPlaylistItems(id, offset)) => {
-      assert_eq!(id, "37i9dQZF1DX4WYpdgoIcn6");
-      assert_eq!(offset, 0);
-    }
-    _other => panic!("expected GetPlaylistItems"),
-  }
-}
-
-#[test]
-fn open_playlist_from_search_uses_the_search_context() {
-  let (mut app, _rx) = app_with_channel();
-
-  app.apply(Action::Open(OpenTarget::Playlist {
-    id: "37i9dQZF1DX4WYpdgoIcn6".to_string(),
-    from_search: true,
-  }));
-
-  assert_eq!(
-    app.track_table.context,
-    Some(crate::core::app::TrackTableContext::PlaylistSearch)
-  );
-}
-
-#[test]
-fn open_playlist_with_an_unparseable_id_is_a_silent_noop() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::Open(OpenTarget::Playlist {
-    id: "not a base62 id!".to_string(),
-    from_search: false,
-  }));
-
-  assert!(
-    rx.try_recv().is_err(),
-    "the opening paths drop bad ids silently"
-  );
-  assert_eq!(app.get_current_route().id, RouteId::Home);
-}
-
-#[test]
-fn open_playlist_twice_while_pending_open_fetches_only_once() {
-  let (mut app, rx) = app_with_channel();
-
-  let target = OpenTarget::Playlist {
-    id: "37i9dQZF1DX4WYpdgoIcn6".to_string(),
-    from_search: false,
-  };
-  app.apply(Action::Open(target.clone()));
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::GetPlaylistItems(_, 0))));
-
-  // Same open already in flight: no second fetch, only the screen shown.
-  app.apply(Action::Open(target));
-  assert!(rx.try_recv().is_err());
-}
-
-// --- SearchActiveSource (Action::Search stays Spotify-only) ---
+// --- SearchActiveSource (the search action) ---
 
 #[test]
 fn search_active_source_routes_by_the_active_source() {
@@ -1661,176 +561,7 @@ fn search_active_source_routes_by_the_active_source() {
   ));
 }
 
-#[test]
-fn search_stays_on_the_spotify_catalog_when_browsing_other_sources() {
-  let (mut app, rx) = app_with_channel();
-  app.active_source = Source::YouTube;
-
-  app.apply(Action::Search("daft punk".to_string()));
-
-  // Lua spotatui.search contracted the Web API search; browsing scope does
-  // not reroute it (only SearchActiveSource does).
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::GetSearchResults(q, None, _)) if q == "daft punk"
-  ));
-}
-
-#[test]
-fn search_playlist_tracks_records_the_pending_search_and_dispatches() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::SearchPlaylistTracks {
-    playlist_id: "37i9dQZF1DX4WYpdgoIcn6".to_string(),
-    query: "queen rock".to_string(),
-  });
-
-  assert_eq!(
-    app.pending_playlist_track_search.as_deref(),
-    Some("queen rock")
-  );
-  assert_eq!(
-    app.status_message(),
-    Some("Searching playlist for \"queen rock\"…")
-  );
-  match rx.try_recv() {
-    Ok(IoEvent::SearchPlaylistTracks(id, query)) => {
-      assert_eq!(id, "37i9dQZF1DX4WYpdgoIcn6");
-      assert_eq!(query, "queen rock");
-    }
-    _other => panic!("expected SearchPlaylistTracks"),
-  }
-}
-
 // --- playback starts ---
-
-#[test]
-fn play_track_in_context_dispatches_the_combined_start() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::PlayTrackInContext {
-    context: "spotify:playlist:p1".to_string(),
-    track: "spotify:track:t1".to_string(),
-  });
-
-  match rx.try_recv() {
-    Ok(IoEvent::StartPlayback(context, uris, offset)) => {
-      assert_eq!(context.as_deref(), Some("spotify:playlist:p1"));
-      assert_eq!(uris, Some(vec!["spotify:track:t1".to_string()]));
-      assert_eq!(offset, Some(0));
-    }
-    _other => panic!("expected StartPlayback"),
-  }
-}
-
-#[test]
-fn recommend_from_track_sets_song_context_and_keeps_the_unseeded_request() {
-  let (mut app, rx) = app_with_channel();
-  let seed = track("4uLU6hMCjMI75M1A2tKUQC", "Song A");
-
-  app.apply(Action::RecommendFromTrack(seed.clone()));
-
-  assert_eq!(
-    app.recommendations_context,
-    Some(RecommendationsContext::Song)
-  );
-  assert_eq!(app.recommendations_seed, "Song A");
-  match rx.try_recv() {
-    Ok(IoEvent::GetRecommendationsForSeed(seed_artists, seed_tracks, first_track, country)) => {
-      assert!(seed_artists.is_none());
-      // Preserved historic bug: the full URI is fed as the seed and the
-      // request goes out unseeded. Fixing it is a separate verified change.
-      assert_eq!(seed_tracks, Some(vec![seed.uri.clone().unwrap()]));
-      assert_eq!(
-        (*first_track).as_ref().map(|t| t.name.as_str()),
-        Some("Song A")
-      );
-      assert_eq!(country, None);
-    }
-    _other => panic!("expected GetRecommendationsForSeed"),
-  }
-}
-
-#[test]
-fn recommend_from_track_without_a_uri_still_carries_the_context_row() {
-  let (mut app, rx) = app_with_channel();
-  let mut seed = track("4uLU6hMCjMI75M1A2tKUQC", "Local Song");
-  seed.uri = None;
-
-  app.apply(Action::RecommendFromTrack(seed));
-
-  assert_eq!(
-    app.recommendations_context,
-    Some(RecommendationsContext::Song)
-  );
-  assert_eq!(app.recommendations_seed, "Local Song");
-  match rx.try_recv() {
-    Ok(IoEvent::GetRecommendationsForSeed(seed_artists, seed_tracks, first_track, _)) => {
-      assert!(seed_artists.is_none());
-      assert!(seed_tracks.is_none(), "no uri means no seed list");
-      assert_eq!(
-        (*first_track).as_ref().map(|t| t.name.as_str()),
-        Some("Local Song")
-      );
-    }
-    _other => panic!("expected GetRecommendationsForSeed"),
-  }
-}
-
-#[test]
-fn recommend_from_artist_sets_the_artist_context_and_seeds_by_id() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::RecommendFromArtist {
-    id: "0OdUWJ0sBjDrqHygGUXeCF".to_string(),
-    name: "Band of Horses".to_string(),
-  });
-
-  assert_eq!(
-    app.recommendations_context,
-    Some(RecommendationsContext::Artist)
-  );
-  assert_eq!(app.recommendations_seed, "Band of Horses");
-  match rx.try_recv() {
-    Ok(IoEvent::GetRecommendationsForSeed(seed_artists, seed_tracks, first_track, country)) => {
-      assert_eq!(
-        seed_artists,
-        Some(vec!["0OdUWJ0sBjDrqHygGUXeCF".to_string()])
-      );
-      assert!(seed_tracks.is_none());
-      assert!(
-        (*first_track).is_none(),
-        "an artist seed prepends no context row"
-      );
-      assert_eq!(country, None);
-    }
-    _other => panic!("expected GetRecommendationsForSeed"),
-  }
-}
-
-#[test]
-fn recommend_from_track_id_seeds_the_song_context_without_a_context_row() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::RecommendFromTrackId {
-    id: "4uLU6hMCjMI75M1A2tKUQC".to_string(),
-    name: "Song A".to_string(),
-  });
-
-  assert_eq!(
-    app.recommendations_context,
-    Some(RecommendationsContext::Song)
-  );
-  assert_eq!(app.recommendations_seed, "Song A");
-  // The id-only event carries no seed snapshot, so no seed row is prepended.
-  match rx.try_recv() {
-    Ok(IoEvent::GetRecommendationsForTrackId(id, country)) => {
-      assert_eq!(id, "4uLU6hMCjMI75M1A2tKUQC");
-      assert_eq!(country, None);
-    }
-    _other => panic!("expected GetRecommendationsForTrackId"),
-  }
-}
 
 // --- dialogs ---
 
@@ -1890,69 +621,6 @@ fn open_add_track_dialog_for_a_track_without_an_id_reports_it() {
 }
 
 #[test]
-fn open_remove_track_dialog_stages_the_spotify_removal_with_position() {
-  let (mut app, rx) = app_with_channel();
-  app.track_table.context = Some(crate::core::app::TrackTableContext::MyPlaylists);
-  app.playlist_track_table_id = Some(
-    rspotify::model::idtypes::PlaylistId::from_id("37i9dQZF1DX4WYpdgoIcn6")
-      .unwrap()
-      .into_static(),
-  );
-  *app.all_playlists_mut() = vec![playlist_info(
-    "37i9dQZF1DX4WYpdgoIcn6",
-    "My List",
-    "owner",
-    false,
-  )];
-  app.track_table.tracks = vec![track("0000000000000000000001", "Track 1")];
-  app.select_track_row(0);
-  app.playlist_track_positions = Some(vec![7]);
-
-  app.apply(Action::OpenRemoveTrackDialog);
-
-  let pending = app
-    .pending_playlist_track_removal
-    .as_ref()
-    .expect("staged removal");
-  assert_eq!(pending.playlist_name, "My List");
-  assert_eq!(pending.track_id, "0000000000000000000001");
-  assert_eq!(pending.position, 7);
-  assert_eq!(
-    app.get_current_route().active_block,
-    ActiveBlock::Dialog(DialogContext::RemoveTrackFromPlaylistConfirm)
-  );
-  assert!(rx.try_recv().is_err());
-}
-
-#[test]
-fn open_remove_track_dialog_without_a_position_reports_an_error() {
-  let (mut app, rx) = app_with_channel();
-  app.track_table.context = Some(crate::core::app::TrackTableContext::MyPlaylists);
-  app.playlist_track_table_id = Some(
-    rspotify::model::idtypes::PlaylistId::from_id("37i9dQZF1DX4WYpdgoIcn6")
-      .unwrap()
-      .into_static(),
-  );
-  *app.all_playlists_mut() = vec![playlist_info(
-    "37i9dQZF1DX4WYpdgoIcn6",
-    "My List",
-    "owner",
-    false,
-  )];
-  app.track_table.tracks = vec![track("0000000000000000000001", "Track 1")];
-  app.select_track_row(0);
-
-  app.apply(Action::OpenRemoveTrackDialog);
-
-  assert_eq!(
-    app.status_message(),
-    Some("Cannot resolve track position for removal"),
-  );
-  assert!(app.pending_playlist_track_removal.is_none());
-  assert!(rx.try_recv().is_err());
-}
-
-#[test]
 fn open_remove_track_dialog_youtube_routes_the_local_edit() {
   let (mut app, rx) = app_with_channel();
   app.track_table.context = Some(crate::core::app::TrackTableContext::YouTubePlaylist);
@@ -1981,25 +649,6 @@ fn open_remove_track_dialog_youtube_routes_the_local_edit() {
 
 // --- playlist sync ---
 
-#[test]
-fn run_and_remove_playlist_sync_dispatch_their_events() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::RunPlaylistSync);
-  app.apply(Action::RemovePlaylistSyncLink("abc".to_string()));
-
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::RunPlaylistSync {
-      retry_unmatched: true
-    })
-  ));
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::RemovePlaylistSyncLink(id)) if id == "abc"
-  ));
-}
-
 // --- library sections ---
 
 #[test]
@@ -2018,18 +667,6 @@ fn open_library_stats_marks_loading_dispatches_and_pushes() {
     ),
     "the selected stats period rides along"
   );
-}
-
-#[test]
-fn open_library_recently_played_pushes_before_the_data_arrives() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::OpenLibrary(LibraryTarget::RecentlyPlayed));
-
-  // The row pushes immediately; only the global navigate binding defers
-  // the push to the network result.
-  assert_eq!(app.get_current_route().id, RouteId::RecentlyPlayed);
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::GetRecentlyPlayed)));
 }
 
 #[test]
@@ -2056,94 +693,6 @@ fn open_library_friends_skips_fetched_state_on_reopen() {
     rx.try_recv().is_err(),
     "nothing refetches once loaded/loading"
   );
-}
-
-#[test]
-fn open_library_rows_push_their_routes_and_fetch() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::OpenLibrary(LibraryTarget::Discover));
-  assert_eq!(app.get_current_route().id, RouteId::Discover);
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::GetMadeForYou)));
-
-  app.apply(Action::OpenLibrary(LibraryTarget::Albums));
-  assert_eq!(app.get_current_route().id, RouteId::AlbumList);
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::GetCurrentUserSavedAlbums(None))
-  ));
-
-  app.apply(Action::OpenLibrary(LibraryTarget::Artists));
-  assert_eq!(app.get_current_route().id, RouteId::Artists);
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::GetFollowedArtists(None))
-  ));
-
-  app.apply(Action::OpenLibrary(LibraryTarget::Podcasts));
-  assert_eq!(app.get_current_route().id, RouteId::Podcasts);
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::GetCurrentUserSavedShows(None))
-  ));
-}
-
-#[test]
-fn open_library_liked_songs_resets_the_cache_and_fetches() {
-  let (mut app, rx) = app_with_channel();
-  let page = track_page(0, &["0000000000000000000001"], false);
-  app.library_mut().saved_tracks.upsert_page_by_offset(page);
-
-  app.apply(Action::OpenLibrary(LibraryTarget::LikedSongs));
-
-  assert_eq!(app.get_current_route().id, RouteId::TrackTable);
-  assert!(app.library().saved_tracks.pages.is_empty(), "cache reset");
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::GetCurrentSavedTracks(None))
-  ));
-}
-
-#[test]
-fn every_library_target_has_one_sidebar_row_with_a_distinct_label() {
-  let rows = crate::core::app::library_row_requirements();
-  let mut labels = Vec::new();
-  for (target, _) in rows {
-    let label = target.localized_name(&crate::core::i18n::EN);
-    assert!(!labels.contains(&label), "duplicate label {label}");
-    labels.push(label);
-  }
-  let has_row = |target: LibraryTarget| rows.iter().any(|(row, _)| *row == target);
-  for target in LibraryTarget::ALL {
-    let expected = match target {
-      LibraryTarget::Stats | LibraryTarget::PlaylistSync => true,
-      // The rows of the removed Spotify library are gone from the sidebar.
-      LibraryTarget::Discover
-      | LibraryTarget::RecentlyPlayed
-      | LibraryTarget::Friends
-      | LibraryTarget::LikedSongs
-      | LibraryTarget::Albums
-      | LibraryTarget::Artists
-      | LibraryTarget::Podcasts => false,
-    };
-    assert_eq!(
-      has_row(target),
-      expected,
-      "{}",
-      target.localized_name(&crate::core::i18n::EN)
-    );
-  }
-}
-
-#[test]
-fn library_rows_drop_the_spotify_rows_under_a_free_scope() {
-  let dir = tempfile::tempdir().unwrap();
-  let (mut app, _rx) = app_with_channel();
-  app.state_path = Some(dir.path().join("state.yml"));
-  app.apply(Action::SelectSource(Source::YouTube));
-  let rows = app.library_rows();
-  assert!(!rows.contains(&LibraryTarget::Discover));
-  assert!(rows.contains(&LibraryTarget::Stats));
 }
 
 // --- SelectSource ---
@@ -2197,36 +746,6 @@ fn selecting_a_free_source_without_a_session_still_persists() {
 
 // --- the now-playing item family ---
 
-use super::CopyTarget;
-
-#[test]
-fn toggle_save_current_item_saves_the_playing_track() {
-  let (mut app, rx) = app_with_channel();
-  app.current_playback_context = Some(playback_context_with_track(true));
-
-  app.apply(Action::ToggleSaveCurrentItem);
-
-  match rx.try_recv() {
-    Ok(IoEvent::ToggleSaveTrack(uri)) => {
-      assert_eq!(uri, "spotify:track:4uLU6hMCjMI75M1A2tKUQC")
-    }
-    _other => panic!("expected ToggleSaveTrack for the playing track"),
-  }
-}
-
-#[test]
-fn toggle_save_current_item_without_playback_is_a_noop() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::ToggleSaveCurrentItem);
-
-  assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-  assert!(
-    app.status_message().is_none(),
-    "nothing playing falls through silently"
-  );
-}
-
 #[test]
 fn open_add_playing_track_dialog_without_playback_reports_no_track() {
   let (mut app, rx) = app_with_channel();
@@ -2238,138 +757,7 @@ fn open_add_playing_track_dialog_without_playback_reports_no_track() {
   assert!(app.pending_playlist_track_add.is_none());
 }
 
-#[test]
-fn open_add_playing_track_dialog_stages_the_playing_track() {
-  let (mut app, rx) = app_with_channel();
-  app.active_source = Source::YouTube;
-  *app.youtube_playlists_mut() = vec![PlaylistInfo {
-    uri: "youtube:playlist:y1".to_string(),
-    ..playlist_info("y1", "Local List", "owner", false)
-  }];
-  app.current_playback_context = Some(playback_context_with_track(true));
-
-  app.apply(Action::OpenAddPlayingTrackDialog);
-
-  assert_eq!(
-    app.get_current_route().active_block,
-    ActiveBlock::Dialog(DialogContext::AddTrackToPlaylistPicker)
-  );
-  let pending = app
-    .pending_playlist_track_add
-    .as_ref()
-    .expect("staged for the picker");
-  assert_eq!(pending.track_name, "Test Song");
-  assert!(
-    rx.try_recv().is_err(),
-    "the YouTube path fetches nothing when playlists exist"
-  );
-}
-
-#[test]
-fn copy_url_without_playback_is_a_silent_noop() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::CopyUrl(CopyTarget::CurrentSong));
-  app.apply(Action::CopyUrl(CopyTarget::CurrentAlbum));
-
-  // No clipboard assertion: a headless runner has no clipboard.
-  assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-  assert!(app.api_error().is_empty(), "no failure is reported");
-}
-
 // --- the listening party family ---
-
-use crate::infra::network::sync::{ControlMode, PartyRole, PartySession};
-
-#[test]
-fn start_party_hosts_in_host_only_control() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::StartParty);
-
-  match rx.try_recv() {
-    Ok(IoEvent::StartParty(mode)) => assert_eq!(mode, ControlMode::HostOnly),
-    _other => panic!("expected a host-only StartParty"),
-  }
-}
-
-#[test]
-fn join_party_carries_the_code_and_the_guest_name() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::JoinParty {
-    code: "ABC123".to_string(),
-    name: "Guest".to_string(),
-  });
-
-  match rx.try_recv() {
-    Ok(IoEvent::JoinParty { code, name }) => {
-      assert_eq!(code, "ABC123");
-      assert_eq!(name, "Guest");
-    }
-    _other => panic!("expected JoinParty carrying both fields"),
-  }
-}
-
-#[test]
-fn leave_party_dispatches_the_leave() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::LeaveParty);
-
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::LeaveParty)));
-}
-
-#[test]
-fn toggle_party_control_mode_flips_the_session_and_tells_the_relay() {
-  let (mut app, rx) = app_with_channel();
-  app.set_party_session(Some(PartySession {
-    role: PartyRole::Host,
-    code: "ABC123".to_string(),
-    guests: Vec::new(),
-    control_mode: ControlMode::HostOnly,
-    host_name: "Host".to_string(),
-    host_state_at: None,
-  }));
-  let before = app.display_revisions().get(DisplayDomain::Party);
-
-  app.apply(Action::TogglePartyControlMode);
-  assert_eq!(
-    app.display_revisions().get(DisplayDomain::Party),
-    before + 1
-  );
-
-  // The relay handler only sends the message; the popup renders from this record.
-  assert_eq!(
-    app.party_session().map(|s| s.control_mode.clone()),
-    Some(ControlMode::SharedControl)
-  );
-  match rx.try_recv() {
-    Ok(IoEvent::SetPartyControlMode(mode)) => assert_eq!(mode, ControlMode::SharedControl),
-    _other => panic!("expected the relay to be told about shared control"),
-  }
-
-  app.apply(Action::TogglePartyControlMode);
-
-  assert_eq!(
-    app.party_session().map(|s| s.control_mode.clone()),
-    Some(ControlMode::HostOnly)
-  );
-  match rx.try_recv() {
-    Ok(IoEvent::SetPartyControlMode(mode)) => assert_eq!(mode, ControlMode::HostOnly),
-    _other => panic!("expected the mode to flip back"),
-  }
-}
-
-#[test]
-fn toggle_party_control_mode_without_a_session_dispatches_nothing() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::TogglePartyControlMode);
-
-  assert!(app.party_session().is_none());
-  assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-}
 
 // --- decoded-source playlists, sidebar folders and saved stations ---
 
@@ -2397,49 +785,12 @@ fn open_source_playlist_with_an_unknown_scheme_is_a_silent_noop() {
   let (mut app, rx) = app_with_channel();
 
   app.apply(Action::Open(OpenTarget::SourcePlaylist(
-    "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M".to_string(),
+    "unknown:playlist:abc123".to_string(),
   )));
 
   assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
   assert_eq!(app.get_current_route().id, RouteId::Home);
   assert_eq!(app.track_table.context, None);
-}
-
-#[test]
-fn open_playlist_folder_scopes_the_visible_items() {
-  use crate::core::app::{PlaylistFolder, PlaylistFolderItem};
-  let (mut app, _rx) = app_with_channel();
-  app.user_config.behavior.pin_community_playlist = false;
-  *app.all_playlists_mut() = vec![playlist_info(
-    "37i9dQZF1DXcBWIGoYBM5M",
-    "Inside",
-    "spotatui-owner",
-    false,
-  )];
-  *app.playlist_folder_items_mut() = vec![
-    PlaylistFolderItem::Folder(PlaylistFolder {
-      generated_name: false,
-      name: "Mixes".to_string(),
-      current_id: 0,
-      target_id: 1,
-    }),
-    PlaylistFolderItem::Playlist {
-      index: 0,
-      current_id: 1,
-    },
-  ];
-  assert!(matches!(
-    app.get_playlist_display_item_at(0),
-    Some(PlaylistFolderItem::Folder(_))
-  ));
-
-  app.apply(Action::Open(OpenTarget::PlaylistFolder(1)));
-
-  assert_eq!(app.get_playlist_display_count(), 1);
-  assert!(matches!(
-    app.get_playlist_display_item_at(0),
-    Some(PlaylistFolderItem::Playlist { index: 0, .. })
-  ));
 }
 
 #[test]
@@ -2455,184 +806,6 @@ fn delete_playlist_dispatches_the_local_delete() {
 }
 
 // --- podcasts, episodes, the native queue and the Discover page ---
-
-use crate::core::app::{EpisodeTableContext, SelectedFullShow, SelectedShow};
-use crate::core::plugin_api::{EpisodeInfo, ShowInfo};
-
-fn show_info(id: Option<&str>, name: &str) -> ShowInfo {
-  ShowInfo {
-    id: id.map(|id| id.to_string()),
-    name: name.to_string(),
-    ..Default::default()
-  }
-}
-
-fn shows_page(offset: u32, limit: u32, names: &[&str]) -> Paged<ShowInfo> {
-  Paged {
-    items: names
-      .iter()
-      .map(|name| show_info(Some("3aNsrV6lkzmcU1w8u8kA7N"), name))
-      .collect(),
-    offset,
-    limit,
-    total: 40,
-    next: (offset + limit < 40).then(|| format!("internal://page?offset={}", offset + limit)),
-    previous: None,
-  }
-}
-
-fn episodes_page(offset: u32, limit: u32, names: &[&str]) -> Paged<EpisodeInfo> {
-  Paged {
-    items: names
-      .iter()
-      .map(|name| EpisodeInfo {
-        id: Some((*name).to_string()),
-        uri: Some(format!("spotify:episode:{name}")),
-        name: (*name).to_string(),
-        duration_ms: 1_000,
-        show_name: String::new(),
-        description: String::new(),
-        release_date: String::new(),
-        is_playable: true,
-        resume_point: None,
-        image_url: None,
-      })
-      .collect(),
-    offset,
-    limit,
-    total: 40,
-    next: (offset + limit < 40).then(|| format!("internal://page?offset={}", offset + limit)),
-    previous: None,
-  }
-}
-
-#[test]
-fn load_more_saved_shows_flips_to_a_cached_page() {
-  let (mut app, rx) = app_with_channel();
-  app
-    .library_mut()
-    .saved_shows
-    .add_pages(shows_page(0, 20, &["A"]));
-  app
-    .library_mut()
-    .saved_shows
-    .add_pages(shows_page(20, 20, &["B"]));
-  // `add_pages` leaves the visible index on the tail; start from the first.
-  app.library_mut().saved_shows.index = 0;
-
-  app.apply(Action::LoadMore(ListTarget::SavedShows));
-
-  assert_eq!(app.library().saved_shows.index, 1);
-  assert!(rx.try_recv().is_err(), "a cached page needs no fetch");
-}
-
-#[test]
-fn load_more_saved_shows_fetches_the_next_offset() {
-  let (mut app, rx) = app_with_channel();
-  app
-    .library_mut()
-    .saved_shows
-    .add_pages(shows_page(0, 20, &["A"]));
-
-  app.apply(Action::LoadMore(ListTarget::SavedShows));
-
-  assert!(matches!(
-    rx.try_recv(),
-    Ok(IoEvent::GetCurrentUserSavedShows(Some(20)))
-  ));
-}
-
-#[test]
-fn load_more_saved_shows_with_an_empty_cache_is_a_noop() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::LoadMore(ListTarget::SavedShows));
-
-  assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-}
-
-#[test]
-fn load_more_show_episodes_flips_to_a_cached_page() {
-  let (mut app, rx) = app_with_channel();
-  app.selected_show_simplified = Some(SelectedShow {
-    show: show_info(Some("3aNsrV6lkzmcU1w8u8kA7N"), "A Podcast"),
-  });
-  app.episode_table_context = EpisodeTableContext::Simplified;
-  app
-    .library_mut()
-    .show_episodes
-    .add_pages(episodes_page(0, 20, &["A"]));
-  app
-    .library_mut()
-    .show_episodes
-    .add_pages(episodes_page(20, 20, &["B"]));
-  app.library_mut().show_episodes.index = 0;
-
-  app.apply(Action::LoadMore(ListTarget::ShowEpisodes));
-
-  assert_eq!(app.library().show_episodes.index, 1);
-  assert!(rx.try_recv().is_err(), "a cached page needs no fetch");
-}
-
-#[test]
-fn load_more_show_episodes_fetches_the_next_offset() {
-  let (mut app, rx) = app_with_channel();
-  app.selected_show_simplified = Some(SelectedShow {
-    show: show_info(Some("3aNsrV6lkzmcU1w8u8kA7N"), "A Podcast"),
-  });
-  app.episode_table_context = EpisodeTableContext::Simplified;
-  app
-    .library_mut()
-    .show_episodes
-    .add_pages(episodes_page(0, 20, &["A"]));
-
-  app.apply(Action::LoadMore(ListTarget::ShowEpisodes));
-
-  match rx.try_recv() {
-    Ok(IoEvent::GetCurrentShowEpisodes(show_id, offset)) => {
-      assert_eq!(show_id, "3aNsrV6lkzmcU1w8u8kA7N");
-      assert_eq!(offset, Some(20));
-    }
-    _other => panic!("expected GetCurrentShowEpisodes (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn load_more_show_episodes_reads_the_full_show_context() {
-  let (mut app, rx) = app_with_channel();
-  // Both snapshots are set; the context decides which id rides along.
-  app.selected_show_simplified = Some(SelectedShow {
-    show: show_info(Some("simplified-show"), "Simplified"),
-  });
-  app.selected_show_full = Some(SelectedFullShow {
-    show: show_info(Some("full-show"), "Full"),
-  });
-  app.episode_table_context = EpisodeTableContext::Full;
-  app
-    .library_mut()
-    .show_episodes
-    .add_pages(episodes_page(0, 20, &["A"]));
-
-  app.apply(Action::LoadMore(ListTarget::ShowEpisodes));
-
-  match rx.try_recv() {
-    Ok(IoEvent::GetCurrentShowEpisodes(show_id, _offset)) => assert_eq!(show_id, "full-show"),
-    _other => panic!("expected GetCurrentShowEpisodes (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn load_more_show_episodes_without_a_selected_show_is_a_noop() {
-  let (mut app, rx) = app_with_channel();
-  app
-    .library_mut()
-    .show_episodes
-    .add_pages(episodes_page(0, 20, &["A"]));
-
-  app.apply(Action::LoadMore(ListTarget::ShowEpisodes));
-
-  assert!(rx.try_recv().is_err(), "no open show means no fetch");
-}
 
 #[test]
 fn queue_track_pushes_onto_the_native_queue() {
@@ -2658,116 +831,9 @@ fn queue_track_without_a_uri_reports_it() {
   assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
 }
 
-#[test]
-fn opening_discover_while_its_fetch_runs_does_not_fetch_again() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::OpenLibrary(LibraryTarget::Discover));
-  app.apply(Action::OpenLibrary(LibraryTarget::Discover));
-
-  assert!(app.discover_loading());
-  assert_eq!(
-    rx.try_iter()
-      .filter(|event| matches!(event, IoEvent::GetMadeForYou))
-      .count(),
-    1
-  );
-}
-
-#[test]
-fn a_failed_discover_fetch_keeps_the_shelves_already_shown() {
-  let (mut app, _rx) = app_with_channel();
-  app.end_discover_fetch(Some(crate::core::test_helpers::discover_shelves()));
-  app.fetch_discover();
-
-  app.end_discover_fetch(None);
-
-  assert!(!app.discover_loading());
-  assert_eq!(app.discover_shelves().len(), 2);
-}
-
-#[test]
-fn fetching_the_browse_categories_dispatches_one_fetch_while_it_runs() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::FetchBrowseCategories);
-  app.apply(Action::FetchBrowseCategories);
-
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::GetBrowseCategories)));
-  assert!(rx.try_recv().is_err(), "expected no second IoEvent");
-}
-
-#[test]
-fn opening_a_browse_page_fetches_it_by_uri() {
-  let (mut app, rx) = app_with_channel();
-  let uri = "spotify:page:0JQ5DAqbMKFz6FAsUtgAab";
-
-  app.apply(Action::OpenBrowsePage {
-    uri: uri.to_string(),
-  });
-
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::GetBrowsePage(page, _)) if page == uri));
-}
-
-#[test]
-fn opening_a_uri_that_is_not_a_page_is_ignored() {
-  let (mut app, rx) = app_with_channel();
-
-  for uri in [
-    "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M",
-    "spotify:xlink:0JQ5DAozXW0GUBAKjHsifL",
-    "",
-  ] {
-    app.apply(Action::OpenBrowsePage {
-      uri: uri.to_string(),
-    });
-  }
-
-  assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-}
-
-#[test]
-fn opening_a_page_uri_with_an_empty_or_split_id_is_ignored() {
-  let (mut app, rx) = app_with_channel();
-
-  for uri in ["spotify:page:", "spotify:page:/", "spotify:page:a/b"] {
-    app.apply(Action::OpenBrowsePage {
-      uri: uri.to_string(),
-    });
-  }
-
-  assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-}
-
 // --- the create-playlist form and the friends social graph ---
 
 use crate::core::app::FriendSearchResult;
-
-#[test]
-fn create_youtube_playlist_dispatches_the_local_create() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::CreateYouTubePlaylist("Focus".to_string()));
-
-  match rx.try_recv() {
-    Ok(IoEvent::CreateYouTubePlaylist(name)) => assert_eq!(name, "Focus"),
-    _other => panic!("expected CreateYouTubePlaylist (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn search_tracks_for_playlist_dispatches_the_query_untrimmed() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::SearchTracksForPlaylist("daft punk ".to_string()));
-
-  match rx.try_recv() {
-    Ok(IoEvent::SearchTracksForPlaylist(query)) => {
-      assert_eq!(query, "daft punk ", "the arm must not trim");
-    }
-    _other => panic!("expected SearchTracksForPlaylist (IoEvent is not Debug)"),
-  }
-}
 
 #[test]
 fn add_friend_by_code_dispatches() {
@@ -2838,8 +904,6 @@ fn search_friend_users_below_the_threshold_clears_stale_results() {
 // --- stats, settings, sort and the native queue ---
 
 use super::ActionOutcome;
-use crate::core::plugin_api::ArtistInfo;
-use crate::core::sort::{SortContext, SortField, SortOrder};
 
 #[test]
 fn cycle_stats_period_walks_the_period_ring_and_reloads() {
@@ -2942,24 +1006,6 @@ fn set_setting_refuses_a_value_of_the_wrong_kind_and_an_unknown_id() {
 }
 
 #[test]
-fn set_setting_pushes_the_settings_rows_even_when_the_write_fails() {
-  use crate::core::action::SettingInput;
-  use crate::core::app::DisplayDomain;
-
-  let (mut app, _rx) = app_with_channel();
-  let before = app.display_revisions().get(DisplayDomain::Settings);
-
-  let outcome = app.apply(Action::SetSetting {
-    id: "behavior.stop_after_current_track".to_string(),
-    value: SettingInput::Bool(true),
-  });
-
-  assert_eq!(outcome, ActionOutcome::SettingsSaved { saved: false });
-  assert!(app.user_config.behavior.stop_after_current_track);
-  assert_ne!(app.display_revisions().get(DisplayDomain::Settings), before);
-}
-
-#[test]
 fn cycle_visualizer_style_steps_the_configured_style() {
   let (mut app, _rx) = app_with_channel();
   let before = app.user_config.behavior.visualizer_style;
@@ -2967,75 +1013,6 @@ fn cycle_visualizer_style_steps_the_configured_style() {
   app.apply(Action::CycleVisualizerStyle);
 
   assert_eq!(app.user_config.behavior.visualizer_style, before.next());
-}
-
-fn artist(name: &str) -> ArtistInfo {
-  ArtistInfo {
-    id: None,
-    uri: None,
-    name: name.to_string(),
-    image_url: None,
-  }
-}
-
-fn artist_names(app: &App) -> Vec<&str> {
-  app.artists.iter().map(|a| a.name.as_str()).collect()
-}
-
-#[test]
-fn sort_saved_artists_reorders_the_cached_rows_in_place() {
-  let (mut app, rx) = app_with_channel();
-  app.artists = vec![artist("Zed"), artist("Alpha"), artist("Mid")];
-
-  app.apply(Action::Sort {
-    context: SortContext::SavedArtists,
-    field: SortField::Name,
-  });
-
-  assert_eq!(artist_names(&app), vec!["Alpha", "Mid", "Zed"]);
-  assert_eq!(app.artist_sort.field, SortField::Name);
-  assert_eq!(app.artist_sort.order, SortOrder::Ascending);
-  assert!(
-    rx.try_recv().is_err(),
-    "an in-place sort dispatches nothing"
-  );
-}
-
-#[test]
-fn sorting_by_the_field_in_effect_flips_the_direction_and_resorts() {
-  let (mut app, _rx) = app_with_channel();
-  app.artists = vec![artist("Zed"), artist("Alpha")];
-  app.apply(Action::Sort {
-    context: SortContext::SavedArtists,
-    field: SortField::Name,
-  });
-
-  app.apply(Action::Sort {
-    context: SortContext::SavedArtists,
-    field: SortField::Name,
-  });
-
-  assert_eq!(app.artist_sort.order, SortOrder::Descending);
-  assert_eq!(artist_names(&app), vec!["Zed", "Alpha"]);
-}
-
-#[test]
-fn toggle_sort_order_flips_the_recorded_direction_without_resorting() {
-  let (mut app, _rx) = app_with_channel();
-  app.artists = vec![artist("Zed"), artist("Alpha")];
-  app.apply(Action::Sort {
-    context: SortContext::SavedArtists,
-    field: SortField::Name,
-  });
-
-  app.apply(Action::ToggleSortOrder(SortContext::SavedArtists));
-
-  assert_eq!(app.artist_sort.order, SortOrder::Descending);
-  assert_eq!(
-    artist_names(&app),
-    vec!["Alpha", "Zed"],
-    "the rows keep the order that was applied"
-  );
 }
 
 fn queued(uri: &str, name: &str) -> TrackInfo {
@@ -3065,9 +1042,9 @@ fn queue_names(app: &App) -> Vec<&str> {
 fn app_with_three_queued() -> (App, Receiver<IoEvent>) {
   let (mut app, rx) = app_with_channel();
   app.native_queue = vec![
-    queued("spotify:track:a", "A"),
-    queued("spotify:track:b", "B"),
-    queued("spotify:track:c", "C"),
+    queued("youtube:a", "A"),
+    queued("youtube:b", "B"),
+    queued("youtube:c", "C"),
   ];
   (app, rx)
 }
@@ -3077,7 +1054,7 @@ fn play_queue_item_drops_the_earlier_items_and_advances() {
   let (mut app, rx) = app_with_three_queued();
 
   app.apply(Action::PlayQueueItem {
-    uri: "spotify:track:c".to_string(),
+    uri: "youtube:c".to_string(),
     position: 2,
   });
 
@@ -3090,7 +1067,7 @@ fn play_queue_item_falls_back_to_the_uri_when_the_position_is_stale() {
   let (mut app, rx) = app_with_three_queued();
 
   app.apply(Action::PlayQueueItem {
-    uri: "spotify:track:c".to_string(),
+    uri: "youtube:c".to_string(),
     position: 0,
   });
 
@@ -3101,7 +1078,7 @@ fn play_queue_item_falls_back_to_the_uri_when_the_position_is_stale() {
 #[test]
 fn queue_actions_on_an_unknown_uri_are_noops() {
   let (mut app, rx) = app_with_three_queued();
-  let unknown = "spotify:track:zzz".to_string();
+  let unknown = "youtube:zzz".to_string();
 
   app.apply(Action::PlayQueueItem {
     uri: unknown.clone(),
@@ -3126,13 +1103,13 @@ fn remove_from_queue_and_move_queue_item_edit_the_queue() {
   let (mut app, rx) = app_with_three_queued();
 
   app.apply(Action::RemoveFromQueue {
-    uri: "spotify:track:b".to_string(),
+    uri: "youtube:b".to_string(),
     position: 1,
   });
   assert_eq!(queue_names(&app), vec!["A", "C"]);
 
   app.apply(Action::MoveQueueItem {
-    uri: "spotify:track:c".to_string(),
+    uri: "youtube:c".to_string(),
     from: 1,
     to: 0,
   });
@@ -3140,7 +1117,7 @@ fn remove_from_queue_and_move_queue_item_edit_the_queue() {
 
   // An out-of-range destination changes nothing.
   app.apply(Action::MoveQueueItem {
-    uri: "spotify:track:c".to_string(),
+    uri: "youtube:c".to_string(),
     from: 0,
     to: 5,
   });
@@ -3251,93 +1228,4 @@ fn dismiss_announcement_with_an_id_that_is_not_active_changes_nothing() {
     rev
   );
   assert_eq!(app.get_current_route().id, RouteId::AnnouncementPrompt);
-}
-
-#[test]
-fn set_playlist_pinned_is_idempotent_and_saves_without_debouncing() {
-  let dir = tempfile::tempdir().unwrap();
-  let (mut app, rx) = session_free_app_with_channel();
-  app.state_path = Some(dir.path().join("state.yml"));
-  *app.all_playlists_mut() = vec![crate::core::test_helpers::playlist_info(
-    "p1", "One", "me", false,
-  )];
-  let uri = "spotify:playlist:p1".to_string();
-  for _ in 0..2 {
-    app.apply(Action::SetPlaylistPinned {
-      uri: uri.clone(),
-      pinned: true,
-    });
-  }
-  assert_eq!(app.pinned_playlist_uris(), [uri.clone()]);
-  assert_eq!(
-    crate::core::state::load(app.state_path.as_ref().unwrap())
-      .unwrap()
-      .pinned_playlists,
-    Some(vec![uri.clone()])
-  );
-  app.apply(Action::SetPlaylistPinned {
-    uri: uri.clone(),
-    pinned: false,
-  });
-  app.apply(Action::SetPlaylistPinned {
-    uri: uri.clone(),
-    pinned: false,
-  });
-  // An unrelated pending write cannot bring the removed pin back.
-  app.schedule_state_save(
-    crate::core::state::PersistedRuntimeState::playlist_sidebar_order(
-      crate::core::sort::SidebarPlaylistOrder::Name,
-    ),
-  );
-  app.flush_state_save(true);
-  assert!(crate::core::state::load(app.state_path.as_ref().unwrap())
-    .unwrap()
-    .pinned_playlists
-    .unwrap()
-    .is_empty());
-  assert!(rx.try_recv().is_err());
-}
-
-#[test]
-fn unfollowing_a_pinned_playlist_drops_only_its_pin() {
-  let dir = tempfile::tempdir().unwrap();
-  let (mut app, _rx) = app_with_channel();
-  app.state_path = Some(dir.path().join("state.yml"));
-  *app.all_playlists_mut() = ["p1", "p2"]
-    .map(|id| crate::core::test_helpers::playlist_info(id, id, "me", false))
-    .to_vec();
-  for id in ["p1", "p2"] {
-    app.apply(Action::SetPlaylistPinned {
-      uri: format!("spotify:playlist:{id}"),
-      pinned: true,
-    });
-  }
-  app.forget_playlist_pin("spotify:playlist:p1");
-  assert_eq!(app.pinned_playlist_uris(), ["spotify:playlist:p2"]);
-  assert_eq!(
-    crate::core::state::load(app.state_path.as_ref().unwrap())
-      .unwrap()
-      .pinned_playlists
-      .unwrap(),
-    ["spotify:playlist:p2"]
-  );
-}
-
-#[test]
-fn a_failed_pin_action_rolls_back_and_reports_the_error() {
-  let dir = tempfile::tempdir().unwrap();
-  let (mut app, _rx) = app_with_channel();
-  let blocker = dir.path().join("file");
-  std::fs::write(&blocker, "not a directory").unwrap();
-  app.state_path = Some(blocker.join("state.yml"));
-  *app.all_playlists_mut() = vec![crate::core::test_helpers::playlist_info(
-    "p1", "One", "me", false,
-  )];
-  app.apply(Action::SetPlaylistPinned {
-    uri: "spotify:playlist:p1".into(),
-    pinned: true,
-  });
-  assert!(!app.is_playlist_pinned("spotify:playlist:p1"));
-  assert!(app.api_error().contains("Failed to save state"));
-  assert_eq!(app.get_current_route().id, RouteId::Error);
 }

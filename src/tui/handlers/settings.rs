@@ -265,17 +265,6 @@ fn handle_string_edit(key: Key, app: &mut App) {
       if let Some(setting) = app.settings_items.get_mut(app.view.settings_selected_index) {
         let new_value = app.view.settings_edit_buffer.clone();
 
-        if let Some(error) = (setting.id == "behavior.streaming_audio_cache_limit")
-          .then(|| crate::core::user_config::parse_audio_cache_limit(&new_value))
-          .and_then(Result::err)
-        {
-          app.handle_error_with_message(
-            anyhow::anyhow!("Invalid audio cache limit: {error}"),
-            strings.invalid_audio_cache_limit.to_string(),
-          );
-          return;
-        }
-
         let automatic_dither = setting.id == "theme.cover_art_dither_color"
           && (new_value.trim().is_empty() || new_value.trim().eq_ignore_ascii_case("auto"));
         if matches!(setting.value, SettingValue::Color(_)) && !automatic_dither {
@@ -646,7 +635,7 @@ mod tests {
     config.behavior.language = crate::core::i18n::Language::ZhHans;
     config.keys.help = Key::F5;
     let (tx, _rx) = std::sync::mpsc::channel();
-    let mut app = App::new(tx, config, None);
+    let mut app = App::new(tx, config);
     app.view.settings_category = SettingsCategory::Keybindings;
     open_settings(&mut app);
     app.view.settings_selected_index = setting_index(&app, "keys.search");
@@ -928,12 +917,11 @@ mod tests {
   fn the_filter_uses_the_configured_search_binding() {
     use crate::core::user_config::UserConfig;
     use std::sync::mpsc::channel;
-    use std::time::SystemTime;
 
     let (tx, _rx) = channel();
     let mut config = UserConfig::new();
     config.keys.search = Key::Char('f');
-    let mut app = App::new(tx, config, Some(SystemTime::now()));
+    let mut app = App::new(tx, config);
     open_settings(&mut app);
 
     handle_app(Key::Char('f'), &mut app);
@@ -959,11 +947,11 @@ mod tests {
   fn selection_walks_only_the_rows_the_filter_left() {
     let mut app = App::default();
     open_settings(&mut app);
-    type_filter(&mut app, "sort");
+    type_filter(&mut app, "icon");
     handler(Key::Enter, &mut app);
 
     let visible = filtered_setting_indices(&app);
-    assert!(visible.len() > 1, "expected several sort rows");
+    assert!(visible.len() > 1, "expected several icon rows");
     assert_eq!(app.view.settings_selected_index, visible[0]);
 
     handler(Key::Down, &mut app);

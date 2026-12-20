@@ -658,7 +658,7 @@ mod codec_tests {
     assert_eq!(Site::from_uri("bandcamp:x"), Some(Site::Bandcamp));
     assert_eq!(Site::from_uri("soundcloud:x"), Some(Site::SoundCloud));
     assert_eq!(Site::from_uri("youtube:x"), Some(Site::YouTube));
-    assert_eq!(Site::from_uri("spotify:track:x"), None);
+    assert_eq!(Site::from_uri("unknown:track:x"), None);
     assert_eq!(Site::from_uri("bandcampx:x"), None);
   }
 }

@@ -1,54 +1,23 @@
-### The DJ: lanes, guards, and the avoid-library filter
+### The DJ and the tool surface
 
-The tool surface is defined once - `src/infra/dj/tools.rs::TOOLS` (18 tools). MCP
-publishes it verbatim; the in-TUI brain renders only the rows with `dj: true`
-(`dj_tools`, `parse_dj_call`): the library, playlist and device tools are
-MCP-only, because an agent there acts on the user's request. Their writes go
-through `app.apply(Action::…)`, so the pump and the auth gate handle them; a
-write without a session answers an error instead of a silent no-op. Batches
-are capped at `WRITE_BATCH`, and `remove_from_playlist` is the one
-`destructive` tool (MCP `destructiveHint`, so the client confirms it).
+The tool surface is defined once - `src/infra/dj/tools.rs::TOOLS`. MCP publishes
+it verbatim; the in-TUI brain renders only the rows with `dj: true`
+(`parse_dj_call`): the cross-playlist and status tools are MCP-only, because an
+agent there acts on the user's request. Writes go through `app.apply(Action::…)`
+or the IoEvent pump, so the routers handle them like a key press.
 
 - **Lanes**: `AskDj` / `DjTopUp` run on the service lane (a brain call can take
   minutes; they touch only `App` and use `dispatch_without_spinner` - plain
-  `dispatch` would pin the global spinner for the whole call). `DjToolCall` /
-  `DjIndexLibrary` usually run on the ordered Spotify lane beside the pump, so
-  `queue_tracks(exclude_owned)` finds the index a crawl ahead of it built. When
-  the pump has no Spotify session, a YouTube `search_tracks` runs on the service
-  lane with the caller's original deadline, including time before it launches
-  yt-dlp. `DjToolCall` bypasses the
-  auth gate so an unauthenticated MCP caller gets a diagnosable error instead of
-  a dropped oneshot; `DjIndexLibrary` does not.
-- **Calls without catalogue work**:
-  `DjToolCall::needs_network` reads the URIs, so a `play_now` or `queue_tracks`
-  of other sources' URIs is answered in the executor on a `Network` with no
-  client, with no session needed. `exclude_owned` only checks Spotify tracks.
-  Without a session, `needs_spotify_session` still lets through what YouTube
-  can answer in a `youtube` build: `search_tracks` (YouTube results with
-  Spotify library ownership marked unknown) and named `queue_tracks` items.
-  A call whose caller already timed out (`responder.is_closed()`) runs nothing.
+  `dispatch` would pin the global spinner for the whole call). `DjToolCall` also
+  runs on the service lane. A call whose caller already timed out
+  (`responder.is_closed()`) runs nothing.
+- **Calls without a search**: `DjToolCall::needs_network` reads the URIs, so a
+  `play_now` or `queue_tracks` of URIs is answered in the executor without a
+  catalogue lookup; `search_tracks` resolves through yt-dlp with the caller's
+  original deadline, including time before it launches the process.
 - **Turn guards**: `DjTurn::is_current` requires `thinking` and a matching
-  generation and turn sequence. Refills also require auto-queue on and neither
-  external Spotify Connect nor Apple Music owning playback. Only the matching
-  `turn_seq` may clear `dj.thinking`. Without it, an abandoned turn clears its
-  replacement's flag and the top-up fires a duplicate refill.
-- **The filter is two gates, both needed**: `resolve_suggestions` rejects on the
-  *name the model gave* before paying for a search; `reject_owned_tracks` rejects
-  on the *resolved track ID* afterwards (the only gate that sees `uri` entries).
-  Rejections go in `ResolveReport::in_library` - never `duplicates` (wrong words
-  for the user), never `unresolved` (tells the model a real track doesn't exist).
-- **The filter is OFF by default everywhere** (`behavior.dj_avoid_library:
-  false`). The in-TUI difference is *ownership*: once the listener toggles it on
-  (Ctrl+O), `agent::apply_policy` forces `exclude_owned` onto every
-  `queue_tracks` whether or not the model asked. Over MCP the agent decides per
-  call; `search_tracks` only *marks* results `owned`; `play_now` is never filtered.
-- **Where the crawl runs is a latency decision**: `search_tracks` never crawls
-  inline - it answers from Liked Songs, dispatches `IoEvent::DjIndexLibrary`, and
-  reports `ownership_complete: false` (seconds of pagination inside a tool call
-  would hold every tool call behind it on the lane). A 429 fails the crawl
-  instead of caching a short index, because a cached index is never crawled
-  again. `queue_tracks(exclude_owned)` is the
-  one caller that crawls inline via `dj_library_index`, and refuses the call
-  outright if the crawl fails: it was asked for a guarantee.
+  generation and turn sequence. Only the matching `turn_seq` may clear
+  `dj.thinking`. Without it, an abandoned turn clears its replacement's flag and
+  the top-up fires a duplicate refill.
 - The taste brief is aggregates and names only - no timestamps, IDs, or identity.
   That is a privacy property, not a token optimization.

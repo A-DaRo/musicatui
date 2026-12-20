@@ -111,7 +111,6 @@ mod tests {
   use crate::core::user_config::UserConfig;
   use ratatui::{backend::TestBackend, Terminal};
   use std::sync::mpsc::channel;
-  use std::time::SystemTime;
 
   fn track(name: &str) -> TrackInfo {
     TrackInfo {
@@ -136,7 +135,7 @@ mod tests {
   /// The detail of a Bandcamp album, opened and answered with `outcome` (`None` leaves it loading).
   fn detail_app(outcome: Option<Result<Vec<TrackInfo>, String>>) -> App {
     let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.open_search_collection(SearchCollection {
       site: SearchSite::Bandcamp,
       title: "Greatest Hits".to_string(),

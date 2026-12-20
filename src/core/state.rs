@@ -3,39 +3,18 @@
 //! This is the machine-owned counterpart to `config.yml`. It holds values that
 //! change as the app runs, or data the app manages directly, so ordinary config
 //! edits do not churn every time volume, source, pane sizes, announcements, or
-//! playlist pins change.
+//! layout changes.
 
 use crate::core::{
   limits::MAX_PLAYBAR_ROWS,
   pane::{Pane, PaneNode},
-  sort::SidebarPlaylistOrder,
   source::Source,
 };
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::{
-  collections::BTreeMap,
-  path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 const FILE_NAME: &str = "state.yml";
-pub(crate) const MAX_PINNED_PLAYLISTS: usize = 100;
-
-/// A pin patch would exceed the latest saved list's capacity.
-#[derive(Debug)]
-pub(crate) struct PlaylistPinLimitReached;
-
-impl std::fmt::Display for PlaylistPinLimitReached {
-  fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    write!(
-      formatter,
-      "You can pin up to {MAX_PINNED_PLAYLISTS} playlists"
-    )
-  }
-}
-
-impl std::error::Error for PlaylistPinLimitReached {}
-
 /// A scheduled save should retry because another writer holds the state lock.
 #[derive(Debug)]
 pub(crate) struct StateLockBusy;
@@ -55,23 +34,12 @@ pub struct RuntimeState {
   pub volume_percent: u8,
   pub shuffle_enabled: bool,
   pub active_source: Source,
-  pub playlist_sidebar_order: SidebarPlaylistOrder,
-  /// Locally pinned Spotify playlist URIs, in the order they were pinned.
-  pub pinned_playlists: Vec<String>,
-  /// Account that created each pin. Missing ownership never permits pruning.
-  pub playlist_pin_accounts: BTreeMap<String, String>,
   pub seen_announcement_ids: Vec<String>,
   pub dismissed_announcements: Vec<String>,
   pub sidebar_width_percent: u8,
   pub playbar_height_rows: u16,
   pub library_height_percent: u8,
   pub pane_layout: PaneNode,
-  /// Whether `V` last picked the Spotify pitch view rather than a style.
-  pub pitch_view_chosen: bool,
-  /// Whether the one-time community-playlist-pin prompt has been shown.
-  pub community_pin_prompt_shown: bool,
-  /// The Spotify Connect device playback goes to by default.
-  pub spotify_device_id: Option<String>,
 }
 
 impl Default for RuntimeState {
@@ -81,18 +49,12 @@ impl Default for RuntimeState {
       volume_percent: 100,
       shuffle_enabled: false,
       active_source: Source::default(),
-      playlist_sidebar_order: SidebarPlaylistOrder::Spotify,
-      pinned_playlists: Vec::new(),
-      playlist_pin_accounts: BTreeMap::new(),
       seen_announcement_ids: Vec::new(),
       dismissed_announcements: Vec::new(),
       sidebar_width_percent: 20,
       playbar_height_rows: 6,
       library_height_percent: 30,
       pane_layout: PaneNode::default(),
-      pitch_view_chosen: true,
-      community_pin_prompt_shown: false,
-      spotify_device_id: None,
     }
   }
 }
@@ -113,15 +75,6 @@ impl RuntimeState {
     if let Some(active_source) = state.active_source {
       self.active_source = active_source;
     }
-    if let Some(playlist_sidebar_order) = state.playlist_sidebar_order {
-      self.playlist_sidebar_order = playlist_sidebar_order;
-    }
-    if let Some(pinned_playlists) = &state.pinned_playlists {
-      self.pinned_playlists = sanitized_pins(pinned_playlists);
-    }
-    if let Some(accounts) = &state.playlist_pin_accounts {
-      self.playlist_pin_accounts = sanitized_pin_accounts(accounts, &self.pinned_playlists);
-    }
     if let Some(seen_announcement_ids) = &state.seen_announcement_ids {
       self.seen_announcement_ids = sanitized_ids(seen_announcement_ids);
     }
@@ -141,15 +94,6 @@ impl RuntimeState {
       pane_layout.close(Pane::NowPlaying);
       self.pane_layout = pane_layout;
     }
-    if let Some(pitch_view_chosen) = state.pitch_view_chosen {
-      self.pitch_view_chosen = pitch_view_chosen;
-    }
-    if let Some(community_pin_prompt_shown) = state.community_pin_prompt_shown {
-      self.community_pin_prompt_shown = community_pin_prompt_shown;
-    }
-    if let Some(device_id) = sanitized_device_id(state.spotify_device_id.as_deref()) {
-      self.spotify_device_id = Some(device_id);
-    }
   }
 
   #[cfg(test)]
@@ -159,21 +103,12 @@ impl RuntimeState {
       volume_percent: Some(self.volume_percent.min(100)),
       shuffle_enabled: Some(self.shuffle_enabled),
       active_source: Some(self.active_source),
-      playlist_sidebar_order: Some(self.playlist_sidebar_order),
-      pinned_playlists: Some(sanitized_pins(&self.pinned_playlists)),
-      playlist_pin_accounts: Some(sanitized_pin_accounts(
-        &self.playlist_pin_accounts,
-        &self.pinned_playlists,
-      )),
       seen_announcement_ids: Some(sanitized_ids(&self.seen_announcement_ids)),
       dismissed_announcements: Some(sanitized_ids(&self.dismissed_announcements)),
       sidebar_width_percent: Some(self.sidebar_width_percent.min(100)),
       playbar_height_rows: Some(self.playbar_height_rows.min(MAX_PLAYBAR_ROWS)),
       library_height_percent: Some(self.library_height_percent.min(100)),
       pane_layout: self.pane_layout.sanitized(),
-      pitch_view_chosen: Some(self.pitch_view_chosen),
-      community_pin_prompt_shown: Some(self.community_pin_prompt_shown),
-      spotify_device_id: sanitized_device_id(self.spotify_device_id.as_deref()),
     }
   }
 
@@ -209,15 +144,6 @@ pub struct PersistedRuntimeState {
     deserialize_with = "source_config::deserialize_option"
   )]
   pub active_source: Option<Source>,
-  #[serde(
-    skip_serializing_if = "Option::is_none",
-    deserialize_with = "deserialize_playlist_sidebar_order"
-  )]
-  pub playlist_sidebar_order: Option<SidebarPlaylistOrder>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub pinned_playlists: Option<Vec<String>>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub playlist_pin_accounts: Option<BTreeMap<String, String>>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub seen_announcement_ids: Option<Vec<String>>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -234,12 +160,6 @@ pub struct PersistedRuntimeState {
     deserialize_with = "deserialize_pane_layout"
   )]
   pub pane_layout: Option<PaneNode>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub pitch_view_chosen: Option<bool>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub community_pin_prompt_shown: Option<bool>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub spotify_device_id: Option<String>,
 }
 
 impl PersistedRuntimeState {
@@ -250,32 +170,9 @@ impl PersistedRuntimeState {
     }
   }
 
-  pub fn shuffle_enabled(shuffle_enabled: bool) -> Self {
-    Self {
-      shuffle_enabled: Some(shuffle_enabled),
-      ..Default::default()
-    }
-  }
-
   pub fn active_source(active_source: Source) -> Self {
     Self {
       active_source: Some(active_source),
-      ..Default::default()
-    }
-  }
-
-  pub fn playlist_sidebar_order(playlist_sidebar_order: SidebarPlaylistOrder) -> Self {
-    Self {
-      playlist_sidebar_order: Some(playlist_sidebar_order),
-      ..Default::default()
-    }
-  }
-
-  /// Add one pin. Save immediately so a delayed patch cannot undo an unpin.
-  pub fn pinned_playlist(uri: &str) -> Self {
-    let pins = sanitized_pins(&[uri.to_string()]);
-    Self {
-      pinned_playlists: (!pins.is_empty()).then_some(pins),
       ..Default::default()
     }
   }
@@ -319,28 +216,6 @@ impl PersistedRuntimeState {
     }
   }
 
-  pub fn pitch_view_chosen(pitch_view_chosen: bool) -> Self {
-    Self {
-      pitch_view_chosen: Some(pitch_view_chosen),
-      ..Default::default()
-    }
-  }
-
-  pub fn community_pin_prompt_shown(community_pin_prompt_shown: bool) -> Self {
-    Self {
-      community_pin_prompt_shown: Some(community_pin_prompt_shown),
-      ..Default::default()
-    }
-  }
-
-  #[allow(dead_code)]
-  pub fn spotify_device_id(device_id: &str) -> Self {
-    Self {
-      spotify_device_id: sanitized_device_id(Some(device_id)),
-      ..Default::default()
-    }
-  }
-
   pub fn merge_patch(&mut self, patch: &Self) {
     merge_state_patch(self, patch);
   }
@@ -350,18 +225,12 @@ impl PersistedRuntimeState {
       && self.volume_percent.is_none()
       && self.shuffle_enabled.is_none()
       && self.active_source.is_none()
-      && self.playlist_sidebar_order.is_none()
-      && self.pinned_playlists.is_none()
-      && self.playlist_pin_accounts.is_none()
       && self.seen_announcement_ids.is_none()
       && self.dismissed_announcements.is_none()
       && self.sidebar_width_percent.is_none()
       && self.playbar_height_rows.is_none()
       && self.library_height_percent.is_none()
       && self.pane_layout.is_none()
-      && self.pitch_view_chosen.is_none()
-      && self.community_pin_prompt_shown.is_none()
-      && self.spotify_device_id.is_none()
   }
 }
 
@@ -482,15 +351,6 @@ pub(crate) fn save_with_lock(
 ) -> Result<()> {
   update_state(path, wait_for_lock, |merged| {
     merge_state_patch(merged, state);
-    if let Some(pins) = &state.pinned_playlists {
-      let accepted = merged.pinned_playlists.as_deref().unwrap_or(&[]);
-      if sanitized_pins(pins)
-        .iter()
-        .any(|uri| !accepted.contains(uri))
-      {
-        return Err(PlaylistPinLimitReached.into());
-      }
-    }
     Ok(())
   })
 }
@@ -504,44 +364,6 @@ pub(crate) fn save_initial(path: &Path, state: &PersistedRuntimeState) -> Result
       &[],
       crate::core::auth::write_private_file_if_absent,
     )
-  })
-}
-
-/// Remove one pin from the latest saved list.
-pub fn save_removing_pinned_playlist(path: &Path, uri: &str) -> Result<()> {
-  save_removing_pinned_playlists(path, &[uri.to_string()], None)
-}
-
-/// Remove a batch in one sparse update. Pruning must still own each saved pin.
-pub fn save_removing_pinned_playlists(
-  path: &Path,
-  uris: &[String],
-  account: Option<&str>,
-) -> Result<()> {
-  update_state(path, true, |merged| {
-    let accounts = merged.playlist_pin_accounts.as_ref();
-    let removed: Vec<_> = uris
-      .iter()
-      .filter(|uri| {
-        account.is_none_or(|account| {
-          accounts
-            .and_then(|accounts| accounts.get(uri.as_str()))
-            .is_some_and(|owner| owner == account)
-        })
-      })
-      .collect();
-    if let Some(pins) = &mut merged.pinned_playlists {
-      pins.retain(|pin| !removed.iter().any(|uri| pin == uri.trim()));
-      *pins = sanitized_pins(pins);
-    } else {
-      merged.pinned_playlists = Some(Vec::new());
-    }
-    if let Some(accounts) = &mut merged.playlist_pin_accounts {
-      for uri in removed {
-        accounts.remove(uri.trim());
-      }
-    }
-    Ok(())
   })
 }
 
@@ -638,11 +460,6 @@ fn sanitized_persisted_state(state: &PersistedRuntimeState) -> PersistedRuntimeS
     volume_percent: state.volume_percent.map(|volume| volume.min(100)),
     shuffle_enabled: state.shuffle_enabled,
     active_source: state.active_source,
-    playlist_sidebar_order: state.playlist_sidebar_order,
-    pinned_playlists: state.pinned_playlists.as_deref().map(sanitized_pins),
-    playlist_pin_accounts: state.playlist_pin_accounts.as_ref().map(|accounts| {
-      sanitized_pin_accounts(accounts, state.pinned_playlists.as_deref().unwrap_or(&[]))
-    }),
     seen_announcement_ids: state.seen_announcement_ids.as_deref().map(sanitized_ids),
     dismissed_announcements: state.dismissed_announcements.as_deref().map(sanitized_ids),
     sidebar_width_percent: state.sidebar_width_percent.map(|width| width.min(100)),
@@ -651,9 +468,6 @@ fn sanitized_persisted_state(state: &PersistedRuntimeState) -> PersistedRuntimeS
       .map(|rows| rows.min(MAX_PLAYBAR_ROWS)),
     library_height_percent: state.library_height_percent.map(|height| height.min(100)),
     pane_layout: state.pane_layout.as_ref().and_then(PaneNode::sanitized),
-    pitch_view_chosen: state.pitch_view_chosen,
-    community_pin_prompt_shown: state.community_pin_prompt_shown,
-    spotify_device_id: sanitized_device_id(state.spotify_device_id.as_deref()),
   }
 }
 
@@ -670,24 +484,6 @@ fn merge_state_patch(merged: &mut PersistedRuntimeState, patch: &PersistedRuntim
   }
   if let Some(active_source) = patch.active_source {
     merged.active_source = Some(active_source);
-  }
-  if let Some(playlist_sidebar_order) = patch.playlist_sidebar_order {
-    merged.playlist_sidebar_order = Some(playlist_sidebar_order);
-  }
-  if let Some(pinned_playlists) = &patch.pinned_playlists {
-    let pins = merged.pinned_playlists.get_or_insert_with(Vec::new);
-    pins.extend(pinned_playlists.iter().cloned());
-    *pins = sanitized_pins(pins);
-  }
-  if let Some(accounts) = &patch.playlist_pin_accounts {
-    let owners = merged
-      .playlist_pin_accounts
-      .get_or_insert_with(BTreeMap::new);
-    for (uri, account) in
-      sanitized_pin_accounts(accounts, merged.pinned_playlists.as_deref().unwrap_or(&[]))
-    {
-      owners.entry(uri).or_insert(account);
-    }
   }
   if let Some(seen_announcement_ids) = &patch.seen_announcement_ids {
     merged.seen_announcement_ids = Some(merged_ids(
@@ -713,39 +509,6 @@ fn merge_state_patch(merged: &mut PersistedRuntimeState, patch: &PersistedRuntim
   if let Some(pane_layout) = patch.pane_layout.as_ref().and_then(PaneNode::sanitized) {
     merged.pane_layout = Some(pane_layout);
   }
-  if let Some(pitch_view_chosen) = patch.pitch_view_chosen {
-    merged.pitch_view_chosen = Some(pitch_view_chosen);
-  }
-  if let Some(community_pin_prompt_shown) = patch.community_pin_prompt_shown {
-    merged.community_pin_prompt_shown = Some(community_pin_prompt_shown);
-  }
-  if let Some(device_id) = sanitized_device_id(patch.spotify_device_id.as_deref()) {
-    merged.spotify_device_id = Some(device_id);
-  }
-}
-
-fn sanitized_pin_accounts(
-  accounts: &BTreeMap<String, String>,
-  pins: &[String],
-) -> BTreeMap<String, String> {
-  sanitized_pins(pins)
-    .into_iter()
-    .filter_map(|uri| {
-      accounts
-        .get(&uri)
-        .filter(|account| !account.trim().is_empty())
-        .map(|account| (uri, account.clone()))
-    })
-    .collect()
-}
-
-fn deserialize_playlist_sidebar_order<'de, D>(
-  deserializer: D,
-) -> Result<Option<SidebarPlaylistOrder>, D::Error>
-where
-  D: serde::Deserializer<'de>,
-{
-  deserialize_lenient(deserializer, "playlist_sidebar_order", Some)
 }
 
 fn deserialize_pane_layout<'de, D>(deserializer: D) -> Result<Option<PaneNode>, D::Error>
@@ -777,32 +540,6 @@ where
       }
     }),
   )
-}
-
-fn sanitized_device_id(device_id: Option<&str>) -> Option<String> {
-  device_id
-    .map(str::trim)
-    .filter(|id| !id.is_empty())
-    .map(str::to_string)
-}
-
-pub(crate) fn sanitized_pins(pins: &[String]) -> Vec<String> {
-  let mut seen = std::collections::HashSet::new();
-  pins
-    .iter()
-    .filter_map(|uri| {
-      let uri = uri.trim();
-      let id = uri.strip_prefix("spotify:playlist:")?;
-      if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-        return None;
-      }
-      if !seen.insert(uri.to_string()) {
-        return None;
-      }
-      Some(uri.to_string())
-    })
-    .take(MAX_PINNED_PLAYLISTS)
-    .collect()
 }
 
 fn sanitized_ids(ids: &[String]) -> Vec<String> {
@@ -991,682 +728,6 @@ mod tests {
   }
 
   #[test]
-  fn missing_or_older_state_defaults_playlist_sidebar_order_to_spotify() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    let mut runtime = RuntimeState::default();
-
-    assert_eq!(
-      runtime.playlist_sidebar_order,
-      SidebarPlaylistOrder::Spotify
-    );
-    let missing = load(&path).unwrap();
-    assert_eq!(missing.playlist_sidebar_order, None);
-    runtime.apply_persisted(&missing);
-    assert_eq!(
-      runtime.playlist_sidebar_order,
-      SidebarPlaylistOrder::Spotify
-    );
-
-    std::fs::write(&path, "volume_percent: 42\nshuffle_enabled: true\n").unwrap();
-    let older = load(&path).unwrap();
-    assert_eq!(older.playlist_sidebar_order, None);
-    runtime.apply_persisted(&older);
-    assert_eq!(
-      runtime.playlist_sidebar_order,
-      SidebarPlaylistOrder::Spotify
-    );
-    assert_eq!(runtime.volume_percent, 42);
-    assert!(runtime.shuffle_enabled);
-  }
-
-  #[test]
-  fn playlist_sidebar_order_round_trips_all_modes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-
-    for (order, token) in [
-      (SidebarPlaylistOrder::Spotify, "spotify"),
-      (SidebarPlaylistOrder::RecentlyPlayed, "recently_played"),
-      (SidebarPlaylistOrder::Name, "name"),
-    ] {
-      let runtime = RuntimeState {
-        playlist_sidebar_order: order,
-        ..RuntimeState::default()
-      };
-      save(&path, &runtime.to_persisted()).unwrap();
-
-      let yaml = std::fs::read_to_string(&path).unwrap();
-      assert!(yaml.contains(&format!("playlist_sidebar_order: {token}\n")));
-      let loaded = load(&path).unwrap();
-      assert_eq!(loaded.playlist_sidebar_order, Some(order));
-      let mut restored = RuntimeState::default();
-      restored.apply_persisted(&loaded);
-      assert_eq!(restored, runtime);
-    }
-  }
-
-  #[test]
-  fn unreadable_playlist_sidebar_order_keeps_other_state() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-
-    for value in ["future_order", "null", "42", "[spotify]", "{new: mode}"] {
-      std::fs::write(
-        &path,
-        format!("volume_percent: 42\nplaylist_sidebar_order: {value}\n"),
-      )
-      .unwrap();
-
-      let loaded = load(&path).unwrap();
-      assert_eq!(loaded.playlist_sidebar_order, None);
-      assert_eq!(loaded.volume_percent, Some(42));
-      let mut runtime = RuntimeState::default();
-      runtime.apply_persisted(&loaded);
-      assert_eq!(
-        runtime.playlist_sidebar_order,
-        SidebarPlaylistOrder::Spotify
-      );
-      assert_eq!(runtime.volume_percent, 42);
-    }
-  }
-
-  #[test]
-  fn playlist_sidebar_order_sparse_save_preserves_concurrent_fields() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    save(
-      &path,
-      &PersistedRuntimeState {
-        volume_percent: Some(20),
-        active_source: Some(Source::YouTube),
-        ..Default::default()
-      },
-    )
-    .unwrap();
-    let mut runtime = RuntimeState::default();
-    runtime.apply_persisted(&load(&path).unwrap());
-
-    // Another instance updates the file after this runtime loaded its state.
-    save(
-      &path,
-      &PersistedRuntimeState {
-        volume_percent: Some(73),
-        shuffle_enabled: Some(true),
-        ..Default::default()
-      },
-    )
-    .unwrap();
-    runtime.playlist_sidebar_order = SidebarPlaylistOrder::Name;
-    save(
-      &path,
-      &PersistedRuntimeState::playlist_sidebar_order(runtime.playlist_sidebar_order),
-    )
-    .unwrap();
-
-    assert_eq!(
-      load(&path).unwrap(),
-      PersistedRuntimeState {
-        volume_percent: Some(73),
-        shuffle_enabled: Some(true),
-        active_source: Some(Source::YouTube),
-        playlist_sidebar_order: Some(SidebarPlaylistOrder::Name),
-        ..Default::default()
-      }
-    );
-  }
-
-  #[test]
-  fn unrelated_sparse_saves_preserve_playlist_sidebar_order() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-
-    for order in [
-      SidebarPlaylistOrder::RecentlyPlayed,
-      SidebarPlaylistOrder::Name,
-    ] {
-      save(&path, &PersistedRuntimeState::playlist_sidebar_order(order)).unwrap();
-      let mut runtime = RuntimeState {
-        playlist_sidebar_order: order,
-        ..RuntimeState::default()
-      };
-
-      for patch in [
-        PersistedRuntimeState::volume_percent(42),
-        PersistedRuntimeState::active_source(Source::YouTube),
-        PersistedRuntimeState::shuffle_enabled(true),
-      ] {
-        runtime.apply_persisted(&patch);
-        assert_eq!(runtime.playlist_sidebar_order, order);
-        save(&path, &patch).unwrap();
-        assert_eq!(load(&path).unwrap().playlist_sidebar_order, Some(order));
-      }
-    }
-  }
-
-  #[test]
-  fn playlist_sidebar_order_patches_merge_and_restore_spotify() {
-    let mut merged = PersistedRuntimeState::default();
-    assert!(merged.is_empty());
-
-    for order in [
-      SidebarPlaylistOrder::RecentlyPlayed,
-      SidebarPlaylistOrder::Name,
-      SidebarPlaylistOrder::Spotify,
-    ] {
-      let patch = PersistedRuntimeState::playlist_sidebar_order(order);
-      assert!(!patch.is_empty());
-      assert_eq!(
-        patch,
-        PersistedRuntimeState {
-          playlist_sidebar_order: Some(order),
-          ..Default::default()
-        }
-      );
-      merged.merge_patch(&patch);
-      assert_eq!(merged, patch);
-    }
-  }
-
-  #[test]
-  fn pinned_playlists_round_trip_in_order() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    let runtime = RuntimeState {
-      pinned_playlists: vec![
-        "spotify:playlist:second".to_string(),
-        "spotify:playlist:first".to_string(),
-      ],
-      playlist_pin_accounts: [
-        ("spotify:playlist:second".into(), "account-b".into()),
-        ("spotify:playlist:first".into(), "account-a".into()),
-      ]
-      .into(),
-      ..Default::default()
-    };
-
-    save(&path, &runtime.to_persisted()).unwrap();
-
-    let loaded = load(&path).unwrap();
-    assert_eq!(
-      loaded.pinned_playlists,
-      Some(runtime.pinned_playlists.clone())
-    );
-    let mut restored = RuntimeState::default();
-    restored.apply_persisted(&loaded);
-    assert_eq!(restored, runtime);
-  }
-
-  #[test]
-  fn pin_accounts_merge_without_reassigning_another_accounts_pin() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    let mut first = PersistedRuntimeState::pinned_playlist("spotify:playlist:first");
-    first.playlist_pin_accounts =
-      Some([("spotify:playlist:first".into(), "account-a".into())].into());
-    save(&path, &first).unwrap();
-    let mut second = PersistedRuntimeState::pinned_playlist("spotify:playlist:second");
-    second.playlist_pin_accounts = Some(
-      [
-        ("spotify:playlist:first".into(), "account-b".into()),
-        ("spotify:playlist:second".into(), "account-b".into()),
-        ("spotify:playlist:notpinned".into(), "account-b".into()),
-      ]
-      .into(),
-    );
-    save(&path, &second).unwrap();
-    assert_eq!(
-      load(&path).unwrap().playlist_pin_accounts.unwrap(),
-      [
-        ("spotify:playlist:first".into(), "account-a".into()),
-        ("spotify:playlist:second".into(), "account-b".into()),
-      ]
-      .into()
-    );
-  }
-
-  #[test]
-  fn batch_pruning_rechecks_pin_accounts_and_preserves_other_saved_changes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    let pins: Vec<String> = ["first", "second", "other", "unknown"]
-      .map(|id| format!("spotify:playlist:{id}"))
-      .into();
-    save(
-      &path,
-      &PersistedRuntimeState {
-        pinned_playlists: Some(pins.clone()),
-        playlist_pin_accounts: Some(
-          [
-            (pins[0].clone(), "account-a".into()),
-            (pins[1].clone(), "account-a".into()),
-            (pins[2].clone(), "account-b".into()),
-          ]
-          .into(),
-        ),
-        volume_percent: Some(73),
-        ..Default::default()
-      },
-    )
-    .unwrap();
-    // Another instance removes and re-pins a URI under B after A's snapshot.
-    save_removing_pinned_playlist(&path, &pins[1]).unwrap();
-    let mut repinned = PersistedRuntimeState::pinned_playlist(&pins[1]);
-    repinned.playlist_pin_accounts = Some([(pins[1].clone(), "account-b".into())].into());
-    save(&path, &repinned).unwrap();
-    save_removing_pinned_playlists(&path, &pins, Some("account-a")).unwrap();
-    let saved = load(&path).unwrap();
-    assert_eq!(
-      saved.pinned_playlists.unwrap(),
-      [pins[2].clone(), pins[3].clone(), pins[1].clone()]
-    );
-    assert_eq!(
-      saved.playlist_pin_accounts.unwrap(),
-      [
-        (pins[1].clone(), "account-b".into()),
-        (pins[2].clone(), "account-b".into()),
-      ]
-      .into()
-    );
-    assert_eq!(saved.volume_percent, Some(73));
-  }
-
-  #[test]
-  fn a_pin_patch_appends_to_pins_written_by_another_instance() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    save(
-      &path,
-      &PersistedRuntimeState::pinned_playlist("spotify:playlist:first"),
-    )
-    .unwrap();
-    let mut stale_runtime = RuntimeState::default();
-    stale_runtime.apply_persisted(&load(&path).unwrap());
-
-    save(
-      &path,
-      &PersistedRuntimeState::pinned_playlist("spotify:playlist:second"),
-    )
-    .unwrap();
-    save(&path, &PersistedRuntimeState::volume_percent(73)).unwrap();
-
-    stale_runtime
-      .pinned_playlists
-      .push("spotify:playlist:third".to_string());
-    save(
-      &path,
-      &PersistedRuntimeState::pinned_playlist(&stale_runtime.pinned_playlists[1]),
-    )
-    .unwrap();
-    save(
-      &path,
-      &PersistedRuntimeState::pinned_playlist("spotify:playlist:first"),
-    )
-    .unwrap();
-
-    let loaded = load(&path).unwrap();
-    assert_eq!(loaded.volume_percent, Some(73));
-    assert_eq!(
-      loaded.pinned_playlists.unwrap(),
-      [
-        "spotify:playlist:first",
-        "spotify:playlist:second",
-        "spotify:playlist:third"
-      ]
-    );
-  }
-
-  #[test]
-  fn a_stale_instance_cannot_add_a_pin_after_another_instance_fills_the_limit() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    save(
-      &path,
-      &PersistedRuntimeState {
-        volume_percent: Some(42),
-        active_source: Some(Source::YouTube),
-        shuffle_enabled: Some(true),
-        pinned_playlists: Some(
-          (0..99)
-            .map(|id| format!("spotify:playlist:pin{id}"))
-            .collect(),
-        ),
-        ..Default::default()
-      },
-    )
-    .unwrap();
-    let mut stale_runtime = RuntimeState::default();
-    stale_runtime.apply_persisted(&load(&path).unwrap());
-    assert_eq!(stale_runtime.pinned_playlists.len(), 99);
-
-    // A second instance fills the last slot and updates an unrelated field.
-    let mut other_instance = PersistedRuntimeState::pinned_playlist("spotify:playlist:pin99");
-    other_instance.volume_percent = Some(73);
-    save(&path, &other_instance).unwrap();
-    let full_state = load(&path).unwrap();
-    assert_eq!(full_state.pinned_playlists.as_ref().unwrap().len(), 100);
-    assert_eq!(full_state.volume_percent, Some(73));
-    let saved_bytes = std::fs::read(&path).unwrap();
-
-    stale_runtime
-      .pinned_playlists
-      .push("spotify:playlist:pin100".to_string());
-    let mut patch = PersistedRuntimeState::pinned_playlist(&stale_runtime.pinned_playlists[99]);
-    patch.volume_percent = Some(11);
-    patch.active_source = Some(Source::YouTube);
-    let error = save(&path, &patch).unwrap_err();
-
-    assert!(error.downcast_ref::<PlaylistPinLimitReached>().is_some());
-    assert_eq!(std::fs::read(&path).unwrap(), saved_bytes);
-    assert_eq!(load(&path).unwrap(), full_state);
-  }
-
-  #[test]
-  fn a_partially_accepted_pin_batch_is_rejected_without_writing() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    save(
-      &path,
-      &PersistedRuntimeState {
-        pinned_playlists: Some(
-          (0..99)
-            .map(|id| format!("spotify:playlist:pin{id}"))
-            .collect(),
-        ),
-        ..Default::default()
-      },
-    )
-    .unwrap();
-    let saved_bytes = std::fs::read(&path).unwrap();
-
-    let error = save(
-      &path,
-      &PersistedRuntimeState {
-        pinned_playlists: Some(vec![
-          "spotify:playlist:pin99".to_string(),
-          "spotify:playlist:pin100".to_string(),
-        ]),
-        ..Default::default()
-      },
-    )
-    .unwrap_err();
-
-    assert!(error.downcast_ref::<PlaylistPinLimitReached>().is_some());
-    assert_eq!(std::fs::read(&path).unwrap(), saved_bytes);
-  }
-
-  #[test]
-  fn a_full_pin_list_accepts_existing_empty_invalid_and_absent_pin_patches() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    let pins: Vec<_> = (0..100)
-      .map(|id| format!("spotify:playlist:pin{id}"))
-      .collect();
-    save(
-      &path,
-      &PersistedRuntimeState {
-        pinned_playlists: Some(pins.clone()),
-        ..Default::default()
-      },
-    )
-    .unwrap();
-
-    for incoming in [
-      Some(vec![
-        " spotify:playlist:pin0 ".to_string(),
-        "spotify:playlist:pin0".to_string(),
-      ]),
-      Some(Vec::new()),
-      Some(vec![
-        " ".to_string(),
-        "spotify:playlist:".to_string(),
-        "spotify:track:other".to_string(),
-      ]),
-      None,
-    ] {
-      save(
-        &path,
-        &PersistedRuntimeState {
-          pinned_playlists: incoming,
-          volume_percent: Some(42),
-          ..Default::default()
-        },
-      )
-      .unwrap();
-      let loaded = load(&path).unwrap();
-      assert_eq!(loaded.pinned_playlists.as_ref(), Some(&pins));
-      assert_eq!(loaded.volume_percent, Some(42));
-    }
-  }
-
-  #[test]
-  fn an_immediate_pin_then_unpin_stays_removed_after_later_saves() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    save(
-      &path,
-      &PersistedRuntimeState::pinned_playlist("spotify:playlist:first"),
-    )
-    .unwrap();
-    save(
-      &path,
-      &PersistedRuntimeState::pinned_playlist("spotify:playlist:second"),
-    )
-    .unwrap();
-
-    save_removing_pinned_playlist(&path, "spotify:playlist:first").unwrap();
-    save(&path, &PersistedRuntimeState::volume_percent(42)).unwrap();
-    save(
-      &path,
-      &PersistedRuntimeState::pinned_playlist("spotify:playlist:third"),
-    )
-    .unwrap();
-    assert_eq!(
-      load(&path).unwrap().pinned_playlists.unwrap(),
-      ["spotify:playlist:second", "spotify:playlist:third"]
-    );
-
-    // Explicitly pinning it again moves it to the end of the block.
-    save(
-      &path,
-      &PersistedRuntimeState::pinned_playlist("spotify:playlist:first"),
-    )
-    .unwrap();
-    assert_eq!(
-      load(&path).unwrap().pinned_playlists.unwrap(),
-      [
-        "spotify:playlist:second",
-        "spotify:playlist:third",
-        "spotify:playlist:first"
-      ]
-    );
-  }
-
-  #[test]
-  fn save_removing_pinned_playlist_removes_only_that_uri() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    let yaml = "volume_percent: 55\n\
-      pinned_playlists: [spotify:playlist:first, spotify:playlist:second, spotify:playlist:third]\n\
-      sidebar_width_percent: 33\n";
-    std::fs::write(&path, yaml).unwrap();
-
-    save_removing_pinned_playlist(&path, " spotify:playlist:second ").unwrap();
-
-    let mut expected: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
-    expected["pinned_playlists"] =
-      serde_yaml::to_value(["spotify:playlist:first", "spotify:playlist:third"]).unwrap();
-    let actual: serde_yaml::Value =
-      serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(actual, expected);
-  }
-
-  #[test]
-  fn pins_are_sanitized_on_load() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    let mut pins = [
-      " spotify:playlist:first ",
-      "spotify:playlist:first",
-      "",
-      " ",
-      "spotify:playlist:",
-      "spotify:album:album",
-      "local:playlist:local",
-      "https://open.spotify.com/playlist/playlist",
-      "spotify:playlist:bad id",
-      "spotify:playlist:id:tracks",
-      "spotify:playlist:id?query",
-      "spotify:playlist:播放列表",
-    ]
-    .map(str::to_string)
-    .to_vec();
-    pins.extend((0..105).map(|id| format!("spotify:playlist:pin{id}")));
-    std::fs::write(
-      &path,
-      serde_yaml::to_string(&PersistedRuntimeState {
-        volume_percent: Some(42),
-        pinned_playlists: Some(pins),
-        ..Default::default()
-      })
-      .unwrap(),
-    )
-    .unwrap();
-
-    let loaded = load(&path).unwrap();
-    let mut expected = vec!["spotify:playlist:first".to_string()];
-    expected.extend((0..99).map(|id| format!("spotify:playlist:pin{id}")));
-    assert_eq!(loaded.volume_percent, Some(42));
-    assert_eq!(loaded.pinned_playlists.as_ref().unwrap().len(), 100);
-    assert_eq!(loaded.pinned_playlists, Some(expected));
-  }
-
-  #[test]
-  fn pins_are_sanitized_when_applied_snapshotted_and_merged() {
-    let pins = [
-      " spotify:playlist:first ",
-      "spotify:track:other",
-      "spotify:playlist:first",
-    ]
-    .map(str::to_string)
-    .to_vec();
-    let persisted = PersistedRuntimeState {
-      pinned_playlists: Some(pins.clone()),
-      ..Default::default()
-    };
-    let expected = Some(vec!["spotify:playlist:first".to_string()]);
-    let mut runtime = RuntimeState::default();
-    runtime.apply_persisted(&persisted);
-    assert_eq!(runtime.pinned_playlists, ["spotify:playlist:first"]);
-
-    runtime.pinned_playlists = pins;
-    assert_eq!(runtime.to_persisted().pinned_playlists, expected);
-    let mut merged = PersistedRuntimeState::default();
-    merged.merge_patch(&persisted);
-    assert_eq!(merged.pinned_playlists, expected);
-
-    runtime.apply_persisted(&PersistedRuntimeState::default());
-    assert!(!runtime.pinned_playlists.is_empty());
-    runtime.apply_persisted(&PersistedRuntimeState {
-      pinned_playlists: Some(Vec::new()),
-      ..Default::default()
-    });
-    assert!(runtime.pinned_playlists.is_empty());
-  }
-
-  #[test]
-  fn pin_patches_are_sparse_and_do_not_clear_existing_pins() {
-    let patch = PersistedRuntimeState::pinned_playlist(" spotify:playlist:first ");
-    assert!(!patch.is_empty());
-    assert_eq!(
-      patch,
-      PersistedRuntimeState {
-        pinned_playlists: Some(vec!["spotify:playlist:first".to_string()]),
-        ..Default::default()
-      }
-    );
-    for uri in ["", " ", "spotify:playlist:", "spotify:track:other"] {
-      assert!(PersistedRuntimeState::pinned_playlist(uri).is_empty());
-    }
-
-    let mut merged = patch;
-    merged.merge_patch(&PersistedRuntimeState {
-      pinned_playlists: Some(Vec::new()),
-      ..Default::default()
-    });
-    assert_eq!(merged.pinned_playlists.unwrap(), ["spotify:playlist:first"]);
-  }
-
-  #[test]
-  fn pin_patch_merges_keep_the_first_hundred_uris() {
-    let expected: Vec<_> = (0..100)
-      .map(|id| format!("spotify:playlist:pin{id}"))
-      .collect();
-    let mut merged = PersistedRuntimeState {
-      pinned_playlists: Some(expected.clone()),
-      ..Default::default()
-    };
-    merged.merge_patch(&PersistedRuntimeState::pinned_playlist(
-      "spotify:playlist:extra",
-    ));
-    assert_eq!(merged.pinned_playlists, Some(expected));
-  }
-
-  #[test]
-  fn an_old_state_file_without_pins_loads_empty() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    std::fs::write(&path, "volume_percent: 42\n").unwrap();
-
-    let loaded = load(&path).unwrap();
-    assert_eq!(loaded.pinned_playlists, None);
-    let mut runtime = RuntimeState::default();
-    runtime.apply_persisted(&loaded);
-    assert_eq!(runtime.volume_percent, 42);
-    assert!(runtime.pinned_playlists.is_empty());
-  }
-
-  #[test]
-  fn pruning_pins_removes_only_requested_uris_from_the_latest_state() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    for uri in [
-      "spotify:playlist:kept",
-      "spotify:playlist:stale1",
-      "spotify:playlist:stale2",
-    ] {
-      save(&path, &PersistedRuntimeState::pinned_playlist(uri)).unwrap();
-    }
-    // Another instance pins a playlist after the prune caller loaded its list.
-    save(
-      &path,
-      &PersistedRuntimeState::pinned_playlist("spotify:playlist:added"),
-    )
-    .unwrap();
-    for uri in ["spotify:playlist:stale1", "spotify:playlist:stale2"] {
-      save_removing_pinned_playlist(&path, uri).unwrap();
-    }
-    save(&path, &PersistedRuntimeState::shuffle_enabled(true)).unwrap();
-
-    let loaded = load(&path).unwrap();
-    assert_eq!(loaded.shuffle_enabled, Some(true));
-    assert_eq!(
-      loaded.pinned_playlists.unwrap(),
-      ["spotify:playlist:kept", "spotify:playlist:added"]
-    );
-  }
-
-  #[test]
-  fn removing_an_absent_pin_is_idempotent() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    for _ in 0..2 {
-      save_removing_pinned_playlist(&path, "spotify:playlist:absent").unwrap();
-      assert_eq!(load(&path).unwrap().pinned_playlists, Some(Vec::new()));
-    }
-  }
-
-  #[test]
   fn state_naming_a_removed_source_still_loads() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("state.yml");
@@ -1681,6 +742,21 @@ mod tests {
   }
 
   #[test]
+  fn an_old_state_file_with_spotify_and_pin_keys_still_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.yml");
+    std::fs::write(
+      &path,
+      "volume_percent: 30\nactive_source: Spotify\nplaylist_sidebar_order: recently_played\npinned_playlists: ['spotify:playlist:abc']\nplaylist_pin_accounts: {'spotify:playlist:abc': acct}\npitch_view_chosen: false\ncommunity_pin_prompt_shown: true\nspotify_device_id: dev\n",
+    )
+    .unwrap();
+
+    let loaded = load(&path).unwrap();
+    assert_eq!(loaded.volume_percent, Some(30));
+    assert_eq!(loaded.active_source, Some(Source::YouTube));
+  }
+
+  #[test]
   fn state_round_trips_all_runtime_attributes() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("spotatui").join("state.yml");
@@ -1689,18 +765,12 @@ mod tests {
       volume_percent: Some(42),
       shuffle_enabled: Some(true),
       active_source: Some(Source::YouTube),
-      playlist_sidebar_order: Some(SidebarPlaylistOrder::RecentlyPlayed),
-      pinned_playlists: Some(vec!["spotify:playlist:first".to_string()]),
-      playlist_pin_accounts: Some([("spotify:playlist:first".into(), "account-a".into())].into()),
       seen_announcement_ids: Some(vec!["a".to_string(), "b".to_string()]),
       dismissed_announcements: Some(vec!["old".to_string()]),
       sidebar_width_percent: Some(25),
       playbar_height_rows: Some(7),
       library_height_percent: Some(35),
       pane_layout: Some(lyrics_beside_main()),
-      pitch_view_chosen: Some(false),
-      community_pin_prompt_shown: Some(true),
-      spotify_device_id: Some("device-a".to_string()),
     };
 
     save(&path, &state).unwrap();
@@ -1724,49 +794,6 @@ mod tests {
   }
 
   #[test]
-  fn the_spotify_device_id_saves_as_a_sparse_patch() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    save(&path, &PersistedRuntimeState::volume_percent(42)).unwrap();
-
-    save(
-      &path,
-      &PersistedRuntimeState::spotify_device_id(" device-a "),
-    )
-    .unwrap();
-
-    let saved = load(&path).unwrap();
-    assert_eq!(saved.spotify_device_id.as_deref(), Some("device-a"));
-    assert_eq!(saved.volume_percent, Some(42));
-  }
-
-  #[test]
-  fn a_later_spotify_device_id_replaces_the_earlier_one() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-    save(&path, &PersistedRuntimeState::spotify_device_id("device-a")).unwrap();
-    save(&path, &PersistedRuntimeState::spotify_device_id("device-b")).unwrap();
-
-    assert_eq!(
-      load(&path).unwrap().spotify_device_id.as_deref(),
-      Some("device-b")
-    );
-  }
-
-  #[test]
-  fn a_blank_spotify_device_id_is_no_patch() {
-    let patch = PersistedRuntimeState::spotify_device_id("   ");
-    assert!(patch.is_empty());
-
-    let mut runtime = RuntimeState {
-      spotify_device_id: Some("kept".to_string()),
-      ..RuntimeState::default()
-    };
-    runtime.apply_persisted(&patch);
-    assert_eq!(runtime.spotify_device_id.as_deref(), Some("kept"));
-  }
-
-  #[test]
   fn an_old_state_file_with_key_tiers_still_loads() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("state.yml");
@@ -1777,19 +804,6 @@ mod tests {
     .unwrap();
 
     assert_eq!(load(&path).unwrap().volume_percent, Some(30));
-  }
-  #[test]
-  fn community_pin_prompt_shown_round_trips() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state.yml");
-
-    save(
-      &path,
-      &PersistedRuntimeState::community_pin_prompt_shown(true),
-    )
-    .unwrap();
-
-    assert_eq!(load(&path).unwrap().community_pin_prompt_shown, Some(true));
   }
 
   #[test]
@@ -1876,7 +890,13 @@ mod tests {
       });
       let shuffle = scope.spawn(|| {
         start.wait();
-        save(&path, &PersistedRuntimeState::shuffle_enabled(true))
+        save(
+          &path,
+          &PersistedRuntimeState {
+            shuffle_enabled: Some(true),
+            ..Default::default()
+          },
+        )
       });
       volume.join().unwrap().unwrap();
       shuffle.join().unwrap().unwrap();
@@ -1967,26 +987,6 @@ mod tests {
     );
   }
 
-  #[test]
-  fn applying_a_persisted_device_id_trims_it_and_keeps_an_absent_one() {
-    let mut runtime = RuntimeState {
-      spotify_device_id: Some("existing".to_string()),
-      ..RuntimeState::default()
-    };
-
-    runtime.apply_persisted(&PersistedRuntimeState::default());
-    assert_eq!(runtime.spotify_device_id.as_deref(), Some("existing"));
-
-    runtime.apply_persisted(&PersistedRuntimeState {
-      spotify_device_id: Some(" new ".to_string()),
-      ..PersistedRuntimeState::default()
-    });
-    assert_eq!(runtime.spotify_device_id.as_deref(), Some("new"));
-    assert_eq!(
-      runtime.to_persisted().spotify_device_id.as_deref(),
-      Some("new")
-    );
-  }
   #[test]
   fn runtime_state_applies_and_sanitizes_persisted_values() {
     let state = PersistedRuntimeState {

@@ -43,8 +43,7 @@ fn client() -> anyhow::Result<&'static reqwest::Client> {
 /// by the shared detector and handled off the `App` lock in the network layer.
 #[derive(Clone, Debug)]
 pub enum CoverArtRequest {
-  /// Download and decode an image from a URL (Spotify album art, YouTube
-  /// thumbnail, Subsonic getCoverArt, Qobuz album art).
+  /// Download and decode an image from a URL (a YouTube thumbnail, for one).
   Url(String),
 }
 

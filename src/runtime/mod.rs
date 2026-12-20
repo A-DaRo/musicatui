@@ -43,9 +43,7 @@ use std::io;
 use std::sync::Arc;
 
 /// Console implementation of the first-launch surface for builds without the
-/// terminal frontend. CLI subcommands can still reach the Spotify login
-/// (`--reconfigure-auth`), whose lines are plain stdout;
-/// mirrors `ConsoleOnboarding` minus the interactive source picker, which is
+/// terminal frontend. It mirrors `ConsoleOnboarding` minus the interactive source picker, which is
 /// unreachable here (the picker only runs on a UI launch, and headless builds
 /// bail out before boot in that case).
 #[cfg(not(feature = "tui"))]
@@ -130,7 +128,7 @@ async fn run_cli_inner() -> Result<()> {
   bootstrap::install_panic_hook();
   info!("panic hook configured");
 
-  // Shell completions don't need any spotify work
+  // Shell completions need no boot
   if let Some(s) = matches.get_one::<String>("completions") {
     let shell =
       completion_shell(s).ok_or_else(|| anyhow!("no completions available for '{}'", s))?;
@@ -172,7 +170,7 @@ async fn run_cli_inner() -> Result<()> {
   }
 
   // `cross play` drives the running TUI over its control channel, so like `mcp` it
-  // needs no Spotify auth of its own and must not start a second player.
+  // needs nothing from boot and must not start a second player.
   #[cfg(all(feature = "youtube", feature = "mcp-server"))]
   if let Some(play) = matches
     .subcommand_matches("cross")
@@ -188,7 +186,7 @@ async fn run_cli_inner() -> Result<()> {
   }
 
   // `status` reads the running TUI over the same control channel, so like `cross play`
-  // it needs no Spotify auth and must not start a second player.
+  // it needs nothing from boot and must not start a second player.
   #[cfg(feature = "mcp-server")]
   if let Some(status) = matches.subcommand_matches("status") {
     return crate::cli::run_status(status).await;
@@ -200,7 +198,7 @@ async fn run_cli_inner() -> Result<()> {
   }
 
   // The MCP server owns stdout for the protocol, so it must return before any
-  // other startup path can print to it — and it needs no Spotify auth of its
+  // other startup path can print to it — and it needs no auth of its
   // own, since the running TUI holds the session.
   #[cfg(feature = "mcp-server")]
   if let Some(mcp_matches) = matches.subcommand_matches("mcp") {
@@ -215,7 +213,7 @@ async fn run_cli_inner() -> Result<()> {
     return Ok(());
   }
 
-  // Plugin management is pure git + filesystem work; it must not require Spotify auth.
+  // Plugin management is pure git + filesystem work; it must not need boot.
   #[cfg(feature = "scripting")]
   if let Some(plugin_matches) = matches.subcommand_matches("plugin") {
     crate::cli::handle_plugin_command(plugin_matches)?;
@@ -233,7 +231,7 @@ async fn run_cli_inner() -> Result<()> {
 
   // The console implementation of the first-launch surface; core and infra
   // only ever see the `Onboarding` trait. `Arc` so the blocking streaming
-  // credential task in the UI launch can hold its own handle.
+  // UI launch can hold its own handle.
   #[cfg(feature = "tui")]
   let onboarding: Arc<dyn crate::core::onboarding::Onboarding> =
     Arc::new(crate::tui::onboarding::ConsoleOnboarding::default());
@@ -242,17 +240,11 @@ async fn run_cli_inner() -> Result<()> {
 
   let boot = bootstrap::boot(cli::boot_options(&matches), onboarding).await?;
 
-  // Work with the cli (not really async)
-  if let Some(cmd) = matches.subcommand_name() {
-    info!("running in cli mode with command: {}", cmd);
-    // Safe, because we checked if the subcommand is present at runtime
-    let m = matches.subcommand_matches(cmd).unwrap();
-    cli::run_subcommand(boot, cmd, m).await?;
-  // Launch the UI (async)
-  } else {
-    #[cfg(feature = "tui")]
-    startup::launch_ui(boot).await?;
-    #[cfg(not(feature = "tui"))]
+  #[cfg(feature = "tui")]
+  startup::launch_ui(boot).await?;
+  #[cfg(not(feature = "tui"))]
+  {
+    let _ = boot;
     unreachable!("headless builds reject a UI launch before boot");
   }
 

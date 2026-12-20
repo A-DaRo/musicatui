@@ -44,7 +44,7 @@ pub fn handler(key: Key, app: &mut App) {
           .and_then(|entry| entry.uri.clone())
       });
       match uri {
-        Some(uri) if uri.starts_with("spotify:track:") => {
+        Some(uri) if crate::core::queue::is_playable_track_uri(&uri) => {
           app.apply(Action::PlayUris {
             uris: vec![uri],
             offset: Some(0),
@@ -77,11 +77,10 @@ mod tests {
   use crate::infra::history::{RankedEntry, RecapPeriod, StatsData};
   use crate::infra::network::IoEvent;
   use std::sync::mpsc::{channel, Receiver};
-  use std::time::SystemTime;
 
   fn app_with_track(uri: Option<String>) -> (App, Receiver<IoEvent>) {
     let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
+    let mut app = App::new(tx, UserConfig::new());
     app.stats_data = Some(StatsData {
       total_plays: 1,
       total_time_ms: 60_000,
@@ -135,12 +134,12 @@ mod tests {
   }
 
   #[test]
-  fn enter_plays_selected_spotify_track() {
-    let (mut app, rx) = app_with_track(Some("spotify:track:abc".to_string()));
+  fn enter_plays_selected_track() {
+    let (mut app, rx) = app_with_track(Some("youtube:abc".to_string()));
     handler(Key::Enter, &mut app);
     assert!(matches!(
       rx.try_recv(),
-      Ok(IoEvent::StartPlayback(None, Some(uris), Some(0))) if uris == vec!["spotify:track:abc".to_string()]
+      Ok(IoEvent::StartPlayback(None, Some(uris), Some(0))) if uris == vec!["youtube:abc".to_string()]
     ));
   }
 

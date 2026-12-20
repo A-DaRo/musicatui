@@ -8,36 +8,20 @@ pub(super) const DEFAULT_ROUTE: Route = Route {
 
 #[derive(PartialEq, Debug, Default)]
 pub enum SearchResultBlock {
-  AlbumSearch,
   SongSearch,
-  ArtistSearch,
   PlaylistSearch,
-  ShowSearch,
   #[default]
-  Empty,
-}
-
-#[derive(PartialEq, Debug, Clone)]
-pub enum ArtistBlock {
-  TopTracks,
-  Albums,
-  RelatedArtists,
   Empty,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum DialogContext {
-  PlaylistSearch,
   AddTrackToPlaylistPicker,
   RemoveTrackFromPlaylistConfirm,
   PersistKeybindingFallback,
   /// Confirm deleting a local YouTube playlist (sidebar `D` under the
   /// YouTube source).
   YouTubePlaylistWindow,
-  /// Pick the source a highlighted playlist is mirrored onto.
-  PlaylistSyncPicker,
-  /// Confirm removing the highlighted playlist-sync link (`D` on the sync screen).
-  RemovePlaylistSyncLinkConfirm,
   /// Confirm deleting a cross playlist from the startup screen or its detail screen: `y` deletes,
   /// any other key keeps it.
   DeleteCrossPlaylistConfirm,
@@ -57,11 +41,9 @@ pub enum DialogContext {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum ActiveBlock {
-  Analysis,
   PlayBar,
-  AlbumTracks,
-  AlbumList,
-  ArtistBlock,
+  /// The audio visualizer screen.
+  Analysis,
   Empty,
   Error,
   HelpMenu,
@@ -76,33 +58,24 @@ pub enum ActiveBlock {
   Input,
   Library,
   MyPlaylists,
-  Podcasts,
-  EpisodeTable,
-  RecentlyPlayed,
   SearchResultBlock,
   /// The Album/set detail: a collection's header and its tracks, under the Search view.
   SearchCollection,
-  SelectDevice,
   TrackTable,
-  Discover,
-  Artists,
   LyricsView,
   CoverArtView,
   MiniPlayer,
+  /// The browse source picker (the `d` screen).
+  SourcePicker,
   Dialog(DialogContext),
 
   AnnouncementPrompt,
   RecapPrompt,
-  CommunityPinPrompt,
   ExitPrompt,
   Settings,
-  SortMenu,
   Queue,
-  Party,
-  CreatePlaylistForm,
   Friends,
   Stats,
-  PlaylistSync,
   /// A plugin-registered custom screen (the screen name lives in
   /// [`RouteId::PluginScreen`]; `ActiveBlock` is `Copy` and can't carry it).
   /// Only script effects construct it.
@@ -141,8 +114,6 @@ impl From<ActiveBlock> for SidebarBlock {
 pub enum InputContext {
   #[default]
   GlobalSearch,
-  SavedTrackSearch,
-  PlaylistTrackSearch,
   /// The name of a playlist being created on the startup screen or the Playlists view.
   NewPlaylistName,
   /// The new name of a playlist being renamed on the Playlists view.
@@ -156,10 +127,8 @@ pub enum InputContext {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum RouteId {
+  /// The audio visualizer screen.
   Analysis,
-  AlbumTracks,
-  AlbumList,
-  Artist,
   LyricsView,
   CoverArtView,
   MiniPlayer,
@@ -173,31 +142,22 @@ pub enum RouteId {
   Player,
   /// The Playlists view: every Playlist, to play, open or manage (key 5).
   Playlists,
-  RecentlyPlayed,
   Search,
   /// The Album/set detail, pushed on the Search view.
   SearchCollection,
-  SelectedDevice,
   TrackTable,
-  Discover,
-  Artists,
-  Podcasts,
-  PodcastEpisodes,
-  Recommendations,
+  /// The browse source picker.
+  SourcePicker,
   Dialog,
 
   AnnouncementPrompt,
   RecapPrompt,
-  CommunityPinPrompt,
   ExitPrompt,
   Settings,
   HelpMenu,
   Queue,
-  Party,
-  CreatePlaylist,
   Friends,
   Stats,
-  PlaylistSync,
   /// A plugin-registered custom screen, keyed by its registered name.
   /// Only script effects construct it.
   #[cfg_attr(not(feature = "scripting"), allow(dead_code))]
@@ -208,34 +168,13 @@ impl RouteId {
   /// Routes that can be shown at startup with no extra context (no album/artist
   /// id, search query, etc.). These are the only routes `startup_route` may
   /// select.
-  pub const STARTUP_OPTIONS: &'static [RouteId] = &[
-    RouteId::Home,
-    RouteId::RecentlyPlayed,
-    RouteId::Podcasts,
-    RouteId::Discover,
-    RouteId::Artists,
-    RouteId::AlbumList,
-    RouteId::Stats,
-  ];
-
-  /// What a startup route needs before its screen opens populated.
-  pub(crate) fn startup_requirement(&self) -> Requirement {
-    match self {
-      RouteId::Home | RouteId::Stats => Requirement::None,
-      _ => Requirement::SpotifySession,
-    }
-  }
+  pub const STARTUP_OPTIONS: &'static [RouteId] = &[RouteId::Home, RouteId::Stats];
 
   /// Parse a `startup_route` config token. Unknown / non-context-free strings
   /// return `None` (the caller logs a warning and falls back to Home).
   pub fn from_config_str(s: &str) -> Option<RouteId> {
     match s.trim().to_ascii_lowercase().as_str() {
       "home" => Some(RouteId::Home),
-      "recently_played" | "recent" => Some(RouteId::RecentlyPlayed),
-      "podcasts" => Some(RouteId::Podcasts),
-      "discover" => Some(RouteId::Discover),
-      "artists" | "library" => Some(RouteId::Artists),
-      "album_list" | "albums" => Some(RouteId::AlbumList),
       "stats" => Some(RouteId::Stats),
       _ => None,
     }
@@ -245,11 +184,6 @@ impl RouteId {
   pub fn to_config_str(&self) -> &'static str {
     match self {
       RouteId::Home => "home",
-      RouteId::RecentlyPlayed => "recently_played",
-      RouteId::Podcasts => "podcasts",
-      RouteId::Discover => "discover",
-      RouteId::Artists => "artists",
-      RouteId::AlbumList => "album_list",
       RouteId::Stats => "stats",
       _ => "home",
     }
@@ -263,28 +197,22 @@ pub struct Route {
   pub hovered_block: ActiveBlock,
 }
 
-/// Which panel of the combined Source & Device picker (the `d` screen) has
-/// keyboard focus.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum SourceFocus {
-  Source,
-  #[default]
-  Devices,
-}
-
 impl App {
-  /// Open the combined Source & Device picker. The picker opens immediately so
-  /// it is reachable offline or when Local is the active source. Initial focus
-  /// is the Source panel unless Spotify is active (devices are Spotify Connect
-  /// only), and only Spotify needs a `me/player/devices` fetch: an
-  /// unauthenticated or offline session must not surface a spurious error.
-  pub(crate) fn open_source_device_picker(&mut self) {
+  /// Opens the audio visualizer screen.
+  pub fn get_audio_analysis(&mut self) {
+    info!("entering audio visualizer view");
+    if self.get_current_route().id != RouteId::Analysis {
+      self.push_navigation_stack(RouteId::Analysis, ActiveBlock::Analysis);
+    }
+  }
+
+  /// Open the browse source picker with the active source highlighted.
+  pub(crate) fn open_source_picker(&mut self) {
     self.view.source_list_index = Source::picker_sources()
       .iter()
       .position(|s| *s == self.active_source)
       .unwrap_or(0);
-    self.view.source_device_focus = SourceFocus::Source;
-    self.push_navigation_stack(RouteId::SelectedDevice, ActiveBlock::SelectDevice);
+    self.push_navigation_stack(RouteId::SourcePicker, ActiveBlock::SourcePicker);
   }
 
   /// Switch the active browse source and mirror + persist the choice so the
@@ -302,9 +230,9 @@ impl App {
     self.persist_active_source();
   }
 
-  /// Whether the active browse scope and the session can serve a row or key.
+  /// Whether the active browse scope can serve a row or key.
   pub(crate) fn availability(&self, requirement: Requirement) -> Availability {
-    availability(requirement, self.active_source, self.spotify_connected)
+    availability(requirement, self.active_source)
   }
 
   /// Write the current browse scope to `state.yml`.
@@ -316,8 +244,7 @@ impl App {
     }
   }
 
-  /// Fetch the sidebar data a browse source needs; Spotify's playlists arrive
-  /// with the session.
+  /// Fetch the sidebar data a browse source needs.
   pub(crate) fn load_source_sidebar(&mut self, source: Source) {
     let event = match source {
       Source::YouTube => IoEvent::GetYouTubePlaylists,
@@ -429,117 +356,6 @@ impl App {
     }
   }
 
-  /// Opens the audio analysis screen with the visualizer `V` last picked.
-  pub fn get_audio_analysis(&mut self) {
-    info!("entering audio analysis view");
-    if self.get_current_route().id != RouteId::Analysis {
-      self.push_navigation_stack(RouteId::Analysis, ActiveBlock::Analysis);
-    }
-  }
-
-  /// Open the album page of the item playing now, through the ownership
-  /// order (episodes open their show). A queued Spotify track resolves through
-  /// the slot; any other owner answers with a status message.
-  pub(crate) fn jump_to_album(&mut self) {
-    // Build the event under the borrow so only the payload is cloned, never
-    // the whole playback context.
-    let event = match self.playing_item() {
-      PlayingItem::Spotify(PlayableItem::Track(track)) => {
-        Ok(IoEvent::GetAlbumTracks(Box::new(track.album.clone())))
-      }
-      PlayingItem::Spotify(PlayableItem::Episode(episode)) => Ok(IoEvent::GetShowEpisodes(
-        Box::new(crate::core::plugin_api::ShowInfo::from(&episode.show)),
-      )),
-      PlayingItem::Spotify(_) => return,
-      // A track listed from an album page carries no album id of its own; the
-      // track lookup finds the album from the track instead.
-      PlayingItem::QueuedSpotify(track) => {
-        match (&track.album_id, track.id.as_ref().or(track.uri.as_ref())) {
-          (Some(album_id), _) => Ok(IoEvent::GetAlbum(album_id.clone())),
-          (None, Some(track_id)) => Ok(IoEvent::GetAlbumForTrack(track_id.clone())),
-          (None, None) => Err(self.strings().status.app.queued_no_album),
-        }
-      }
-      PlayingItem::NotSpotify => Err(self.strings().status.app.jump_album_spotify),
-      PlayingItem::Nothing => Err(self.strings().status.app.nothing_playing),
-    };
-    match event {
-      Ok(event) => self.dispatch(event),
-      Err(status) => self.set_status_message(status, 4),
-    }
-  }
-
-  /// Open the album list of the first artist of the track playing now,
-  /// through the ownership order. Episodes have no artist page.
-  pub(crate) fn jump_to_artist_album(&mut self) {
-    let artist = match self.playing_item() {
-      PlayingItem::Spotify(PlayableItem::Track(track)) => track
-        .artists
-        .first()
-        .and_then(|artist| {
-          artist
-            .id
-            .as_ref()
-            .map(|id| (id.id().to_string(), artist.name.clone()))
-        })
-        .ok_or(self.strings().status.app.playing_no_artist),
-      PlayingItem::Spotify(_) => return,
-      PlayingItem::QueuedSpotify(track) => track
-        .artist_refs
-        .first()
-        .and_then(|artist| artist.id.clone().map(|id| (id, artist.name.clone())))
-        .ok_or(self.strings().status.app.queued_no_artist),
-      PlayingItem::NotSpotify => Err(self.strings().status.app.jump_artist_spotify),
-      PlayingItem::Nothing => Err(self.strings().status.app.nothing_playing),
-    };
-    match artist {
-      Ok((artist_id, artist_name)) => self.get_artist(artist_id, artist_name),
-      Err(status) => self.set_status_message(status, 4),
-    }
-  }
-
-  /// Open the context (album/artist/playlist) that playback runs in, through
-  /// the ownership order. The queue slot plays outside any context, so a
-  /// queued track answers with a status message. A context with no item (an
-  /// ad plays) still opens.
-  pub(crate) fn jump_to_context(&mut self) {
-    match self.playing_item() {
-      PlayingItem::Spotify(_) | PlayingItem::Nothing => {}
-      PlayingItem::QueuedSpotify(_) => {
-        self.set_status_message(self.strings().status.app.queue_no_context, 4);
-        return;
-      }
-      PlayingItem::NotSpotify => {
-        self.set_status_message(self.strings().status.app.jump_context_spotify, 4);
-        return;
-      }
-    }
-    let context = self
-      .current_playback_context
-      .as_ref()
-      .and_then(|playback| playback.context.as_ref())
-      .map(|context| {
-        (
-          context._type.clone(),
-          crate::infra::network::ids::playlist_id(&context.uri),
-        )
-      });
-    let Some((context_type, playlist)) = context else {
-      self.set_status_message(self.strings().status.app.nothing_playing, 4);
-      return;
-    };
-    match context_type {
-      rspotify::model::enums::Type::Album => self.jump_to_album(),
-      rspotify::model::enums::Type::Artist => self.jump_to_artist_album(),
-      rspotify::model::enums::Type::Playlist => {
-        if let Some(playlist_id) = playlist {
-          self.open_playlist_tracks(playlist_id, TrackTableContext::MyPlaylists);
-        }
-      }
-      _ => {}
-    }
-  }
-
   /// Generate a listening recap: the selected period on the Stats screen
   /// when that screen is current, 30 days anywhere else.
   pub(crate) fn generate_recap(&mut self) {
@@ -561,50 +377,6 @@ impl App {
 mod tests {
   use super::*;
   use crate::core::app::test_support::*;
-
-  #[test]
-  fn jump_to_album_reports_nothing_playing_without_a_session() {
-    let (mut app, rx) = session_free_app();
-
-    app.jump_to_album();
-
-    assert!(rx.try_recv().is_err());
-    assert_eq!(app.status_message(), Some(NOTHING_PLAYING_STATUS));
-  }
-
-  #[test]
-  fn jump_to_context_reports_nothing_playing_without_a_context() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.current_playback_context = Some(make_external_context());
-
-    app.jump_to_context();
-
-    assert!(rx.try_recv().is_err());
-    assert_eq!(app.status_message(), Some(NOTHING_PLAYING_STATUS));
-  }
-
-  #[test]
-  fn jump_to_context_opens_the_context_when_no_item_plays() {
-    use rspotify::model::{context::Context, enums::Type};
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    let mut context = make_external_context();
-    context.context = Some(Context {
-      uri: "spotify:playlist:37i9dQZF1DX4WYpdgoIcn6".to_string(),
-      href: String::new(),
-      external_urls: std::collections::HashMap::new(),
-      _type: Type::Playlist,
-    });
-    app.current_playback_context = Some(context);
-
-    app.jump_to_context();
-
-    assert!(matches!(
-      rx.try_recv(),
-      Ok(IoEvent::GetPlaylistItems(id, _)) if id == "37i9dQZF1DX4WYpdgoIcn6"
-    ));
-  }
 
   fn route_rev(app: &App) -> u64 {
     app.display_revisions().get(DisplayDomain::Route)
