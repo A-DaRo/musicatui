@@ -175,7 +175,7 @@ same commit as the change they describe.
 | Web page presets | `feat/web-open-presets` | Merged; Chinese strings unchecked |
 | Strip upstream | `chore/strip-upstream` | Merged (`8a291146`) |
 | Minimal flake and single CI | `build/minimal-flake-zbook` | Ready: `nix flake check` passes, 3124 tests in the sandbox; awaiting merge approval |
-| Remove the Spotify Web API layer and playlist sync | `chore/strip-spotify-api` | In progress |
+| Remove the Spotify Web API layer and playlist sync | `chore/strip-spotify-api` | Ready (`06945733`): gate green on both feature sets (2067 and 1363 tests), 21 crates removed; awaiting merge approval |
 | Own defaults, no upstream calls | `chore/own-defaults` | Planned, after the Spotify cleanup |
 | Keys and latency | `feat/keys-and-latency` | Planned, after own defaults |
 | TUI harness and MCP driver tools | `test/tui-harness` | Planned |
@@ -218,6 +218,9 @@ has only been run with a stand-in yt-dlp.
 ### Keys and latency
 
 - The key table above. View keys move into `KeyBindings`; `help_entries` and the footer follow.
+- `L` likes the playing or selected track from every view through `toggle_like` (cross playlists); the old global like key only ever reached Spotify and is gone.
+- `N` is taken by "new playlist" on the home and playlists views, so "not interested" needs another key there or new playlist moves (`c`); settle it in this branch with the collision test.
+- `--play-file` is a leftover with no source behind it: delete it.
 - A collision test over the loaded bindings; the startup report for a colliding user config.
 - The cross playlists file is no longer parsed under the lock on Enter, `s` and preview: the
   cached data with a modification-time check replaces the read.
@@ -323,6 +326,7 @@ has only been run with a stand-in yt-dlp.
 - `docs/web-pages.md`: the presets with examples.
 - `docs/music-picker.md`: the add-on, its `music-queue://` URLs and `musicatui cross add`, optional.
 - README: install, first run, keys (generated from `help_entries`), config, credits.
+- The existing `docs/` pages still describe removed features (installation, configuration, friends, themes): rewrite or delete each.
 
 ### Repository cut-over
 
@@ -360,3 +364,8 @@ has only been run with a stand-in yt-dlp.
   about 185,000 lines and 219 crates removed). The flake branch gained the single CI workflow; the
   first full `nix flake check` passed with all 3124 tests in the sandbox, and the wrapped package's
   closure is 1.0 GiB against 1.5 GiB for the current host package.
+- 2026-12-20: the Spotify Web API layer and playlist sync removed on their own branch: rspotify and
+  20 other crates gone, the Lua plugin API at v7 (the Spotify functions removed), the listening
+  party, the Spotify-only DJ and MCP tools, the Discover, Recently Played, Albums, Artists and
+  Podcasts screens, the sort menu and the Spotify-only settings removed. Old config and state files
+  with those keys still load (tests). Cross playlists keep their own like and new-playlist keys.
