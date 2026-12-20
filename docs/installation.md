@@ -1,258 +1,133 @@
 # Installation
 
-musicatui comes as a terminal app and as a [desktop app](#desktop-app). Both play every source; Spotify is optional and needs Premium.
+musicatui runs on Linux (`x86_64-linux` and `aarch64-linux` via the Nix flake, or anywhere Rust,
+`mpv` and `yt-dlp` are available via Cargo). It streams audio through [mpv](https://mpv.io) and
+finds streams with [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 
-## Quick Install
+## Nix
 
-### Which build has which features
+Try or install directly from the flake:
 
-The prebuilt terminal binaries (the installer, GitHub Releases, Homebrew, `musicatui-bin`, winget) include every source (Local Files, Subsonic, Internet Radio, YouTube, Qobuz, and Apple Music on macOS), the MCP server, the AI DJ and the [Soloist](soloist.md) engine. The Nix flake builds the same set. A plain `cargo install` builds the smaller default set: Spotify only, without album art. `cargo binstall` gets the full build only when a release artifact matches your platform; otherwise it falls back to `cargo install` and you get the default set. Add the sources and album art with:
-
-```bash
-cargo install --locked musicatui --features local-files,subsonic,internet-radio,youtube,qobuz,soloist,cover-art,mcp-server,ai-dj
-# macOS: also add apple-music
+```sh
+nix run github:A-DaRo/musicatui
+nix profile install github:A-DaRo/musicatui
 ```
 
-YouTube needs [yt-dlp](https://github.com/yt-dlp/yt-dlp) on your `PATH` (ffmpeg recommended).
+`packages.default` wraps the binary with `mpv`, `yt-dlp` and `wpctl` (`wireplumber`) appended as a
+`PATH` suffix, so a newer `yt-dlp` of your own takes precedence. `packages.unwrapped` is the bare
+binary without the wrapper.
 
-### Cargo
+### NixOS
 
-If you have Rust installed:
-
-```bash
-cargo install --locked musicatui
-# or fetch the prebuilt binary without compiling
-cargo binstall musicatui
-```
-
-`cargo install` builds the Spotify-only default. For the other sources, album art, the MCP server, the AI DJ and the Soloist engine, use the `--features` line from [Which build has which features](#which-build-has-which-features). `cargo binstall` fetches the release binary, which already has all of them, when a release artifact matches your platform.
-
-### Windows (winget)
-
-```bash
-winget install musicatui
-```
-
-### macOS (Homebrew)
-
-```bash
-brew tap LargeModGames/spotatui && brew trust --formula LargeModGames/spotatui/musicatui
-brew install musicatui
-```
-
-> Homebrew 6+ requires trusting non-official formulae (`brew trust`) before install.
-
-### Pre-built Binaries
-
-Download from [GitHub Releases](https://github.com/LargeModGames/spotatui/releases/latest):
-
-| Platform | File |
-| --- | --- |
-| Windows 10/11 (64-bit) | `musicatui-windows-x86_64.zip` |
-| Linux (Ubuntu, Arch, Fedora, etc.) | `musicatui-linux-x86_64.tar.gz` |
-| Linux ARM64 (Raspberry Pi 4/5, ARM servers) | `musicatui-linux-aarch64.tar.gz` |
-| Debian/Ubuntu (amd64) | `musicatui_*_amd64.deb` |
-| Debian/Ubuntu (arm64) | `musicatui_*_arm64.deb` |
-| macOS (Intel) | `musicatui-macos-x86_64.tar.gz` |
-| macOS (Apple Silicon M1/M2/M3) | `musicatui-macos-aarch64.tar.gz` |
-
-Every release has a `checksums.txt` with the SHA-256 of each file. To check your downloads, run `sha256sum -c --ignore-missing checksums.txt` in the download folder.
-
-### Arch Linux (AUR)
-
-```bash
-# Pre-built binary (faster)
-yay -S musicatui-bin
-# or
-paru -S musicatui-bin
-
-# Build from source
-yay -S musicatui
-# or
-paru -S musicatui
-```
-
-`musicatui-bin` is x86_64 only.
-
-### Void Linux
-
-An unofficial package is in the [blackhole-vl](https://github.com/Event-Horizon-VL/blackhole-vl) repository; follow its README to add the repository, then `sudo xbps-install -S musicatui`.
-
-### NixOS (flake)
-
-Add musicatui to your flake inputs:
+Add the flake input and install the package:
 
 ```nix
-inputs = {
-  musicatui = {
-    url = "github:LargeModGames/spotatui";
-    inputs.nixpkgs.follows = "nixpkgs";
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    musicatui.url = "github:A-DaRo/musicatui";
+  };
+
+  outputs = { nixpkgs, musicatui, ... }: {
+    nixosConfigurations.my-host = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        ({ pkgs, ... }: {
+          environment.systemPackages = [
+            musicatui.packages.${pkgs.stdenv.hostPlatform.system}.default
+          ];
+
+          services.pipewire = {
+            enable = true;
+            alsa.enable = true;
+          };
+        })
+      ];
+    };
   };
 }
 ```
 
-Then add the package to your configuration:
+### Home Manager
 
 ```nix
-{ inputs, pkgs, ... }: {
-  environment.systemPackages = with pkgs; [
+{
+  home.packages = [
     inputs.musicatui.packages.${pkgs.stdenv.hostPlatform.system}.default
   ];
 }
 ```
 
-The flake brings every dependency except the audio backend. With ALSA, set `hardware.alsa.enable = true;`. With PipeWire:
+The flake has a single `nixpkgs` input and targets `x86_64-linux` and `aarch64-linux`.
 
-```nix
-services.pipewire = {
-  enable = true;
-  alsa.enable = true;
-};
+## Cargo
+
+Requires Rust 1.95 or newer, plus `mpv` and `yt-dlp` on your `PATH`.
+
+Install build dependencies for the default features:
+
+- **Debian/Ubuntu:** `libssl-dev libasound2-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev pkg-config`
+- **Arch Linux:** `openssl alsa-lib dbus pipewire pkg-config`
+- **Fedora:** `openssl-devel alsa-lib-devel dbus-devel pipewire-devel pkg-config`
+
+On Linux you also need `libclang` / `clang` (used by `bindgen` for PipeWire bindings).
+
+Then install from git:
+
+```sh
+cargo install --git https://github.com/A-DaRo/musicatui --locked
 ```
 
-The flake provides `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`. nixpkgs 26.11 dropped Intel Macs, so on those use Homebrew, the one-line installer, or a release tarball.
+### Feature flags
 
----
+The default build enables:
 
-## Desktop app
+`tui`, `youtube`, `mcp-server`, `scripting`, `mpris`, `discord-rpc`, `audio-viz`,
+`audio-viz-cpal`, `cover-art`.
 
-The desktop app is the same player in its own window, with a Spotify-style layout (Home, album and artist pages, Your Library, lyrics). It uses the same login, settings and history as the terminal app, and only one of the two runs at a time. Closing the window quits it. It plays the same sources as the terminal app.
+| Feature | Purpose |
+| --- | --- |
+| `tui` | Terminal UI |
+| `youtube` | YouTube Music, SoundCloud and Bandcamp playback through `yt-dlp` (pulls audio decode and queue features) |
+| `mcp-server` | `musicatui mcp`, `musicatui status`, `cross play`/`now`/`match --now`, and the loopback MCP socket |
+| `scripting` | Lua 5.4 plugin engine and `musicatui plugin` |
+| `mpris` | MPRIS D-Bus media controls (Linux) |
+| `discord-rpc` | Discord Rich Presence |
+| `audio-viz` | PipeWire audio capture for the visualizer (Linux) |
+| `audio-viz-cpal` | cpal audio capture backend for the visualizer |
+| `cover-art` | Terminal cover art rendering (pulls `tui` and `art-decode`) |
 
-The files are on [GitHub Releases](https://github.com/A-DaRo/musicatui/releases/latest):
+To build the slim UI-only binary without playback or services:
 
-- Windows 10/11 (64-bit): `musicatui-desktop_<version>_x64-setup.exe`
-- macOS, Apple Silicon: `musicatui_<version>_aarch64.dmg`; Intel: `musicatui_<version>_x64.dmg`
-- Debian/Ubuntu: `musicatui-desktop_<version>_amd64.deb` or `_arm64.deb`
-- Fedora: `musicatui-desktop-<version>-1.x86_64.rpm` or `.aarch64.rpm`
-- Other Linux: `musicatui-desktop_<version>_amd64.AppImage` or `_aarch64.AppImage`
-
-The installers are not signed yet, so your system warns on the first start:
-
-- **Windows:** SmartScreen says "Windows protected your PC". Click **More info**, then **Run anyway**.
-- **macOS:** macOS refuses to open the app the first time. Close the dialog, open **System Settings > Privacy & Security**, click **Open Anyway** next to the musicatui message, and confirm. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/musicatui.app` once.
-
-On Linux the app needs glibc 2.39 and WebKitGTK 4.1 (`webkit2gtk-4.1`): Ubuntu 24.04 or newer, Debian 13, Fedora 40 or newer, or Arch. If the window stays blank on Wayland with an NVIDIA GPU, start it with `GDK_BACKEND=x11 musicatui-desktop`. The app already sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` unless you set it yourself.
-
-To drive the desktop app from a coding agent over MCP, also install the terminal `musicatui`: the agent starts `musicatui mcp`, which only the terminal binary has.
-
----
-
-## Platform-Specific Requirements
-
-### Linux
-
-The pre-built Linux binary (and the `musicatui-bin` AUR package) is compiled with the PipeWire audio-visualization backend, so you need PipeWire installed for the visualizer:
-
-```bash
-# Debian/Ubuntu
-sudo apt-get install libpipewire-0.3-0
-
-# Arch Linux (already included with pipewire)
-sudo pacman -S pipewire
-
-# Fedora (already included with pipewire)
-sudo dnf install pipewire
+```sh
+cargo install --git https://github.com/A-DaRo/musicatui --locked --no-default-features --features tui
 ```
 
-> **Note:** Most modern Linux distributions already have PipeWire installed by default. If you build from source instead (`cargo install`), the default build uses the `cpal`-based visualizer backend and does not require PipeWire.
+## Building from source
 
-### macOS
-
-musicatui uses the `portaudio` backend for better stability and bluetooth device support (AirPods, etc.). The prebuilt binaries link it statically, so you only need it to build from source:
-
-```bash
-brew install portaudio
-```
-
-### YouTube source
-
-The YouTube source needs the [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) binary on your `PATH` (`ffmpeg` recommended). The prebuilt binaries don't bundle it. If YouTube playback stops working after a change on YouTube's side, update it with `yt-dlp -U` if you use the standalone binary, or through pip/pipx or your package manager if you installed it that way.
-
----
-
-## Building from Source
-
-Ensure you have [Rust](https://www.rust-lang.org/tools/install) installed.
-
-### Prerequisites
-
-**macOS:**
-```bash
-brew install portaudio
-```
-
-**Linux (Debian/Ubuntu):**
-```bash
-sudo apt-get install libssl-dev libasound2-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev pkg-config
-```
-
-**Linux (Arch):**
-```bash
-sudo pacman -S openssl alsa-lib pkg-config
-```
-
-**Linux (Fedora):**
-```bash
-sudo dnf install openssl-devel alsa-lib-devel pkg-config
-```
-
-### Build
-
-```bash
-git clone https://github.com/LargeModGames/spotatui.git
+```sh
+git clone https://github.com/A-DaRo/musicatui.git
 cd musicatui
+cargo build --release --locked
 ```
 
-**macOS:**
-```bash
-cargo install --path . --no-default-features --features telemetry,tui,streaming,discord-rpc,cover-art,self-update,scripting,mcp-server,ai-dj,portaudio-backend,audio-viz-cpal,macos-media,local-files,subsonic,internet-radio,youtube,qobuz,soloist,apple-music
+With Nix, `nix develop` opens a shell containing the Rust toolchain, `mpv`, `yt-dlp` and every
+native build dependency:
+
+```sh
+nix develop
+nix build
+nix flake check
 ```
 
-**Linux/Windows:**
-```bash
-# Spotify only (the default features)
-cargo install --path .
-# every source, album art, MCP server, AI DJ and Soloist, like the release build
-cargo install --path . --features local-files,subsonic,internet-radio,youtube,qobuz,soloist,cover-art,mcp-server,ai-dj
-```
+## Runtime notes
 
-**Nix:**
-```bash
-nix build        # or `nix develop` for a shell with every build dependency
-```
-
-**WSL:** if the build fails to link, install the clipboard dependencies:
-```bash
-sudo apt-get install -y pkg-config libssl-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
-```
-
-The PipeWire visualizer backend (`--features audio-viz`, Linux only) also needs `libpipewire-0.3-dev libspa-0.2-dev` (Debian/Ubuntu), `pipewire` (Arch) or `pipewire-devel` (Fedora).
-
----
-
----
-
-## Connecting to Spotify
-
-musicatui talks to Spotify the way the official app does. It needs no Spotify developer app and no client ID, and Spotify in musicatui needs a **Premium** account.
-
-To log in, pick Spotify on the first run, or press `d` and pick Spotify later. musicatui shows a short code and opens Spotify's pairing page in your browser. Confirm the code there; the login is cached, so this happens once. Run `musicatui --reconfigure-auth` to forget the login and log in again, for example with another account.
-
-A `client.yml` from an older version stays on disk and is no longer used for the login. musicatui copies its native-streaming settings and saved device into `config.yml` and `state.yml` once.
-
----
-
-## Coming from spotify-tui
-
-The binary is `musicatui` instead of `spt`, and the config moved from `~/.config/spotify-tui/` to the musicatui config directory (`$XDG_CONFIG_HOME/musicatui/` when `XDG_CONFIG_HOME` is an absolute path, otherwise `~/.config/musicatui/`). You can copy your old config:
-
-```bash
-case "${XDG_CONFIG_HOME:-}" in
-  /*) config_home="$XDG_CONFIG_HOME" ;;
-  *) config_home="$HOME/.config" ;;
-esac
-mkdir -p "$config_home/musicatui"
-cp -r ~/.config/spotify-tui/* "$config_home/musicatui/"
-```
-
-You log in to Spotify again the first time.
+- **Updating `yt-dlp`:** YouTube playback depends on `yt-dlp`. If YouTube changes break playback,
+  update `yt-dlp` with your package manager or `yt-dlp -U`. A newer `yt-dlp` on your `PATH` wins
+  over the Nix wrapper's bundled copy.
+- **Sign-in:** Optional per site. See [Sign-in](sign-in.md).
+- **Audio backend:** Playback uses `mpv` by default. Set `MUSICATUI_AUDIO_BACKEND=builtin` to use
+  the built-in rodio backend instead.
+- **Background playback:** Plain `musicatui` attaches to a background server (`musicatui.service`
+  on systemd, or a detached process otherwise). Run `musicatui --foreground` to keep playback tied
+  to one terminal.

@@ -1,159 +1,97 @@
 # Lua scripting
 
-musicatui can run user-written Lua plugins. Plugins react to playback events and can drive
-playback through a small, curated API. Scripting is compiled in behind the `scripting`
-feature, which is enabled in the default build.
+musicatui can load user-written Lua 5.4 plugins that react to playback events, call a curated API,
+register commands and draw retained-mode screens. Scripting is enabled in default builds behind the
+`scripting` feature.
 
 ## File locations
 
-Plugins are loaded from your app config directory (`$XDG_CONFIG_HOME/musicatui`
-when `XDG_CONFIG_HOME` is set to an absolute path, or `~/.config/musicatui`
-when it is unset or not absolute) at startup, in this order:
+Plugins load at startup from the musicatui config directory (`$XDG_CONFIG_HOME/musicatui` when
+`XDG_CONFIG_HOME` is absolute, otherwise `~/.config/musicatui`) in this order:
 
 1. `init.lua`, if present.
-2. Single-file plugins: every `plugins/*.lua` file, sorted by filename.
-3. Directory plugins: every `plugins/<name>/` folder, sorted by name. The entry point is
-   `main.lua`, falling back to `init.lua`. A directory with neither is skipped, and directories
-   whose name starts with `.` are ignored.
+2. Single-file plugins: `plugins/*.lua`, sorted by filename.
+3. Directory plugins: `plugins/<name>/`, sorted by name. Entry point is `main.lua` (falling back
+   to `init.lua`). Directories starting with `.` are ignored.
 
-A directory plugin's own folder is added to Lua's `package.path`, so it can split itself across
-files and load them with `require("module")` (resolving to `plugins/<name>/module.lua`).
-`package.path` and the module cache are shared across all plugins: if two plugins both
-`require("util")`, the first-loaded plugin's `util.lua` is cached under that name and silently
-handed to the later plugin as well. Give helper modules distinctive (e.g. plugin-prefixed) names.
+Each directory plugin's folder is added to Lua's `package.path`, shared across all plugins, so
+give helper modules distinctive names (for example plugin-prefixed) to avoid module cache
+collisions.
 
-Directory plugins are how the `musicatui plugin` installer (below) lays out git-cloned plugins.
-
-Missing files or a missing `plugins/` directory are fine. If a file fails to load, the error
-is logged and shown as a status message, and the remaining plugins still load.
+Load errors are logged and shown in the status line without stopping other plugins from loading.
 
 ## Trust and safety
 
-Plugins are not sandboxed. A plugin runs with the same privileges as musicatui itself: it has the
-full Lua standard library (including filesystem access via `io`/`os`) and can make arbitrary
-network requests through `musicatui.http_get`/`http_post`. `musicatui plugin add` clones a git
-repository and runs whatever its `main.lua` contains the next time you start musicatui.
+Plugins are not sandboxed. They have the full Lua standard library (`io`, `os`, etc.) and can make
+arbitrary HTTP requests via `musicatui.http_get` and `musicatui.http_post`. Only install plugins
+you trust.
 
-Treat installing a plugin like running any other program from the internet: only install plugins
-whose source you have read or whose author you trust, and prefer repositories you control. There is
-no permission prompt and no isolation between a plugin and your account.
+## Managing plugins
 
-## Installing and managing plugins
+Requires `git` on `PATH`:
 
-A plugin published as a git repository can be installed with the `musicatui plugin` command. This
-requires `git` on your PATH and does not need Spotify authentication.
-
-```bash
-musicatui plugin add owner/repo      # GitHub shorthand
-musicatui plugin add https://gitlab.com/owner/repo.git
-musicatui plugin add owner/repo --force   # reinstall over an existing copy
-
-musicatui plugin list                # show installed plugins
-musicatui plugin update              # update every plugin to its latest commit
-musicatui plugin update <name>       # update just one
-musicatui plugin remove <name>       # uninstall
-
-musicatui plugin new <name>          # scaffold a new plugin to start from
+```sh
+musicatui plugin add owner/repo [--force]        # GitHub shorthand or full git URL
+musicatui plugin list                            # alias: ls
+musicatui plugin update [name]                   # fast-forward one or all tracked plugins
+musicatui plugin remove <name>                   # alias: rm
+musicatui plugin new <name> [--force]            # scaffold a new plugin directory
 ```
 
-`add` clones the repository into `plugins/<name>/` under the musicatui app config
-directory (a shallow clone) and records it in `plugins.lock` in that same
-directory. `update` fast-forwards each clone to the remote's latest commit.
-Restart musicatui after installing or updating for changes to take effect, and
-bind any commands the plugin registers under `plugin_commands` in `config.yml`.
+Tracked plugins are shallow-cloned into `plugins/<name>/` and recorded in `plugins.lock`. Restart
+musicatui after installing or updating. Bind commands registered by plugins under
+`plugin_commands:` in `config.yml`.
 
-Single-file plugins you drop into `plugins/` by hand are not tracked in the lockfile; `plugin list`
-shows them under "untracked".
-
-## Publishing a plugin
-
-The quickest start is `musicatui plugin new <name>`, which scaffolds a working directory plugin in
-your config directory:
-
-```bash
-musicatui plugin new my-plugin
-```
-
-This writes `plugins/my-plugin/main.lua` under the musicatui app config directory
-(with a `require_api` guard, a sample command, and a suggested key binding) plus
-a `README.md`. Edit it, then `git init` and push to share it.
-
-A shareable plugin is a git repository with a `main.lua` (or `init.lua`) entry point at its root:
-
-```
-my-plugin/
-  main.lua        -- entry point; runs at startup
-  lib.lua         -- optional helper module, loaded with require("lib")
-  README.md       -- document the command(s) and a suggested key binding
-```
-
-The repository name becomes the local plugin name (its last path segment, minus `.git`). Ship a
-*suggested* key binding in your README rather than writing to the user's `config.yml`; command
-names are decoupled from keys by design.
-
-To help others find it, add the GitHub topic `musicatui-plugin` to your repository, and open a pull
-request adding it to [`PLUGINS.md`](../PLUGINS.md).
+See [`PLUGINS.md`](../PLUGINS.md) for community plugins.
 
 ## The `musicatui` API
 
-A global table named `musicatui` is available in every plugin.
+A global table named `musicatui` is exposed to every plugin. For backwards compatibility with
+plugins written before the rename, `spotatui` is also bound as an alias pointing to the same table.
 
-### Constants
+### Version
 
-- `musicatui.api_version` - integer API version (currently `6`).
-
-### Declaring API compatibility
-
-The scripting API is versioned and grows over time. If your plugin uses a feature added in a
-particular version, declare it on the first line so users on an older musicatui get a clear
-message instead of a cryptic `attempt to call nil` error:
+- `musicatui.api_version` — integer API version (currently `7`).
+- `musicatui.require_api(n)` — raises a load error if `api_version < n` (positive integer).
 
 ```lua
-musicatui.require_api(6)
+musicatui.require_api(7)
 ```
-
-`musicatui.require_api(n)` raises a load error (`requires musicatui scripting API v{n} ...`) when
-the running build's `api_version` is lower than `n`, which stops that plugin from loading while
-leaving the others untouched. Calling it with a version your build supports is a no-op.
 
 ### Events
 
-Register a callback with `musicatui.on(event, fn)`. Passing an unknown event name raises an
-error. Valid events:
+Register callbacks with `musicatui.on(event, fn)`. Unknown event names raise an error. Multiple
+callbacks per event are allowed.
 
 | Event | Argument | Fires when |
-|-------|----------|------------|
-| `start` | none | The app finishes its first render. |
-| `quit` | none | The app is shutting down. |
-| `track_change` | playback table or nil | The current track identity changes (by uri, or name as a fallback), including the first track. |
-| `playback_state_change` | playback table or nil | Playing/paused state changes (no playback counts as not playing). |
-| `seek` | playback table or nil | Same track, same play state, and progress jumps backward by more than 1.5s or forward by more than 6.5s. Forward jumps inside that window are treated as normal Connect polling, not seeks. |
-| `volume_change` | playback table or nil | The device volume percentage changes. |
-| `queue_change` | none | The queue contents change. |
-| `shuffle_change` | playback table or nil | Shuffle flips while playback exists on both sides of the tick. |
-| `repeat_change` | playback table or nil | The repeat mode changes while playback exists on both sides of the tick. |
-| `device_change` | none | The device list changes (by id, name, or which device is active). |
-| `search_results` | none | New search results arrive (from the Search screen or `musicatui.search`). |
-| `route_change` | `{ name = "..." }` | The visible screen changes. Names are listed under Navigation below; plugin screens are `"plugin:<name>"`. |
-
-You can register multiple callbacks for the same event.
+| --- | --- | --- |
+| `start` | none | App finishes first render |
+| `quit` | none | App is shutting down |
+| `track_change` | playback table or `nil` | Current track identity changes |
+| `playback_state_change` | playback table or `nil` | Playing/paused state changes |
+| `seek` | playback table or `nil` | Same track and play state; progress jumps backward > 1.5 s or forward > 6.5 s |
+| `volume_change` | playback table or `nil` | Volume percentage changes |
+| `queue_change` | none | Queue URI list changes |
+| `shuffle_change` | playback table or `nil` | Shuffle flips between two snapshots |
+| `repeat_change` | playback table or `nil` | Repeat mode changes between two snapshots |
+| `search_results` | none | New search results arrive |
+| `route_change` | `{ name = "..." }` | Active route changes (see Navigation below) |
 
 ### Reads
 
-These return a snapshot of the cached state. Snapshots are refreshed before callbacks run.
+Synchronous reads return snapshots refreshed before callbacks run:
 
-- `musicatui.playback()` - playback table, or `nil` when there is no playback.
-- `musicatui.current_track()` - track table, or `nil`.
-- `musicatui.devices()` - array of device tables.
-- `musicatui.playlists()` - array of playlist tables (cached; empty until the app has fetched playlists).
-- `musicatui.queue()` - `{ currently_playing = item or nil, items = { ... } }` (cached).
-- `musicatui.search_results()` - `{ tracks, albums, artists, playlists, shows }` (cached).
-- `musicatui.current_route()` - the current screen name as a string.
-- `musicatui.config()` - theme + behavior settings (see "Reading configuration" below).
+- `musicatui.playback()` — playback table, or `nil` when nothing is playing.
+- `musicatui.current_track()` — track table, or `nil`.
+- `musicatui.playlists()` — array of playlist tables (cached).
+- `musicatui.queue()` — `{ currently_playing = item or nil, items = { ... } }` (cached).
+- `musicatui.search_results()` — `{ tracks = { ... }, playlists = { ... } }` (cached).
+- `musicatui.current_route()` — current route name string.
+- `musicatui.config()` — `{ theme = { ... }, behavior = { ... } }` snapshot.
 
-The playback table has these fields:
+Playback table:
 
-```
+```lua
 {
   track = {
     uri, name, artists = { ... }, album, duration_ms,
@@ -165,294 +103,113 @@ The playback table has these fields:
   is_playing = bool,
   progress_ms = number,
   shuffle = bool,
-  repeat = "off" | "track" | "context",
+  ["repeat"] = "off" | "track" | "context",
   volume_percent = number or nil,
-  device = { id, name, kind, is_active, volume_percent } or nil,
 }
 ```
 
-`repeat` is a Lua reserved word, so index it with `pb["repeat"]`, not `pb.repeat`. (The matching
-action is named `set_repeat` for the same reason.)
-
-The track's additional fields: `id` is the Spotify base62 track id (`nil` for local/unknown
-tracks); `album_id` is the album's base62 id, when known; `artist_refs` is an array of
-`{ id, name }` navigable artist references, populated when the source provides per-artist data
-and empty when only the combined `artists` display list is available (e.g. native-playback
-snapshots); `is_playable` and `is_local` default to `true`/`false`; `track_number` defaults to
-`0` and `explicit` to `false` when unknown; `image_url` is a directly-fetchable cover-art URL
-when the source provides one (e.g. Subsonic, YouTube, Qobuz), otherwise `nil`; `release_date` is
-the release date of the track's album as the source reports it (`"1997"`, `"1997-01"` or
-`"1997-01-20"`; Spotify sends `"0000"` for an unknown date), or `nil` when the source has none.
-It is filled in track lists such as search results and saved tracks; the track in the playback
-table itself always has `release_date = nil`, because the now-playing snapshot carries no date.
-The playback track's `image_url` is also `nil` for Subsonic, because Subsonic cover URLs carry
-login credentials.
-
-The cached reads for playlists, queue and search results refresh when the underlying data
-changes; they are cheap to call but can be empty until the app has actually fetched that data.
-Use the async `get_*` reads below when you want to trigger a fetch and be told when it lands.
+`repeat` is a Lua keyword, so index it with `pb["repeat"]`.
 
 ### Async data reads
 
-These request fresh data from Spotify and deliver it to a callback, following the same
-`callback(data, err)` convention as HTTP. The call returns immediately; the callback runs on a
-later UI tick once the data has arrived. If nothing arrives within 15 seconds the callback
-receives `(nil, "request timed out")`. Callbacks are one-shot.
+Callbacks follow `callback(data, err)` and are one-shot (15-second timeout delivers
+`(nil, "request timed out")`):
 
-- `musicatui.get_playlists(cb)` - `cb(array of playlist tables, err)`.
-- `musicatui.get_queue(cb)` - `cb({ currently_playing, items }, err)`. Each queue item is
-  `{ kind = "track" | "episode", track = {...} or nil, episode = {...} or nil }`. An
-  unavailable queue (no active device) delivers an empty snapshot.
-- `musicatui.get_search_results(query, cb)` - runs a search (without leaving the current
-  screen) and delivers `{ tracks, albums, artists, playlists, shows }`.
-- `musicatui.get_saved_tracks(cb)` - liked songs fetched so far.
-- `musicatui.get_saved_albums(cb)` - `{ album = {...}, added_at }` entries.
-- `musicatui.get_saved_shows(cb)` - saved podcasts.
-- `musicatui.get_recently_played(cb)` - recently played tracks.
-- `musicatui.get_devices(cb)` - refreshes the device list without opening the device picker.
-- `musicatui.get_lyrics(cb)` - `cb({ status, lines }, err)` for the current track, where
-  `status` is `"not_started" | "loading" | "found" | "not_found"` and each line is
-  `{ time_ms, text }`. Delivered immediately when the current track's lyrics are already
-  resolved; otherwise waits for the in-flight fetch. Calling it from a `track_change` handler
-  is safe: it waits for the new track's lyrics rather than returning the previous track's.
-
-```lua
-musicatui.get_playlists(function(playlists, err)
-  if err then
-    musicatui.notify("playlists: " .. err, 4)
-    return
-  end
-  musicatui.notify("you have " .. #playlists .. " playlists", 4)
-end)
-```
+- `musicatui.get_playlists(cb)` — `cb(playlists, err)`
+- `musicatui.get_queue(cb)` — `cb({ currently_playing, items }, err)`; each item is
+  `{ kind = "track", track = { ... } }`
+- `musicatui.get_search_results(query, cb)` — `cb({ tracks, playlists }, err)`
+- `musicatui.get_lyrics(cb)` — `cb({ status, lines }, err)`, where `status` is
+  `"not_started" | "loading" | "found" | "not_found"` and each line is `{ time_ms, text }`. Safe to
+  call inside a `track_change` handler (waits for the new track's lyrics).
 
 ### Actions
 
-Actions are queued and applied by the app on the next opportunity; they do not return a
-result. Every action follows the exact same code path as the equivalent keybinding, including
-native streaming fast paths (librespot) when the native player is active.
+Actions are queued and applied through the shared `Action` layer:
 
-- `musicatui.play()` - resume playback. No-op if already playing.
-- `musicatui.pause()` - pause playback. No-op if already paused.
-- `musicatui.next()` - skip to the next track.
-- `musicatui.previous()` - go to the previous track, or restart the current track when more
-  than 3 seconds in (matching the previous-track key behaviour).
-- `musicatui.seek(ms)` - seek to a position in milliseconds.
-- `musicatui.set_volume(pct)` - set volume; clamped to 0-100.
-- `musicatui.shuffle(on)` - set shuffle to the desired state. No-op if already in that state.
-- `musicatui.search(query)` - run a search and open the Search screen.
-- `musicatui.notify(msg, ttl_secs?)` - show a status message (default ttl 4 seconds).
-  The duration is scaled by `behavior.status_message_ttl_percent` and rounded to the
-  nearest second. The result is clamped between one second and the in-app Spotify
-  login timeout (currently 300 seconds).
-- `musicatui.set_repeat(mode)` - set repeat to `"off"`, `"track"` or `"context"` (named
-  `set_repeat` because `repeat` is a Lua reserved word).
-- `musicatui.cycle_repeat()` - cycle repeat exactly like the repeat keybinding (keeps the
-  native-streaming fast path).
-- `musicatui.transfer_playback(device_id)` - transfer playback to a device (does not overwrite
-  your saved device preference).
-- `musicatui.play_uri(uri)` - play a `spotify:track:`/`spotify:episode:` uri directly, or start
-  a `spotify:album:`/`playlist:`/`artist:`/`show:` uri as a context. Anything else raises.
-- `musicatui.play_context(uri, offset?)` - play a container uri, optionally from a 0-based
-  track offset.
-- `musicatui.add_to_queue(uri)` - add a track/episode to the queue.
-- `musicatui.create_playlist(name, uris?)` - create a playlist, optionally seeded with track uris.
-- `musicatui.playlist_add_track(playlist, track)` - add a track to a playlist (ids or uris).
-- `musicatui.playlist_remove_track(playlist, track, position)` - remove the track occurrence at
-  the given 0-based position (required).
-- `musicatui.follow_playlist(playlist)` / `musicatui.unfollow_playlist(playlist)`.
-- `musicatui.toggle_save_track(uri)` - like/unlike a track.
-- `musicatui.save_album(id)` / `musicatui.unsave_album(id)`.
-- `musicatui.save_show(id)` / `musicatui.unsave_show(id)`.
-- `musicatui.follow_artist(id)` / `musicatui.unfollow_artist(id)`.
-
-Arguments are lightly validated (non-empty, well-formed uri kinds, in-range numbers); invalid
-arguments raise a Lua error at call time. The network call itself still happens later, so a
-valid-looking id that Spotify rejects surfaces as a normal API error message, not a Lua error.
+- `musicatui.play()` / `musicatui.pause()`
+- `musicatui.next()` / `musicatui.previous()`
+- `musicatui.seek(ms)`
+- `musicatui.set_volume(pct)` (clamped to `0..=100`)
+- `musicatui.shuffle(on)`
+- `musicatui.search(query)`
+- `musicatui.notify(msg, ttl_secs?)` (default TTL 4 s)
+- `musicatui.set_repeat(mode)` (`"off"`, `"track"` or `"context"`)
+- `musicatui.cycle_repeat()`
+- `musicatui.play_uri(uri)` — plays a single `youtube:`, `soundcloud:` or `bandcamp:` track URI;
+  other schemes raise an error
+- `musicatui.playlist_add_track(playlist, track)`
+- `musicatui.playlist_remove_track(playlist, track, position)` (0-based `position`, required)
 
 ### Timers
 
-- `musicatui.set_timeout(ms, fn) -> handle` - run `fn` once after roughly `ms` milliseconds.
-- `musicatui.set_interval(ms, fn) -> handle` - run `fn` repeatedly every roughly `ms`
-  milliseconds (`ms` must be at least 1).
-- `musicatui.cancel_timer(handle)` - cancel a pending timeout or interval. Unknown or expired
-  handles are a no-op.
+- `musicatui.set_timeout(ms, fn) -> handle`
+- `musicatui.set_interval(ms, fn) -> handle` (`ms >= 1`)
+- `musicatui.cancel_timer(handle)`
 
-Timers fire from the app's tick loop, so their real resolution is the UI tick rate
-(`behavior.tick_rate_milliseconds`, at most 999ms) -- a 10ms timeout still waits for the next
-tick. If the app stalls past several interval periods, the interval fires once and reschedules
-(no catch-up burst). An interval whose callback errors is removed after the first failure.
+Timers fire on the UI tick loop (`behavior.tick_rate_milliseconds`, max 999 ms). Intervals whose
+callback errors are removed after the first failure.
 
 ### Navigation
 
-- `musicatui.navigate(target)` - open a screen, doing exactly what the matching keybinding does
-  (including any data fetch it performs). Valid targets: `home`, `queue`, `settings`,
-  `devices`, `help`, `lyrics`, `recently_played`, `party`, `analysis`, `miniplayer`. Unknown
-  targets raise.
-- `musicatui.back()` - pop the navigation stack, like the back key.
-- `musicatui.current_route()` - the current screen name. Screen names also show up in the
-  `route_change` event: `home`, `search`, `track_table`, `album_tracks`, `album_list`,
-  `artist`, `artists`, `recently_played`, `devices`, `queue`, `settings`, `help`, `lyrics`,
-  `cover_art`, `miniplayer`, `analysis`, `discover`, `podcasts`, `podcast_episodes`,
-  `recommendations`, `party`, `local_browser`, `create_playlist`, `dialog`,
-  `exit_prompt`, `error`, `stats`, `playlist_sync`,
-  `community_pin_prompt`, `ai_dj` (only in builds with the `ai-dj` feature), and
-  `plugin:<name>` for plugin screens.
+- `musicatui.navigate(target)` — valid targets: `home`, `queue`, `settings`, `devices`, `help`,
+  `lyrics`, `analysis`, `miniplayer`. Unknown targets raise.
+- `musicatui.back()` — pop the navigation stack.
+- `musicatui.current_route()` — returns one of: `lyrics`, `cover_art`, `miniplayer`, `error`,
+  `home`, `playlist_detail`, `play_queue`, `player`, `playlists`, `search`, `search_collection`,
+  `track_table`, `analysis`, `source_picker`, `dialog`, `exit_prompt`, `settings`, `help`, `queue`,
+  `stats`, or `plugin:<name>` for plugin screens.
 
 ### Persistent storage
 
-Each plugin gets a private key-value store persisted as plain JSON at
-`plugin-data/<plugin>.json` under the musicatui app config directory. Values must
-be JSON-serializable (tables, strings, numbers, booleans); functions and userdata
-raise.
+Flat JSON object per plugin stored at `plugin-data/<namespace>.json` in the config directory.
+Values must be JSON-serializable; secrets should not be stored here.
 
-- `musicatui.storage_get(key)` - the stored value, or `nil`.
-- `musicatui.storage_set(key, value)` - store a value. `nil` removes the key.
-- `musicatui.storage_remove(key)` - remove a key.
-- `musicatui.storage_keys()` - array of stored key names.
+- `musicatui.storage_get(key)`
+- `musicatui.storage_set(key, value)` (`nil` removes the key)
+- `musicatui.storage_remove(key)`
+- `musicatui.storage_keys()`
 
-Writes are flushed to disk in the background (roughly every 3 seconds) and always on quit.
-The files are plain JSON on disk -- other programs (and other plugins, via `io`) can read
-them, so do not store secrets. If two musicatui instances run at once, the last writer wins.
-A missing or corrupt file starts the plugin with an empty store (corruption is logged).
-
-```lua
-local plays = (musicatui.storage_get("play_count") or 0) + 1
-musicatui.storage_set("play_count", plays)
-```
+Writes are flushed periodically and on exit.
 
 ### Reading configuration
 
-`musicatui.config()` returns the live user configuration:
+`musicatui.config()` returns `{ theme, behavior }`:
 
-```
-{
-  theme = { active = "0, 180, 180", playbar_text = "Reset", ... },
-  behavior = {
-    seek_milliseconds, volume_increment,
-    tick_rate_milliseconds, animation_tick_rate_milliseconds,
-    liked_icon, shuffle_icon, repeat_track_icon, repeat_context_icon,
-    playing_icon, paused_icon,
-    enable_text_emphasis, show_loading_indicator, enforce_wide_search_bar,
-    set_window_title, shuffle_enabled, stop_after_current_track,
-    sidebar_width_percent, playbar_height_rows, library_height_percent,
-    active_source,
-  },
-}
-```
+- `theme`: map of theme field names to `"r, g, b"` or named color strings (round-trips with
+  `musicatui.set_theme`).
+- `behavior`: `seek_milliseconds`, `volume_increment`, `tick_rate_milliseconds`,
+  `animation_tick_rate_milliseconds`, `enable_text_emphasis`, `show_loading_indicator`,
+  `enforce_wide_search_bar`, `liked_icon`, `shuffle_icon`, `repeat_track_icon`,
+  `repeat_context_icon`, `playing_icon`, `paused_icon`, `set_window_title`, `shuffle_enabled`,
+  `sidebar_width_percent`, `playbar_height_rows`, `library_height_percent`, `active_source`.
 
-Theme values use the same string forms as `config.yml` (named color or `"r, g, b"`), so they
-can round-trip through `musicatui.set_theme`. Secrets and service credentials (sync token,
-relay URL, Subsonic credentials, the Qobuz token, Discord client id) are never exposed, and
-source-specific settings (Subsonic, YouTube, Qobuz) are not part of the snapshot. The snapshot is
-populated once the app is running; reading it at load time (before the `start` event) returns
-empty defaults.
+Credentials and Discord client ID are never exposed.
 
-### Logging
+### Logging and JSON
 
-- `musicatui.log(msg)` - write an info-level line to the app log.
-
-### JSON utilities
-
-- `musicatui.json_decode(json)` - parse a JSON string into Lua tables, strings, numbers,
-  booleans, and nil-compatible values. Invalid JSON raises a Lua error.
-- `musicatui.json_encode(value)` - serialize a Lua value to a compact JSON string. Values that
-  cannot be represented as JSON, such as functions or userdata, raise a Lua error.
-
-JSON `null` decodes to a light userdata sentinel, not Lua `nil`, and the sentinel is truthy in
-Lua. To detect it, compare against a known null value:
-
-```lua
-local NULL = musicatui.json_decode("null")
-local decoded = musicatui.json_decode('{"artist":null}')
-if decoded.artist == NULL then
-  -- field was present but null
-end
-```
-
-```lua
-local body = musicatui.json_encode({
-  track = "spotify:track:...",
-  rating = 5,
-})
-
-local decoded = musicatui.json_decode('{"ok":true,"items":[1,2]}')
-musicatui.log("first item: " .. decoded.items[1])
-```
+- `musicatui.log(msg)` — write an info-level log line.
+- `musicatui.json_decode(json)` — parse JSON (note: JSON `null` decodes to a truthy sentinel;
+  compare against `musicatui.json_decode("null")`).
+- `musicatui.json_encode(value)` — encode to compact JSON.
 
 ### HTTP requests
 
-HTTP runs asynchronously. Calls return immediately; the callback runs on a later UI tick after
-the response arrives. Only `http://` and `https://` URLs are accepted.
+Only `http://` and `https://` URLs are allowed. Requests time out after 30 seconds.
 
-- `musicatui.http_get(url, callback)` - send a GET request.
-- `musicatui.http_post(url, body, headers, callback)` - send a POST request. `body` is a string.
-  `headers` must be a table of string keys and string values, or `nil` for no headers. The
-  four-argument form is required, so pass `nil` when you do not need headers.
+- `musicatui.http_get(url, callback)`
+- `musicatui.http_post(url, body, headers, callback)` (`headers` is a string table or `nil`)
 
 Callbacks receive `callback(resp, err)`:
 
-- Success: `resp = { status = number, ok = bool, body = string }`, `err = nil`.
-- Transport failure such as DNS, a timeout (requests time out after 30 seconds), or a
-  connection failure: `resp = nil`, `err = string`.
-- HTTP 4xx and 5xx responses are not transport failures. They call the success path with
-  `resp.ok = false`.
-
-Response bodies are decoded with lossy UTF-8 conversion. In-flight requests are dropped when
-musicatui exits.
-
-```lua
-musicatui.on("track_change", function(pb)
-  if not pb or not pb.track then
-    return
-  end
-
-  local url = "https://example.com/lyrics?uri=" .. pb.track.uri
-  musicatui.http_get(url, function(resp, err)
-    if err then
-      musicatui.notify("lyrics fetch failed: " .. err, 4)
-      return
-    end
-    if resp.ok then
-      local parsed = musicatui.json_decode(resp.body)
-      musicatui.popup("Lyrics", parsed.lines)
-    else
-      musicatui.notify("lyrics service returned " .. resp.status, 4)
-    end
-  end)
-end)
-```
-
-```lua
-local body = musicatui.json_encode({ event = "track_started" })
-
-musicatui.http_post(
-  "https://example.com/webhook",
-  body,
-  { ["content-type"] = "application/json" },
-  function(resp, err)
-    if err then
-      musicatui.log("webhook failed: " .. err)
-    elseif not resp.ok then
-      musicatui.log("webhook returned " .. resp.status)
-    end
-  end
-)
-```
+- Success: `resp = { status, ok, body }`, `err = nil` (4xx/5xx set `resp.ok = false`).
+- Transport failure: `resp = nil`, `err = string`.
 
 ## Commands and keybindings
 
-`musicatui.register_command(name, fn)` registers a named, callable action. The name must be a
-non-empty string with no whitespace. Registering the same name twice (from any plugin) raises a
-Lua error at load time.
+- `musicatui.register_command(name, fn)` — non-empty name without whitespace; duplicates raise.
 
-```lua
-musicatui.register_command("toggle_lyrics", function()
-  musicatui.notify("lyrics toggled", 3)
-end)
-```
-
-To bind a command to a key, add a `plugin_commands` section to `config.yml`:
+Bind commands in `config.yml`:
 
 ```yaml
 plugin_commands:
@@ -460,257 +217,59 @@ plugin_commands:
   show_stats: "ctrl-k"
 ```
 
-Each entry maps a command name to a key string. The key string uses the same format as the
-built-in keybindings (e.g. `ctrl-l`, `alt-x`, `f1`, `space`). Entries are skipped when
-the key string is invalid, the key is one of the reserved navigation keys (`H`, `L` for the
-top/bottom list jumps, and `up`, `down`, `left`, `right`, `backspace`, `enter`), or the
-key already has a named action bound to it. The remaining entries are loaded normally, and each
-skipped entry logs a warning.
+Invalid keys, reserved keys, or keys already bound to a named action are skipped with a warning.
 
-Which keys are already taken depends on the build: an `ai-dj` build claims `ctrl-j`, `ctrl-t`,
-`ctrl-y`, `ctrl-o` and `ctrl-g` for the DJ, so a plugin binding on one of those is dropped on
-load with only a log line to say so. Check `?` in a running musicatui for the live list.
-
-When the bound key is pressed, the corresponding command callback fires after the current key
-handler returns. An error in the callback is reported as a highlighted status message (6-second
-ttl) and logged, but the command stays registered -- a transient failure does not permanently
-unbind a key.
-
-Plugin authors should document a suggested binding in their plugin rather than shipping one
-in config. Command names are decoupled from keys by design: the user decides which key to use.
-
-## UI extension
+## UI extensions
 
 ### Playbar segment
 
-`musicatui.set_playbar(text)` sets a persistent text segment for the calling plugin, shown in
-the playbar title as `" | {text}"` after any status message. Each plugin has its own segment
-slot; calling `set_playbar` again replaces it. Pass `nil` to clear the segment.
-
-```lua
-musicatui.on("track_change", function(pb)
-  if pb and pb.track then
-    musicatui.set_playbar(pb.track.name)
-  else
-    musicatui.set_playbar(nil)
-  end
-end)
-```
-
-The segment persists until the plugin explicitly clears it. Multiple plugins each show their
-own segment in alphabetical plugin-name order.
+`musicatui.set_playbar(text_or_nil)` sets or clears a persistent segment for the calling plugin in
+the playbar title.
 
 ### Popup
 
-`musicatui.popup(title, lines)` opens a centered modal dialog. The dialog overlays every
-screen, including the help menu and queue. Press `j`/Down to scroll down, `k`/Up to scroll
-up, and `Esc` or `q` to close. All other keys are swallowed while the popup is open.
-
-`lines` can be:
-- A single string.
-- An array where each item is a string or a table `{ text, fg?, bold?, italic? }`.
-  - `fg` is a color string in the same format as `config.yml` theme values (e.g. `"Red"`,
-    `"Magenta"`, `"0, 200, 200"`).
-  - `bold` and `italic` are booleans (default `false`).
-  - Missing `text`, an unparseable color, or a non-string/non-table item raises a Lua error.
-
-```lua
-musicatui.popup("Track info", {
-  { text = "Now playing", bold = true },
-  { text = "Song title here", fg = "Cyan" },
-  "",
-  "Press Esc to close",
-})
-```
+`musicatui.popup(title, lines)` opens a modal dialog (`j`/`k`/arrows scroll, `Esc`/`q` close).
+`lines` is a single string or an array of strings and `{ text, fg?, bold?, italic? }` tables.
 
 ### Theme overrides
 
-`musicatui.set_theme(tbl)` applies runtime color overrides to the active theme. Keys are
-theme field names and values are color strings. Changes are applied immediately and affect all
-subsequent renders. They are never written back to `config.yml` -- they are runtime-only and
-reset on app restart.
-
-Valid field names: `active`, `banner`, `error_border`, `error_text`, `hint`, `hovered`,
-`inactive`, `playbar_background`, `playbar_progress`, `playbar_progress_text`, `playbar_text`,
-`selected`, `text`, `background`, `header`, `highlighted_lyrics`, `analysis_bar`,
-`analysis_bar_text`.
-
-Color string format is the same as in `config.yml` (named ANSI color or `"r, g, b"`).
-
-An unknown field name or an invalid color raises a Lua error.
-
-```lua
-musicatui.set_theme({
-  playbar_text = "Magenta",
-  hint = "0, 200, 0",
-})
-```
+`musicatui.set_theme(tbl)` applies runtime-only color overrides (not written to `config.yml`).
+Valid fields: `active`, `banner`, `error_border`, `error_text`, `hint`, `hovered`, `inactive`,
+`playbar_background`, `playbar_progress`, `playbar_progress_text`, `playbar_text`, `selected`,
+`text`, `background`, `header`, `highlighted_lyrics`, `analysis_bar`, `analysis_bar_text`.
 
 ### Custom screens
 
-Plugins can register full-screen views. Screens are retained-mode: you publish content with
-`set_screen`, the app renders it from its own state, and you update it again whenever you want
-the view to change (typically from `on_key`, a timer, or a data callback). There is no
-per-frame draw callback.
+Retained-mode full-screen views:
 
-- `musicatui.register_screen(name, spec)` - register a screen. `name` must be non-empty with no
-  whitespace and unique across all plugins. `spec` is a table:
-  - `title` (optional string) - the window title (defaults to the screen name).
-  - `on_key(key)` (required) - called for every key pressed while the screen is focused. `key`
-    is a `config.yml`-style string (`"a"`, `"ctrl-x"`, `"enter"`, `"up"`, `"space"`, ...).
-  - `on_open()` / `on_close()` (optional) - called when the screen gains/loses the route.
-- `musicatui.set_screen(name, widgets)` - publish the screen's content (see widgets below).
-- `musicatui.show_screen(name)` - navigate to the screen.
-- `musicatui.close_screen(name)` - leave the screen if it is currently shown.
+- `musicatui.register_screen(name, spec)` — `spec` has `title?`, `on_key(key)` (required),
+  `on_open?()`, `on_close?()`.
+- `musicatui.set_screen(name, widgets)` — up to 8 nesting levels and 256 widgets.
+- `musicatui.show_screen(name)`
+- `musicatui.close_screen(name)`
 
-`set_screen`/`show_screen`/`close_screen` verify the screen is registered and owned by the
-calling plugin.
+Widget types:
 
-`widgets` is an array; each entry is a table with a `type`:
+- `{ type = "paragraph", lines = <lines>, scroll? }` (`scroll` defaults to `true`)
+- `{ type = "list", items = <lines>, title?, selected? }` (`selected` is 1-based)
+- `{ type = "gauge", ratio, label? }` (`ratio` clamped `0..=1`)
+- `{ type = "cover_art", source = "current", fit = "contain" | "scale" }` (at most one per screen)
+- `{ type = "row", children = { ... } }` / `{ type = "column", children = { ... } }`
 
-- `{ type = "paragraph", lines = <lines>, scroll? }` - styled text. `lines` uses the same
-  format as `musicatui.popup`. `scroll` defaults to `true`; set it to `false` on a fixed
-  header so `PageUp`/`PageDown` leave it alone.
-- `{ type = "list", items = <lines>, title?, selected? }` - a bordered list.
-  `selected` is 1-based (like Lua arrays) and highlights that item.
-- `{ type = "gauge", ratio, label? }` - a progress bar; `ratio` is clamped to 0..1.
-- `{ type = "cover_art", source?, fit? }` - the current track's cover art (API v6).
-- `{ type = "row", children = { ... } }` / `{ type = "column", children = { ... } }` -
-  layout containers (API v6).
-
-#### Sizing
-
-Any widget may carry a size hint on either axis:
-
-| Field | Meaning |
-|---|---|
-| `height` / `width` | an absolute number of cells; `0` hides the widget |
-| `height_percent` / `width_percent` | `1`..`100` percent of the parent |
-
-The top level is an implicit vertical stack, a `column` stacks vertically and a `row` stacks
-horizontally. Only the hint matching the parent's axis is used - `width` is ignored at the top
-level, `height` is ignored inside a `row`. A widget with no matching hint shares the remaining
-space evenly with the other unsized widgets. Setting both `height` and `height_percent` (or
-both width forms) is an error, as is a percentage outside `1`..`100`. A cell count of `0` is
-not an error - it collapses the widget to nothing, which is a way to hide one conditionally.
-
-A `gauge` with no `height` takes 3 rows, as before. Since API v6 an explicit `height` on a
-gauge is honored instead of ignored.
-
-#### Containers
-
-`row` and `column` are pure layout: they draw no border and no title, they only split their
-area among `children`. Nest them to build a grid:
-
-```lua
-musicatui.set_screen("now_playing", {
-  { type = "paragraph", lines = { "q to close" }, height = 1, scroll = false },
-  {
-    type = "row",
-    children = {
-      { type = "cover_art", width_percent = 40 },
-      { type = "paragraph", lines = lyrics, width_percent = 60 },
-    },
-  },
-})
-```
-
-Trees are capped at 8 levels of nesting and 256 widgets per screen.
-
-#### Cover art
-
-`{ type = "cover_art" }` renders the artwork musicatui has *already* downloaded and decoded for
-the current track - there is no second download, and the app keeps ownership of the terminal
-graphics protocol, resizing, placement and cleanup. It works for every source that supplies
-art (Spotify, Subsonic, YouTube, Qobuz, local files with an embedded picture).
-
-- `source` - optional; only `"current"` is accepted today. Any other value is an error, so a
-  future source fails loudly on an old build rather than showing the wrong image.
-- `fit` - `"contain"` (default) fits the image inside its area keeping the aspect ratio and
-  never upscaling; `"scale"` also upscales an image smaller than its area. The image is
-  centered in whatever space the layout gives it.
-
-At most **one** `cover_art` widget may appear anywhere in a screen's tree; a second one is a
-`set_screen` error.
-
-When no image can be shown the widget draws a centered status line instead ("Loading cover
-art...", "No cover art for this source", ...). That is what you get when the track has no
-artwork, when the build was compiled without the `cover-art` feature, when
-`behavior.draw_cover_art` is off, or when the terminal has no graphics protocol and
-`behavior.draw_cover_art_forced` is off. A Kitty-, iTerm2- or Sixel-capable terminal shows
-graphics art by default; set `draw_cover_art_forced` for the basic-terminal fallback.
-
-When `behavior.cover_art_dither` is enabled, plugin cover-art widgets use the same optional
-two-color dither style as the playbar and full-screen art view. The accent comes from
-`theme.cover_art_dither_color`, or from the live playbar progress color when that setting is
-`auto`; the widget uses the current theme background for its other color. The mask is made
-from the original decoded image at the widget's output resolution, including for small slots.
-
-#### Keys
-
-Keys reach `on_key` only after the global keybindings have run, so keys like the back key or
-volume keys keep their normal meaning. `Esc` (and the back key) leave the screen, and
-`PageUp`/`PageDown` scroll paragraph text; everything else is forwarded. An `on_key` that
-errors is disabled after the first failure (one strike).
-
-`PageUp`/`PageDown` apply one shared scroll offset to every paragraph with `scroll = true`, so
-a header with `scroll = false` stays pinned while the rest of the screen moves.
-
-A minimal interactive screen:
-
-```lua
-musicatui.require_api(5)
-
-local selected = 1
-local names = {}
-
-local function render()
-  musicatui.set_screen("my_playlists", {
-    { type = "paragraph", lines = { { text = "j/k to move, Esc to leave", italic = true } }, height = 2 },
-    { type = "list", title = "Playlists", items = names, selected = selected },
-  })
-end
-
-musicatui.register_screen("my_playlists", {
-  title = "My Playlists",
-  on_key = function(key)
-    if key == "j" and selected < #names then selected = selected + 1 end
-    if key == "k" and selected > 1 then selected = selected - 1 end
-    render()
-  end,
-  on_open = function()
-    musicatui.get_playlists(function(playlists, err)
-      names = {}
-      for _, p in ipairs(playlists or {}) do
-        names[#names + 1] = p.name
-      end
-      render()
-    end)
-  end,
-})
-
-musicatui.register_command("my_playlists", function()
-  musicatui.show_screen("my_playlists")
-end)
-```
-
-Bind `my_playlists` under `plugin_commands` in `config.yml` to open it with a key.
+Any widget accepts `width` or `width_percent` (`1..=100`) and `height` or `height_percent`
+(`1..=100`). Setting both absolute and percentage on the same axis raises an error.
 
 ## Error behavior
 
-Plugin code can never crash the app. If a callback raises an error or panics, the error is
-logged, a highlighted status message is shown in the playbar, and that one callback is
-disabled (one strike). Other callbacks, including other callbacks for the same event, keep
+Plugin errors cannot crash musicatui. A callback that errors or panics is logged, shown in the
+status bar for 6 seconds using the error color, and disabled while all other callbacks continue
 running.
 
-Plugin errors are shown using the theme's error color and stay visible for 6 seconds.
-Normal notifications (e.g. a "Now playing" message from `musicatui.notify`) cannot overwrite
-a live plugin error -- the error is shown first, and the notification takes effect only after
-the error expires. A later plugin error always replaces an earlier one immediately.
-
-## Sample init.lua
+## Sample `init.lua`
 
 ```lua
+musicatui.require_api(7)
+
 musicatui.on("track_change", function(pb)
   if pb and pb.track then
     musicatui.notify("Now playing: " .. pb.track.name .. " by " .. table.concat(pb.track.artists, ", "), 4)

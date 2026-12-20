@@ -1,467 +1,243 @@
 # Configuration
 
-musicatui reads `config.yml` from the app config directory:
+musicatui reads `config.yml` from its config directory:
 
 - `$XDG_CONFIG_HOME/musicatui/config.yml` when `XDG_CONFIG_HOME` is set to an absolute path.
-- `${HOME}/.config/musicatui/config.yml` otherwise.
+- `~/.config/musicatui/config.yml` otherwise.
 
-You can also point musicatui at a specific config file with `--config <path>`.
+Pass `--config <path>` to use a different file.
 
-All fields are optional; omitted values use the built-in defaults. A commented example of commonly used settings lives in [`examples/config.example.yml`](../examples/config.example.yml).
+All fields are optional; omitted values use built-in defaults. Simple settings can be changed live
+in the **Settings** screen (`Alt-,`, or `Ctrl+,` on macOS). Press `/` there to filter rows by name
+or config key. Structured sections (`format:`, `tables:`, `playbar_control_labels`) are edited in
+the file directly; saving from Settings preserves `format:`, `tables:` and `plugin_commands:`.
 
-Simple values (numbers, toggles, icons, positions) can also be changed live in the in-app **Settings** screen (`Alt+,`, or `Ctrl+,` on macOS; the desktop app has a Settings page). Press the search key (`/` by default) there to fuzzy-filter the rows by name or by their key in this file, so you can reach a setting without scrolling for it. Structured config (`format:` templates, `tables:` columns, and `playbar_control_labels`) is file-only. Edit the file while the app is closed: saving from the Settings screen rewrites the `behavior`, `theme`, and `keybindings` sections, but your `format:`, `tables:`, and `plugin_commands:` sections survive in-app saves untouched.
+Runtime state lives separately in `$XDG_STATE_HOME/musicatui/state.yml` (or
+`~/.local/state/musicatui/state.yml`). It stores volume, shuffle, active source, resized pane
+dimensions and pane layout. Local listening history also lives under the state directory.
 
-Machine-managed runtime state lives separately in `$XDG_STATE_HOME/musicatui/state.yml` when `XDG_STATE_HOME` is set to an absolute path, or `${HOME}/.local/state/musicatui/state.yml` when it is unset or not absolute. This includes volume, shuffle, active source, the saved Spotify device, seen announcements, resized pane dimensions, and saved radio stations. The local listening history also lives under the app state directory. The Spotify login and the native-streaming audio cache live under `$XDG_CACHE_HOME/musicatui/streaming_cache` when `XDG_CACHE_HOME` is set to an absolute path, or `${HOME}/.cache/musicatui/streaming_cache` when it is unset or not absolute. `sync_token` remains user config and is stored in `config.yml`.
+Old config and state files containing removed keys keep loading: unknown keys are ignored.
 
-## Safe by default
+## Invalid values and defaults
 
-Most invalid values log a warning and fall back to the default. A misspelled key is usually ignored. Structural mistakes (an unknown sort field, a bad template placeholder, an invalid column id, an icon that is too wide) are logged as warnings and the affected value falls back to its built-in default. Warnings go to the log file whose path is printed at startup, a `musicatui_logs/musicatui_<timestamp>.log` file inside your system temp directory (`%TEMP%` on Windows, `$TMPDIR` where set, otherwise `/tmp`). The startup line reports the resolved path, so copy it from there rather than guessing.
-
-Fatal errors include YAML syntax errors (the file cannot be parsed at all), and a handful of out-of-range numeric values that bypass the warn-and-fallback policy: `volume_increment` outside 0–100, a tick rate (or animation tick rate) outside 1–999ms, an unparseable `auto_update_delay`, `playback_poll_seconds` below 1, and `like_animation_frames` below 1.
+Most invalid values log a warning and fall back to the built-in default. Fatal errors are YAML
+syntax errors, `volume_increment` outside `0..=100`, and `tick_rate_milliseconds` or
+`animation_tick_rate_milliseconds` outside `1..=999`.
 
 ## Interface language
 
-`behavior.language` accepts `auto` (the default), `en`, `zh-Hans` (Simplified Chinese),
-and `zh-Hant` (Traditional Chinese). Common spellings such as `zh-CN`, `zh_CN`,
-`zh`, and `ZH-HANS` are accepted and saved canonically. Unknown values warn and
-fall back to `auto` without aborting configuration loading. Change it live in Settings; the terminal and
-browser/desktop frontends share the same table. The language picker displays `auto` as
-**Auto (system)** / **自动（跟随系统）** / **自動（跟隨系統）**, while the saved value stays
-`auto`. CLI output and logs remain English, and strings without a Chinese translation yet
-display in English.
+`behavior.language` accepts `auto` (default), `en`, `zh-Hans` and `zh-Hant`. Common spellings such
+as `zh-CN`, `zh_CN`, `zh`, and `ZH-HANS` are accepted and saved canonically. Unknown values warn
+and fall back to `auto`.
 
-`auto` reads the first nonempty `LC_ALL`, `LC_MESSAGES`, or `LANG`. Without one,
-macOS uses the first preferred `AppleLanguages` entry and Windows uses its UI
-culture. Other platforms, unavailable preferences, and every non-Chinese language
-use English. `zh_CN`, `zh_SG`, and `zh-Hans` select Simplified Chinese; `zh_TW`,
-`zh_HK`, `zh_MO`, and `zh-Hant` select Traditional Chinese. Explicit script tags
-win over regions; bare `zh` selects Simplified Chinese. Locale encodings such as
-`.UTF-8` are ignored. The system locale is sampled once at startup; choose a language
-explicitly or restart after changing the system preference.
+`auto` checks the first nonempty value of `LC_ALL`, `LC_MESSAGES`, or `LANG` at startup. On
+macOS it falls back to `AppleLanguages`; on Windows it uses the UI culture. Non-Chinese locales
+use English. `LANGUAGE` is not used. CLI output and logs stay English.
 
-`LANGUAGE` is not used: it is a gettext fallback list, while this setting selects
-one interface language and follows POSIX message-locale precedence.
-
-Translations preserve product names, keybinding letters, configuration keys, and
-user/server content such as track titles. A message without a translation falls
-back to English.
-
-## Behavior
-
-`behavior` controls interaction, timing, icons, and layout. The most commonly customized fields:
+## Timing, volume and scrolling
 
 ```yaml
 behavior:
-  language: auto                  # auto | en | zh-Hans | zh-Hant
-  # Timing
-  seek_milliseconds: 5000          # seek step for < / >
-  tick_rate_milliseconds: 250      # UI event-loop cadence (1..=999, fatal if outside)
-  animation_tick_rate_milliseconds: 16
-                                   # animation-only cadence, e.g. the like-heart burst
-                                   #   (1..=999, fatal if outside)
-  playback_poll_seconds: 5         # how often playback state is polled (min 1, fatal if 0;
-                                   #   near track end the app polls faster regardless)
-  status_message_ttl_percent: 100  # scales how long status messages stay visible
-                                   #   (10..=1000; 200 = twice as long)
-  like_animation_frames: 10        # length of the heart burst when liking a track (min 1, fatal if 0)
-
-  # Volume
-  volume_increment: 10             # step for + / - (0..=100, fatal if outside)
-  volume_percent: 100              # initial volume default; saved runtime volume wins once present
-
-  # Scrolling
-  table_scroll_padding: 5          # rows kept visible below the selection before
-                                   #   the table scrolls; clamped to half the table
-                                   #   height so huge values cannot break scrolling
+  language: auto                      # auto | en | zh-Hans | zh-Hant
+  seek_milliseconds: 5000             # seek step for < and >
+  tick_rate_milliseconds: 250         # UI event-loop cadence (1..=999)
+  animation_tick_rate_milliseconds: 16 # animation cadence (1..=999)
+  status_message_ttl_percent: 100     # scales status message duration (10..=1000)
+  volume_increment: 10                # step for + and - (0..=100)
+  # volume_percent: 80                # initial default only; saved runtime volume wins once set
+  volume_follows_system: true         # default true on Linux (uses wpctl), false elsewhere
+  table_scroll_padding: 5             # rows kept visible below selection
 ```
 
-## Native streaming
+## Sources, `yt-dlp` and sign-in
 
-Builds with the `streaming` feature play Spotify themselves as a Connect device. These fields also appear in Settings; a change takes effect after a restart, except `playback_engine`, which switches at once while `enable_streaming` is on.
+musicatui plays YouTube Music, SoundCloud and Bandcamp through `mpv` and `yt-dlp`.
 
 ```yaml
 behavior:
-  enable_streaming: true           # register musicatui as a Spotify Connect device
-  streaming_device_name: musicatui  # the name in the Connect device list
-  streaming_bitrate: 320           # 96, 160, or 320 kbps
-  streaming_audio_cache: false     # keep played audio in the streaming cache
-  streaming_audio_cache_limit: 1G  # cap the audio cache; empty or 0 = unlimited
-  streaming_autoplay: true         # enable Spotify's related-songs autoplay
-  mix_autoplay: true               # add a mix of related tracks when the native queue runs out
-  mix_weights:                     # how the mix sources are interleaved
-    youtube: 3
-    soundcloud: 2
-    bandcamp: 1
-  crossfeed_enabled: true          # record a listen on the other platform (YouTube <-> SoundCloud)
-  crossfeed_dry_run: false         # with crossfeed_enabled: match and log, send nothing
-A
-edit("docs/configuration.md", <<'A', <<'B');
-With `mix_autoplay: true`, a native queue that runs dry is followed by up to ten tracks built from the last five qualified listens. YouTube seeds use the YouTube Music watch-next queue, and SoundCloud seeds use the track's recommended list. Bandcamp seeds do not have a mix source, so they are skipped. The requests are anonymous. A mix never repeats a track from the last 200 listens (matched by artist and title), and it is not started while a suspended context is waiting to resume.
-
-`mix_weights` sets how many tracks each source contributes per round. The default is `youtube: 3`, `soundcloud: 2`, `bandcamp: 1`; a weight of `0` leaves a source out. The Bandcamp weight has no effect until a Bandcamp mix source exists. The option is also in Settings as "Autoplay mixes"; the weights are set in `config.yml`.
-A
-With `mix_autoplay: true`, a native queue that runs dry is followed by up to ten tracks built from the last five qualified listens. YouTube seeds use the YouTube Music watch-next queue, SoundCloud seeds use the track's recommended list, and Bandcamp seeds use the "you may also like" albums of the track's page, taking the first track of up to two of them. The requests are anonymous, and the Bandcamp requests are logged out. A mix never repeats a track from the last 200 listens (matched by artist and title), and it is not started while a suspended context is waiting to resume.
-
-`mix_weights` sets how many tracks each source contributes per round. The default is `youtube: 3`, `soundcloud: 2`, `bandcamp: 1`; a weight of `0` leaves a source out. The option is also in Settings as "Autoplay mixes"; the weights are set in `config.yml`.
-
-### History cross-feed
-
-`crossfeed_enabled` (default `true`) records a qualified YouTube listen as a SoundCloud play, and a qualified SoundCloud listen as a YouTube play, when the other platform has the same recording. `crossfeed_dry_run` (default `false`) matches and logs without sending. The SoundCloud send needs `MUSICATUI_SOUNDCLOUD_OAUTH_TOKEN`; the YouTube mark needs `MUSICATUI_YTDLP_COOKIES_YOUTUBE`. What is sent, the limits (one per track per day, 200 per day), the log file and the trade-offs are in [Cross-source playlists](cross-playlists.md#history-cross-feed).
-  playback_engine: librespot       # or soloist: Spotify's own player (feature `soloist`)
-  soloist_path: /path/to/soloist   # the Soloist program; Settings can download it
-  soloist_audio_quality: lossless  # normal, high, very_high or lossless
+  # ytdlp_path: "/path/to/yt-dlp"    # optional; defaults to `yt-dlp` on PATH
+  credential_command: "webtoken get"  # helper program; "" disables it
+  cookies_from_browser: ""            # e.g. "firefox" or "firefox:<profile>"; "" disables it
 ```
 
-The Soloist API key is in `soloist_credentials.yml` next to `config.yml` (`api_key: ...`), or in `MUSICATUI_SOLOIST_API_KEY`. The setup is in [Soloist](soloist.md).
-## Cover art dithering
+See [Sign-in](sign-in.md) for the full credential lookup order, environment variables and cookie
+file privacy rules.
 
-Build with `--features cover-art` to show the cover-art settings. Dithering is off by default and does not turn on cover art where terminal support has disabled it; `draw_cover_art_forced` still controls the basic-terminal fallback.
-
-```yaml
-behavior:
-  cover_art_dither: true
-  cover_art_dither_algorithm: stucki   # default; also bayer8x8 or atkinson
-  cover_art_dither_pixel_scale: 1      # 1..=3; higher means larger visual pixels
-theme:
-  cover_art_dither_color: auto         # follows live playbar_progress
-  # cover_art_dither_color: '120, 160, 220' # exact RGB override
-```
-
-The color override can also be a named theme color such as `LightBlue`. It survives theme-preset changes, and setting it back to `auto` clears it. Dithered art uses that accent with the surface's current background. Every slot, including a small playbar, makes its mask from the original decoded image at its own output resolution. Scale `1` uses every output pixel on graphics terminals or every Braille dot on basic terminals; higher values make larger visual pixels. The slot stays clear while a new dither is prepared, so the first artwork shown is already dithered. The basic-terminal grid has fewer dots than a graphics protocol, so its smallest images retain less detail. To give playbar art more room, increase `behavior.playbar_cover_art_size_percent` (up to `200`); the available playbar height still limits the final size.
-
-## Startup route
-
-`startup_route` picks which screen opens at launch. Its data is fetched automatically, so the screen arrives populated. Only context-free screens are valid (nothing that needs an album id, artist id, or search query):
-
-| Value | Screen | Alias | Needs Spotify |
-|---|---|---|---|
-| `home` (default) | Home | | no |
-| `recently_played` | Recently Played | `recent` | yes |
-| `podcasts` | Podcasts | | yes |
-| `discover` | Discover | | yes |
-| `artists` | Followed Artists | `library` | yes |
-| `album_list` | Saved Albums | `albums` | yes |
-| `stats` | Stats | | no |
-
-Unknown values fall back to `home` with a warning. Without a Spotify session
-the Settings screen offers only `home` and `stats`, unless `config.yml` already
-names a Spotify screen, which then stays selectable. A Spotify screen still
-opens without a session, but empty.
-
-## Default sorting
-
-Each sortable screen can start pre-sorted. The value is `"<field>"` for ascending or `"<field>:desc"` for descending:
-
-```yaml
-behavior:
-  default_sort_playlist_tracks: artist
-  default_sort_saved_albums: date_added:desc
-  default_sort_saved_artists: name
-  default_sort_recently_played: name:desc
-```
-
-Valid fields per screen:
-
-| Setting | Valid fields |
-|---|---|
-| `default_sort_playlist_tracks` | `default`, `name`, `date_added`, `artist`, `album`, `duration`, `release_date` |
-| `default_sort_saved_albums` | `default`, `name`, `date_added`, `artist`, `release_date` |
-| `default_sort_saved_artists` | `default`, `name` |
-| `default_sort_recently_played` | `default`, `name`, `artist`, `album` |
-
-`default` keeps the order the API returns (playlist order, date saved, play order). A field that is not valid for that screen falls back to `default` with a warning. So does a direction other than `asc` or `desc`, such as `name:dsc` or `name:DESC`.
-
-## Local Files
-
-The `local-files` feature scans one music folder and turns each directory that directly contains audio files into a playlist. Playlist names are paths relative to the configured root; loose audio files in the root appear in `(root)`. Scanning goes up to eight directory levels deep, skips entries whose names start with `.`, and recognizes MP3, FLAC, OGG, M4A, AAC, and WAV files.
-
-```yaml
-behavior:
-  local_music_path: "/home/you/Music"
-```
-
-When this key is omitted, musicatui uses the OS music directory. Setting it to an empty string disables that default and reports `No local music folder configured`. Paths are used exactly as written: `~` is not expanded, so use an absolute path (for example, `C:\\Users\\you\\Music` on Windows).
-
-The `local-files` cargo feature is required. It is included in the release binaries.
-
-## Subsonic
-
-The `subsonic` feature works with Navidrome and other Subsonic-compatible servers. Include `http://` or `https://` in the full server URL:
-
-```yaml
-behavior:
-  subsonic_url: "https://music.example.com"
-  subsonic_username: "you"
-  subsonic_password: "secret"
-```
-
-`subsonic_password` is stored in plaintext in `config.yml`; the first-run Subsonic setup also writes it there. Prefer the `MUSICATUI_SUBSONIC_PASSWORD` environment variable when the password should not be written to disk. For normal configured-source connections, the environment variable overrides `subsonic_password`. During first-run setup, musicatui tests the password entered during setup.
-
-The `subsonic` cargo feature is required. It is included in the release binaries.
-
-## YouTube
-
-The `youtube` feature runs `yt-dlp` for playback. By default it invokes the bare command `yt-dlp`, found through `PATH`. Set `ytdlp_path` when the binary must be invoked by another name or path:
-
-```yaml
-behavior:
-  ytdlp_path: "/opt/yt-dlp/yt-dlp"
-```
-
-yt-dlp downloads and the fallback search use `--ignore-config` and `--no-download-archive`.
-This prevents personal download settings from skipping a video or changing its audio output.
-
-Set `MUSICATUI_YTDLP_ARGS` to pass required yt-dlp options such as cookies, a proxy, a JS runtime or an ffmpeg path.
-These options do not apply to YouTube search, which asks YouTube Music directly. For a proxy there, set `HTTPS_PROXY`.
-Use a JSON array with each option and value as a separate string. On macOS or Linux, run
+`yt-dlp` calls pass `--ignore-config` and `--no-download-archive` so personal download settings do
+not break playback. For YouTube-only `yt-dlp` options (proxy, JS runtime, ffmpeg location), set
+`MUSICATUI_YTDLP_ARGS` as a JSON array of strings:
 
 ```sh
-export MUSICATUI_YTDLP_ARGS='["--cookies-from-browser","firefox","--js-runtimes","node"]'
+export MUSICATUI_YTDLP_ARGS='["--js-runtimes","node"]'
 musicatui
 ```
 
-For a native `yt-dlp.exe` on Windows, run the following in PowerShell.
+`MUSICATUI_YTDLP_ARGS` applies only to YouTube calls. For YouTube Music HTTP search proxies, set
+`HTTPS_PROXY`.
 
-```powershell
-$env:MUSICATUI_YTDLP_ARGS = ConvertTo-Json -Compress -InputObject @('--cookies-from-browser', 'firefox')
-musicatui.exe
-```
+## Web pages
 
-Set the variable in the environment that launches musicatui.
-An executable configured through `ytdlp_path` can also supply options before forwarding musicatui's arguments.
-Both methods accept an explicit `--config-locations PATH`.
-Keep these settings limited to authentication, networking and extraction. Musicatui supplies its own audio format and output arguments.
-
-Local YouTube playlists are stored in `youtube_playlists.yml` in the app config directory. Set `MUSICATUI_YOUTUBE_PLAYLISTS_PATH` to replace that location; its value must be the full path to the `.yml` file, not a directory.
-
-### Bandcamp and SoundCloud
-
-Bandcamp and SoundCloud tracks play through the same yt-dlp path as YouTube. Their rules differ:
-
-- **Bandcamp** is always used logged out. Its calls take no cookies and never read `MUSICATUI_YTDLP_ARGS`.
-- **SoundCloud** is anonymous unless `MUSICATUI_SOUNDCLOUD_OAUTH_TOKEN` is set. The token is passed to yt-dlp as its OAuth login (`--username oauth --password <token>`) for SoundCloud calls only, and is never shown in an error or a log line. Keep it out of shared shell history.
-- **YouTube** gets `--cookies <file>` when `MUSICATUI_YTDLP_COOKIES_YOUTUBE` is set to the path of a Netscape-format cookies file. `MUSICATUI_YTDLP_ARGS` still applies to YouTube only.
-
-Cross playlists, which combine these sites, are described in [Cross-source playlists](cross-playlists.md). Their file is set with `MUSICATUI_CROSS_PLAYLISTS_PATH`.
-
-### Autoplay mixes
-
-With `mix_autoplay: true`, a native queue that runs dry is followed by up to ten tracks built from the last five qualified listens. YouTube seeds use the YouTube Music watch-next queue, and SoundCloud seeds use the track's recommended list. Bandcamp seeds do not have a mix source, so they are skipped. The requests are anonymous. A mix never repeats a track from the last 200 listens (matched by artist and title), and it is not started while a suspended context is waiting to resume.
-
-`mix_weights` sets how many tracks each source contributes per round. The default is `youtube: 3`, `soundcloud: 2`, `bandcamp: 1`; a weight of `0` leaves a source out. The Bandcamp weight has no effect until a Bandcamp mix source exists. The option is also in Settings as "Autoplay mixes"; the weights are set in `config.yml`.
-
-The `youtube` cargo feature is required. It is included in the release binaries.
-
-## Internet Radio
-
-Preconfigured stations can be declared in `config.yml`:
+`o` and `f` open track and search pages in a browser using `behavior.web_open`:
 
 ```yaml
 behavior:
-  radio_stations:
-    - name: SomaFM Groove Salad
-      url: https://ice1.somafm.com/groovesalad-128-mp3
+  web_open: system                    # system | firefox-profile | chromium-app | custom
+  web_open_profile: ""                # Firefox profile for firefox-profile
+  web_open_browser: "chromium"        # browser binary for chromium-app
+  web_open_command: ""                # command for custom (<words...> <site> <url>)
 ```
 
-`url` accepts a direct HTTP(S) audio stream or a simple PLS or M3U playlist. Musicatui uses the first absolute HTTP(S) entry in an M3U, or the lowest numbered HTTP(S) `File` entry in a PLS. Playlists can use CR, LF or CRLF and UTF-16 with a BOM. The body is limited to 64 KiB and 15 seconds. Use a direct stream URL for nested playlists or HLS.
+See [Web pages](web-pages.md) for examples and migration behavior.
 
-An explicit audio Content-Type takes precedence over a playlist-looking URL. Musicatui inspects the body when the type is ambiguous. Connecting, reading headers and playlists, format detection and the startup cushion share a 25-second deadline; handing the stream to the audio device comes after it. Playback starts after format detection and a cushion of about three seconds of unread audio or 64 KiB of unread stream data, whichever comes first.
-
-For legacy SHOUTcast servers that send an `ICY 200 OK` status line, use a stream endpoint that returns a standard HTTP response.
-
-Stations saved from inside the app are stored in `state.yml`. The sidebar merges configured stations first and app-saved stations second, deduped by stream URL. To remove a configured station, edit `config.yml`; the in-app remove action only removes app-saved stations from `state.yml`.
-
-## Qobuz
-
-Qobuz logs in through the browser (first-run picker, or `d` then Qobuz) and keeps the token in `qobuz_credentials.yml` next to `config.yml`. One key selects the stream quality:
+## Autoplay mixes and cross-feed
 
 ```yaml
 behavior:
-  qobuz_quality: 6   # 5 = MP3 320, 6 = FLAC 16/44.1, 7 = FLAC 24/96, 27 = FLAC 24/192
+  mix_autoplay: true                  # append related tracks when the queue runs out
+  mix_weights:                        # tracks per round from each site (0 omits a site)
+    youtube: 3
+    soundcloud: 2
+    bandcamp: 1
+  crossfeed_enabled: true             # mirror qualified listens between YouTube and SoundCloud
+  crossfeed_dry_run: false            # match and log cross-feed without sending
 ```
 
-This is the requested quality. Qobuz serves some tracks at a lower one, so when a track plays from a Qobuz listing, the playbar shows the format it delivered, for example `FLAC 16/44.1`.
+With `mix_autoplay: true`, when the queue runs out musicatui builds a mix of up to ten tracks from
+the last five qualified listens, interleaving YouTube Music, SoundCloud and Bandcamp according to
+`mix_weights`. Recent plays (last 200 listens) are not repeated.
 
-Environment variables: `MUSICATUI_QOBUZ_TOKEN` overrides the saved token. `MUSICATUI_QOBUZ_APP_ID`, `MUSICATUI_QOBUZ_APP_SECRET`, and `MUSICATUI_QOBUZ_OAUTH_KEY` (all three together) replace the constants musicatui otherwise reads from the Qobuz web player at runtime. Set them when Qobuz changes its web player and the login stops working, instead of waiting for a release.
+With `crossfeed_enabled: true`, qualified listens are mirrored between YouTube and SoundCloud
+when a confident match exists on the other platform. See
+[Cross-source playlists](cross-playlists.md#history-cross-feed) for limits, logging and trade-offs.
 
-Each track plays while it downloads: the encrypted stream is decrypted and rebuilt as a temporary file in the delivered format (FLAC, or MP3 at quality 5), playback starts after the first segments arrive, and a seek past the downloaded part continues the download from there.
-
-## Apple Music
-
-macOS only (`apple-music` feature, in the macOS release binaries). Unlike the other sources, the audio does not go through musicatui: the Music app plays the songs with your own Apple Music login and library, and musicatui is its remote. Music starts in the background and never comes to the front. The first time, macOS asks if your terminal may control Music; allow it (or later under **System Settings > Privacy & Security > Automation**).
-
-The sidebar lists **All songs** and your playlists, including Apple Music playlists you added to your library; search looks through your library. Play/pause, next, previous, seek, volume, the media keys and the playbar follow Music. Next and previous step through the playlist or search results a song was started from, and follow Music's shuffle setting. Starting a Music song from musicatui pauses Spotify and the other sources, and starting one of those pauses Music first. Pressing play in the Music app itself while another source plays is not detected.
-
-Not available for Apple Music songs: the queue, the shuffle and repeat toggles (change them in Music), likes, and playlist edits. Songs Music cannot play are listed, but choosing one shows a message instead of playing it, and next and previous skip them, because Music would answer them with a dialog that blocks every later start. For the same reason musicatui never lets Music's volume reach 0.
-
-## Resuming the last session
-
-When you quit while a non-Spotify source plays, musicatui restores that track and its position on the next launch, following `behavior.startup_behavior` (`continue`, `play`, or `pause`).
-
-## Discord Rich Presence
-
-On by default with the built-in musicatui application id, so no setup is needed. Optional overrides:
+## Offline copies
 
 ```yaml
 behavior:
-  enable_discord_rpc: true
-  discord_rpc_client_id: "your_client_id"
+  offline_dir: "~/Music/musicatui"
 ```
 
-`MUSICATUI_DISCORD_APP_ID` also overrides the app id. Turn it off in Settings or with `enable_discord_rpc: false`.
+Playlists marked offline download copies into `<offline_dir>/<playlist folder>/`. A leading `~`
+expands to your home directory.
 
-For Spotify tracks and episodes and YouTube videos, the title, artist line and first button open the current item. For other sources, the text links open the musicatui repository. The **musicatui on GitHub** button is always available to other users. Discord hides buttons on your own profile, so check from another account.
+## Cover art and dithering
+
+Requires the `cover-art` feature (included in default builds).
+
+```yaml
+behavior:
+  draw_cover_art: true
+  draw_cover_art_forced: false        # fallback rendering on terminals without graphics protocols
+  playbar_cover_art_size_percent: 100 # 25..=200
+  cover_art_theme: false              # recolor UI accents from the current cover art
+  cover_art_dither: false
+  cover_art_dither_algorithm: stucki  # stucki | bayer8x8 | atkinson
+  cover_art_dither_pixel_scale: 1     # 1..=3
+theme:
+  cover_art_dither_color: auto        # "auto" (follows playbar_progress), named color, or "r, g, b"
+```
+
+## Startup route and session resume
+
+```yaml
+behavior:
+  startup_route: home                 # home | stats
+  startup_behavior: continue          # continue | play | pause
+  now_playing_panel_on_startup: false
+```
+
+- `startup_route` accepts `home` (default) or `stats`. Unknown values warn and fall back to `home`.
+- `startup_behavior` controls playback when restoring the last session (`continue` preserves the
+  previous play/pause state, `play` always starts, `pause` always pauses).
 
 ## Audio visualizer
 
-Press `v` for the visualizer and `V` to switch between Cava, Bar Graph, Head Unit, Analog VU, Winamp, Phosphor Scope, Outrun, Rack EQ, Cassette Deck and Spotify Pitch. All but Spotify Pitch analyse your system audio in real time, so they also react to videos, games and any other sound:
+Press `v` to open the visualizer and `V` to cycle styles: `Cava`, `BarGraph`, `HeadUnit`,
+`AnalogVu`, `Winamp`, `PhosphorScope`, `Outrun`, `RackEq`, `Cassette`.
 
-| Platform | Setup |
-|---|---|
-| Windows | None (WASAPI loopback) |
-| Linux | None (PipeWire or PulseAudio monitor devices) |
-| macOS | Install a virtual audio device such as [BlackHole](https://github.com/ExistentialAudio/BlackHole) or [Loopback](https://rogueamoeba.com/loopback/), route system audio through it, and set it as your default input |
+```yaml
+behavior:
+  visualizer_style: Cava
+```
 
-While a Spotify track plays, `v` opens **Spotify Pitch**, the visualizer of the original spotify-tui: the strength of the twelve pitch classes (C to B) as bars, with the tempo, key and time signature of the current section, from Spotify's own audio analysis. It needs no audio capture, so it also works when Spotify plays on another device.
+Older `Classic` and `Equalizer` values are accepted as aliases for `Cava`.
 
-### MilkDrop
-
-> **Photosensitivity warning.** MilkDrop presets can contain flashing lights and fast patterns.
-
-Builds with the `milkdrop` cargo feature (`cargo run --features milkdrop`) play MilkDrop presets on the visualizer screen, through the [tidewarp](https://github.com/LargeModGames/tidewarp) engine. Press `m` to show MilkDrop and `v` to go back to the other styles. `[` and `]` step to the previous and the next preset, and every preset blends into the next after 30 seconds.
-
-musicatui ships six presets of its own. It also plays every `.milk` preset and `.milk2` double preset in the `milkdrop` folder of the config directory (`~/.config/musicatui/milkdrop`, created at start), subfolders included. A shader preset that samples an image by file name gets the JPEG, PNG or TGA file with that name from this folder or its subfolders, except subfolders whose name starts with `_`. Presets with pixel shaders (most MilkDrop 2 presets) render on the GPU; without a usable GPU, only the presets without shaders play.
-
-In a terminal with the Kitty graphics protocol or Sixel (for example kitty, Ghostty, WezTerm, foot or Windows Terminal), MilkDrop draws real pixels; other terminals, and a Kitty terminal inside tmux, get colored half-blocks. The protocol is detected in builds with the `cover-art` feature, which every release build has.
+On Linux, PipeWire (`audio-viz`) captures monitor audio automatically with no extra setup. The
+`audio-viz-cpal` backend is also enabled in default builds; on macOS, install a virtual loopback
+device such as BlackHole or Loopback and select it as your default input.
 
 ## Listening history
 
-musicatui keeps a local play history at `$XDG_STATE_HOME/musicatui/history/listens.jsonl` when `XDG_STATE_HOME` is an absolute path, otherwise `~/.local/state/musicatui/history/listens.jsonl`. It powers the Stats screen and `musicatui history recap`. Short or skipped plays are stored but left out of recap totals.
+musicatui writes local play history to `$XDG_STATE_HOME/musicatui/history/listens.jsonl` (or
+`~/.local/state/musicatui/history/listens.jsonl`). It powers the Stats view and
+`musicatui history recap`.
 
 ## Layout
 
 ```yaml
 behavior:
-  sidebar_position: left    # left | right | hidden
-  playbar_position: bottom  # bottom | top
-  sidebar_width_percent: 20 # initial sidebar width default; saved runtime size wins once present
-  library_height_percent: 30 # initial library height default; saved runtime size wins once present
-  playbar_height_rows: 6    # initial playbar height default, 0..=50; 0 hides it; saved runtime size wins once present
+  sidebar_position: left              # left | right | hidden
+  playbar_position: bottom            # bottom | top
+  # sidebar_width_percent: 20         # initial default only; saved runtime size wins
+  # library_height_percent: 30        # initial default only; saved runtime size wins
+  # playbar_height_rows: 6            # initial default only (0..=50; 0 hides playbar)
   small_terminal_width: 150
   small_terminal_height: 45
+  enforce_wide_search_bar: false
 ```
 
-- `sidebar_position: hidden` gives the content the full width, but the sidebar auto-reveals while the Library or Playlists panel has keyboard focus or is hovered, so it never becomes unreachable.
-- `sidebar_width_percent`, `library_height_percent`, and `playbar_height_rows` are configured initial defaults. Runtime resize changes use `{` / `}` for sidebar width, `(` / `)` for playbar height, `(` / `)` while hovering Library or Playlists for the library/sidebar split, and `|` to reset sizes; those changes persist in `state.yml` and are not overwritten by configured defaults after state exists. Configured `playbar_height_rows` is capped at 50 rows when applied at startup or when resetting the layout.
-- `small_terminal_width` / `small_terminal_height` are the responsive-layout breakpoints. At or above `small_terminal_width` columns the app uses the wide layout (search box inside the sidebar); below it the search box gets its own full-width top row. `enforce_wide_search_bar: true` forces the full-width search row regardless of width.
-- Unknown position strings fall back to the default with a warning.
-- Mouse hit-testing follows every arrangement automatically.
+- `sidebar_position: hidden` auto-reveals the sidebar when it receives focus or hover.
+- Runtime resizing persists in `state.yml` (`pane_layout` stores detached panes).
+- `enforce_wide_search_bar: true` forces the full-width top search bar regardless of terminal width.
 
 ### Detached panes
 
-The lyrics, the visualizer, cover art, the queue and the mini player can leave full screen and stay beside the main layout as panes. Open one of them and press `Alt+d`. The new pane goes beside the focused pane: side by side when that pane is wide, stacked when it is tall.
-
-| Key | Does |
-|-----|------|
-| `Alt+d` | Detach the open full-screen view into a pane, or put the focused pane back to full screen |
-| `Alt+x` | Close the focused pane, or hide the main layout when it has focus |
-| `Alt+h` / `Alt+j` / `Alt+k` / `Alt+l`, or `Alt` with an arrow key | Focus the pane on the left, below, above, on the right |
-| `Alt+H` / `Alt+J` / `Alt+K` / `Alt+L`, or `Alt+Shift` with an arrow key | Swap the focused pane with that neighbor |
-| `Alt+r` | Turn the split of the focused pane (side by side or stacked) |
-| `Alt+=` / `Alt+-` | Make the focused pane larger or smaller |
-| `Alt+0` | Close every pane and show the main layout again |
-
-- A focused pane gets the keys of its view (for example `V` cycles the visualizer style). `Esc` or the back key gives the focus back to the main layout. The open key of a detached view (`B` for the lyrics) focuses its pane.
-- With mouse input on, a click focuses a pane, `[x]` on its border closes it, and a drag on the line between two panes resizes them.
-- The keys are `detach_pane`, `close_pane`, `focus_pane_left`, `focus_pane_down`, `focus_pane_up`, `focus_pane_right`, `move_pane_left`, `move_pane_down`, `move_pane_up`, `move_pane_right`, `rotate_pane`, `grow_pane`, `shrink_pane` and `reset_panes` under `keybindings` in `config.yml`.
-- On macOS the terminal must send Option as Meta, or the `Alt` keys type special characters: turn on "Use Option as Meta key" in Terminal (Settings > Profiles > Keyboard), or set the Option key to "Esc+" in iTerm2 (Settings > Profiles > Keys). You can also rebind the keys to ones without `Alt`.
-- The layout is saved as `pane_layout` in `state.yml`, a tree you can also edit by hand:
-
-  ```yaml
-  pane_layout:
-    axis: horizontal   # horizontal = side by side, vertical = stacked
-    percent: 60        # the share of `first`, 10..=90
-    first: main
-    second:
-      axis: vertical
-      percent: 50
-      first: lyrics
-      second: visualizer
-  ```
-
-  The leaves are `main`, `lyrics`, `visualizer`, `cover_art`, `queue` and `mini_player`. A leaf can appear only once; otherwise the layout loads as `main` alone. A layout without `main` is a hidden main layout.
-- `Alt+d` refuses a new pane when it, or the main layout, would be too small for the terminal. If the window becomes smaller than a saved layout needs, the panes hide and the main layout takes the whole window. They come back when the window is large enough. While they hide, `Alt+x` closes one hidden pane at a time.
-- `Alt+x` with the focus on the main layout hides it, when at least one pane is open. The search box, the help button and the settings button stay in a row above the panes, and the playbar stays in its usual place. The main layout comes back when a key opens a new screen in it, for example a search or a jump to an album, or when you press `Alt+0`.
-
-### Panes in the desktop app and the browser GUI
-
-The GUI has its own layout, saved as `gui_pane_layout` in `state.yml`. The Now Playing panel and the queue are panes there, and the lyrics, the visualizer and the cover art can join them.
-
-- The button at the top right of the Lyrics and Visualizer pages, and the panel button in the Now Playing header for the cover art, open that view as a pane.
-- Drag a pane by its header. A highlighted box shows where it will go: along an edge of the window, along an edge of another pane, or, in the middle of another pane, in its place. Release anywhere else and the pane floats over the page. A red box means there is not enough room, and the drop does nothing. `Esc` cancels a drag.
-- Drag the line between two panes to resize them. It snaps to 25, 33, 50, 67 and 75 percent. A double-click sets 50 percent; arrow keys on a focused line move it.
-- When a pane is docked beside the main view, the library button in the top bar hides the main view and the panes take its room. The same button, a new page, or `Alt+0` shows it again. `close_pane` with the focus in the main view hides it too.
-- Drag the dots at the top of the top bar or the player bar to move the bar to another edge of the window. On the left or the right, the top bar becomes a column of icons and the player bar a column with the cover on top. The arrow keys on the focused dots do the same.
-- The pane keys `detach_pane`, `close_pane`, `focus_pane_*` and `reset_panes` work in the GUI too. In a browser tab the browser can take `Alt` keys for itself; the desktop app gets them all.
-- Below 1101 pixels of width the panes hide and the bars go back to the top and the bottom. The saved layout stays and comes back when the window is wider.
+Full-screen views (lyrics, visualizer, cover art, queue, mini player) can detach into split panes
+with `Alt+d`, close with `Alt+x`, focus with `Alt+h/j/k/l`, swap with `Alt+H/J/K/L`, rotate split
+with `Alt+r`, resize with `Alt+=`/`Alt+-`, and reset with `Alt+0`.
 
 ## Other behavior keys
 
-These keys also go under `behavior:`. Defaults below are the built-in values when a key is omitted; most can also be changed in Settings.
-
-| Key | Default | What it does |
-|-----|---------|--------------|
-| `enable_text_emphasis` | `true` | Enable bold/italic text styling. |
-| `show_loading_indicator` | `true` | Show loading status in the UI. |
-| `group_folders_first` | `false` | List folders at the top of the Playlists tab. |
-| `disable_mouse_inputs` | `false` | Disable mouse inputs for keyboard-only navigation. |
-| `enable_lyrics` | `true` | Look up lyrics for each track. Spotify tracks try Spotify first, then fall back to LRCLIB if lyrics are unavailable or the request fails; LRCLIB receives the title, artist and length. |
-| `now_playing_panel_on_startup` | `false` | Open the terminal app's now playing panel (cover, details and up next beside the content, the panel `Enter` on the playbar toggles) when musicatui starts. It still hides while searching and when the content is narrower than 90 columns. |
-| `pin_community_playlist` | `true` | Pin the musicatui community playlist to the top of your Spotify playlists. |
-| `visualizer_style` | `Cava` | Visualizer look: `Cava`, `BarGraph`, `HeadUnit`, `AnalogVu`, `Winamp`, `PhosphorScope`, `Outrun`, `RackEq` or `Cassette` (case-sensitive). Older `Classic` and `Equalizer` values are accepted as aliases for `Cava`. |
-| `player_bar_visualizer` | `spectrum` | What the desktop app and the browser GUI draw behind the player bar: `off`, `spectrum` or `waveform`. Linux and Windows only (Linux builds require the `audio-viz` feature). A click on empty space in the bar also changes it. Its look is set in `visualizer.yml` (see the Themes guide). |
-| `stop_after_current_track` | `false` | Pause native Spotify streaming when the current track finishes; does not apply to other sources or remote Connect devices. |
-| `draw_cover_art` | `true` | Enable rendering song/episode cover art; needs a cover-art build. |
-| `cover_art_theme` | `false` | Recolor UI accents from the current cover art, fading on track change. Requires `art-decode`, which `cover-art` includes. |
-| `keepawake_enabled` | `true` | Prevent the system from sleeping while music is playing. |
-| `enable_media_keys` | `true` | Let OS media keys, headphone buttons and remote controls (`playerctl`, Now Playing) control playback. |
-| `enable_discord_rpc` | `true` | Show your current track in Discord. Requires `discord-rpc`. |
-| `discord_rpc_client_id` | Unset | Override the built-in Discord application ID with a string. A blank value counts as unset. Requires `discord-rpc`. |
-| `startup_behavior` | `continue` | Playback state at launch: `continue` preserves Spotify's state and resumes a saved non-Spotify session as it was; `play` always starts; `pause` always pauses. |
-
-The `discord-rpc`, `telemetry` and `self-update` features are in the default build. Every release binary includes cover art, but a plain `cargo run` does not; build with `--features cover-art` for the cover-art keys above.
+| Key | Default | Description |
+| --- | --- | --- |
+| `enable_text_emphasis` | `true` | Bold and italic text styling |
+| `banner_gradient` | `true` (`false` on `Terminal (ANSI)`) | Animated RGB gradient on the home banner |
+| `show_loading_indicator` | `true` | Show loading spinner in the UI |
+| `disable_mouse_inputs` | `false` | Disable mouse input |
+| `enable_lyrics` | `true` | Fetch lyrics for the playing track |
+| `keepawake_enabled` | `true` | Prevent system sleep while playing |
+| `enable_media_keys` | `true` | React to OS media keys / MPRIS |
+| `enable_discord_rpc` | `true` | Publish playing track to Discord Rich Presence (`discord-rpc` feature) |
+| `discord_rpc_client_id` | unset | Override the built-in Discord application ID |
+| `mcp_enabled` | `true` | Open the loopback MCP control socket (`mcp-server` feature); see [MCP setup](mcp-setup.md) |
 
 ## Icons
 
-All icons are under `behavior` and can also be edited in the Settings screen.
+All icons live under `behavior:` and can be edited in Settings:
 
 ```yaml
 behavior:
-  # Free-form (any width)
+  # Free-form width
   liked_icon: "♥"
   shuffle_icon: "🔀"
   repeat_track_icon: "🔂"
   repeat_context_icon: "🔁"
   paused_icon: "⏸"
-  active_source_icon: "●"     # marks the active source in the device picker
-  list_highlight_icon: "▶"    # cursor prefix in sidebar/menu lists
+  active_source_icon: "●"
+  list_highlight_icon: "▶"
 
-  # Fixed-cell: must be exactly ONE terminal column wide
-  playing_icon: "▶"           # prefixes the playing row in track tables
-  gauge_filled_icon: "⣿"      # progress/volume gauge fill
-  gauge_unfilled_icon: "⣉"    # progress/volume gauge background
-  episode_played_icon: "✔"    # played marker in the episodes table
-  sort_ascending_icon: "↑"    # sort direction indicator in table headers
-  sort_descending_icon: "↓"
+  # Fixed-width: must be exactly one terminal column wide
+  playing_icon: "▶"
+  gauge_filled_icon: "⣿"
+  gauge_unfilled_icon: "⣉"
 ```
 
-The fixed-cell icons sit in columns whose alignment math assumes one cell; a wider glyph is rejected at load and the default is used, with a warning.
-
-**Ambiguous-width caveat:** some glyphs (e.g. `↑ ↓ ● ▶`) have Unicode "East Asian Ambiguous" width. Terminals configured to render ambiguous-width characters as wide (common with CJK locales) draw them 2 cells wide, shifting column alignment even though the config validates. If that happens, set your terminal's ambiguous-width option to "narrow" or pick unambiguous glyphs.
+If a fixed-width glyph is wider than one terminal column, musicatui logs a warning and falls back
+to the default.
 
 ## Playbar control labels
 
-The clickable playbar buttons can be relabeled (config-only). Mouse hitboxes resize to fit the labels automatically.
+Override clickable playbar button labels in `config.yml` (empty string resets to default):
 
 ```yaml
 behavior:
@@ -476,48 +252,28 @@ behavior:
     vol_up: "vol+"
 ```
 
-All eight keys are optional; omit a key (or set it to an empty string) to keep that button's built-in label. Unknown keys are skipped with a warning.
-
 ## Format templates
-
-`format` controls the playbar status line and the terminal window title. Templates use `{key}` placeholders; write a literal brace as `{{` or `}}`. Newlines and tabs are stripped from rendered values. An unknown key or unbalanced brace falls back to the default template with a warning listing the valid keys.
 
 ```yaml
 format:
-  playbar_status: "{state} ({device} | Shuffle: {shuffle} | Repeat: {repeat} | Volume: {volume}%){party}"
   playbar_status_source: "{state} ({source}{queue}{shuffle}{repeat} | Volume: {volume}%)"
   window_title: "{title}{artist}"
 ```
 
-The defaults above reproduce the built-in output exactly.
+Valid placeholders:
 
-### `playbar_status` (Spotify playback) and `playbar_status_source` (local/Subsonic/Qobuz/Radio/YouTube playback)
+- `playbar_status_source`: `{state}`, `{source}`, `{queue}`, `{shuffle}`, `{repeat}`, `{volume}`.
+  `{queue}`, `{shuffle}` and `{repeat}` include their own leading ` | ` separators and collapse to
+  empty strings when not applicable.
+- `window_title` (applied when `set_window_title: true`): `{title}`, `{artist}` (`{artist}`
+  includes its leading ` — ` separator and collapses when empty).
 
-Both templates accept the same keys; keys that don't apply to the current mode render empty.
-
-`{shuffle}` and `{repeat}` render differently in each template, so the two are not interchangeable:
-
-- In `playbar_status`, they are bare values you label yourself (hence the `Shuffle: {shuffle}` in the default).
-- In `playbar_status_source`, they come pre-composed with their own ` | Shuffle: ` / ` | Repeat: ` prefix, like `{queue}` and `{party}`. This lets the whole segment — label included — disappear for sources that have no such control (internet radio, and native queue slots), rather than leaving a blank `Shuffle:` behind. Don't write your own label around them there.
-
-| Key | Renders as | Notes |
-|---|---|---|
-| `{state}` | `Playing` / `Paused` | padded to 7 characters, matching the default layout |
-| `{device}` | Spotify device name | Spotify playback only |
-| `{source}` | active source label (e.g. `Local`, `Subsonic`) | source playback only |
-| `{queue}` | ` \| 3/12` queue position, or empty | source playback only |
-| `{shuffle}` | `On` / `Off` | padded to 3 characters. In `playbar_status_source`: pre-composed as ` \| Shuffle: On `, empty for radio/queue slots |
-| `{repeat}` | `Off` / `Track` / `All` | padded to 5 characters. In `playbar_status_source`: pre-composed as ` \| Repeat: All  `, empty for radio/queue slots |
-| `{volume}` | volume percentage number | append your own `%` |
-| `{party}` | ` \| Party: 3 listeners` / ` \| Party: following <host>`, or empty | pre-composed with its own separator |
-
-### `window_title`
-
-Applied only when `set_window_title: true`. Valid keys: `{title}` and `{artist}`. `{artist}` comes pre-composed as ` — <artist>` and renders empty when the artist is unknown, so the default `"{title}{artist}"` produces `Song — Artist` or just `Song`.
+Escape literal braces as `{{` or `}}`. Invalid placeholders fall back to the default template with
+a warning.
 
 ## Tables
 
-`tables` reorders, removes, renames, and resizes the columns of every track/album/podcast table. Omit a table (or the whole section) to keep its built-in columns.
+Customize the columns of the track table under `tables.songs`:
 
 ```yaml
 tables:
@@ -529,123 +285,40 @@ tables:
     - { id: length }
 ```
 
-Each column entry supports:
+Default columns: `liked`, `title`, `artist`, `album`, `length`. Additional valid IDs: `index`,
+`year`.
 
-| Field | Meaning |
-|---|---|
-| `id` | required — which column (see valid ids below) |
-| `header` | optional display-name override |
-| `width_percent` | optional width as a percentage of the table (0–100, exclusive of 0) |
-| `width` | optional absolute width in cells (non-zero) |
+Each entry accepts `id` (required), `header` (optional override), and either `width_percent`
+(`> 0`, total must not exceed `100`) or `width` (non-zero cell count), not both. Invalid
+definitions fall back to defaults with a warning.
 
-Rules, all enforced at load (violations degrade that table to its defaults with a warning):
+## Keybindings, theme and plugins
 
-- ids must be valid for the table, with no duplicates and at least one column
-- a column may set `width_percent` **or** `width`, not both; neither means the built-in default width
-- no zero widths, and a table's `width_percent` values may not sum past 100 (trailing columns would be clipped)
+- `keybindings:` — see [Keybindings](keybindings.md).
+- `theme:` — see [Themes](themes.md).
+- `plugin_commands:` — maps Lua plugin command names to keys; see [Scripting](scripting.md).
 
-Valid ids and default order per table:
+A commented sample lives in [`examples/config.example.yml`](../examples/config.example.yml).
 
-| Table | Screen | Default columns | All valid ids |
-|---|---|---|---|
-| `songs` | playlists, liked songs, search results | `liked, title, artist, album, length` | + `index`, `year` |
-| `album_tracks` | an album's track list | `liked, index, title, artist, length` | + `album`, `year` |
-| `recently_played` | Recently Played | `liked, title, artist, length` | + `index`, `album`, `year` |
-| `albums` | Saved Albums | `title, artist, date` | + `liked` |
-| `podcasts` | Podcasts | `title, publisher` | — |
-| `episodes` | a podcast's episodes | `played, date, title, duration` | — |
+## Environment variables
 
-`year` is the release year of the track's album, 4 cells wide. No table shows it by default; add `- { id: year }` to a table to see it. Spotify and Subsonic tracks carry the year, and local files do when their tags have a date or year; Qobuz, YouTube, Internet Radio and Apple Music tracks leave the cell empty, as does a track whose date Spotify does not know.
-
-The ▶ now-playing marker attaches to the `title` column, or to the first column if you remove `title`. Sort keyboard shortcuts are unaffected by column layout.
-
-## Keybindings, theme, and plugins
-
-The `keybindings:` section rebinds ~40 named actions (`back: q`, `next_track: n`, modifier syntax like `ctrl-s` / `alt-,`) — the full list of names and defaults is in [`docs/keybindings.md`](keybindings.md) — and `theme:` sets a preset plus 16 individual color slots (`"R, G, B"` or named colors) — both are easiest to edit from the in-app Settings screen, which writes them back to this file. `behavior.banner_gradient: false` draws the home-screen banner in the theme's banner color instead of the animated RGB gradient. The Terminal (ANSI) preset defaults this to `false` so the banner follows the terminal palette live (pywal etc.); every other preset defaults to `true`. An explicit `banner_gradient:` value in the config wins over the preset default. `plugin_commands:` maps extra keys to Lua plugin commands. See [`examples/config.example.yml`](../examples/config.example.yml) and the [scripting docs](scripting.md).
-
-## AI DJ and the MCP server
-
-Both are opt-in cargo features, so these keys only exist in a build that includes
-them.
-
-| Key | Feature | Default | Meaning |
-|---|---|---|---|
-| `mcp_enabled` | `mcp-server` | `true` | Open the local MCP control socket so a coding agent can drive playback |
-| `dj_backend` | `ai-dj` | `agent_cli` | `agent_cli`, `anthropic`, or `openai_compat` |
-| `dj_agent_command` | `ai-dj` | `["claude", "-p"]` | argv for `agent_cli`; a bare binary name expands to a known preset (`claude`, `codex`, `agy`, `copilot`, `opencode`, or the legacy `gemini`) |
-| `dj_agent_model` | `ai-dj` | unset | Model passed as that CLI's own flag (`claude --model haiku`, `agy --model gemini-3.6-flash-low`); unset passes no flag |
-| `dj_agent_prompt_via` | `ai-dj` | unset (the preset decides) | `stdin` or `arg`. `agy` ignores stdin, so leaving this unset is what keeps it working |
-| `dj_agent_timeout_secs` | `ai-dj` | `90` | Clamped to 5–600 |
-| `dj_model` | `ai-dj` | unset | Model id for the API backends; the agent CLIs use `dj_agent_model` instead |
-| `dj_base_url` | `ai-dj` | Ollama's local endpoint | Base URL for `openai_compat` |
-| `dj_api_key` | `ai-dj` | unset | Plaintext; prefer `MUSICATUI_DJ_API_KEY` |
-| `dj_max_tokens` | `ai-dj` | `8192` | Completion token budget for `anthropic` and `openai_compat` (clamped to 256–131072, or the model's limit if lower; lower on small-context servers) |
-| `dj_batch_size` | `ai-dj` | `6` | Tracks queued per round, max 8 |
-| `dj_history_period` | `ai-dj` | `30d` | History window summarised for the model |
-| `dj_avoid_library` | `ai-dj` | `false` | Start in "only tracks I don't already have" mode |
-| `dj_configured` | `ai-dj` | unset | Written by the in-TUI AI/model picker (`Ctrl-g`). `true` stops the DJ asking which AI to use on your first visit |
-
-`mcp_enabled` is on by default; set it to `false` to close the socket. The socket binds loopback only
-and requires the token in `~/.config/musicatui/mcp.json` (mode `0600`).
-
-`MUSICATUI_DJ_API_KEY` overrides `dj_api_key` at request time and never touches
-disk — the same arrangement as `MUSICATUI_SUBSONIC_PASSWORD`.
-
-You do not have to write the `dj_backend` / `dj_agent_command` / model keys by hand:
-the DJ asks which AI and which model on your first visit and writes the answer back
-here, and `Ctrl-g` reopens that picker. It never touches `dj_api_key` or
-`dj_base_url`, so those two remain yours.
-
-Setup, tools, and troubleshooting: [`docs/mcp-setup.md`](mcp-setup.md) and
-[`docs/ai-dj.md`](ai-dj.md).
+| Variable | Use |
+| --- | --- |
+| `MUSICATUI_YTDLP_COOKIES_YOUTUBE` | Netscape cookies file for YouTube |
+| `MUSICATUI_BANDCAMP_COOKIES` | Netscape cookies file for Bandcamp |
+| `MUSICATUI_SOUNDCLOUD_OAUTH_TOKEN` | SoundCloud OAuth token |
+| `MUSICATUI_YTDLP_ARGS` | JSON array of extra `yt-dlp` options for YouTube calls only |
+| `MUSICATUI_CROSS_PLAYLISTS_PATH` | Full path to `cross_playlists.yml` |
+| `MUSICATUI_YOUTUBE_REGION` | Region code for YouTube Music searches |
+| `MUSICATUI_AUDIO_BACKEND` | Set to `builtin` to use rodio instead of `mpv` |
+| `MUSICATUI_LOG` | Log level: `off`, `error`, `warn`, `info` (default), `debug`, `trace` |
 
 ## Logging
 
-Every run writes a log file to the OS temp directory:
-`$TMPDIR/musicatui_logs/musicatui_<timestamp>.log` (`%TEMP%\musicatui_logs\...` on Windows).
-musicatui prints the path when it starts and again when it exits, so you never
-have to guess which file belongs to the run you just had.
+Every run writes a log file to `$TMPDIR/musicatui_logs/musicatui_<timestamp>.log` (or
+`%TEMP%\musicatui_logs\...` on Windows). The path is printed at startup and exit.
 
-Two ways to make it more detailed:
-
-| | Effect |
-| :--- | :--- |
-| `--debug` | Raises musicatui's own modules to `debug` and logs every Spotify Web API request: method, path with query, status, and duration |
-| `MUSICATUI_LOG=<level>` | `error`, `warn`, `info` (default), `debug`, or `trace`. Unparsable values are ignored with a warning |
-
-Both may be given; the more verbose of the two wins. `trace` additionally logs
-API response bodies and turns on librespot's playback logging, which is loud
-enough to be worth reaching for only when a maintainer asks.
-
-Third-party dependencies (reqwest, hyper, rustls, ...) stay at `info`
-regardless, so raising the level does not bury your own logs under TLS and HTTP
-chatter. The embedded librespot crates are the exception: they follow
-musicatui's own level, and the noisy playback one joins only at `trace`.
-
-**What gets redacted.** musicatui never logs request headers, so your access
-token is not in there. Values under keys such as `access_token`,
-`refresh_token`, `password`, and `secret` are replaced in any JSON body it does
-log, and your search terms are blanked out of the logged query string. Request
-bodies appear only once the level is `debug` — through either `--debug` or
-`MUSICATUI_LOG` — never in the warning a failed request writes on its own. That
-list is maintained by hand and cannot be complete: a `debug` log can still
-contain your display name, and a `trace` log can contain your country, because
-Spotify returns it from `GET /v1/me`. Skim the file before you attach it to a
-public issue.
-
-If musicatui panics it writes `musicatui_panic.log` to the state directory (by
-default `~/.local/state/musicatui/` on Linux,
-`%USERPROFILE%\.local\state\musicatui\` on Windows) with the panic message, a
-backtrace, and up to the last 200 log lines from the last 64 KiB, and prints
-that path. That single file is usually enough for a bug report.
-
-On Windows, starting the console executable `musicatui.exe` by double-clicking or
-from a shortcut closes the window immediately when a panic occurs. To keep the
-console open to read the crash message and log path, set
-`MUSICATUI_PAUSE_ON_PANIC` to print `Press Enter to close...` and wait for input
-(any set value enables it). This only helps console `musicatui.exe` (not GUI
-builds or the desktop app) and has no effect on Linux or macOS:
-
-```powershell
-$env:MUSICATUI_PAUSE_ON_PANIC = '1'; musicatui
-```
+Pass `--debug` (equivalent to `MUSICATUI_LOG=debug`) or set `MUSICATUI_LOG=<level>`. When both are
+set, the more verbose level wins. Request headers, tokens and cookies are never logged, though
+`debug` and `trace` logs can include played pages or response details — read a log before sharing
+it publicly.
