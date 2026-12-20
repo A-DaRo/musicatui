@@ -7,7 +7,7 @@ worth knowing before adding an event:
   handler, in this order: `route_queue_event` → `route_youtube_event`
   (`youtube:`, `soundcloud:`, `bandcamp:`) → `Network::handle_network_event`.
   This is what keeps `infra/network/` limited to the app's own services
-  (lyrics, friends, stats, announcements, cover art, tool calls).
+  (lyrics, stats, cover art, tool calls).
   With a decoded player or the play queue slot active, an explicit start goes
   straight to its destination, which retires the old sessions and queue slot once
   its replacement is ready.

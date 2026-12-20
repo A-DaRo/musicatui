@@ -73,16 +73,8 @@ pub struct SettingsStrings {
   pub behavior_small_terminal_width_description: &'static str,
   pub behavior_small_terminal_height_name: &'static str,
   pub behavior_small_terminal_height_description: &'static str,
-  pub behavior_enable_announcements_name: &'static str,
-  pub behavior_enable_announcements_description: &'static str,
   pub behavior_enable_lyrics_name: &'static str,
   pub behavior_enable_lyrics_description: &'static str,
-  pub behavior_enable_monthly_recap_prompt_name: &'static str,
-  pub behavior_enable_monthly_recap_prompt_description: &'static str,
-  pub behavior_announcement_feed_url_name: &'static str,
-  pub behavior_announcement_feed_url_description: &'static str,
-  pub behavior_sync_token_name: &'static str,
-  pub behavior_sync_token_description: &'static str,
   pub behavior_draw_cover_art_name: &'static str,
   pub behavior_draw_cover_art_description: &'static str,
   pub behavior_draw_cover_art_forced_name: &'static str,
@@ -444,25 +436,9 @@ impl SettingsStrings {
         self.behavior_small_terminal_height_name,
         self.behavior_small_terminal_height_description,
       ),
-      "behavior.enable_announcements" => (
-        self.behavior_enable_announcements_name,
-        self.behavior_enable_announcements_description,
-      ),
       "behavior.enable_lyrics" => (
         self.behavior_enable_lyrics_name,
         self.behavior_enable_lyrics_description,
-      ),
-      "behavior.enable_monthly_recap_prompt" => (
-        self.behavior_enable_monthly_recap_prompt_name,
-        self.behavior_enable_monthly_recap_prompt_description,
-      ),
-      "behavior.announcement_feed_url" => (
-        self.behavior_announcement_feed_url_name,
-        self.behavior_announcement_feed_url_description,
-      ),
-      "behavior.sync_token" => (
-        self.behavior_sync_token_name,
-        self.behavior_sync_token_description,
       ),
       "behavior.draw_cover_art" => (
         self.behavior_draw_cover_art_name,

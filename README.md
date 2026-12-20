@@ -1,82 +1,103 @@
-# musicatui, personal fork (`zbook`)
+# musicatui
 
-This is a personal fork of **[musicatui](https://github.com/LargeModGames/spotatui)**, the terminal and
-desktop music player by LargeModGames and its contributors. For the real project (downloads,
-installation, documentation, Spotify, the desktop app, the community), go there:
+A terminal music player for **YouTube Music, SoundCloud and Bandcamp**, treated as equal
+sources, with playlists that span all three. It streams through [mpv](https://mpv.io) and finds
+streams with [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 
-- Project and releases: <https://github.com/LargeModGames/spotatui>
-- Website and downloads: <https://spotatui.com>
-- Upstream documentation: [`docs/`](https://github.com/LargeModGames/spotatui/tree/main/docs)
+musicatui started as a fork of [spotatui](https://github.com/LargeModGames/spotatui) by
+LargeModGames and its contributors, and is now its own project: Spotify and spotatui's other
+sources, frontends and services are removed. See [Credits](#credits).
 
-The fork is built for one machine: it is not published, packaged or supported, and it is not meant
-to be installed by anyone else. It is built from the `zbook` branch by a NixOS configuration as a
-flake input, with `mpv` and `yt-dlp` on its `PATH` and its sign-ins supplied by a separate
-credential helper. This file describes what the fork changes; upstream's README describes the
-player itself.
+## Install
 
-## What the fork changes
+With Nix (Linux, x86_64 and aarch64):
 
-The fork turns musicatui into a terminal player for **YouTube Music, SoundCloud and Bandcamp**
-treated as equal sources, with playlists that span all three. Spotify and upstream's other sources
-are still compiled in where the build enables them, but the fork's screens are built around the
-three sites.
+```sh
+nix run github:A-DaRo/musicatui
+nix profile install github:A-DaRo/musicatui
+```
+
+The package carries mpv, yt-dlp and `wpctl` on its `PATH` (a newer yt-dlp of your own wins). In a
+NixOS or Home Manager configuration, add the flake as an input and install
+`inputs.musicatui.packages.${system}.default`.
+
+With Cargo (Rust 1.95 or newer), install mpv and yt-dlp, and the development files of dbus, ALSA
+and PipeWire, then:
+
+```sh
+cargo install --git https://github.com/A-DaRo/musicatui --locked
+```
+
+## Use
+
+`musicatui` opens the player. It runs in the background as the user unit `musicatui.service`
+(or as a detached process without systemd): closing the window, or `q`, while something plays or
+is queued leaves the music playing, and the next `musicatui` comes back to it. With nothing to
+play, `q` quits. `musicatui --foreground` runs in that terminal only.
 
 ### Five views
+
 A sidebar with `1 Home`, `2 Search`, `3 Queue`, `4 Player`, `5 Playlists` and the sign-in state of
-each site (`YT ● SC ● BC`). Digits and clicks switch views; Esc goes back; `Ctrl+H` lists every key
-grouped by view; each view's bottom line names the keys for what has focus.
+each site (`YT ● SC ● BC`). Esc goes back; `Ctrl+H` lists every key grouped by view; each view's
+bottom line names the keys for what has focus.
 
-- **Home**: now playing, autoplay mixes, top playlists and recently played. The mixes are three
-  "1:1" blends of the sites plus the platform's own mixes: on YouTube only the ones built from the
-  account's listening history (Supermix, My Mix N, Replay Mix), on SoundCloud its mixed selections.
+- **Home**: now playing, autoplay mixes, top playlists and recently played.
 - **Search**: one query, three result boxes (YouTube Music, SoundCloud, Bandcamp), with albums and
-  sets that open into their tracks. Enter plays, `a` queues, `i` previews in the Player, `v` plays
-  a 30-second sample, `o` opens the web page, `I` adds to the Inbox, `m` links copies across sites.
-- **Queue**: your picks, then a short buffer of suggestions. Modes (your picks only, suggestions
-  after them, or a cold start from a mix), engines (both sites 1:1, YouTube only, SoundCloud only),
-  repeat, reorder, drop, promote, reroll, clear and save.
-- **Player**: cover art, the track, its copies on each site, the playlists that hold it, up next
-  and the last error. `L` likes it here and on its site, `f` opens a search for it in a site's web
-  app so another copy can be picked, `r` re-matches its copies.
-- **Playlists**: cross playlists with per-site coverage, a pinned Liked list, a detail view, import
-  from a URL or from your own YouTube and SoundCloud playlists, and offline copies.
-
-`w` (or `P`) adds the track under the cursor to a playlist on every view.
+  sets that open into their tracks. Enter plays, `a` queues, `v` plays a 30-second sample, `o`
+  opens the web page, `m` links copies across sites.
+- **Queue**: your picks and the suggestions. A playlist plays with suggestions between its tracks
+  (or alone); a mix runs on suggestions only.
+- **Player**: cover art, the track, its copies on each site, the playlists that hold it, up next.
+  `L` likes it, `f` opens a search for it in a site's web page so another copy can be picked, `r`
+  re-matches its copies.
+- **Playlists**: cross playlists with per-site coverage, a Liked list, import from a URL or from
+  your YouTube and SoundCloud playlists, and offline copies.
 
 ### Cross playlists
+
 Each entry is one track with up to one copy per site, stored in `cross_playlists.yml`
-([format](docs/cross-playlists.md)). The player picks the copy you chose, falls back to the next
+([format](docs/cross-playlists.md)). The player plays the copy you chose, falls back to the next
 site when a copy cannot be streamed, and matches missing copies by artist, title and length.
-`musicatui cross add | list | remove | delete | tracks | match | now` works on the same file from a
-shell, which is how the companion browser add-on (Music Picker) hands tracks and matches over.
+`musicatui cross add | list | remove | delete | tracks | match | now | play` works on the same file
+from a shell.
 
-### Playback
-Every copy streams through mpv over its JSON IPC, through `yt-dlp` with the site's sign-in. One
-player is audible at a time across processes: a second launch is refused, and `--replace` takes
-over. The volume is the system's output volume (PipeWire, through `wpctl`), so the player and the
-desktop never disagree. MPRIS and a status JSON (`musicatui status --follow`) report the playing
-track, including while it loads. Closing the terminal or a termination signal quits cleanly.
+## Sign-in
 
-### Behaviour that differs from upstream
-- No desktop notifications: the screens and the status line carry every message, and failures say
-  why on screen.
-- Credentials are never read from the config: YouTube, SoundCloud and Bandcamp sign-ins come from
-  the environment the credential helper provides.
-- Optional history cross-feed: a track played at least halfway on one site is added to the history
-  on the other when a confident match exists (`behavior.crossfeed_enabled`).
+Optional, per site. For each of YouTube, SoundCloud and Bandcamp, musicatui reads, in order:
 
-## Keeping up with upstream
+1. an environment variable (`MUSICATUI_YTDLP_COOKIES_YOUTUBE` and `MUSICATUI_BANDCAMP_COOKIES`
+   name Netscape cookie files, `MUSICATUI_SOUNDCLOUD_OAUTH_TOKEN` is the token);
+2. `behavior.credential_command` in `~/.config/musicatui/config.yml`: a program that prints the
+   cookie file contents or the token for the site named as its last argument (default
+   `webtoken get`);
+3. `behavior.cookies_from_browser`: a browser yt-dlp can read, such as `firefox` or
+   `firefox:<profile>`.
 
-`upstream` is LargeModGames/spotatui, `origin` is this fork. Upstream fixes are taken one by one
-with `git cherry-pick -x` when they touch code the fork builds (for example the Linux audio
-capture fix #1314); large upstream features that overlap the fork's YouTube, search or runner
-code are merged only when there is time to reconcile them.
+Without any, the site plays signed out. Nothing is stored beyond the runtime folder, and cookie
+files there are private to you.
 
-Commits on `zbook` use conventional commits. The checks are upstream's: `cargo fmt`, `cargo clippy
--- -D warnings` and `cargo test` with the feature set the NixOS build uses
-(`telemetry,tui,self-update,discord-rpc,scripting,audio-viz-cpal,cover-art,mcp-server,youtube,mpris,audio-viz`).
+## Web pages
 
-## License
+`o` and `f` open pages as `behavior.web_open` says: `system` (the default browser),
+`firefox-profile` (with `behavior.web_open_profile`), `chromium-app` (an app window of
+`behavior.web_open_browser`) or `custom` (`behavior.web_open_command <site> <url>`).
 
-MIT, as upstream: see [LICENSE](LICENSE). All credit for musicatui itself belongs to its authors;
-see the [upstream contributors](https://github.com/LargeModGames/spotatui#musicatui-contributors).
+The optional [Music Picker](https://github.com/A-DaRo/bandcamp-picker) browser add-on hands tracks
+picked on the three sites back to the player through `music-queue://` links.
+
+## Development
+
+```sh
+nix develop
+cargo fmt --all && cargo clippy -- -D warnings && cargo test
+nix flake check
+```
+
+[PLAN.md](PLAN.md) is the working plan; [AGENTS.md](AGENTS.md) describes the code layout.
+
+## Credits
+
+musicatui is built on [spotatui](https://github.com/LargeModGames/spotatui) by LargeModGames and
+its [contributors](https://github.com/LargeModGames/spotatui#contributors), itself descended from
+[spotify-tui](https://github.com/Rigellute/spotify-tui) by Alexander Keliris. MIT licensed: see
+[LICENSE](LICENSE).

@@ -21,8 +21,6 @@ pub enum DisplayDomain {
   TrackTable,
   /// The settings rows a frontend offers.
   Settings,
-  /// The musicatui announcement that is active now.
-  Announcement,
 }
 
 /// Per-domain revisions that move only when that domain's displayed state changed.
@@ -42,12 +40,11 @@ pub struct DisplayRevisions {
   session: u64,
   track_table: u64,
   settings: u64,
-  announcement: u64,
 }
 
 impl DisplayDomain {
   /// Every domain, in declaration order.
-  pub const ALL: [DisplayDomain; 15] = [
+  pub const ALL: [DisplayDomain; 14] = [
     DisplayDomain::PaneLayout,
     DisplayDomain::Route,
     DisplayDomain::Status,
@@ -62,7 +59,6 @@ impl DisplayDomain {
     DisplayDomain::Session,
     DisplayDomain::TrackTable,
     DisplayDomain::Settings,
-    DisplayDomain::Announcement,
   ];
 }
 
@@ -83,7 +79,6 @@ impl DisplayRevisions {
       DisplayDomain::Session => &mut self.session,
       DisplayDomain::TrackTable => &mut self.track_table,
       DisplayDomain::Settings => &mut self.settings,
-      DisplayDomain::Announcement => &mut self.announcement,
     };
     *slot = slot.wrapping_add(1);
   }
@@ -105,7 +100,6 @@ impl DisplayRevisions {
       DisplayDomain::Session => self.session,
       DisplayDomain::TrackTable => self.track_table,
       DisplayDomain::Settings => self.settings,
-      DisplayDomain::Announcement => self.announcement,
     }
   }
 }

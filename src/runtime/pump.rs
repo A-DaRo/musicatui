@@ -102,8 +102,8 @@ pub(super) async fn start_tokio(
       event => event,
     };
 
-    // Source-agnostic service events (lyrics, cover art, announcements,
-    // friends, stats/recap, tool calls) only touch `App` and their own HTTP
+    // Source-agnostic service events (lyrics, cover art, stats and recap, tool calls)
+    // only touch `App` and their own HTTP
     // clients, so they run concurrently on a detached task instead of queueing
     // behind the serial pump.
     if Network::runs_on_service_lane(&io_event) {

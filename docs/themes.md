@@ -136,4 +136,4 @@ The cover gradient works for Spotify, YouTube, Qobuz, Subsonic and local files w
 
 ## Contributing Themes
 
-Want to add a new theme preset? See [CONTRIBUTING.md](https://github.com/LargeModGames/spotatui/blob/main/CONTRIBUTING.md) and check out `ThemePreset` in `src/core/theme.rs` for examples.
+Want to add a new theme preset? Check out `ThemePreset` in `src/core/theme.rs` for examples.

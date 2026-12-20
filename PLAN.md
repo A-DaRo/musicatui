@@ -168,7 +168,7 @@ same commit as the change they describe.
 
 | Change | Branch | State |
 |---|---|---|
-| Queue modes, interleave, fast suggestions | `feat/queue-modes` | Merged into `zbook` |
+| Queue modes, interleave, fast suggestions | `feat/queue-modes` | Merged |
 | Detachable TUI | `feat/background-playback` | Merged; playing-while-closed still to check by hand |
 | Credential helper setting | `feat/credential-command` | Merged |
 | Browser sign-in through yt-dlp | `feat/browser-sign-in` | Merged; untested against a real browser |
@@ -176,7 +176,7 @@ same commit as the change they describe.
 | Strip upstream | `chore/strip-upstream` | Merged (`8a291146`) |
 | Minimal flake and single CI | `build/minimal-flake-zbook` | Merged |
 | Remove the Spotify Web API layer and playlist sync | `chore/strip-spotify-api` | Merged |
-| Own defaults, no upstream calls | `chore/own-defaults` | Planned, after the rename and before the host change |
+| Own defaults, no upstream calls | `chore/own-defaults` | Merged |
 | Keys and latency | `feat/keys-and-latency` | Planned, after own defaults |
 | TUI harness and MCP driver tools | `test/tui-harness` | Ready (`6d4bcfdd`): driver, six end-to-end tests, the three MCP tools; recorded fixtures, `insta` snapshots and the lock-hold check still to do |
 | `Site` trait | `refactor/site-trait` | Planned |
@@ -186,10 +186,10 @@ same commit as the change they describe.
 | Not interested | `feat/not-interested` | Planned |
 | Synced lyrics | `feat/synced-lyrics` | Planned |
 | Sleep timer and stop after | `feat/sleep-timer` | Planned |
-| Rename to musicatui | `chore/rename-musicatui` | Ready (`41aa3d01`): gate green on both feature sets, migration smoke-tested; awaiting merge approval |
-| Generic setup docs and README | `docs/generic-setup` | Planned, after the rename |
-| Repository cut-over | none | Planned; every push and deletion confirmed first |
-| Host change | host repo branch | Planned; its own test ladder |
+| Rename to musicatui | `chore/rename-musicatui` | Merged (`aaf9a379`) |
+| Generic setup docs and README | `docs/generic-setup` | README merged (`8d7d7423`); docs/ still to rewrite |
+| Repository cut-over | none | Done: public `A-DaRo/musicatui`, `main` is the old `zbook`; the local folder rename waits for the worktrees to close |
+| Host change | `music-player-musicatui` in the host repo | Committed (`c5646cf`), host checks pass against the local player; lock and build after own defaults merges, then the host test ladder |
 
 Order: the rename (done while no other branch was open, since it touches nearly every file),
 own defaults (the host change drops the wrapper's `yq` edits that turn the upstream calls off, so
@@ -388,6 +388,19 @@ has only been run with a stand-in yt-dlp.
 - 2026-12-20: the rename to musicatui on its own branch: 138 files, upstream links, website and
   changelog history kept. A smoke test in an isolated home copied the config (with plugins),
   state and cache folders, kept the old ones, and moved the default offline folder at UI start.
+- 2026-12-20: the rename merged, then the cut-over: `A-DaRo/musicatui` created public (not a
+  fork), the integration branch pushed as `main` with its full history, the old repository kept
+  as the `old-origin` remote, the upstream remote and the merged local branches removed. A secret
+  scan of the commits since upstream's 0.50.0 found one hit, a made-up token in a test. The README
+  now describes musicatui as its own project. The host change is committed on its own branch and
+  passes the host flake checks against the local player.
+- 2026-12-20: own defaults on their own branch: `mix_autoplay`, `crossfeed_enabled` and
+  `mcp_enabled` default to true. Removed the announcement feed, the monthly recap popup (the recap
+  page and `generate_recap` stay), the Friends screen and its state, the listening-history cloud
+  sync with the now-playing widget (`sync_token`), the unused relay URL setting, the Welcome page
+  Discord link, the upstream-only tooling (`.all-contributorsrc`, `.coderabbit.yaml`,
+  `.claude-plugin`, `codecov.yml`, `install.sh`) and the community files that pointed upstream.
+  Old config and state files with the removed keys still load (tests).
 - 2026-12-20: the TUI harness on its own branch. `src/runtime/drive.rs` is a socket client that keeps
   a `vt100` screen and offers `press`, `screen`, `wait_for` and `detach`; `tests/tui.rs` runs the
   built binary with `--serve` in scratch XDG folders (no systemd needed) and checks the home screen,
