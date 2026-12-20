@@ -1025,7 +1025,7 @@ impl UserConfig {
         previous_track: Key::Char('p'),
         force_previous_track: Key::Unknown,
         help: Key::Char('?'),
-        shuffle: Key::Unknown,
+        shuffle: Key::Ctrl('s'),
         repeat: Key::Char('R'),
         search: Key::Char('/'),
         submit: Key::Enter,
@@ -3672,7 +3672,7 @@ mod language_tests {
 
 /// Reports collisions between active (non-`Unknown`) global and view/row bindings.
 pub fn key_collisions(keys: &KeyBindings) -> Vec<(&'static str, &'static str, Key)> {
-  let globals: [(&'static str, Key); 32] = [
+  let globals: [(&'static str, Key); 33] = [
     ("back", keys.back),
     ("move_up", keys.move_up),
     ("move_down", keys.move_down),
@@ -3692,6 +3692,7 @@ pub fn key_collisions(keys: &KeyBindings) -> Vec<(&'static str, &'static str, Ke
     ("previous_track", keys.previous_track),
     ("force_previous_track", keys.force_previous_track),
     ("help", keys.help),
+    ("show_queue", keys.show_queue),
     ("shuffle", keys.shuffle),
     ("repeat", keys.repeat),
     ("search", keys.search),

@@ -167,6 +167,13 @@ pub struct ViewState {
   /// Scroll offset for the plugin popup.
   pub plugin_popup_scroll: u16,
 
+  // ListenBrainz view (key 6)
+  /// Focused pane: 0 Top Artists, 1 Top Recordings, 2 Friends.
+  pub lb_pane: usize,
+  pub lb_artist_cursor: usize,
+  pub lb_recording_cursor: usize,
+  pub lb_friend_cursor: usize,
+
   pub library_scroll_offset: Cell<usize>,
   pub playlist_scroll_offset: Cell<usize>,
   pub settings_scroll_offset: Cell<usize>,

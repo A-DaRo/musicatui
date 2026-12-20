@@ -2,6 +2,7 @@
 mod cover;
 #[cfg(feature = "mcp-server")]
 pub mod dj;
+mod listenbrainz;
 pub mod utils;
 
 use self::utils::UtilsNetwork;
@@ -151,6 +152,12 @@ pub enum IoEvent {
   GetLyrics(String, Vec<String>, f64),
   /// Aggregate local listening history for the Stats screen
   LoadListeningStats(crate::infra::history::RecapPeriod),
+  /// Validate ListenBrainz login and fetch stats, activity, friends, and loved recordings.
+  LoadListenBrainz {
+    range: crate::infra::listenbrainz::StatsRange,
+    generation: u64,
+    force_auth: bool,
+  },
   /// Export the shareable HTML recap and open it in the browser
   GenerateRecap(crate::infra::history::RecapPeriod),
   /// Run a YouTube search (YouTube Music, else yt-dlp) and populate `app.search_results`:
@@ -239,7 +246,10 @@ impl Network {
     }
     matches!(
       io_event,
-      IoEvent::GetLyrics(..) | IoEvent::LoadListeningStats(_) | IoEvent::GenerateRecap(_)
+      IoEvent::GetLyrics(..)
+        | IoEvent::LoadListeningStats(_)
+        | IoEvent::LoadListenBrainz { .. }
+        | IoEvent::GenerateRecap(_)
     )
   }
 
@@ -272,6 +282,13 @@ impl Network {
       }
       IoEvent::LoadListeningStats(period) => {
         self.load_listening_stats(period).await;
+      }
+      IoEvent::LoadListenBrainz {
+        range,
+        generation,
+        force_auth,
+      } => {
+        self.load_listenbrainz(range, generation, force_auth).await;
       }
       IoEvent::GenerateRecap(period) => {
         self.generate_recap(period).await;

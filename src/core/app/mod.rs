@@ -64,6 +64,7 @@ mod layout;
 mod library;
 mod likes;
 mod link_overlay;
+mod listenbrainz;
 mod localization;
 mod lyrics;
 mod models;
@@ -108,6 +109,7 @@ pub use home::*;
 pub use keybindings::*;
 pub use likes::*;
 pub use link_overlay::*;
+pub use listenbrainz::*;
 pub use lyrics::*;
 pub use models::*;
 pub use multi_search::*;
@@ -318,6 +320,8 @@ pub struct App {
   settings_saved_items: Vec<SettingItem>,
   /// Active sleep timer / stop-after-track control.
   pub sleep_timer: Option<crate::core::sleep_timer::SleepTimer>,
+  /// ListenBrainz account state, stats, friends' listens, and love sync state.
+  pub listenbrainz: crate::core::app::ListenBrainzState,
   /// Suppressed suggestion tracks and artists (`N` on Queue view).
   pub not_interested: crate::core::not_interested::NotInterested,
   /// Last suppressed suggestion for quick second-press artist escalation.

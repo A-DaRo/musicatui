@@ -210,13 +210,21 @@ pub async fn route_youtube_event(app: &Arc<Mutex<App>>, event: &IoEvent) -> bool
       ));
       true
     }
+    // Cross-link matching runs across multiple HTTP calls (and optional MusicBrainz /
+    // ffmpeg fingerprinting), so spawn it off the serial IoEvent pump.
     IoEvent::FillCrossCopies {
       playlist,
       artist,
       title,
       duration_ms,
     } => {
-      super::cross::fill_cross_copies(app, playlist, artist, title, *duration_ms).await;
+      tokio::spawn(super::cross::fill_cross_copies(
+        Arc::clone(app),
+        playlist.clone(),
+        artist.clone(),
+        title.clone(),
+        *duration_ms,
+      ));
       true
     }
     // Downloads take minutes, so each playlist's run has its own task, off the pump.

@@ -22,7 +22,9 @@ use super::dispatch::build_source;
 #[cfg(test)]
 use super::music::MusicTrack;
 use super::site::Site;
-use super::site_client::{first_confident_match, SiteClient, SiteHandle};
+#[cfg(test)]
+use super::site_client::first_confident_match;
+use super::site_client::{SiteClient, SiteHandle};
 #[cfg(test)]
 use super::site_search::SiteHit;
 #[cfg(test)]
@@ -30,6 +32,7 @@ use super::uri_for_video_id;
 use crate::core::app::{entry_queue_item, App};
 #[cfg(test)]
 use crate::core::cross_playlists::is_confident_match;
+use crate::core::cross_playlists::matcher::MatchEvidence;
 use crate::core::cross_playlists::resolver;
 use crate::core::cross_playlists::store;
 use crate::core::cross_playlists::{
@@ -174,37 +177,199 @@ pub(crate) async fn complete_entry_reporting(
   app: &Arc<Mutex<App>>,
   entry: &mut CrossEntry,
 ) -> (Vec<(CandidateSite, Candidate)>, Option<String>) {
-  let mut found = Vec::new();
+  let (found, failure, _mbid) = complete_entry_with_progress(app, entry, None).await;
+  (found, failure)
+}
+
+/// Runs the four-stage cross-link pipeline for `entry`, updating live stage progress on `App`
+/// when `playlist` is `Some`. Returns `(found_copies, first_failure_if_all_failed, recording_mbid)`.
+pub(crate) async fn complete_entry_with_progress(
+  app: &Arc<Mutex<App>>,
+  entry: &mut CrossEntry,
+  playlist: Option<&str>,
+) -> (
+  Vec<(CandidateSite, Candidate)>,
+  Option<String>,
+  Option<String>,
+) {
+  use super::matcher_live;
+  use crate::core::app::CrossLookupStage;
+
+  let cancel = tokio_util::sync::CancellationToken::new();
+  let mut found: Vec<(CandidateSite, Candidate)> = Vec::new();
+  let mut recording_mbid: Option<String> = None;
+
   let bandcamp_preferred = entry
     .candidates
     .bandcamp
     .as_ref()
     .is_some_and(|c| c.verified && c.streamable != Some(false));
-  if bandcamp_preferred {
-    return (found, None);
+  if bandcamp_preferred && playlist.is_none() {
+    return (found, None, None);
   }
+
+  let missing_count = [
+    CandidateSite::Bandcamp,
+    CandidateSite::YouTube,
+    CandidateSite::SoundCloud,
+  ]
+  .into_iter()
+  .filter(|site| entry.candidates.get(*site).is_none())
+  .count();
+  if missing_count == 0 {
+    return (found, None, None);
+  }
+
+  // Total visible steps: Stage 1 metadata + Stage 2 MusicBrainz + missing site searches.
+  let total_steps = (2 + missing_count).min(u8::MAX as usize) as u8;
+  let mut step = 0u8;
+  let report_stage = |step: u8, stage: CrossLookupStage| {
+    let app = Arc::clone(app);
+    let pl = playlist.map(ToString::to_string);
+    let artist = entry.artist.clone();
+    let title = entry.title.clone();
+    async move {
+      if let Some(pl) = pl {
+        app
+          .lock()
+          .await
+          .set_copy_lookup_stage(&pl, &artist, &title, stage, step, total_steps);
+      }
+    }
+  };
+
+  // Remember the first existing copy to use as the Stage 1/2/4 reference.
+  let ref_copy: Option<(CandidateSite, String)> = [
+    CandidateSite::Bandcamp,
+    CandidateSite::YouTube,
+    CandidateSite::SoundCloud,
+  ]
+  .into_iter()
+  .find_map(|site| entry.candidates.get(site).map(|c| (site, c.uri.clone())));
+
+  // Stage 1: Source links and ISRC from an existing copy's public page.
+  let mut discovered_isrc: Option<String> = None;
+  let mut ref_page_url: Option<String> = None;
+  step = step.saturating_add(1);
+  if let Some((ref_site, ref_uri)) = ref_copy.as_ref() {
+    report_stage(step, CrossLookupStage::ReadingMetadata).await;
+    if let Ok((_kind, target)) = Site::target_from_uri(ref_uri) {
+      let site_kind = super::site_client::to_site_kind(*ref_site);
+      if let Ok(page_url) = site_kind.watch_url(&target) {
+        let proofs = matcher_live::fetch_source_proofs(&page_url, &cancel).await;
+        discovered_isrc = proofs.isrc;
+        ref_page_url = Some(page_url);
+        for link in proofs.external_links {
+          if let Some((site, uri)) = matcher_live::uri_for_external_link(&link) {
+            insert_proven(
+              &entry.candidates,
+              &mut found,
+              site,
+              uri,
+              MatchEvidence::Link,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  // Stage 2: MusicBrainz URL / ISRC relations (1 req/s shared rate limiter).
+  let still_missing = [
+    CandidateSite::Bandcamp,
+    CandidateSite::YouTube,
+    CandidateSite::SoundCloud,
+  ]
+  .into_iter()
+  .any(|site| entry.candidates.get(site).is_none() && !found.iter().any(|(s, _)| *s == site));
+  step = step.saturating_add(1);
+  if still_missing && (ref_page_url.is_some() || discovered_isrc.is_some()) {
+    report_stage(step, CrossLookupStage::CheckingMusicBrainz).await;
+    let mb_base = matcher_live::musicbrainz_base_with(
+      std::env::var(matcher_live::MUSICBRAINZ_BASE_URL_ENV)
+        .ok()
+        .as_deref(),
+    );
+    let mb = matcher_live::lookup_musicbrainz(
+      &mb_base,
+      ref_page_url.as_deref(),
+      discovered_isrc.as_deref(),
+      &cancel,
+    )
+    .await;
+    recording_mbid = mb.recording_mbid;
+    for link in mb.external_links {
+      if let Some((site, uri)) = matcher_live::uri_for_external_link(&link) {
+        insert_proven(
+          &entry.candidates,
+          &mut found,
+          site,
+          uri,
+          MatchEvidence::MusicBrainz,
+        );
+      }
+    }
+  }
+
+  // Stage 3 & Stage 4: Search missing sites with guardrails, plus optional fingerprint proof.
   let query = lookup_query(&entry.artist, &entry.title);
   let mut attempts = 0usize;
   let mut failures: Vec<String> = Vec::new();
-  if entry.candidates.bandcamp.is_none() {
+  for site in [
+    CandidateSite::Bandcamp,
+    CandidateSite::YouTube,
+    CandidateSite::SoundCloud,
+  ] {
+    let already = entry.candidates.get(site).is_some() || found.iter().any(|(s, _)| *s == site);
+    if already {
+      continue;
+    }
+    step = step.saturating_add(1);
     attempts += 1;
+    report_stage(step, CrossLookupStage::SearchingSite(site)).await;
     let source = build_source(app).await;
-    let client = SiteHandle::new(&source, CandidateSite::Bandcamp);
-    lookup_copy(&client, entry, &query, true, &mut found, &mut failures).await;
+    let client = SiteHandle::new(&source, site);
+    match client.search(&query, 8).await {
+      Ok(hits) => {
+        if let Some((cand, needs_fp)) =
+          matcher_live::select_guardrail_candidate(&entry.title, entry.duration_ms, &hits)
+        {
+          if needs_fp {
+            if let Some((ref_site, ref_uri)) = ref_copy.as_ref() {
+              if let Ok((_k, ref_target)) = Site::target_from_uri(ref_uri) {
+                report_stage(step, CrossLookupStage::Fingerprinting(site)).await;
+                let ref_client = SiteHandle::new(&source, *ref_site);
+                let is_video = site == CandidateSite::YouTube && !cand.art_track;
+                if let Some(ev) = matcher_live::confirm_by_fingerprint(
+                  &ref_client,
+                  &ref_target,
+                  entry.duration_ms,
+                  &client,
+                  &cand.target,
+                  cand.duration_ms,
+                  is_video,
+                )
+                .await
+                {
+                  insert_proven(&entry.candidates, &mut found, site, cand.uri.clone(), ev);
+                }
+              }
+            }
+          } else {
+            insert_proven(
+              &entry.candidates,
+              &mut found,
+              site,
+              cand.uri.clone(),
+              MatchEvidence::Metadata,
+            );
+          }
+        }
+      }
+      Err(error) => failures.push(format!("{error:#}")),
+    }
   }
-  if entry.candidates.youtube.is_none() {
-    attempts += 1;
-    let source = build_source(app).await;
-    let client = SiteHandle::new(&source, CandidateSite::YouTube);
-    lookup_copy(&client, entry, &query, false, &mut found, &mut failures).await;
-  }
-  let youtube_known = entry.candidates.youtube.is_some() || !found.is_empty();
-  if !youtube_known && entry.candidates.soundcloud.is_none() {
-    attempts += 1;
-    let source = build_source(app).await;
-    let client = SiteHandle::new(&source, CandidateSite::SoundCloud);
-    lookup_copy(&client, entry, &query, false, &mut found, &mut failures).await;
-  }
+
   for (site, candidate) in &found {
     entry.candidates.set(*site, candidate.clone());
   }
@@ -213,10 +378,12 @@ pub(crate) async fn complete_entry_reporting(
   } else {
     None
   };
-  (found, failure)
+  (found, failure, recording_mbid)
 }
 
 /// Searches one site through [`SiteClient`] and records the first confident match.
+#[cfg(test)]
+#[allow(dead_code)]
 async fn lookup_copy<S: SiteClient>(
   client: &S,
   entry: &CrossEntry,
@@ -232,14 +399,11 @@ async fn lookup_copy<S: SiteClient>(
       {
         found.push((
           client.id(),
-          if verified {
-            Candidate {
-              uri: matched.uri.clone(),
-              verified: true,
-              streamable: None,
-            }
-          } else {
-            unverified(matched.uri.clone())
+          Candidate {
+            uri: matched.uri.clone(),
+            verified,
+            streamable: None,
+            evidence: Some(MatchEvidence::Metadata),
           },
         ));
       }
@@ -253,11 +417,40 @@ type FoundCopies = Vec<(CandidateSite, Candidate)>;
 /// One entry's identity (artist, title) with the copies found for it.
 type FoundEntry = (String, String, FoundCopies);
 
+fn insert_proven(
+  candidates: &crate::core::cross_playlists::Candidates,
+  found: &mut Vec<(CandidateSite, Candidate)>,
+  site: CandidateSite,
+  uri: String,
+  evidence: MatchEvidence,
+) {
+  if candidates.get(site).is_none() && !found.iter().any(|(s, _)| *s == site) {
+    let verified = matches!(
+      evidence,
+      MatchEvidence::Link
+        | MatchEvidence::Isrc
+        | MatchEvidence::MusicBrainz
+        | MatchEvidence::Fingerprint
+    );
+    found.push((
+      site,
+      Candidate {
+        uri,
+        verified,
+        streamable: None,
+        evidence: Some(evidence),
+      },
+    ));
+  }
+}
+
+#[cfg(test)]
 fn unverified(uri: String) -> Candidate {
   Candidate {
     uri,
     verified: false,
     streamable: None,
+    evidence: None,
   }
 }
 
@@ -413,41 +606,59 @@ pub(crate) async fn play_cross_playlist(
 /// Looks up the copies that an entry saved through the Save overlay lacks, and writes the ones
 /// found to playlist `playlist`. The lookup is then marked finished in the App.
 pub(crate) async fn fill_cross_copies(
-  app: &Arc<Mutex<App>>,
-  playlist: &str,
-  artist: &str,
-  title: &str,
+  app: Arc<Mutex<App>>,
+  playlist: String,
+  artist: String,
+  title: String,
   duration_ms: Option<u64>,
 ) {
   let file = load_file().await.unwrap_or_default();
-  let known = file.playlist(playlist).and_then(|list| {
+  let known = file.playlist(&playlist).and_then(|list| {
     list
-      .find_same_track(artist, title)
+      .find_same_track(&artist, &title)
       .map(|index| list.entries[index].clone())
   });
   let mut entry = known.unwrap_or_else(|| CrossEntry {
-    artist: artist.to_string(),
-    title: title.to_string(),
+    artist: artist.clone(),
+    title: title.clone(),
     duration_ms,
     added: String::new(),
     candidates: Default::default(),
     local_path: None,
   });
-  let (found, failure) = complete_entry_reporting(app, &mut entry).await;
+  let (found, failure, recording_mbid) =
+    complete_entry_with_progress(&app, &mut entry, Some(&playlist)).await;
   let count = found.len();
   let status = cross_lookup_status(&entry, &found, failure.as_deref());
+  {
+    let mut guard = app.lock().await;
+    if let Some(mbid) = recording_mbid {
+      guard
+        .listenbrainz
+        .known_mbids
+        .insert(crate::core::app::lb_track_key(&artist, &title), mbid);
+    }
+    guard.set_copy_lookup_stage(
+      &playlist,
+      &artist,
+      &title,
+      crate::core::app::CrossLookupStage::Saving,
+      0,
+      0,
+    );
+  }
   write_back(
-    playlist.to_string(),
-    vec![(artist.to_string(), title.to_string(), found)],
+    playlist.clone(),
+    vec![(artist.clone(), title.clone(), found)],
   )
   .await;
   let mut guard = app.lock().await;
-  guard.finish_copy_lookup(playlist, artist, title);
-  if guard.note_player_rematch_lookup(playlist, artist, title, count, failure) {
+  guard.finish_copy_lookup(&playlist, &artist, &title);
+  if guard.note_player_rematch_lookup(&playlist, &artist, &title, count, failure) {
     return;
   }
   drop(guard);
-  set_status(app, status).await;
+  set_status(&app, status).await;
 }
 
 /// Formats a per-platform cross-link status message naming linked copies and offering `f` when
@@ -464,7 +675,13 @@ fn cross_lookup_status(
   };
   let mut parts: Vec<String> = found
     .iter()
-    .map(|(site, _)| format!("{} (metadata)", site_name(*site)))
+    .map(|(site, cand)| {
+      let ev = cand
+        .evidence
+        .map(MatchEvidence::label)
+        .unwrap_or("metadata");
+      format!("{} ({ev})", site_name(*site))
+    })
     .collect();
   let missing: Vec<&str> = [
     CandidateSite::Bandcamp,
@@ -652,6 +869,7 @@ mod tests {
       uri: uri.into(),
       verified: false,
       streamable: None,
+      evidence: None,
     }
   }
 
@@ -790,6 +1008,7 @@ mod tests {
       uri: "bandcamp:bc".into(),
       verified: true,
       streamable: None,
+      evidence: None,
     });
     tracked.candidates.youtube = Some(unverified("youtube:yt".into()));
     file.playlist_or_create("Inbox").entries.push(tracked);

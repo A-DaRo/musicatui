@@ -109,6 +109,10 @@ pub struct Candidate {
   pub verified: bool,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub streamable: Option<bool>,
+  /// How this copy was proven to match the entry (`user`, `link`, `isrc`, `musicbrainz`,
+  /// `fingerprint`, `metadata`). Optional so older `cross_playlists.yml` files keep loading.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub evidence: Option<matcher::MatchEvidence>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -568,6 +572,7 @@ pub fn toggle_liked(
             uri: uri.to_string(),
             verified: true,
             streamable: None,
+            evidence: None,
           },
         );
       }
@@ -606,6 +611,7 @@ pub fn add_entry(
       uri: uri.to_string(),
       verified,
       streamable: None,
+      evidence: None,
     };
     let verb = match playlist.find_same_track(artist, title) {
       Some(index) => {
@@ -821,6 +827,7 @@ mod tests {
         uri: "youtube:a".into(),
         verified: false,
         streamable: None,
+        evidence: None,
       },
     );
     candidates.set(
@@ -829,6 +836,7 @@ mod tests {
         uri: "youtube:b".into(),
         verified: false,
         streamable: None,
+        evidence: None,
       },
     );
     assert_eq!(
@@ -915,6 +923,7 @@ mod tests {
           uri: "youtube:abc".into(),
           verified: false,
           streamable: None,
+          evidence: None,
         }),
         ..Candidates::default()
       },
@@ -992,6 +1001,7 @@ mod table_tests {
       uri: uri.into(),
       verified,
       streamable,
+      evidence: None,
     })
   }
 
@@ -1153,6 +1163,7 @@ mod holding_tests {
       uri: uri.to_string(),
       verified: true,
       streamable: None,
+      evidence: None,
     }
   }
 

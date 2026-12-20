@@ -932,13 +932,13 @@ fn render_local_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect, view: 
     title,
     get_color(highlight_state, app.user_config.theme),
   )];
-  if let Some(message) = app.status_message() {
-    let msg_style = if app.status_message_is_error() {
+  if let Some((message, is_error)) = super::util::bottom_status_text(app) {
+    let msg_style = if is_error {
       Style::default().fg(app.user_config.theme.error_text.into())
     } else {
       get_color(highlight_state, app.user_config.theme)
     };
-    title_spans.push(Span::styled(format!(" | {}", message), msg_style));
+    title_spans.push(Span::styled(format!(" | {message}"), msg_style));
   }
   for seg in app.plugin_playbar_segments.values() {
     title_spans.push(Span::styled(
@@ -1087,9 +1087,9 @@ pub fn draw_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
     return;
   }
 
-  // Nothing plays: only a status message has anything to show.
-  if let Some(message) = app.status_message() {
-    let msg_style = if app.status_message_is_error() {
+  // Nothing plays: only a status message or live cross-link progress has anything to show.
+  if let Some((message, is_error)) = super::util::bottom_status_text(app) {
+    let msg_style = if is_error {
       Style::default().fg(app.user_config.theme.error_text.into())
     } else {
       Style::default().fg(app.user_config.theme.playbar_text.into())
@@ -1099,7 +1099,7 @@ pub fn draw_playbar(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
       .border_type(BorderType::Rounded)
       .style(Style::default().bg(app.user_config.theme.playbar_background.into()))
       .title(Span::styled(
-        app.strings().screens.status_title(message),
+        app.strings().screens.status_title(&message),
         msg_style,
       ))
       .border_style(Style::default().fg(app.user_config.theme.inactive.into()));

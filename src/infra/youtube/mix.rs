@@ -858,6 +858,7 @@ async fn copy_of(
       uri: item.uri.clone(),
       verified: false,
       streamable: Some(false),
+      evidence: None,
     },
   );
   // A Bandcamp copy has no recommender, so when it is not wanted its search is skipped.
@@ -868,6 +869,7 @@ async fn copy_of(
         uri: String::new(),
         verified: false,
         streamable: Some(false),
+        evidence: None,
       },
     );
   }

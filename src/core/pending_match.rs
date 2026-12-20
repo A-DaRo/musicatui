@@ -125,6 +125,7 @@ pub fn apply(
             uri: uri.to_string(),
             verified: true,
             streamable: None,
+            evidence: None,
           },
         );
         count += 1;
@@ -187,6 +188,7 @@ mod tests {
           uri: uri.into(),
           verified: false,
           streamable: None,
+          evidence: None,
         },
       );
     }

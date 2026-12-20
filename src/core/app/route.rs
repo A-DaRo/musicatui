@@ -73,6 +73,8 @@ pub enum ActiveBlock {
   Settings,
   Queue,
   Stats,
+  /// The ListenBrainz view (key 6): login gate, stats, activity, and friends' listens.
+  ListenBrainz,
   /// A plugin-registered custom screen (the screen name lives in
   /// [`RouteId::PluginScreen`]; `ActiveBlock` is `Copy` and can't carry it).
   /// Only script effects construct it.
@@ -152,6 +154,8 @@ pub enum RouteId {
   HelpMenu,
   Queue,
   Stats,
+  /// The ListenBrainz view (key 6).
+  ListenBrainz,
   /// A plugin-registered custom screen, keyed by its registered name.
   /// Only script effects construct it.
   #[cfg_attr(not(feature = "scripting"), allow(dead_code))]

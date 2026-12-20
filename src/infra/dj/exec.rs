@@ -90,7 +90,11 @@ impl AppExecutor {
 
   async fn execute(&self, call: DjToolCall, turn: Option<DjTurn>) -> ToolOutcome {
     let spec = tools::spec(call.tool_name());
-    let announce = self.announce && !spec.is_some_and(|spec| spec.read_only);
+    let is_screen_tool = matches!(
+      call,
+      DjToolCall::TuiScreen | DjToolCall::TuiPress { .. } | DjToolCall::TuiWaitFor { .. }
+    );
+    let announce = self.announce && !is_screen_tool && !spec.is_some_and(|spec| spec.read_only);
     debug_assert_eq!(
       spec.map(|spec| spec.needs_network),
       Some(call.needs_network()),

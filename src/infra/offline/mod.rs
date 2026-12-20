@@ -322,6 +322,7 @@ mod tests {
       uri: uri.into(),
       verified: false,
       streamable: None,
+      evidence: None,
     })
   }
 

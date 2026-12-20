@@ -90,6 +90,7 @@ pub fn content_active_block_for_route(route_id: &RouteId) -> Option<ActiveBlock>
   match route_id {
     RouteId::TrackTable => Some(ActiveBlock::TrackTable),
     RouteId::Stats => Some(ActiveBlock::Stats),
+    RouteId::ListenBrainz => Some(ActiveBlock::ListenBrainz),
     RouteId::Search => Some(ActiveBlock::SearchResultBlock),
     RouteId::Home => Some(ActiveBlock::Home),
     _ => None,

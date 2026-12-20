@@ -143,6 +143,7 @@ pub fn set_copy(file: &mut CrossFile, identity: &str, site: CandidateSite, uri: 
             uri: uri.to_string(),
             verified: true,
             streamable: None,
+            evidence: None,
           },
         );
         count += 1;
@@ -186,6 +187,7 @@ pub fn push_entry(
       uri: copy_uri.to_string(),
       verified: true,
       streamable: None,
+      evidence: None,
     },
   );
   file.playlist_or_create(playlist).entries.push(entry);
@@ -253,6 +255,7 @@ mod tests {
           uri: uri.to_string(),
           verified: false,
           streamable: None,
+          evidence: None,
         },
       );
     }

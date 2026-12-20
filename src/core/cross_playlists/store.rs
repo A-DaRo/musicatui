@@ -175,6 +175,7 @@ mod tests {
         uri: "bandcamp:Zm9v".into(),
         verified: true,
         streamable: Some(false),
+        evidence: None,
       },
     );
     playlist.entries.push(tracked);

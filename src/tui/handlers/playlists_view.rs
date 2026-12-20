@@ -74,6 +74,9 @@ pub fn handler(key: Key, app: &mut App) {
       }
     }
     Key::Char('I') => open_import_prompt(app),
+    Key::Char('f') => {
+      app.set_status_message("Open a playlist (i) to find a track copy", 3);
+    }
     _ => {}
   }
 }
@@ -82,7 +85,7 @@ pub fn handler(key: Key, app: &mut App) {
 pub fn captures_key_before_globals(key: Key) -> bool {
   matches!(
     key,
-    Key::Char('s' | 'i' | 'l' | 'D' | 'c' | 'E' | 'I' | 'r' | 'x' | 'O') | Key::Enter
+    Key::Char('s' | 'i' | 'l' | 'D' | 'c' | 'E' | 'I' | 'r' | 'x' | 'O' | 'f') | Key::Enter
   )
 }
 
@@ -468,6 +471,7 @@ mod flow_tests {
         uri: "youtube:dQw4w9WgXcQ".into(),
         verified: false,
         streamable: None,
+        evidence: None,
       },
     );
     file_with(&dir, vec![("Inbox", file_entries)]);

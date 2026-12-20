@@ -11,6 +11,7 @@ mod home;
 mod input;
 mod library;
 mod link_overlay;
+mod listenbrainz;
 mod lyrics_view;
 mod miniplayer;
 mod mouse;
@@ -65,9 +66,9 @@ pub fn open_keys_page(app: &mut App) {
 }
 
 pub fn handle_app(key: Key, app: &mut App) {
-  // The Player's find chooser is a modal: it takes its own keys before any global binding.
-  if app.get_current_route().active_block == ActiveBlock::Player && app.player_find().is_some() {
-    player_view::handler(key, app);
+  // The find chooser (`f` + [y|s|b]) is a modal wherever it was opened (Player, Playlist Detail).
+  if app.player_find().is_some() {
+    player_view::find_chooser_handler(key, app);
     return;
   }
   // Command palette (`:`) is modal: intercept all keys while open.
@@ -190,6 +191,8 @@ pub fn handle_app(key: Key, app: &mut App) {
       && playlists_view::captures_key_before_globals(key))
     || (app.get_current_route().active_block == ActiveBlock::Player
       && player_view::captures_key_before_globals(key))
+    || (app.get_current_route().active_block == ActiveBlock::ListenBrainz
+      && listenbrainz::captures_key_before_globals(key))
   {
     handle_block_events(key, app);
     return;
@@ -420,6 +423,11 @@ pub(crate) fn palette_entries() -> Vec<crate::core::palette::PaletteEntry> {
       key_hint: "5".into(),
     },
     PaletteEntry {
+      id: "listenbrainz",
+      label: "Open ListenBrainz",
+      key_hint: "6".into(),
+    },
+    PaletteEntry {
       id: "settings",
       label: "Open Settings",
       key_hint: "Alt+,".into(),
@@ -487,6 +495,7 @@ fn handle_palette_key(key: Key, app: &mut App) {
         Some("queue") => app.switch_view(View::Queue),
         Some("player") => app.switch_view(View::Player),
         Some("playlists") => app.switch_view(View::Playlists),
+        Some("listenbrainz") => app.switch_view(View::ListenBrainz),
         Some("settings") => {
           app.apply(Action::Navigate(NavTarget::Settings));
         }
@@ -705,6 +714,9 @@ fn handle_block_events(key: Key, app: &mut App) {
     ActiveBlock::Playlists => {
       playlists_view::handler(key, app);
     }
+    ActiveBlock::ListenBrainz => {
+      listenbrainz::handler(key, app);
+    }
     ActiveBlock::PlaylistDetail => {
       playlist_detail::handler(key, app);
     }
@@ -793,7 +805,10 @@ fn handle_escape(app: &mut App) {
       app.view.search_selected_block = SearchResultBlock::Empty;
     }
     ActiveBlock::SearchCollection => app.close_search_collection(),
-    ActiveBlock::Home | ActiveBlock::Player | ActiveBlock::Playlists => {
+    ActiveBlock::Home
+    | ActiveBlock::Player
+    | ActiveBlock::Playlists
+    | ActiveBlock::ListenBrainz => {
       app.go_back();
     }
     ActiveBlock::PlayQueue => {

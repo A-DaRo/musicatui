@@ -64,25 +64,38 @@ fn entry_line(
 }
 
 /// The hint line under the entries.
-pub const DETAIL_HINTS: &str = "[Enter] Play [s] Shuffle [J/K] Move [d] Remove [+] Add playing [x] Re-scan [a] Queue [w] Playlist [Esc] Back";
+pub const DETAIL_HINTS: &str = "[Enter] Play [s] Shuffle [J/K] Move [d] Remove [+] Add playing [x] Re-scan [f] Find [a] Queue [w] Playlist [Esc] Back";
 
 pub fn draw_playlist_detail(f: &mut Frame<'_>, app: &App, area: Rect) {
   let Some(detail) = app.playlist_detail() else {
     return;
   };
   let marks = PlaybackMarks::of(app);
-  // The hint wraps onto a second line on a narrow screen rather than losing its last keys.
-  let hint_rows = if area.width as usize >= DETAIL_HINTS.chars().count() {
+  let status = super::util::bottom_status_text(app);
+  let hint_rows = if status.is_some() || area.width as usize >= DETAIL_HINTS.chars().count() {
     1
   } else {
     2
   };
   let [area, hint_area] =
     Layout::vertical([Constraint::Min(3), Constraint::Length(hint_rows)]).areas(area);
-  let muted_hint = Style::default().fg(app.user_config.theme.inactive.into());
+  let (hint_text, hint_style) = match status {
+    Some((msg, true)) => (
+      msg,
+      Style::default().fg(app.user_config.theme.error_text.into()),
+    ),
+    Some((msg, false)) => (
+      msg,
+      Style::default().fg(app.user_config.theme.active.into()),
+    ),
+    None => (
+      DETAIL_HINTS.to_string(),
+      Style::default().fg(app.user_config.theme.inactive.into()),
+    ),
+  };
   f.render_widget(
-    Paragraph::new(DETAIL_HINTS)
-      .style(muted_hint)
+    Paragraph::new(hint_text)
+      .style(hint_style)
       .wrap(Wrap { trim: false }),
     hint_area,
   );
@@ -172,6 +185,7 @@ mod tests {
         uri: "bandcamp:x".into(),
         verified: true,
         streamable: None,
+        evidence: None,
       },
     );
     copies.set(
@@ -180,6 +194,7 @@ mod tests {
         uri: "youtube:dQw4w9WgXcQ".into(),
         verified: false,
         streamable: None,
+        evidence: None,
       },
     );
     file.playlist_or_create("Inbox").entries = vec![
