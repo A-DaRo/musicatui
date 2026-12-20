@@ -82,8 +82,9 @@ files there are private to you.
 `firefox-profile` (with `behavior.web_open_profile`), `chromium-app` (an app window of
 `behavior.web_open_browser`) or `custom` (`behavior.web_open_command <site> <url>`).
 
-The optional [Music Picker](https://github.com/A-DaRo/bandcamp-picker) browser add-on hands tracks
-picked on the three sites back to the player through `music-queue://` links.
+The optional [Music Picker](https://github.com/A-DaRo/music-picker) Firefox add-on hands tracks
+picked on the three sites back to the player through `music-queue://` links
+(`musicatui open-url`). See [docs/music-picker.md](docs/music-picker.md) for installation.
 
 ## Development
 

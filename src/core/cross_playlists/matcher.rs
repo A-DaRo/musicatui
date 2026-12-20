@@ -401,12 +401,22 @@ pub fn evaluate_pairs(dataset: &EvalDataset, max_ber: f64, min_margin: f64) -> E
   }
 }
 
+/// One track entry carried by a `music-queue://` link (from Music Picker or direct URL).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenUrlItem {
+  pub url: String,
+  pub artist: Option<String>,
+  pub title: Option<String>,
+  pub duration_ms: Option<u64>,
+}
+
 /// Parses a `music-queue://` URL into a subcommand action (`add` or `match`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenUrlAction {
   Add {
-    url: String,
+    items: Vec<OpenUrlItem>,
     playlist: Option<String>,
+    verified: bool,
   },
   Match {
     url: String,
@@ -414,7 +424,162 @@ pub enum OpenUrlAction {
   },
 }
 
-/// Parses `music-queue://add?url=...` and `music-queue://match?url=...`.
+/// Maximum number of items accepted from a single `music-queue://add?items=...` URL.
+pub const MAX_OPEN_URL_ITEMS: usize = 100;
+
+/// Checks that `raw` is an HTTPS track page on Bandcamp, YouTube, or SoundCloud (matching the
+/// Music Picker URL contract; rejects queries on Bandcamp/SoundCloud, playlists, and non-HTTPS).
+pub fn is_valid_track_page_url(raw: &str) -> bool {
+  let Ok(url) = url::Url::parse(raw) else {
+    return false;
+  };
+  if url.scheme() != "https"
+    || !url.username().is_empty()
+    || url.password().is_some()
+    || url.port().is_some()
+  {
+    return false;
+  }
+  let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
+    return false;
+  };
+  let path = url.path();
+  if host.ends_with(".bandcamp.com") && url.query().is_none() && url.fragment().is_none() {
+    let label = host.trim_end_matches(".bandcamp.com");
+    let valid_label = !label.is_empty()
+      && label
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !valid_label {
+      return false;
+    }
+    if let Some(slug) = path.strip_prefix("/track/") {
+      let slug = slug.trim_end_matches('/');
+      return !slug.is_empty()
+        && !slug.contains('/')
+        && slug
+          .bytes()
+          .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'%' | b'-'));
+    }
+    return false;
+  }
+  if (host == "music.youtube.com" || host == "www.youtube.com")
+    && path == "/watch"
+    && url.fragment().is_none()
+  {
+    let pairs: Vec<_> = url.query_pairs().collect();
+    if pairs.len() == 1 && pairs[0].0 == "v" {
+      let id = pairs[0].1.as_ref();
+      return id.len() == 11
+        && id
+          .bytes()
+          .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    }
+    return false;
+  }
+  if host == "soundcloud.com" && url.query().is_none() && url.fragment().is_none() {
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    if parts.len() == 2 && parts[1] != "sets" {
+      return parts.iter().all(|part| {
+        !part.is_empty()
+          && part
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+      });
+    }
+  }
+  false
+}
+
+/// Decodes unpadded (or padded) RFC 4648 base64url bytes.
+fn decode_base64url(input: &str) -> anyhow::Result<Vec<u8>> {
+  let bytes: Vec<u8> = input
+    .bytes()
+    .filter(|b| !b.is_ascii_whitespace() && *b != b'=')
+    .collect();
+  let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+  let val = |b: u8| -> anyhow::Result<u8> {
+    match b {
+      b'A'..=b'Z' => Ok(b - b'A'),
+      b'a'..=b'z' => Ok(b - b'a' + 26),
+      b'0'..=b'9' => Ok(b - b'0' + 52),
+      b'-' => Ok(62),
+      b'_' => Ok(63),
+      _ => anyhow::bail!("invalid base64url character {:?}", b as char),
+    }
+  };
+  let mut chunks = bytes.chunks_exact(4);
+  for chunk in &mut chunks {
+    let (a, b, c, d) = (
+      val(chunk[0])?,
+      val(chunk[1])?,
+      val(chunk[2])?,
+      val(chunk[3])?,
+    );
+    out.push((a << 2) | (b >> 4));
+    out.push((b << 4) | (c >> 2));
+    out.push((c << 6) | d);
+  }
+  let rem = chunks.remainder();
+  match rem.len() {
+    0 => {}
+    2 => {
+      let (a, b) = (val(rem[0])?, val(rem[1])?);
+      out.push((a << 2) | (b >> 4));
+    }
+    3 => {
+      let (a, b, c) = (val(rem[0])?, val(rem[1])?, val(rem[2])?);
+      out.push((a << 2) | (b >> 4));
+      out.push((b << 4) | (c >> 2));
+    }
+    _ => anyhow::bail!("invalid base64url length"),
+  }
+  Ok(out)
+}
+
+#[derive(Debug, Deserialize)]
+struct PickerJsonItem {
+  url: String,
+  #[serde(default)]
+  artist: Option<String>,
+  #[serde(default)]
+  title: Option<String>,
+  #[serde(default)]
+  duration: Option<f64>,
+}
+
+fn parse_picker_items(encoded: &str, max_items: usize) -> anyhow::Result<Vec<OpenUrlItem>> {
+  let raw = decode_base64url(encoded)?;
+  let parsed: Vec<PickerJsonItem> = serde_json::from_slice(&raw)
+    .map_err(|err| anyhow::anyhow!("invalid Music Picker JSON payload: {err}"))?;
+  if parsed.is_empty() || parsed.len() > max_items {
+    anyhow::bail!("music-queue:// items must contain 1 to {max_items} tracks");
+  }
+  let mut out = Vec::with_capacity(parsed.len());
+  for (idx, item) in parsed.into_iter().enumerate() {
+    if !is_valid_track_page_url(&item.url) {
+      anyhow::bail!(
+        "track {} is not a valid Bandcamp, YouTube or SoundCloud track page: {}",
+        idx + 1,
+        item.url
+      );
+    }
+    let duration_ms = item
+      .duration
+      .filter(|d| d.is_finite() && *d >= 0.0)
+      .map(|d| (d * 1000.0).floor() as u64);
+    out.push(OpenUrlItem {
+      url: item.url,
+      artist: item.artist.filter(|s| !s.is_empty()),
+      title: item.title.filter(|s| !s.is_empty()),
+      duration_ms,
+    });
+  }
+  Ok(out)
+}
+
+/// Parses `music-queue://add?items=...&verified=1`, `music-queue://add?url=...`,
+/// `music-queue://match?items=...`, and `music-queue://match?url=...`.
 pub fn parse_music_queue_url(raw: &str) -> anyhow::Result<OpenUrlAction> {
   let parsed = url::Url::parse(raw)?;
   if parsed.scheme() != "music-queue" {
@@ -424,22 +589,58 @@ pub fn parse_music_queue_url(raw: &str) -> anyhow::Result<OpenUrlAction> {
     );
   }
   let action = parsed.host_str().unwrap_or_default();
+  let mut items_param = None;
   let mut target_url = None;
   let mut playlist = None;
   let mut entry = None;
+  let mut verified = false;
   for (key, value) in parsed.query_pairs() {
     match key.as_ref() {
+      "items" => items_param = Some(value.into_owned()),
       "url" => target_url = Some(value.into_owned()),
       "playlist" => playlist = Some(value.into_owned()),
       "entry" => entry = Some(value.into_owned()),
+      "verified" => verified = value == "1" || value.eq_ignore_ascii_case("true"),
       _ => {}
     }
   }
-  let url = target_url
-    .ok_or_else(|| anyhow::anyhow!("music-queue:// URL missing `url` query parameter"))?;
   match action {
-    "add" => Ok(OpenUrlAction::Add { url, playlist }),
-    "match" => Ok(OpenUrlAction::Match { url, entry }),
+    "add" => {
+      let items = if let Some(encoded) = items_param {
+        parse_picker_items(&encoded, MAX_OPEN_URL_ITEMS)?
+      } else if let Some(url) = target_url {
+        if !is_valid_track_page_url(&url) {
+          anyhow::bail!("not a valid Bandcamp, YouTube or SoundCloud track page: {url}");
+        }
+        vec![OpenUrlItem {
+          url,
+          artist: None,
+          title: None,
+          duration_ms: None,
+        }]
+      } else {
+        anyhow::bail!("music-queue://add missing `items` or `url` query parameter");
+      };
+      Ok(OpenUrlAction::Add {
+        items,
+        playlist,
+        verified,
+      })
+    }
+    "match" => {
+      let url = if let Some(encoded) = items_param {
+        let mut items = parse_picker_items(&encoded, 1)?;
+        items.remove(0).url
+      } else if let Some(url) = target_url {
+        if !is_valid_track_page_url(&url) {
+          anyhow::bail!("not a valid Bandcamp, YouTube or SoundCloud track page: {url}");
+        }
+        url
+      } else {
+        anyhow::bail!("music-queue://match missing `items` or `url` query parameter");
+      };
+      Ok(OpenUrlAction::Match { url, entry })
+    }
     other => anyhow::bail!("unknown music-queue:// action {other:?}"),
   }
 }
@@ -538,8 +739,33 @@ mod tests {
     assert_eq!(
       add,
       OpenUrlAction::Add {
-        url: "https://artist.bandcamp.com/track/one".to_string(),
+        items: vec![OpenUrlItem {
+          url: "https://artist.bandcamp.com/track/one".to_string(),
+          artist: None,
+          title: None,
+          duration_ms: None,
+        }],
         playlist: Some("Inbox".to_string()),
+        verified: false,
+      }
+    );
+    // Music Picker base64url JSON payload (unpadded):
+    // [{"url":"https://soundcloud.com/some-artist/some-track","artist":"Some Artist","title":"Some Track","duration":225,"site":"soundcloud"}]
+    let picker_add = parse_music_queue_url(
+      "music-queue://add?items=W3sidXJsIjoiaHR0cHM6Ly9zb3VuZGNsb3VkLmNvbS9zb21lLWFydGlzdC9zb21lLXRyYWNrIiwiYXJ0aXN0IjoiU29tZSBBcnRpc3QiLCJ0aXRsZSI6IlNvbWUgVHJhY2siLCJkdXJhdGlvbiI6MjI1LCJzaXRlIjoic291bmRjbG91ZCJ9XQ&verified=1",
+    )
+    .unwrap();
+    assert_eq!(
+      picker_add,
+      OpenUrlAction::Add {
+        items: vec![OpenUrlItem {
+          url: "https://soundcloud.com/some-artist/some-track".to_string(),
+          artist: Some("Some Artist".to_string()),
+          title: Some("Some Track".to_string()),
+          duration_ms: Some(225_000),
+        }],
+        playlist: None,
+        verified: true,
       }
     );
     let matched = parse_music_queue_url(
@@ -554,5 +780,12 @@ mod tests {
       }
     );
     assert!(parse_music_queue_url("https://example.com").is_err());
+    assert!(!is_valid_track_page_url("https://soundcloud.com/user/sets"));
+    assert!(!is_valid_track_page_url(
+      "http://artist.bandcamp.com/track/one"
+    ));
+    assert!(is_valid_track_page_url(
+      "https://music.youtube.com/watch?v=dQw4w9WgXcQ"
+    ));
   }
 }

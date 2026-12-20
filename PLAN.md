@@ -154,7 +154,7 @@ same commit as the change they describe.
 - `A-DaRo/musicatui`, private at creation, public later; full history pushed as `main`.
 - The README targets anyone installing it: Nix, Home Manager or NixOS snippets, `cargo install`
   with mpv and yt-dlp, sign-in, keys, config, and a paragraph crediting spotatui.
-- Music Picker ships as a signed, unlisted `.xpi` on the `A-DaRo/bandcamp-picker` releases page;
+- Music Picker ships as a signed, unlisted `.xpi` on the `A-DaRo/music-picker` releases page;
   signing on addons.mozilla.org needs the owner's login.
 
 ### Host

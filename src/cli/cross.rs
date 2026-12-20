@@ -199,17 +199,61 @@ pub fn handle_open_url_matches(matches: &ArgMatches) -> Result<String> {
   let raw = matches.get_one::<String>("url").expect("required by clap");
   let path = store::default_path()?;
   match parse_music_queue_url(raw)? {
-    OpenUrlAction::Add { url, playlist } => {
-      let mut argv = vec!["cross", "add", &url];
+    OpenUrlAction::Add {
+      items,
+      playlist,
+      verified,
+    } => {
       let playlist_name = playlist.as_deref().unwrap_or(DEFAULT_PLAYLIST);
-      argv.extend(["--playlist", playlist_name]);
-      let parsed = cross_subcommand().try_get_matches_from(argv)?;
-      handle_cross_matches(&parsed).map(|msg| format!("{msg} ({})", path.display()))
+      let total = items.len();
+      let mut added = 0usize;
+      for item in items {
+        let mut argv: Vec<String> = vec![
+          "cross".into(),
+          "add".into(),
+          item.url,
+          "--playlist".into(),
+          playlist_name.into(),
+        ];
+        if verified {
+          argv.push("--verified".into());
+        }
+        if let Some(artist) = item.artist {
+          argv.push("--artist".into());
+          argv.push(artist);
+        }
+        if let Some(title) = item.title {
+          argv.push("--title".into());
+          argv.push(title);
+        }
+        if let Some(duration_ms) = item.duration_ms {
+          argv.push("--duration-ms".into());
+          argv.push(duration_ms.to_string());
+        }
+        let parsed = cross_subcommand().try_get_matches_from(argv)?;
+        if handle_cross_matches(&parsed).is_ok() {
+          added += 1;
+        }
+      }
+      if added < total {
+        bail!("added {added} of {total} track(s) to {playlist_name}");
+      }
+      Ok(format!(
+        "Added {added} of {total} track(s) to {playlist_name} ({})",
+        path.display()
+      ))
     }
     OpenUrlAction::Match { url, entry } => {
       let mut argv = vec!["cross", "match", &url];
       if let Some(ref key) = entry {
         argv.extend(["--entry", key]);
+      } else {
+        let has_waiting = pending::path()
+          .and_then(|p| pending::load(&p).ok().flatten())
+          .is_some_and(|m| pending::is_fresh(&m, Utc::now()));
+        if !has_waiting {
+          argv.push("--now");
+        }
       }
       let parsed = cross_subcommand().try_get_matches_from(argv)?;
       handle_cross_matches(&parsed)
