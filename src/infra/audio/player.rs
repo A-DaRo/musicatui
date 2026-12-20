@@ -814,7 +814,7 @@ fn unopened_sink() -> Sink {
 
 fn open_sink() -> Result<Sink> {
   use rodio::cpal::traits::HostTrait;
-  use rodio::cpal::StreamError;
+  use rodio::cpal::{Error as CpalError, ErrorKind};
   use rodio::DeviceSinkBuilder;
 
   // Pick the device here rather than letting rodio do it, so the sink can
@@ -827,13 +827,13 @@ fn open_sink() -> Result<Sink> {
   let lost = Arc::new(AtomicBool::new(false));
   let on_error = {
     let lost = Arc::clone(&lost);
-    move |err: StreamError| {
+    move |err: CpalError| {
       // Ours only because rodio's default callback `eprintln!`s (its `tracing`
       // feature is off here) and raw stderr corrupts the TUI. The one error
       // worth recording is the device going away: cpal pauses the stream and
       // reports `DeviceNotAvailable`, after which no audio callback runs again
       // and every rodio call that waits on one would hang (see module docs).
-      if matches!(err, StreamError::DeviceNotAvailable) {
+      if err.kind() == ErrorKind::DeviceNotAvailable {
         lost.store(true, Ordering::Relaxed);
       }
     }

@@ -13,8 +13,6 @@ use ratatui::{
 };
 use std::time::Instant;
 
-use tui_bar_graph::{BarGraph, BarStyle, ColorMode};
-
 /// The analysis screen's two rows: the info strip and the visualizer block.
 fn analysis_areas(root: Rect, margin: u16) -> [Rect; 2] {
   root.layout(&Layout::vertical([Constraint::Length(3), Constraint::Min(10)]).margin(margin))
@@ -223,25 +221,43 @@ fn head_unit_view(app: &App) -> head_unit::HeadUnitView {
   }
 }
 
-/// Render bar graph-style visualization using tui-bar-graph
-/// https://github.com/joshka/tui-widgets/tree/main/tui-bar-graph
-///
-/// The tui-bar-graph widget fills the entire area with one bar per column.
+/// Render a full-height Braille bar graph with a vertical turbo gradient.
 fn render_bar_graph(f: &mut Frame<'_>, bands: &[f32], area: Rect) {
+  use colorgrad::Gradient;
+
   if bands.is_empty() || area.width == 0 || area.height == 0 {
     return;
   }
 
+  const DOTS_PER_ROW: usize = 4;
+  const LEFT_DOTS: [u32; 5] = [0x00, 0x40, 0x44, 0x46, 0x47];
+  const RIGHT_DOTS: [u32; 5] = [0x00, 0x80, 0xA0, 0xB0, 0xB8];
+
   let target_width = (area.width as usize) * 2;
   let data = interpolate_bands(bands, target_width);
+  let gradient = colorgrad::preset::turbo();
+  let total_dots = area.height as usize * DOTS_PER_ROW;
+  let buf = f.buffer_mut();
 
-  let bar_graph = BarGraph::new(data)
-    .with_gradient(colorgrad::preset::turbo())
-    .with_bar_style(BarStyle::Braille) // Braille for high-res, Solid for blocks
-    .with_color_mode(ColorMode::VerticalGradient)
-    .with_max(1.0);
+  for (col_idx, chunk) in data.chunks(2).take(area.width as usize).enumerate() {
+    let left_dots = (chunk[0].clamp(0.0, 1.0) * total_dots as f64).round() as usize;
+    let right_val = chunk.get(1).copied().unwrap_or(0.0);
+    let right_dots = (right_val.clamp(0.0, 1.0) * total_dots as f64).round() as usize;
+    let column_height = left_dots.max(right_dots).div_ceil(DOTS_PER_ROW);
+    let x = area.x + col_idx as u16;
 
-  f.render_widget(bar_graph, area);
+    for row_idx in 0..column_height.min(area.height as usize) {
+      let dots_below = row_idx * DOTS_PER_ROW;
+      let left = left_dots.saturating_sub(dots_below).min(DOTS_PER_ROW);
+      let right = right_dots.saturating_sub(dots_below).min(DOTS_PER_ROW);
+      let ch = char::from_u32(0x2800 | LEFT_DOTS[left] | RIGHT_DOTS[right]).unwrap_or(' ');
+      let rgba = gradient.at(row_idx as f32 / area.height as f32).to_rgba8();
+      let y = area.y + area.height - 1 - row_idx as u16;
+      buf[(x, y)]
+        .set_char(ch)
+        .set_fg(Color::Rgb(rgba[0], rgba[1], rgba[2]));
+    }
+  }
 }
 
 /// Linearly interpolate band values onto `target_width` points. Bands normally

@@ -155,13 +155,13 @@ impl AudioCaptureManager {
       }
     };
 
-    let error_callback = move |_err: cpal::StreamError| {
+    let error_callback = move |_err: cpal::Error| {
       // Silently deactivate on error to avoid corrupting TUI
       active_clone.store(false, Ordering::Relaxed);
     };
 
     device
-      .build_input_stream(config, data_callback, error_callback, None)
+      .build_input_stream(*config, data_callback, error_callback, None)
       .ok()
   }
 }

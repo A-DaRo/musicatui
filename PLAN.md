@@ -432,3 +432,8 @@ web-open settings.
   `mpv` only when something plays.
 - 2026-12-20: own defaults and the TUI harness merged into `main` and pushed. The status section
   now lists what is achieved and what remains, in order.
+- 2026-12-20: dependency updates accepted: `cachix/install-nix-action` 32.1.1, `tokio` 1.54.2,
+  `mpris-server` 0.11.0, `rodio` 0.23.0, `cpal` 0.18.2 (unified `cpal::Error` and owned
+  `StreamConfig`) and `colorgrad` 0.9.0 (`preset` feature); `tui-bar-graph` was replaced with a
+  direct Braille bar renderer so `colorgrad` 0.8 and `csscolorparser` 0.8 are gone. Gate green on
+  both feature sets.
