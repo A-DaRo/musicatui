@@ -1,13 +1,11 @@
-## CI Checks (run before opening a PR)
+## CI
 
-`ci.yml` is the only workflow that builds the crate. It runs `check`, `test` and
-`clippy` on the default features and on the slim set (`--no-default-features
---features tui`), plus a `macos` job that runs `check` and `clippy` with the
-macOS feature list.
+`ci.yml` has two jobs:
 
-- Every leg passes `--locked`; the local commands do not. Regenerate
-  `Cargo.lock` after any `Cargo.toml` edit or all legs fail at once.
-- `cargo test` reproduces the default leg. The slim leg is
-  `cargo test --no-default-features --features tui`.
-- The `macos` feature list must stay a subset of `default` minus the Linux-only
-  parts (`mpris`, the PipeWire `audio-viz`).
+- `cargo`: `cargo fmt --all -- --check`, `cargo clippy --locked -- -D warnings` and
+  `cargo test --locked` on the default features, on `ubuntu-latest`.
+- `nix`: `nix flake check`, which builds the package and runs the test suite in the
+  Nix sandbox (`checks.tests` in `flake.nix`).
+
+Both pass `--locked` (Nix always does), so regenerate `Cargo.lock` in the same commit as any
+`Cargo.toml` edit. Actions are pinned to commit SHAs; `dependabot.yml` proposes updates.
