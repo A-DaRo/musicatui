@@ -78,8 +78,20 @@
                   pkgs.mpv
                   pkgs.yt-dlp
                   pkgs.wireplumber
+                  pkgs.ffmpeg-headless
                 ]
               }
+            mkdir -p $out/share/applications
+            cat > $out/share/applications/${mainProgram}.desktop <<EOF
+            [Desktop Entry]
+            Type=Application
+            Name=${mainProgram}
+            Comment=Terminal music player for YouTube Music, SoundCloud and Bandcamp
+            Exec=$out/bin/${mainProgram} open-url %u
+            Terminal=false
+            NoDisplay=true
+            MimeType=x-scheme-handler/music-queue;
+            EOF
           '';
           passthru = { inherit unwrapped; };
           meta = unwrapped.meta;

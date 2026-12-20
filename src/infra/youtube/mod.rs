@@ -48,6 +48,7 @@ pub(crate) mod platform_mix;
 pub mod playlists;
 mod sample;
 pub mod site;
+pub mod site_client;
 mod site_search;
 mod track_art;
 mod types;

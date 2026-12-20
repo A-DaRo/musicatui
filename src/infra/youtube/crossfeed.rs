@@ -38,7 +38,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::Mutex;
 
-use super::cross::{confident_soundcloud_hit, confident_youtube_hit};
 use super::dispatch::build_source;
 use super::site::Site;
 use super::YouTubeSource;
@@ -296,30 +295,32 @@ impl Crossfeed {
       .and_then(|uri| Site::target_from_uri(uri).ok());
     let query = format!("{} {}", job.artist, job.title);
     let duration = (job.duration_ms > 0).then_some(job.duration_ms);
-    let track_id = match (job.to, known) {
-      (_, Some((_, target))) => target,
-      (Platform::SoundCloud, None) => {
-        let Ok(hits) = self.source.search_soundcloud(&query).await else {
+    let track_id = match known {
+      Some((_, target)) => target,
+      None => {
+        use super::site_client::{first_confident_match, SiteClient, SiteHandle};
+        use crate::core::cross_playlists::CandidateSite;
+        let site = match job.to {
+          Platform::SoundCloud => CandidateSite::SoundCloud,
+          Platform::YouTube => CandidateSite::YouTube,
+        };
+        let Ok(hits) = SiteHandle::new(&self.source, site).search(&query, 0).await else {
           return "search failed";
         };
-        let Some(hit) = confident_soundcloud_hit(&job.artist, &job.title, duration, &hits) else {
-          return "no match";
-        };
-        *delta = Some(hit.duration_ms.abs_diff(job.duration_ms));
-        match hit.id.as_deref() {
-          Some(id) if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) => id.to_string(),
-          _ => return "no track id",
-        }
-      }
-      (Platform::YouTube, None) => {
-        let Ok(hits) = self.source.music.search_songs(&query).await else {
-          return "search failed";
-        };
-        let Some(hit) = confident_youtube_hit(&job.artist, &job.title, duration, &hits) else {
+        let Some(hit) = first_confident_match(&job.artist, &job.title, duration, &hits) else {
           return "no match";
         };
         *delta = hit.duration_ms.map(|ms| ms.abs_diff(job.duration_ms));
-        hit.video_id.clone()
+        match (job.to, hit.id.as_deref()) {
+          (Platform::SoundCloud, Some(id))
+            if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) =>
+          {
+            id.to_string()
+          }
+          (Platform::SoundCloud, _) => return "no track id",
+          (Platform::YouTube, Some(id)) => id.to_string(),
+          (Platform::YouTube, None) => return "no track id",
+        }
       }
     };
     *target = Some(match (&job.copy, job.to) {

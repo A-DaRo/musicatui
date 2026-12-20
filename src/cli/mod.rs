@@ -9,7 +9,7 @@ mod plugin;
 mod status;
 
 #[cfg(feature = "youtube")]
-pub use self::cross::{cross_subcommand, run_cross};
+pub use self::cross::{cross_subcommand, handle_open_url_matches, open_url_subcommand, run_cross};
 pub use self::history::{handle_history_matches, history_subcommand};
 #[cfg(feature = "mcp-server")]
 pub use self::mcp::mcp_subcommand;

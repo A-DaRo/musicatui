@@ -10,6 +10,8 @@ pub mod dj;
 // leg lints this module in full.
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod history;
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod listenbrainz;
 #[cfg(feature = "mcp-server")]
 pub mod loopback;
 #[cfg(feature = "mcp-server")]
