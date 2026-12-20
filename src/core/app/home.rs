@@ -582,7 +582,7 @@ impl App {
       self.set_status_message(format!("No playlist named \"{name}\""), 4);
       return;
     };
-    let mut items = playlist_queue_items(list);
+    let items = playlist_queue_items(list);
     if items.is_empty() {
       self.set_status_message(format!("\"{name}\" has no playable tracks yet"), 4);
       return;
@@ -590,10 +590,10 @@ impl App {
     // Each entry plays its first copy (Bandcamp, then SoundCloud, then YouTube). With `s` the
     // tracks are dealt in a random order before the queue starts.
     if shuffle {
-      use rand::seq::SliceRandom;
-      items.shuffle(&mut rand::rng());
+      self.play_queue.start_shuffled_playlist(items);
+    } else {
+      self.play_queue.start_playlist(items);
     }
-    self.play_queue.start_playlist(items);
     // The play queue starts the playlist: its first track plays from the native queue, and each
     // track end takes the next one from the queue.
     self.set_status_message(format!("Playing {name}"), 3);
@@ -751,7 +751,7 @@ impl App {
       self.set_status_message(format!("\"{name}\" has no playable tracks from here on"), 4);
       return;
     }
-    self.play_queue.start_playlist(items);
+    // The playback starts the play queue once the entries' copies are looked up.
     self.dispatch(IoEvent::PlayCrossPlaylist(name, start, shuffle));
   }
 
@@ -1104,6 +1104,7 @@ mod tests {
     assert!(total_mix_items(&HomeMixes::default(), 0).is_empty());
   }
 
+  #[test]
   fn a_mix_pane_that_is_still_loading_shows_a_placeholder() {
     let rows = home_mix_rows(&HomeMixes::default());
     assert_eq!(rows.len(), 4);

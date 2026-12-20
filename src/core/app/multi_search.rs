@@ -838,6 +838,7 @@ mod tests {
     ));
   }
 
+  #[cfg(feature = "youtube")]
   fn bandcamp_track(slug: &str) -> TrackInfo {
     let page = format!("https://band.bandcamp.com/track/{slug}");
     TrackInfo {
@@ -851,6 +852,7 @@ mod tests {
     }
   }
 
+  #[cfg(feature = "youtube")]
   #[test]
   fn a_bandcamp_row_with_a_known_length_keeps_it_on_the_queue_entry() {
     let mut track = bandcamp_track("one");

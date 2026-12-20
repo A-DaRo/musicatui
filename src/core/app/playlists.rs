@@ -65,46 +65,6 @@ pub enum CreatePlaylistFocus {
 impl App {
   // The per-source sidebar lists, part of the Library display state.
 
-  pub(crate) fn local_playlists(&self) -> &Vec<PlaylistInfo> {
-    &self.local_playlists
-  }
-
-  #[cfg_attr(not(feature = "local-files"), allow(dead_code))]
-  pub(crate) fn local_playlists_mut(&mut self) -> &mut Vec<PlaylistInfo> {
-    self.display_revisions.bump(DisplayDomain::Library);
-    &mut self.local_playlists
-  }
-
-  pub(crate) fn subsonic_playlists(&self) -> &Vec<PlaylistInfo> {
-    &self.subsonic_playlists
-  }
-
-  #[cfg_attr(not(feature = "subsonic"), allow(dead_code))]
-  pub(crate) fn subsonic_playlists_mut(&mut self) -> &mut Vec<PlaylistInfo> {
-    self.display_revisions.bump(DisplayDomain::Library);
-    &mut self.subsonic_playlists
-  }
-
-  pub(crate) fn qobuz_playlists(&self) -> &Vec<PlaylistInfo> {
-    &self.qobuz_playlists
-  }
-
-  #[cfg_attr(not(feature = "qobuz"), allow(dead_code))]
-  pub(crate) fn qobuz_playlists_mut(&mut self) -> &mut Vec<PlaylistInfo> {
-    self.display_revisions.bump(DisplayDomain::Library);
-    &mut self.qobuz_playlists
-  }
-
-  pub(crate) fn radio_stations(&self) -> &Vec<TrackInfo> {
-    &self.radio_stations
-  }
-
-  #[cfg_attr(not(feature = "internet-radio"), allow(dead_code))]
-  pub(crate) fn radio_stations_mut(&mut self) -> &mut Vec<TrackInfo> {
-    self.display_revisions.bump(DisplayDomain::Library);
-    &mut self.radio_stations
-  }
-
   pub(crate) fn cross_playlists(&self) -> &[crate::core::cross_playlists::CrossPlaylistSummary] {
     &self.cross_playlists
   }
@@ -572,44 +532,14 @@ impl App {
     Some((playlist_id, playlist_name))
   }
 
-  /// The sidebar-selected playlist's id for the unfollow confirm; `None` on a
-  /// folder or pin row.
-  pub fn selected_sidebar_playlist_id(&self) -> Option<String> {
-    let selected_index = self.view.selected_playlist_index?;
-    // Row 0 is the "+ Add Playlist" entry; display items start at row 1.
-    let display_index = selected_index.checked_sub(1)?;
-    let index = match self.get_playlist_display_item_at(display_index)? {
-      PlaylistFolderItem::Playlist { index, .. } => *index,
-      // A folder row or the community pin is not an unfollowable playlist.
-      PlaylistFolderItem::Folder(_) | PlaylistFolderItem::CommunityPin => return None,
-    };
-    self
-      .all_playlists
-      .get(index)
-      .and_then(|playlist| playlist.id.clone())
-  }
-
   /// The highlighted sidebar playlist as a sync endpoint, for the active source.
   pub fn selected_sidebar_playlist_endpoint(&self) -> Option<crate::core::playlist_sync::Endpoint> {
     let index = self.view.selected_playlist_index?;
     let playlist = match self.active_source {
       // Bandcamp and SoundCloud have no playlists yet.
       Source::Bandcamp | Source::SoundCloud => return None,
-      Source::Spotify => {
-        let display_index = index.checked_sub(1)?;
-        match self.get_playlist_display_item_at(display_index)? {
-          PlaylistFolderItem::Playlist { index, .. } => self.all_playlists.get(*index)?,
-          PlaylistFolderItem::Folder(_) | PlaylistFolderItem::CommunityPin => return None,
-        }
-      }
       // The Qobuz sidebar also lists the favorites row and favorite albums.
-      Source::Qobuz => self
-        .qobuz_playlists
-        .get(index)
-        .filter(|playlist| playlist.uri.starts_with("qobuz:playlist:"))?,
-      Source::Subsonic => self.subsonic_playlists.get(index)?,
       Source::YouTube => self.youtube_playlists.get(index)?,
-      Source::Local | Source::Radio | Source::AppleMusic => return None,
     };
     Some(crate::core::playlist_sync::Endpoint {
       source: self.active_source,
@@ -690,36 +620,6 @@ pub fn playlist_track_info_matches_terms(track: &TrackInfo, terms: &[String]) ->
 mod tests {
   use super::*;
 
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn add_playing_track_stages_the_queued_track_not_the_suspended_one() {
-    use crate::core::app::test_support::*;
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.active_source = Source::YouTube;
-    app.youtube_playlists = vec![PlaylistInfo {
-      uri: "youtube:playlist:y1".to_string(),
-      ..playlist_info("y1", "Local List", "owner", false)
-    }];
-    app.current_playback_context = Some(playing_track_context(full_track(
-      "0000000000000000000001",
-      "Suspended",
-    )));
-    app.queue_now = Some(crate::infra::queue::QueueNowPlaying::Spotify {
-      track: queue_track(Some("spotify:track:queued"), "Queued"),
-    });
-
-    app.begin_add_playing_track_to_playlist_flow();
-
-    let pending = app
-      .pending_playlist_track_add
-      .as_ref()
-      .expect("staged for the picker");
-    assert_eq!(pending.track_id, "spotify:track:queued");
-    assert_eq!(pending.track_name, "Queued");
-    assert!(rx.try_recv().is_err());
-  }
-
   #[test]
   fn editable_playlists_include_owned_and_collaborative_only() {
     let (tx, _rx) = channel();
@@ -743,87 +643,6 @@ mod tests {
       .collect::<Vec<_>>();
 
     assert_eq!(editable_names, vec!["Owned", "Collaborative"]);
-  }
-
-  #[test]
-  fn begin_add_track_to_playlist_flow_requires_editable_playlist() {
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.user = Some(user_info("spotatui-owner"));
-    app.playlists = Some(Paged {
-      total: 1,
-      ..Default::default()
-    });
-    app.all_playlists = vec![playlist_info(
-      "37i9dQZF1DWZqd5JICZI0u",
-      "Followed",
-      "friend-owner",
-      false,
-    )];
-
-    app.begin_add_track_to_playlist_flow(
-      Some("0000000000000000000001".to_string()),
-      "Track".to_string(),
-    );
-
-    assert_eq!(
-      app.status_message.as_deref(),
-      Some("No editable playlists available")
-    );
-    assert!(app.pending_playlist_track_add.is_none());
-  }
-
-  /// A sidebar with the "+ Add Playlist" row, then one folder, then one
-  /// playlist row (both visible at the root level).
-  fn app_with_sidebar_playlist() -> App {
-    // Read-only resolvers: no channel needed, nothing dispatches.
-    let mut app = App::default();
-    app.user_config.behavior.pin_community_playlist = false;
-    app.all_playlists = vec![playlist_info(
-      "37i9dQZF1DXcBWIGoYBM5M",
-      "Owned",
-      "spotatui-owner",
-      false,
-    )];
-    app.playlist_folder_items = vec![
-      PlaylistFolderItem::Folder(PlaylistFolder {
-        generated_name: false,
-        name: "Mixes".to_string(),
-        current_id: 0,
-        target_id: 1,
-      }),
-      PlaylistFolderItem::Playlist {
-        index: 0,
-        current_id: 0,
-      },
-    ];
-    app
-  }
-
-  #[test]
-  fn selected_sidebar_playlist_id_resolves_the_row_below_add_playlist() {
-    let mut app = app_with_sidebar_playlist();
-    app.user = Some(user_info("spotatui-owner"));
-    // Row 0 is "+ Add Playlist", row 1 the folder, row 2 the playlist.
-    app.view.selected_playlist_index = Some(2);
-
-    assert_eq!(
-      app.selected_sidebar_playlist_id().as_deref(),
-      Some("37i9dQZF1DXcBWIGoYBM5M")
-    );
-  }
-
-  #[test]
-  fn selected_sidebar_playlist_id_skips_rows_that_are_not_playlists() {
-    let mut app = app_with_sidebar_playlist();
-    app.user = Some(user_info("spotatui-owner"));
-
-    app.view.selected_playlist_index = Some(0);
-    assert_eq!(app.selected_sidebar_playlist_id(), None, "+ Add Playlist");
-    app.view.selected_playlist_index = Some(1);
-    assert_eq!(app.selected_sidebar_playlist_id(), None, "a folder row");
-    app.view.selected_playlist_index = None;
-    assert_eq!(app.selected_sidebar_playlist_id(), None, "no selection");
   }
 
   #[test]

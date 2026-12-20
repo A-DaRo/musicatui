@@ -16,7 +16,7 @@ pub mod app;
 pub mod art;
 pub mod auth;
 pub mod banner;
-#[cfg_attr(not(any(feature = "tui", feature = "gui")), allow(dead_code))]
+#[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod changelog;
 #[cfg(feature = "art-decode")]
 pub mod cover_theme;
@@ -25,15 +25,13 @@ pub mod cover_theme;
 pub mod cross_playlists;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod driver;
+// Headless builds still serialize the full table, including terminal-only formatters.
+#[cfg_attr(not(feature = "tui"), allow(dead_code))]
+pub mod engine;
 pub mod first_run;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod format;
 pub mod geometry;
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
-pub mod gui_layout;
-// Headless builds still serialize the full table, including terminal-only formatters.
-#[cfg_attr(not(feature = "tui"), allow(dead_code))]
-pub mod engine;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod i18n;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
@@ -64,10 +62,6 @@ pub mod state;
 pub mod test_helpers;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod theme;
-#[cfg(feature = "gui")]
-pub mod update;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod user_config;
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
-pub mod visualizer_look;
 pub mod web_open;

@@ -121,6 +121,7 @@ mod find_tests {
     let (tx, _rx) = channel();
     let mut config = UserConfig::new();
     // A program that exits at once and successfully, so no browser opens.
+    config.behavior.web_open = crate::core::user_config::WebOpen::Custom;
     config.behavior.web_open_command = "true".into();
     let mut app = App::new(tx, config, None);
     app.open_player_find(PlayerFind {

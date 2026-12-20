@@ -12,7 +12,6 @@ use std::collections::BTreeMap;
 /// The serde derives on this enum, `SortOrder` and `SortContext` are the
 /// action-vocabulary wire shape: `Action::Sort` carries them directly.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum SortField {
   /// Original API order (no sorting applied)
   #[default]
@@ -136,7 +135,6 @@ impl SortOrder {
 
 /// Context that supports sorting
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum SortContext {
   /// Spotify playlists in the library sidebar
   SidebarPlaylists,
@@ -189,7 +187,6 @@ impl SortContext {
 
 /// The three orders for Spotify's playlists sidebar. Folder slots stay fixed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum SidebarPlaylistOrder {
   #[default]

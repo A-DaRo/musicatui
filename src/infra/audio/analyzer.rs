@@ -28,7 +28,7 @@ pub struct SpectrumData {
   /// visualizers trace.
   pub wave: Vec<f32>,
   /// How many capture frames came in so far: unchanged means no new audio.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub written: u64,
 }
 
@@ -38,7 +38,7 @@ const WAVE_SECONDS: f32 = 0.05;
 
 /// The newest samples of the capture as a mono mix from -1 to 1, oldest first,
 /// for a frontend that runs its own analysis.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+#[allow(dead_code)]
 pub struct RecentAudio {
   pub samples: Vec<f32>,
   pub sample_rate: u32,
@@ -165,7 +165,7 @@ impl AudioAnalyzer {
     self.spectrum.clone()
   }
 
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub fn recent(&self) -> RecentAudio {
     RecentAudio {
       samples: self.recent.iter().copied().collect(),
@@ -250,7 +250,7 @@ pub fn spectrum_for(analyzer: &SharedAnalyzer, desired_bars: usize) -> Option<Sp
 }
 
 /// The newest tenth of a second, without running cava.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+#[allow(dead_code)]
 pub fn recent_audio(analyzer: &SharedAnalyzer) -> Option<RecentAudio> {
   Some(analyzer.lock().ok()?.recent())
 }

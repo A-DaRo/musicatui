@@ -115,7 +115,7 @@ fn is_false(value: &bool) -> bool {
 }
 
 /// Which platform a candidate belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CandidateSite {
   Bandcamp,
   YouTube,

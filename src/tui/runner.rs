@@ -3,6 +3,7 @@ use crate::core::driver::{Driver, TickEnv};
 use crate::core::pane::Pane;
 use crate::core::user_config::UserConfig;
 use crate::infra::network::IoEvent;
+use crate::runtime::attach;
 use crate::tui::event::{self, Key};
 use crate::tui::handlers;
 use crate::tui::ui;
@@ -21,7 +22,7 @@ use std::{
   cmp::{max, min},
   io::stdout,
   sync::Arc,
-  time::Instant,
+  time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
 
@@ -56,8 +57,6 @@ fn opens_keys_page_on_ctrl_h(app: &App, active_block: ActiveBlock) -> bool {
     && app.save_overlay().is_none()
     && app.link_overlay().is_none()
     && app.plugin_popup.is_none()
-    && !app.soloist_offer_shows()
-    && app.soloist_pairing_device().is_none()
 }
 
 fn help_menu_captures_key_before_back(app: &App, key: Key) -> bool {
@@ -66,20 +65,6 @@ fn help_menu_captures_key_before_back(app: &App, key: Key) -> bool {
       || app.view.help_filter_editing
       || key == app.user_config.keys.search
       || (key == Key::Esc && !app.view.help_filter.is_empty()))
-}
-
-/// The DJ screen is a typing surface, exactly like `ActiveBlock::Input`, and the
-/// runner's back-key branch has to leave it alone for the same reason: the default
-/// back key is `q`, and both the prompt ("play me some Queen") and the picker's
-/// free-text model step ("qwen2.5-coder") need that character to be text. Without
-/// this the key never reaches `handle_app`, so the picker's "swallows everything"
-/// guarantee is void — the route pops out from under an open modal.
-///
-/// Leaving the screen still works: `ai_dj::handler` pops the stack on Esc once
-/// there is nothing left to abandon.
-#[cfg(feature = "ai-dj")]
-fn dj_captures_key_before_back(app: &App) -> bool {
-  app.get_current_route().active_block == ActiveBlock::AiDj
 }
 
 /// An open plugin popup or sort menu gets every key, the back key included.
@@ -125,10 +110,6 @@ fn key_reaches_handlers_before_back(app: &App, key: Key) -> bool {
     return true;
   }
   if modal_captures_key_before_back(app) {
-    return true;
-  }
-  #[cfg(feature = "ai-dj")]
-  if dj_captures_key_before_back(app) {
     return true;
   }
   if handlers::playlist_picker_captures_key(app, key) {
@@ -239,8 +220,6 @@ fn draw_frame(f: &mut ratatui::Frame<'_>, app: &mut App, active_block: ActiveBlo
     _ => ui::draw_main_layout(f, app),
   }
 
-  ui::draw_soloist_pairing(f, app);
-  ui::draw_soloist_offer(f, app);
   // Plugin popup overlays every screen.
   ui::draw_plugin_popup(f, app);
 
@@ -299,6 +278,14 @@ pub(crate) fn dispatch_key(key: Key, app: &mut App) -> bool {
   } else if current_active_block == ActiveBlock::ExitPrompt {
     match key {
       Key::Enter | Key::Char('y') | Key::Char('Y') => {
+        // The background player keeps playing with the screen detached; with nothing to play it
+        // quits as before.
+        if attach::detach_instead_of_quit(keeps_playing(app)) {
+          app.pop_navigation_stack();
+          app.set_status_message("Detached: playback continues", 4);
+          attach::detach_client();
+          return false;
+        }
         app.close_io_channel();
         return true;
       }
@@ -310,9 +297,6 @@ pub(crate) fn dispatch_key(key: Key, app: &mut App) -> bool {
       }
       _ => {}
     }
-  } else if app.soloist_offer_shows() || app.soloist_pairing_device().is_some() {
-    // A Soloist modal sits over every screen, an open input included.
-    handlers::handle_app(key, app);
   } else if current_active_block == ActiveBlock::Input {
     handlers::input_handler(key, app);
   } else if key_reaches_handlers_before_back(app, key) {
@@ -340,6 +324,26 @@ pub(crate) fn dispatch_key(key: Key, app: &mut App) -> bool {
   false
 }
 
+/// The tick of a UI that no one sees: the driver still runs, about once a second.
+const DETACHED_TICK_MILLISECONDS: u64 = 1000;
+
+/// How long a detached UI with nothing to play waits before it exits.
+const DETACHED_IDLE_EXIT: Duration = Duration::from_secs(30);
+
+/// Whether something plays, is paused or is queued: what keeps a detached UI running.
+pub(crate) fn keeps_playing(app: &App) -> bool {
+  app.active_decoded_source() || app.play_queue_has_next()
+}
+
+/// Whether a detached UI has had nothing to play for [`DETACHED_IDLE_EXIT`].
+async fn detached_idle_too_long(app: &Arc<Mutex<App>>, idle_since: &mut Option<Instant>) -> bool {
+  if keeps_playing(&*app.lock().await) {
+    *idle_since = None;
+    return false;
+  }
+  idle_since.get_or_insert_with(Instant::now).elapsed() >= DETACHED_IDLE_EXIT
+}
+
 /// The terminal state `start_ui` leaves for the exit path; fields drop in the order the old locals did.
 pub struct TerminalSession {
   _events: event::Events,
@@ -357,8 +361,6 @@ impl TerminalSession {
     if self.keyboard_enhancement_enabled {
       let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
     }
-    #[cfg(feature = "milkdrop")]
-    ui::milkdrop::clear(&mut stdout());
     ratatui::restore();
   }
 }
@@ -374,8 +376,6 @@ pub async fn start_ui(
   // `App` construction must not touch stdout.
   #[cfg(feature = "cover-art")]
   crate::tui::cover_art::init_renderer();
-  #[cfg(feature = "milkdrop")]
-  ui::milkdrop::probe_frame_files(&mut stdout());
   execute!(stdout(), EnableMouseCapture)?;
   let keyboard_enhancement_supported = supports_keyboard_enhancement().unwrap_or(false);
   let keyboard_enhancement_enabled = keyboard_enhancement_supported
@@ -391,6 +391,7 @@ pub async fn start_ui(
   if keyboard_enhancement_enabled {
     info!("enabled keyboard enhancement flags");
   }
+  attach::set_keyboard_enhancement(keyboard_enhancement_enabled);
   {
     let mut app = app.lock().await;
     // The startup screen lists the playlists file and the autoplay mixes at launch.
@@ -421,9 +422,23 @@ pub async fn start_ui(
   let mut pending_snapshot = None;
 
   let mut is_first_render = true;
+  // While the server runs with no client: since when nothing has played.
+  let mut idle_since: Option<Instant> = None;
 
   loop {
-    let title_update = {
+    // A client attached after the first sees a blank screen: draw all of it once.
+    if attach::take_redraw() {
+      // `resize` clears the screen and the back buffer without asking the terminal where its
+      // cursor is (`clear` asks, and a terminal that does not answer would end the UI).
+      let size = terminal.size()?;
+      terminal.resize(ratatui::layout::Rect::new(0, 0, size.width, size.height))?;
+    }
+    let attached = attach::attached();
+    let title_update = if !attached {
+      // No one sees the screen: skip the frame and tick slowly, the driver keeps playing.
+      events.set_tick_rate(DETACHED_TICK_MILLISECONDS);
+      None
+    } else {
       let mut app = app.lock().await;
 
       handlers::show_main_for_new_screen(&mut app, route_depth);
@@ -446,8 +461,6 @@ pub async fn start_ui(
 
       let frame = terminal.draw(|f| draw_frame(f, &mut app, active_block))?;
       // The MilkDrop image goes after ratatui's cells, over the cells it skipped.
-      #[cfg(feature = "milkdrop")]
-      ui::milkdrop::flush(frame.buffer, &mut stdout())?;
       if let (Some(inspector), Some(snapshot)) = (&inspector, pending_snapshot.take()) {
         let route = format!("{:?}/{:?}", app.get_current_route().id, active_block);
         inspector.write_frame(&snapshot, &route, frame.buffer);
@@ -497,13 +510,16 @@ pub async fn start_ui(
         }
       }
       event::Event::Tick(elapsed) => {
+        if attached {
+          // The idle time counts from the moment the last client left, not from startup.
+          idle_since = None;
+        } else if detached_idle_too_long(app, &mut idle_since).await {
+          log::info!("[ui] nothing plays and no client is attached; exiting");
+          app.lock().await.close_io_channel();
+          break;
+        }
         // The frontend owns the macOS main thread, so its run loop is pumped
         // here rather than by the driver.
-        #[cfg(all(feature = "macos-media", target_os = "macos"))]
-        {
-          use objc2_foundation::{NSDate, NSRunLoop};
-          NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.001));
-        }
 
         let mut app = app.lock().await;
         // The frame counter the equalizer and the spinner cycle on.
@@ -525,12 +541,6 @@ pub async fn start_ui(
             cover_art_full_image_support: cover_art_full_image_support(),
           },
         );
-        #[cfg(feature = "milkdrop")]
-        if app.view.milkdrop {
-          if let Some(audio) = driver.recent_audio() {
-            ui::milkdrop::feed(&audio);
-          }
-        }
       }
     }
 
@@ -863,36 +873,6 @@ mod tests {
     ));
   }
 
-  /// The default back key is `q`, and the DJ's free-text model step exists so an
-  /// Ollama user can type `qwen2.5-coder`. If the runner claims the key first, the
-  /// first character of that name closes the screen instead.
-  #[cfg(feature = "ai-dj")]
-  #[test]
-  fn the_back_key_types_into_the_dj_picker_instead_of_closing_the_screen() {
-    use crate::infra::dj::setup::{DjSetup, DjSetupStep};
-
-    let mut app = app();
-    app.push_navigation_stack(RouteId::AiDj, ActiveBlock::AiDj);
-    let mut setup = DjSetup::new(&app.user_config.behavior);
-    setup.step = DjSetupStep::Custom;
-    setup.custom.clear();
-    app.dj.setup = Some(setup);
-
-    assert_eq!(
-      app.user_config.keys.back,
-      Key::Char('q'),
-      "the default this test is about"
-    );
-    assert!(!dispatch_key(app.user_config.keys.back, &mut app));
-
-    assert_eq!(app.dj.setup.as_ref().unwrap().custom, "q");
-    assert_eq!(
-      app.get_current_route().id,
-      RouteId::AiDj,
-      "and the picker is still open on the screen it belongs to"
-    );
-  }
-
   /// The other half of the same rule: exempting the DJ must not exempt everything
   /// else. `q` on an ordinary screen still goes back.
   #[test]
@@ -958,20 +938,6 @@ mod tests {
     app.push_navigation_stack(RouteId::ExitPrompt, ActiveBlock::ExitPrompt);
 
     assert!(dispatch_key(Key::Char('y'), &mut app));
-  }
-
-  #[cfg(feature = "soloist")]
-  #[test]
-  fn the_back_key_closes_a_soloist_modal_over_an_input_instead_of_the_screen() {
-    let mut app = app();
-    app.push_navigation_stack(RouteId::Search, ActiveBlock::Input);
-    app.soloist_notice(crate::infra::soloist::Notice::NotPaired);
-    assert!(app.soloist_pairing_device().is_some());
-
-    assert!(!dispatch_key(app.user_config.keys.back, &mut app));
-
-    assert_eq!(app.soloist_pairing_device(), None);
-    assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
   }
 
   #[test]

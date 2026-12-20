@@ -730,14 +730,14 @@ mod tests {
         .iter()
         .map(|(master, mirror)| (master.to_string(), mirror.to_string()))
         .collect(),
-      ..Mirror::new(endpoint(Source::Qobuz, uri, "Mirror"))
+      ..Mirror::new(endpoint(Source::YouTube, uri, "Mirror"))
     }
   }
 
   fn link_at(id: &str, name: &str, master_uri: &str, mirrors: Vec<Mirror>) -> Link {
     Link {
       id: id.to_string(),
-      master: endpoint(Source::Spotify, master_uri, name),
+      master: endpoint(Source::SoundCloud, master_uri, name),
       mirrors,
     }
   }
@@ -784,7 +784,7 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let (app, _rx) = test_app();
     let master = "spotify:playlist:1";
-    let mirror = "qobuz:playlist:1";
+    let mirror = "youtube:playlist:1";
     let path = dir.path().join("playlist_sync.yml");
     let file = store::PlaylistSyncFile {
       version: 1,
@@ -845,7 +845,7 @@ mod tests {
         "aaa",
         "Road Trip",
         "spotify:playlist:1",
-        vec![mirror_at("qobuz:playlist:1", &[("m_gone", "x_old")])],
+        vec![mirror_at("youtube:playlist:1", &[("m_gone", "x_old")])],
       )],
     );
     let clients = fake_clients(vec![
@@ -854,7 +854,7 @@ mod tests {
         fake(vec![track("m1", "Alpha"), track("m2", "Beta")]),
       ),
       (
-        "qobuz:playlist:1",
+        "youtube:playlist:1",
         FakeClient {
           tracks: vec![track("foreign", "Theirs"), track("x_old", "Dropped")],
           hits: hits(vec![
@@ -868,7 +868,7 @@ mod tests {
 
     let report = run_all(&clients, &app, &path, None, false, true).await;
 
-    let mirror = &clients.by_uri["qobuz:playlist:1"];
+    let mirror = &clients.by_uri["youtube:playlist:1"];
     assert_eq!(mirror.added_keys(), vec![vec!["x1", "x2"]]);
     assert_eq!(mirror.removed_keys(), vec![vec!["x_old"]]);
     assert_eq!(
@@ -899,7 +899,7 @@ mod tests {
         "aaa",
         "Road Trip",
         "spotify:playlist:1",
-        vec![mirror_at("qobuz:playlist:1", &[])],
+        vec![mirror_at("youtube:playlist:1", &[])],
       )],
     );
     let clients = fake_clients(vec![
@@ -912,7 +912,7 @@ mod tests {
         ]),
       ),
       (
-        "qobuz:playlist:1",
+        "youtube:playlist:1",
         FakeClient {
           tracks: vec![track("x1", "First")],
           hits: hits(vec![
@@ -927,7 +927,7 @@ mod tests {
 
     let report = run_all(&clients, &app, &path, None, false, true).await;
 
-    let mirror = &clients.by_uri["qobuz:playlist:1"];
+    let mirror = &clients.by_uri["youtube:playlist:1"];
     assert_eq!(mirror.added_keys(), vec![vec!["x3", "x2"]]);
     assert!(mirror.removed_keys().is_empty());
     assert_eq!(report.added(), 2);
@@ -943,13 +943,13 @@ mod tests {
         "aaa",
         "Road Trip",
         "spotify:playlist:1",
-        vec![mirror_at("qobuz:playlist:1", &[])],
+        vec![mirror_at("youtube:playlist:1", &[])],
       )],
     );
     let clients = fake_clients(vec![
       ("spotify:playlist:1", fake(vec![track("m1", "Alpha")])),
       (
-        "qobuz:playlist:1",
+        "youtube:playlist:1",
         FakeClient {
           tracks: vec![track("x1", "Alpha")],
           hits: hits(vec![("m1", track("x1", "Alpha"))]),
@@ -961,7 +961,7 @@ mod tests {
     let first = run_all(&clients, &app, &path, None, false, true).await;
     let second = run_all(&clients, &app, &path, None, false, true).await;
 
-    let mirror = &clients.by_uri["qobuz:playlist:1"];
+    let mirror = &clients.by_uri["youtube:playlist:1"];
     assert!(mirror.added_keys().is_empty());
     assert!(mirror.searched_keys().is_empty());
     assert_eq!((first.added(), second.added()), (0, 0));
@@ -981,17 +981,17 @@ mod tests {
         "aaa",
         "Road Trip",
         "spotify:playlist:1",
-        vec![mirror_at("qobuz:playlist:1", &[("m1", "x1")])],
+        vec![mirror_at("youtube:playlist:1", &[("m1", "x1")])],
       )],
     );
     let clients = fake_clients(vec![
       ("spotify:playlist:1", fake(vec![track("m1", "Alpha")])),
-      ("qobuz:playlist:1", fake(Vec::new())),
+      ("youtube:playlist:1", fake(Vec::new())),
     ]);
 
     let report = run_all(&clients, &app, &path, None, false, true).await;
 
-    let mirror = &clients.by_uri["qobuz:playlist:1"];
+    let mirror = &clients.by_uri["youtube:playlist:1"];
     let rows = mirror.added_rows();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0][0].key, "x1");
@@ -1010,13 +1010,13 @@ mod tests {
         "aaa",
         "Road Trip",
         "spotify:playlist:1",
-        vec![mirror_at("qobuz:playlist:1", &[("m_old", "x1")])],
+        vec![mirror_at("youtube:playlist:1", &[("m_old", "x1")])],
       )],
     );
     let clients = fake_clients(vec![
       ("spotify:playlist:1", fake(vec![track("m_new", "Alpha")])),
       (
-        "qobuz:playlist:1",
+        "youtube:playlist:1",
         FakeClient {
           tracks: vec![track("x1", "Alpha")],
           hits: hits(vec![("m_new", track("x1", "Alpha"))]),
@@ -1027,7 +1027,7 @@ mod tests {
 
     let report = run_all(&clients, &app, &path, None, false, true).await;
 
-    let mirror = &clients.by_uri["qobuz:playlist:1"];
+    let mirror = &clients.by_uri["youtube:playlist:1"];
     assert!(mirror.added_keys().is_empty());
     assert!(mirror.removed_keys().is_empty());
     assert_eq!(
@@ -1047,7 +1047,7 @@ mod tests {
         "aaa",
         "Road Trip",
         "spotify:playlist:1",
-        vec![mirror_at("qobuz:playlist:1", &[("m_gone", "x_old")])],
+        vec![mirror_at("youtube:playlist:1", &[("m_gone", "x_old")])],
       )],
     );
     let clients = fake_clients(vec![
@@ -1056,7 +1056,7 @@ mod tests {
         fake(vec![track("m1", "Alpha"), track("m2", "Beta")]),
       ),
       (
-        "qobuz:playlist:1",
+        "youtube:playlist:1",
         FakeClient {
           tracks: vec![track("x_old", "Dropped")],
           hits: hits(vec![
@@ -1071,7 +1071,7 @@ mod tests {
 
     let report = run_all(&clients, &app, &path, None, true, true).await;
 
-    let mirror = &clients.by_uri["qobuz:playlist:1"];
+    let mirror = &clients.by_uri["youtube:playlist:1"];
     assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
     assert!(mirror.added_keys().is_empty());
     assert!(mirror.removed_keys().is_empty());
@@ -1093,22 +1093,22 @@ mod tests {
         "Road Trip",
         "spotify:playlist:1",
         vec![
-          mirror_at("qobuz:playlist:1", &[]),
-          mirror_at("qobuz:playlist:2", &[]),
+          mirror_at("youtube:playlist:1", &[]),
+          mirror_at("youtube:playlist:2", &[]),
         ],
       )],
     );
     let clients = fake_clients(vec![
       ("spotify:playlist:1", fake(vec![track("m1", "Alpha")])),
       (
-        "qobuz:playlist:1",
+        "youtube:playlist:1",
         FakeClient {
           hits: hits(vec![("m1", track("x1", "Alpha"))]),
           ..Default::default()
         },
       ),
       (
-        "qobuz:playlist:2",
+        "youtube:playlist:2",
         FakeClient {
           read_error: Some("the mirror said no".to_string()),
           ..Default::default()
@@ -1139,13 +1139,13 @@ mod tests {
           "aaa",
           "Road Trip",
           "spotify:playlist:1",
-          vec![mirror_at("qobuz:playlist:1", &[])],
+          vec![mirror_at("youtube:playlist:1", &[])],
         ),
         link_at(
           "bbb",
           "Dinner",
           "spotify:playlist:2",
-          vec![mirror_at("qobuz:playlist:2", &[])],
+          vec![mirror_at("youtube:playlist:2", &[])],
         ),
       ],
     );
@@ -1155,7 +1155,7 @@ mod tests {
         fake(vec![track("m0", "Zero"), track("m1", "Alpha")]),
       ),
       (
-        "qobuz:playlist:1",
+        "youtube:playlist:1",
         FakeClient {
           hits: hits(vec![("m0", track("x0", "Zero"))]),
           search_errors: [("m1".to_string(), "429 Too Many Requests".to_string())]
@@ -1166,7 +1166,7 @@ mod tests {
       ),
       ("spotify:playlist:2", fake(vec![track("m2", "Beta")])),
       (
-        "qobuz:playlist:2",
+        "youtube:playlist:2",
         FakeClient {
           hits: hits(vec![("m2", track("x2", "Beta"))]),
           ..Default::default()
@@ -1182,7 +1182,7 @@ mod tests {
       .as_deref()
       .is_some_and(|text| text.contains("429")));
     assert!(report.failed());
-    assert!(clients.by_uri["qobuz:playlist:2"].added_keys().is_empty());
+    assert!(clients.by_uri["youtube:playlist:2"].added_keys().is_empty());
     let mirror = saved_mirror(&path, 0, 0);
     assert!(mirror.matches.is_empty());
     assert_eq!(
@@ -1201,7 +1201,7 @@ mod tests {
         "aaa",
         "Road Trip",
         "spotify:playlist:1",
-        vec![mirror_at("qobuz:playlist:1", &[])],
+        vec![mirror_at("youtube:playlist:1", &[])],
       )],
     );
     let clients = fake_clients(vec![
@@ -1210,7 +1210,7 @@ mod tests {
         fake(vec![track("m1", "Alpha"), track("m2", "Beta")]),
       ),
       (
-        "qobuz:playlist:1",
+        "youtube:playlist:1",
         FakeClient {
           tracks: vec![track("x1", "Alpha")],
           hits: hits(vec![("m2", track("x2", "Beta"))]),
@@ -1221,7 +1221,7 @@ mod tests {
 
     let report = run_all(&clients, &app, &path, None, false, true).await;
 
-    let mirror = &clients.by_uri["qobuz:playlist:1"];
+    let mirror = &clients.by_uri["youtube:playlist:1"];
     assert_eq!(mirror.searched_keys(), vec!["m2"]);
     assert_eq!(mirror.added_keys(), vec![vec!["x2"]]);
     assert_eq!(report.added(), 1);
@@ -1244,7 +1244,7 @@ mod tests {
         "aaa",
         "Road Trip",
         "spotify:playlist:1",
-        vec![mirror_at("qobuz:playlist:1", &[])],
+        vec![mirror_at("youtube:playlist:1", &[])],
       )],
     );
     let master: Vec<SyncTrack> = (1..=25)
@@ -1261,7 +1261,7 @@ mod tests {
     let clients = fake_clients(vec![
       ("spotify:playlist:1", fake(master)),
       (
-        "qobuz:playlist:1",
+        "youtube:playlist:1",
         FakeClient {
           hits: found.into_iter().collect(),
           fail_add_from: Some(2),
@@ -1272,7 +1272,7 @@ mod tests {
 
     let report = run_all(&clients, &app, &path, None, false, true).await;
 
-    let mirror = &clients.by_uri["qobuz:playlist:1"];
+    let mirror = &clients.by_uri["youtube:playlist:1"];
     assert_eq!(mirror.added_keys().len(), 1);
     assert_eq!(report.links[0].added, 10);
     assert!(report.failed());
@@ -1291,7 +1291,7 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let (app, _rx) = test_app();
     let master = "spotify:playlist:1";
-    let mirror = "qobuz:playlist:1";
+    let mirror = "youtube:playlist:1";
     let path = seeded_store(
       &dir,
       vec![link_at(
@@ -1334,7 +1334,7 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let (app, _rx) = test_app();
     let master_uri = "spotify:playlist:1";
-    let mirror_uri = "qobuz:playlist:1";
+    let mirror_uri = "youtube:playlist:1";
     let mut mirror = mirror_at(mirror_uri, &[]);
     mirror.pending_matches.insert("m1".into(), "x1".into());
     let path = seeded_store(
@@ -1360,7 +1360,7 @@ mod tests {
   async fn a_startup_run_keeps_a_no_candidate_verdict_and_a_manual_run_searches_again() {
     let dir = tempfile::tempdir().unwrap();
     let (app, _rx) = test_app();
-    let mut mirror = mirror_at("qobuz:playlist:1", &[]);
+    let mut mirror = mirror_at("youtube:playlist:1", &[]);
     mirror.finish_run(
       vec![Unmatched::new(
         &track("m1", "Alpha"),
@@ -1380,7 +1380,7 @@ mod tests {
     let clients = fake_clients(vec![
       ("spotify:playlist:1", fake(vec![track("m1", "Alpha")])),
       (
-        "qobuz:playlist:1",
+        "youtube:playlist:1",
         FakeClient {
           hits: hits(vec![("m1", track("x1", "Alpha"))]),
           ..Default::default()
@@ -1389,7 +1389,7 @@ mod tests {
     ]);
 
     let startup = run_all(&clients, &app, &path, None, false, false).await;
-    let mirror = &clients.by_uri["qobuz:playlist:1"];
+    let mirror = &clients.by_uri["youtube:playlist:1"];
     assert!(mirror.searched_keys().is_empty());
     assert!(mirror.added_keys().is_empty());
     assert_eq!(startup.unmatched(), 1);
@@ -1412,7 +1412,7 @@ mod tests {
         "aaa",
         "Road Trip",
         "spotify:playlist:1",
-        vec![mirror_at("qobuz:playlist:1", &[])],
+        vec![mirror_at("youtube:playlist:1", &[])],
       )],
     );
     let master: Vec<SyncTrack> = (1..=25)
@@ -1429,7 +1429,7 @@ mod tests {
     let clients = fake_clients(vec![
       ("spotify:playlist:1", fake(master)),
       (
-        "qobuz:playlist:1",
+        "youtube:playlist:1",
         FakeClient {
           hits: found.into_iter().collect(),
           search_errors: [("m22".to_string(), "429 Too Many Requests".to_string())]
@@ -1442,7 +1442,7 @@ mod tests {
 
     let report = run_all(&clients, &app, &path, None, false, true).await;
 
-    let mirror = &clients.by_uri["qobuz:playlist:1"];
+    let mirror = &clients.by_uri["youtube:playlist:1"];
     let batches: Vec<usize> = mirror.added_keys().iter().map(Vec::len).collect();
     assert_eq!(batches, vec![10, 10]);
     assert_eq!(mirror.added_keys()[1][0], "x11");
@@ -1466,7 +1466,7 @@ mod tests {
           "aaa",
           "Road Trip",
           "spotify:playlist:1",
-          vec![mirror_at("qobuz:playlist:1", &[])],
+          vec![mirror_at("youtube:playlist:1", &[])],
         ),
         link_at("bbb", "Dinner", "spotify:playlist:2", Vec::new()),
       ],
@@ -1478,7 +1478,7 @@ mod tests {
     meanwhile.remove_link("bbb");
     meanwhile.links[0]
       .mirrors
-      .push(mirror_at("qobuz:playlist:9", &[]));
+      .push(mirror_at("youtube:playlist:9", &[]));
     store::save(&path, &meanwhile).unwrap();
 
     let links = save_synced_link(&path, synced).unwrap();
@@ -1494,7 +1494,7 @@ mod tests {
     );
     assert_eq!(
       saved_mirror(&path, 0, 1).endpoint.playlist_uri,
-      "qobuz:playlist:9"
+      "youtube:playlist:9"
     );
 
     let gone = link_at("bbb", "Dinner", "spotify:playlist:2", Vec::new());
@@ -1508,10 +1508,10 @@ mod tests {
     let mut orphan = link_at(
       "aaa",
       "Orphan",
-      "qobuz:playlist:missing",
-      vec![mirror_at("qobuz:playlist:3", &[])],
+      "youtube:playlist:missing",
+      vec![mirror_at("youtube:playlist:3", &[])],
     );
-    orphan.master.source = Source::Qobuz;
+    orphan.master.source = Source::YouTube;
     let path = seeded_store(
       &dir,
       vec![
@@ -1521,8 +1521,8 @@ mod tests {
           "Road Trip",
           "spotify:playlist:2",
           vec![
-            mirror_at("qobuz:playlist:2", &[]),
-            mirror_at("qobuz:playlist:3", &[]),
+            mirror_at("youtube:playlist:2", &[]),
+            mirror_at("youtube:playlist:3", &[]),
           ],
         ),
       ],
@@ -1530,14 +1530,14 @@ mod tests {
     let clients = fake_clients(vec![
       ("spotify:playlist:2", fake(vec![track("m1", "Alpha")])),
       (
-        "qobuz:playlist:2",
+        "youtube:playlist:2",
         FakeClient {
           read_error: Some("error sending request for url (https://mirror.example)".to_string()),
           ..Default::default()
         },
       ),
       (
-        "qobuz:playlist:3",
+        "youtube:playlist:3",
         FakeClient {
           hits: hits(vec![("m1", track("x1", "Alpha"))]),
           ..Default::default()
@@ -1571,21 +1571,21 @@ mod tests {
           "aaa",
           "Road Trip",
           "spotify:playlist:1",
-          vec![mirror_at("qobuz:playlist:1", &[])],
+          vec![mirror_at("youtube:playlist:1", &[])],
         ),
         link_at(
           "bbb",
           "Dinner",
           "spotify:playlist:2",
-          vec![mirror_at("qobuz:playlist:2", &[])],
+          vec![mirror_at("youtube:playlist:2", &[])],
         ),
       ],
     );
     let clients = fake_clients(vec![
       ("spotify:playlist:1", fake(Vec::new())),
-      ("qobuz:playlist:1", fake(Vec::new())),
+      ("youtube:playlist:1", fake(Vec::new())),
       ("spotify:playlist:2", fake(Vec::new())),
-      ("qobuz:playlist:2", fake(Vec::new())),
+      ("youtube:playlist:2", fake(Vec::new())),
     ]);
 
     let by_name = run_all(&clients, &app, &path, Some("  road TRIP "), false, true).await;
@@ -1639,7 +1639,7 @@ mod tests {
         "aaa",
         "Road Trip",
         "spotify:playlist:1",
-        vec![mirror_at("qobuz:playlist:1", &[])],
+        vec![mirror_at("youtube:playlist:1", &[])],
       )],
     );
     let clients = fake_clients(vec![
@@ -1652,7 +1652,7 @@ mod tests {
         },
       ),
       (
-        "qobuz:playlist:1",
+        "youtube:playlist:1",
         FakeClient {
           search_errors: [("m2".to_string(), "boom".to_string())]
             .into_iter()
@@ -1664,7 +1664,7 @@ mod tests {
 
     let report = run_all(&clients, &app, &path, None, false, true).await;
 
-    let mirror = &clients.by_uri["qobuz:playlist:1"];
+    let mirror = &clients.by_uri["youtube:playlist:1"];
     assert_eq!(mirror.searched_keys(), vec!["m1", "m2"]);
     let saved = saved_mirror(&path, 0, 0);
     let reasons: Vec<UnmatchReason> = saved
@@ -1694,8 +1694,8 @@ mod tests {
       &clients,
       &app,
       &path,
-      endpoint(Source::Spotify, "spotify:playlist:1", "Road Trip"),
-      Source::Qobuz,
+      endpoint(Source::SoundCloud, "spotify:playlist:1", "Road Trip"),
+      Source::YouTube,
     )
     .await
     .unwrap();
@@ -1709,7 +1709,7 @@ mod tests {
     assert_eq!(file.links[0].master.playlist_uri, "spotify:playlist:1");
     assert_eq!(
       file.links[0].mirrors[0].endpoint,
-      endpoint(Source::Qobuz, "fake:playlist:1", "Road Trip")
+      endpoint(Source::YouTube, "fake:playlist:1", "Road Trip")
     );
     assert_eq!(app.lock().await.playlist_sync_links().len(), 1);
   }
@@ -1731,8 +1731,8 @@ mod tests {
       &clients,
       &app,
       &path,
-      endpoint(Source::Spotify, "spotify:playlist:1", "Road Trip"),
-      Source::Qobuz,
+      endpoint(Source::SoundCloud, "spotify:playlist:1", "Road Trip"),
+      Source::YouTube,
     )
     .await
     .unwrap();
@@ -1752,12 +1752,12 @@ mod tests {
     let (app, _rx) = test_app();
     let path = seeded_store(&dir, Vec::new());
     let clients = fake_clients(vec![("", FakeClient::default())]);
-    let master = endpoint(Source::Spotify, "spotify:playlist:1", "Road Trip");
+    let master = endpoint(Source::SoundCloud, "spotify:playlist:1", "Road Trip");
 
-    let (first, _) = link_mirror(&clients, &app, &path, master.clone(), Source::Qobuz)
+    let (first, _) = link_mirror(&clients, &app, &path, master.clone(), Source::YouTube)
       .await
       .unwrap();
-    let (second, _) = link_mirror(&clients, &app, &path, master, Source::Subsonic)
+    let (second, _) = link_mirror(&clients, &app, &path, master, Source::SoundCloud)
       .await
       .unwrap();
 

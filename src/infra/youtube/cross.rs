@@ -23,12 +23,13 @@ use super::music::{MusicSearch, MusicTrack};
 use super::site::Site;
 use super::site_search::SiteHit;
 use super::uri_for_video_id;
-use crate::core::app::App;
+use crate::core::app::{entry_queue_item, App};
 use crate::core::cross_playlists::resolver;
 use crate::core::cross_playlists::store;
 use crate::core::cross_playlists::{
   candidate_site_for_uri, is_confident_match, Candidate, CandidateSite, CrossEntry, CrossFile,
 };
+use crate::core::engine::QueueItem;
 use crate::core::plugin_api::TrackInfo;
 
 /// A queue item for `uri`, with the metadata the queue and history show.
@@ -321,10 +322,13 @@ pub(crate) async fn load_summaries(app: &Arc<Mutex<App>>) {
   app.lock().await.set_cross_playlists(summaries);
 }
 
-/// Play cross-playlist `name` from entry `start` (0-based): every entry from
-/// there on is resolved to its first playable copy (looking up missing copies),
-/// the native queue is replaced by them, and the first one starts. With
-/// `shuffle`, those entries are dealt in a random order instead of file order.
+/// How many entries without a playable copy are looked up at the same time when a playlist starts.
+const ENTRY_LOOKUPS_AT_ONCE: usize = 6;
+
+/// Play cross-playlist `name` from entry `start` (0-based): every entry from there on is
+/// resolved to its first playable copy (looking up the copies of entries that have none), and
+/// the play queue starts them, so its mode decides what plays between them. With `shuffle`,
+/// the entries are dealt in a random order instead of file order.
 pub(crate) async fn play_cross_playlist(
   app: &Arc<Mutex<App>>,
   name: &str,
@@ -341,8 +345,25 @@ pub(crate) async fn play_cross_playlist(
   let mut tracks = Vec::new();
   let mut without_copy = 0usize;
   let mut found_all = Vec::new();
-  for mut entry in playlist.entries.iter().skip(start).cloned() {
-    let found = complete_entry(app, &mut entry).await;
+  let mut completed = Vec::new();
+  // Only entries with no playable copy are looked up, several at a time, so a playlist starts
+  // without a search per entry. The order of the entries is kept.
+  let looked_up: Vec<(CrossEntry, Vec<(CandidateSite, Candidate)>)> = {
+    use futures::StreamExt;
+    futures::stream::iter(playlist.entries.iter().skip(start).cloned())
+      .map(|mut entry| async move {
+        let found = if resolver::play_order(&entry).is_empty() {
+          complete_entry(app, &mut entry).await
+        } else {
+          Vec::new()
+        };
+        (entry, found)
+      })
+      .buffered(ENTRY_LOOKUPS_AT_ONCE)
+      .collect()
+      .await
+  };
+  for (entry, found) in looked_up {
     if !found.is_empty() {
       found_all.push((entry.artist.clone(), entry.title.clone(), found));
     }
@@ -350,35 +371,42 @@ pub(crate) async fn play_cross_playlist(
       Some(planned) => tracks.push(entry_track(&entry, planned.uri)),
       None => without_copy += 1,
     }
+    completed.push(entry);
   }
   write_back(name.to_string(), found_all).await;
-  if shuffle {
-    use rand::seq::SliceRandom;
-    tracks.shuffle(&mut rand::rng());
-  }
-  let Some(first) = tracks.first().and_then(|t| t.uri.clone()) else {
+  let items: Vec<QueueItem> = completed
+    .iter()
+    .filter_map(|entry| entry_queue_item(name, entry))
+    .collect();
+  if items.is_empty() {
     return set_status(
       app,
       format!("Cross playlist \"{name}\" has no playable entries from here on"),
     )
     .await;
-  };
-  let count = tracks.len();
+  }
+  let count = items.len();
   let entry_uris: Vec<String> = tracks
     .iter()
     .filter_map(|track| track.uri.clone())
     .collect();
-  let mut guard = app.lock().await;
-  guard.clear_native_queue();
-  for track in tracks {
-    guard.add_track_to_native_queue(track);
+  {
+    // The play queue plays the playlist one track at a time, so its mode decides what comes
+    // between the tracks: suggestions in partial mode, nothing in zero mode.
+    let mut guard = app.lock().await;
+    if shuffle {
+      guard.play_queue_mut().start_shuffled_playlist(items);
+    } else {
+      guard.play_queue_mut().start_playlist(items);
+    }
+    guard.set_cross_playlist(Some((name.to_string(), entry_uris)));
   }
-  guard.set_cross_playlist(Some((name.to_string(), entry_uris)));
-  guard.play_queue_item(&first, 0);
-  guard.set_status_message(
+  super::mix::start_home_mix(app, false).await;
+  set_status(
+    app,
     format!("Playing \"{name}\": {count} tracks, {without_copy} without a copy"),
-    6,
-  );
+  )
+  .await;
 }
 
 /// Looks up the copies that an entry saved through the Save overlay lacks, and writes the ones

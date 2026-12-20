@@ -1,7 +1,6 @@
 //! Sidebar labels and messages shared by frontends.
 
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct SidebarStrings {
   pub library: &'static str,
   pub discover: &'static str,
@@ -143,13 +142,7 @@ impl SidebarStrings {
   pub fn source_label(&self, source: crate::core::source::Source) -> &'static str {
     use crate::core::source::Source;
     match source {
-      Source::Spotify => self.spotify,
-      Source::Local => self.local_files,
-      Source::Subsonic => self.subsonic,
-      Source::Radio => self.internet_radio,
       Source::YouTube => self.youtube,
-      Source::Qobuz => self.qobuz,
-      Source::AppleMusic => self.apple_music,
       Source::Bandcamp => self.bandcamp,
       Source::SoundCloud => self.soundcloud,
     }

@@ -93,13 +93,10 @@ pub fn content_active_block_for_route(route_id: &RouteId) -> Option<ActiveBlock>
     RouteId::AlbumList => Some(ActiveBlock::AlbumList),
     RouteId::PodcastEpisodes => Some(ActiveBlock::EpisodeTable),
     RouteId::Discover => Some(ActiveBlock::Discover),
-    RouteId::LocalBrowser => Some(ActiveBlock::LocalBrowser),
     RouteId::Stats => Some(ActiveBlock::Stats),
     RouteId::PlaylistSync => Some(ActiveBlock::PlaylistSync),
     // Without this the right-arrow from the sidebar silently does nothing: the
     // match has a `_ => None` fallthrough, so it compiles either way.
-    #[cfg(feature = "ai-dj")]
-    RouteId::AiDj => Some(ActiveBlock::AiDj),
     RouteId::Artists => Some(ActiveBlock::Artists),
     RouteId::RecentlyPlayed => Some(ActiveBlock::RecentlyPlayed),
     RouteId::Search => Some(ActiveBlock::SearchResultBlock),
@@ -190,8 +187,7 @@ pub fn block_borders_playbar(block: ActiveBlock, config: &UserConfig) -> bool {
     | ActiveBlock::RecentlyPlayed
     | ActiveBlock::TrackTable
     | ActiveBlock::Stats
-    | ActiveBlock::PlaylistSync
-    | ActiveBlock::LocalBrowser => true,
+    | ActiveBlock::PlaylistSync => true,
     _ => false,
   }
 }
@@ -272,14 +268,6 @@ mod tests {
   }
 
   #[test]
-  fn the_local_files_route_focuses_its_block_from_the_sidebar() {
-    assert_eq!(
-      content_active_block_for_route(&RouteId::LocalBrowser),
-      Some(ActiveBlock::LocalBrowser)
-    );
-  }
-
-  #[test]
   fn test_on_down_press_handler() {
     let data = vec!["Choice 1", "Choice 2", "Choice 3"];
 
@@ -345,7 +333,7 @@ mod tests {
     assert_eq!(app.get_current_route().hovered_block, ActiveBlock::Library);
 
     // Local: the Library list keeps its free rows, so it stays the top block.
-    app.active_source = Source::Local;
+    app.active_source = Source::YouTube;
     app.set_current_route_state(Some(ActiveBlock::TrackTable), Some(ActiveBlock::TrackTable));
     focus_sidebar(&mut app);
     assert_eq!(app.get_current_route().hovered_block, ActiveBlock::Library);

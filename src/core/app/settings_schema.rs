@@ -62,7 +62,7 @@ pub enum SettingValue {
   /// A value cycling through a fixed list of options: (current, all options).
   Cycle(String, &'static [&'static str]),
   /// A password: shown masked, edited from empty.
-  #[cfg_attr(not(feature = "subsonic"), allow(dead_code))]
+  #[allow(dead_code)]
   Secret(String),
 }
 
@@ -123,67 +123,10 @@ pub(crate) fn setting_requirement(id: &str) -> Requirement {
     | "keys.listening_party"
     | "keys.copy_song_url"
     | "keys.copy_album_url" => Requirement::SpotifySession,
-    // The like key favorites the station under Radio.
-    "keys.like_track" => Requirement::AnyOf(&[
-      Requirement::Capability(Capability::Like),
-      Requirement::Source(Source::Radio),
-    ]),
+    "keys.like_track" => Requirement::Capability(Capability::Like),
     "keys.search" => Requirement::Capability(Capability::Search),
-    "keys.pin_playlist" => Requirement::BrowseSource(Source::Spotify),
+    "keys.pin_playlist" => Requirement::SpotifySession,
     _ => Requirement::None,
-  }
-}
-
-/// The one button a settings row can carry, beside its value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SettingButton {
-  DownloadSoloist,
-  GetSoloistKey,
-}
-
-pub(crate) fn setting_button(id: &str) -> Option<SettingButton> {
-  match id {
-    "behavior.soloist_path" if cfg!(feature = "soloist") => Some(SettingButton::DownloadSoloist),
-    "behavior.soloist_api_key" if cfg!(feature = "soloist") => Some(SettingButton::GetSoloistKey),
-    _ => None,
-  }
-}
-
-impl App {
-  /// A row's button label, and whether its work runs (the button is then off).
-  pub(crate) fn setting_button_label(&self, id: &str) -> Option<(&'static str, bool)> {
-    let strings = &self.strings().settings;
-    setting_button(id).map(|button| match button {
-      SettingButton::DownloadSoloist if self.soloist_download_runs() => {
-        (strings.soloist_downloading_button, true)
-      }
-      SettingButton::DownloadSoloist => (strings.soloist_download_button, false),
-      SettingButton::GetSoloistKey => (strings.soloist_get_key_button, false),
-    })
-  }
-
-  pub(crate) fn press_setting_button(&mut self, id: &str) {
-    match setting_button(id) {
-      Some(SettingButton::DownloadSoloist) => {
-        #[cfg(feature = "soloist")]
-        self.download_soloist();
-      }
-      Some(SettingButton::GetSoloistKey) => {
-        self.open_external_url("https://developer.spotify.com/dashboard/soloist");
-      }
-      None => {}
-    }
-  }
-
-  fn soloist_download_runs(&self) -> bool {
-    #[cfg(feature = "soloist")]
-    {
-      self.soloist_downloading
-    }
-    #[cfg(not(feature = "soloist"))]
-    {
-      false
-    }
   }
 }
 
@@ -328,77 +271,31 @@ impl App {
         value: SettingValue::Number(self.user_config.behavior.status_message_ttl_percent as i64),
       },
       SettingItem {
+        id: "behavior.web_open".to_string(),
+        name: strings.behavior_web_open_name.to_string(),
+        description: strings.behavior_web_open_description.to_string(),
+        value: SettingValue::Cycle(
+          self.user_config.behavior.web_open.name().to_string(),
+          crate::core::user_config::WebOpen::options(),
+        ),
+      },
+      SettingItem {
+        id: "behavior.web_open_profile".to_string(),
+        name: strings.behavior_web_open_profile_name.to_string(),
+        description: strings.behavior_web_open_profile_description.to_string(),
+        value: SettingValue::String(self.user_config.behavior.web_open_profile.clone()),
+      },
+      SettingItem {
+        id: "behavior.web_open_browser".to_string(),
+        name: strings.behavior_web_open_browser_name.to_string(),
+        description: strings.behavior_web_open_browser_description.to_string(),
+        value: SettingValue::String(self.user_config.behavior.web_open_browser.clone()),
+      },
+      SettingItem {
         id: "behavior.web_open_command".to_string(),
         name: strings.behavior_web_open_command_name.to_string(),
         description: strings.behavior_web_open_command_description.to_string(),
         value: SettingValue::String(self.user_config.behavior.web_open_command.clone()),
-      },
-      #[cfg(feature = "qobuz")]
-      SettingItem {
-        id: "behavior.qobuz_quality".to_string(),
-        name: strings.behavior_qobuz_quality_name.to_string(),
-        description: strings.behavior_qobuz_quality_description.to_string(),
-        value: SettingValue::Cycle(
-          crate::core::user_config::qobuz_quality_label(self.user_config.behavior.qobuz_quality)
-            .to_string(),
-          crate::core::user_config::QOBUZ_QUALITY_LABELS,
-        ),
-      },
-      #[cfg(feature = "subsonic")]
-      SettingItem {
-        id: "behavior.subsonic_url".to_string(),
-        name: strings.behavior_subsonic_url_name.to_string(),
-        description: strings.behavior_subsonic_url_description.to_string(),
-        value: SettingValue::String(
-          self
-            .user_config
-            .behavior
-            .subsonic_url
-            .clone()
-            .unwrap_or_default(),
-        ),
-      },
-      #[cfg(feature = "subsonic")]
-      SettingItem {
-        id: "behavior.subsonic_username".to_string(),
-        name: strings.behavior_subsonic_username_name.to_string(),
-        description: strings.behavior_subsonic_username_description.to_string(),
-        value: SettingValue::String(
-          self
-            .user_config
-            .behavior
-            .subsonic_username
-            .clone()
-            .unwrap_or_default(),
-        ),
-      },
-      #[cfg(feature = "subsonic")]
-      SettingItem {
-        id: "behavior.subsonic_password".to_string(),
-        name: strings.behavior_subsonic_password_name.to_string(),
-        description: strings.behavior_subsonic_password_description.to_string(),
-        value: SettingValue::Secret(
-          self
-            .user_config
-            .behavior
-            .subsonic_password
-            .clone()
-            .unwrap_or_default(),
-        ),
-      },
-      #[cfg(feature = "local-files")]
-      SettingItem {
-        id: "behavior.local_music_path".to_string(),
-        name: strings.behavior_local_music_path_name.to_string(),
-        description: strings.behavior_local_music_path_description.to_string(),
-        value: SettingValue::String(
-          self
-            .user_config
-            .behavior
-            .local_music_path
-            .clone()
-            .unwrap_or_default(),
-        ),
       },
       #[cfg(feature = "youtube")]
       SettingItem {
@@ -413,6 +310,22 @@ impl App {
             .clone()
             .unwrap_or_default(),
         ),
+      },
+      #[cfg(feature = "youtube")]
+      SettingItem {
+        id: "behavior.credential_command".to_string(),
+        name: strings.behavior_credential_command_name.to_string(),
+        description: strings.behavior_credential_command_description.to_string(),
+        value: SettingValue::String(self.user_config.behavior.credential_command.clone()),
+      },
+      #[cfg(feature = "youtube")]
+      SettingItem {
+        id: "behavior.cookies_from_browser".to_string(),
+        name: strings.behavior_cookies_from_browser_name.to_string(),
+        description: strings
+          .behavior_cookies_from_browser_description
+          .to_string(),
+        value: SettingValue::String(self.user_config.behavior.cookies_from_browser.clone()),
       },
       SettingItem {
         id: "behavior.offline_dir".to_string(),
@@ -523,65 +436,6 @@ impl App {
           .to_string(),
         value: SettingValue::Bool(self.user_config.behavior.volume_follows_system),
       },
-      #[cfg(feature = "streaming")]
-      SettingItem {
-        id: "behavior.enable_streaming".to_string(),
-        name: strings.behavior_enable_streaming_name.to_string(),
-        description: strings.behavior_enable_streaming_description.to_string(),
-        value: SettingValue::Bool(self.user_config.behavior.enable_streaming),
-      },
-      #[cfg(feature = "streaming")]
-      SettingItem {
-        id: "behavior.streaming_device_name".to_string(),
-        name: strings.behavior_streaming_device_name_name.to_string(),
-        description: strings
-          .behavior_streaming_device_name_description
-          .to_string(),
-        value: SettingValue::String(self.user_config.behavior.streaming_device_name.clone()),
-      },
-      #[cfg(feature = "streaming")]
-      SettingItem {
-        id: "behavior.streaming_bitrate".to_string(),
-        name: strings.behavior_streaming_bitrate_name.to_string(),
-        description: strings.behavior_streaming_bitrate_description.to_string(),
-        value: SettingValue::Cycle(
-          self.user_config.behavior.streaming_bitrate.to_string(),
-          crate::core::user_config::STREAMING_BITRATES,
-        ),
-      },
-      #[cfg(feature = "streaming")]
-      SettingItem {
-        id: "behavior.streaming_audio_cache".to_string(),
-        name: strings.behavior_streaming_audio_cache_name.to_string(),
-        description: strings
-          .behavior_streaming_audio_cache_description
-          .to_string(),
-        value: SettingValue::Bool(self.user_config.behavior.streaming_audio_cache),
-      },
-      #[cfg(feature = "streaming")]
-      SettingItem {
-        id: "behavior.streaming_audio_cache_limit".to_string(),
-        name: strings
-          .behavior_streaming_audio_cache_limit_name
-          .to_string(),
-        description: strings
-          .behavior_streaming_audio_cache_limit_description
-          .to_string(),
-        value: SettingValue::String(
-          self
-            .user_config
-            .behavior
-            .streaming_audio_cache_limit
-            .clone(),
-        ),
-      },
-      #[cfg(feature = "streaming")]
-      SettingItem {
-        id: "behavior.streaming_autoplay".to_string(),
-        name: strings.behavior_streaming_autoplay_name.to_string(),
-        description: strings.behavior_streaming_autoplay_description.to_string(),
-        value: SettingValue::Bool(self.user_config.behavior.streaming_autoplay),
-      },
       #[cfg(feature = "youtube")]
       SettingItem {
         id: "behavior.mix_autoplay".to_string(),
@@ -590,66 +444,6 @@ impl App {
         value: SettingValue::Bool(self.user_config.behavior.mix_autoplay),
       },
       // Soloist has no build for Intel Macs.
-      #[cfg(all(
-        feature = "soloist",
-        not(all(target_os = "macos", target_arch = "x86_64"))
-      ))]
-      SettingItem {
-        id: "behavior.playback_engine".to_string(),
-        name: strings.behavior_playback_engine_name.to_string(),
-        description: strings.behavior_playback_engine_description.to_string(),
-        value: SettingValue::Cycle(
-          self.user_config.behavior.playback_engine.name().to_string(),
-          crate::core::user_config::PlaybackEngine::options(),
-        ),
-      },
-      #[cfg(all(
-        feature = "soloist",
-        not(all(target_os = "macos", target_arch = "x86_64"))
-      ))]
-      SettingItem {
-        id: "behavior.soloist_path".to_string(),
-        name: strings.behavior_soloist_path_name.to_string(),
-        description: strings.behavior_soloist_path_description.to_string(),
-        value: SettingValue::String(
-          self
-            .user_config
-            .behavior
-            .soloist_path
-            .clone()
-            .unwrap_or_default(),
-        ),
-      },
-      #[cfg(all(
-        feature = "soloist",
-        not(all(target_os = "macos", target_arch = "x86_64"))
-      ))]
-      SettingItem {
-        id: "behavior.soloist_api_key".to_string(),
-        name: strings.behavior_soloist_api_key_name.to_string(),
-        description: strings.behavior_soloist_api_key_description.to_string(),
-        value: SettingValue::Secret(self.saved_soloist_key()),
-      },
-      #[cfg(all(
-        feature = "soloist",
-        not(all(target_os = "macos", target_arch = "x86_64"))
-      ))]
-      SettingItem {
-        id: "behavior.soloist_audio_quality".to_string(),
-        name: strings.behavior_soloist_audio_quality_name.to_string(),
-        description: strings
-          .behavior_soloist_audio_quality_description
-          .to_string(),
-        value: SettingValue::Cycle(
-          self
-            .user_config
-            .behavior
-            .soloist_audio_quality
-            .name()
-            .to_string(),
-          crate::core::user_config::SoloistQuality::options(),
-        ),
-      },
       SettingItem {
         id: "behavior.startup_behavior".to_string(),
         name: strings.behavior_startup_behavior_name.to_string(),
@@ -812,29 +606,6 @@ impl App {
           .behavior_pin_community_playlist_description
           .to_string(),
         value: SettingValue::Bool(self.user_config.behavior.pin_community_playlist),
-      },
-      #[cfg(feature = "telemetry")]
-      SettingItem {
-        id: "behavior.enable_global_song_count".to_string(),
-        name: strings.behavior_enable_global_song_count_name.to_string(),
-        description: strings
-          .behavior_enable_global_song_count_description
-          .to_string(),
-        value: SettingValue::Bool(self.user_config.behavior.enable_global_song_count),
-      },
-      #[cfg(feature = "self-update")]
-      SettingItem {
-        id: "behavior.disable_auto_update".to_string(),
-        name: strings.behavior_disable_auto_update_name.to_string(),
-        description: strings.behavior_disable_auto_update_description.to_string(),
-        value: SettingValue::Bool(self.user_config.behavior.disable_auto_update),
-      },
-      #[cfg(feature = "self-update")]
-      SettingItem {
-        id: "behavior.auto_update_delay".to_string(),
-        name: strings.behavior_auto_update_delay_name.to_string(),
-        description: strings.behavior_auto_update_delay_description.to_string(),
-        value: SettingValue::String(self.user_config.behavior.auto_update_delay.clone()),
       },
       SettingItem {
         id: "behavior.announcement_feed_url".to_string(),
@@ -1676,27 +1447,6 @@ mod tests {
   }
 
   #[test]
-  fn the_playlist_pin_key_row_stays_visible_and_only_needs_spotify_browse_scope() {
-    let mut app = keybinding_rows_with_f5_help_and_home_search();
-    assert_eq!(
-      key_row(&app, "keys.pin_playlist"),
-      SettingValue::Key("t".into())
-    );
-    let requirement = setting_requirement("keys.pin_playlist");
-    assert_eq!(requirement, Requirement::BrowseSource(Source::Spotify));
-    assert!(!app.spotify_connected);
-
-    for source in Source::ALL {
-      app.active_source = source;
-      assert!(offered(&app, "keys.pin_playlist"));
-      assert_eq!(
-        app.availability(requirement).is_available(),
-        source == Source::Spotify
-      );
-    }
-  }
-
-  #[test]
   fn every_key_row_parses_back_as_a_key() {
     let app = keybinding_rows_with_f5_help_and_home_search();
     let key_rows: Vec<_> = app
@@ -1789,21 +1539,5 @@ mod tests {
 
     app.spotify_connected = true;
     assert!(offered(&app, "behavior.stop_after_current_track"));
-  }
-
-  #[test]
-  fn the_like_key_row_is_offered_under_radio() {
-    let mut app = App::default_connected();
-    app.view.settings_category = SettingsCategory::Keybindings;
-    app.load_settings_for_category();
-    app.active_source = Source::Radio;
-    assert!(offered(&app, "keys.like_track"));
-    assert!(app
-      .availability(setting_requirement("keys.like_track"))
-      .is_available());
-    app.active_source = Source::Local;
-    assert!(!app
-      .availability(setting_requirement("keys.like_track"))
-      .is_available());
   }
 }

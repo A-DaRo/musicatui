@@ -165,7 +165,7 @@ mod tests {
   }
 
   fn sample_link() -> Link {
-    let mut mirror = Mirror::new(endpoint(Source::Qobuz, "qobuz:playlist:99"));
+    let mut mirror = Mirror::new(endpoint(Source::YouTube, "youtube:playlist:99"));
     mirror.record_match("spotify:track:a", "1234");
     mirror
       .pending_matches
@@ -190,7 +190,7 @@ mod tests {
     Link {
       id: "abc123".to_string(),
       master: Endpoint {
-        source: Source::Spotify,
+        source: Source::SoundCloud,
         playlist_uri: "spotify:playlist:1".to_string(),
         name: "Road Trip".to_string(),
       },
@@ -264,14 +264,14 @@ links:
     mirrors:
       - endpoint:
           source: Qobuz
-          playlist_uri: "qobuz:playlist:9"
+          playlist_uri: "youtube:playlist:9"
           name: Mine
         matches:
           old: candidate
   - id: def
     master:
       source: Subsonic
-      playlist_uri: "subsonic:playlist:7"
+      playlist_uri: "soundcloud:playlist:7"
       name: Other
 "#;
     std::fs::write(&path, yaml).unwrap();
@@ -292,14 +292,14 @@ links:
   #[test]
   fn link_appends_a_mirror_to_the_existing_master_or_opens_a_new_link() {
     let mut file = PlaylistSyncFile::default();
-    let master = endpoint(Source::Spotify, "spotify:playlist:1");
-    let other = endpoint(Source::Spotify, "spotify:playlist:2");
-    let qobuz = endpoint(Source::Qobuz, "qobuz:playlist:9");
-    let subsonic = endpoint(Source::Subsonic, "subsonic:playlist:7");
+    let master = endpoint(Source::SoundCloud, "spotify:playlist:1");
+    let other = endpoint(Source::SoundCloud, "spotify:playlist:2");
+    let qobuz = endpoint(Source::YouTube, "youtube:playlist:9");
+    let subsonic = endpoint(Source::SoundCloud, "soundcloud:playlist:7");
 
     let first = file.link(master.clone(), qobuz);
     let second = file.link(master, subsonic);
-    let third = file.link(other, endpoint(Source::Qobuz, "qobuz:playlist:8"));
+    let third = file.link(other, endpoint(Source::YouTube, "youtube:playlist:8"));
 
     assert_eq!(first, second);
     assert_ne!(first, third);
@@ -315,8 +315,8 @@ links:
   #[test]
   fn registering_the_same_mirror_again_keeps_its_existing_cache() {
     let mut file = PlaylistSyncFile::default();
-    let master = endpoint(Source::Spotify, "spotify:playlist:1");
-    let mirror = endpoint(Source::Qobuz, "qobuz:playlist:9");
+    let master = endpoint(Source::SoundCloud, "spotify:playlist:1");
+    let mirror = endpoint(Source::YouTube, "youtube:playlist:9");
     let id = file.link(master.clone(), mirror.clone());
     file.links[0].mirrors[0].record_match("master-track", "mirror-track");
     let saved = file.links[0].mirrors[0].clone();

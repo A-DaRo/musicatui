@@ -5,7 +5,6 @@ use crate::core::app::{
   SearchResultBlock, SearchSite,
 };
 use crate::core::plugin_api::{ShowInfo, TrackInfo};
-use crate::core::source::Source;
 use crate::tui::event::Key;
 
 fn handle_down_press_on_selected_block(app: &mut App) {
@@ -393,90 +392,6 @@ fn handle_recommended_tracks(app: &mut App) {
   }
 }
 
-fn selected_radio_station(app: &App) -> Option<TrackInfo> {
-  let index = app.view.search_selected_tracks_index?;
-  app
-    .search_results()
-    .tracks
-    .as_ref()?
-    .items
-    .get(index)
-    .cloned()
-}
-
-pub(super) fn favorite_selected_radio_station(app: &mut App) {
-  let Some(station) = selected_radio_station(app) else {
-    app.set_status_message(app.strings().status.app.no_radio_selected.to_string(), 4);
-    return;
-  };
-  app.apply(Action::FavoriteRadioStation(station));
-}
-
-#[cfg(feature = "internet-radio")]
-pub(super) fn favorite_current_radio_station(app: &mut App) -> bool {
-  let Some(station) = app
-    .radio_playback
-    .as_ref()
-    .map(|session| session.station.clone())
-  else {
-    return false;
-  };
-  app.apply(Action::FavoriteRadioStation(station));
-  true
-}
-
-#[cfg(not(feature = "internet-radio"))]
-pub(super) fn favorite_current_radio_station(_app: &mut App) -> bool {
-  false
-}
-
-/// Key handling for the internet-radio results view: a single full-area
-/// Stations panel (see `draw_radio_station_results`), backed by the
-/// `SongSearch` block. Navigation is pinned to that one block so focus can
-/// never wander into the four Spotify-only blocks that aren't drawn, and
-/// Enter plays the highlighted station directly (no select-the-block first —
-/// there is only one block). Spotify-only actions (`w`/`D`/`r`/queue) are
-/// inert here.
-fn handle_radio_key(key: Key, app: &mut App) {
-  // Whatever mouse hovering or stale state did, the only visible block is
-  // the station list.
-  app.view.search_hovered_block = SearchResultBlock::SongSearch;
-  match key {
-    Key::Esc => {
-      app.view.search_selected_block = SearchResultBlock::Empty;
-    }
-    k if common_key_events::toward_sidebar_event(k, &app.user_config) => {
-      app.view.search_selected_block = SearchResultBlock::Empty;
-      common_key_events::focus_sidebar(app);
-    }
-    k if common_key_events::down_event(k, &app.user_config.keys) => {
-      app.view.search_selected_block = SearchResultBlock::SongSearch;
-      handle_down_press_on_selected_block(app);
-    }
-    k if common_key_events::up_event(k, &app.user_config.keys) => {
-      app.view.search_selected_block = SearchResultBlock::SongSearch;
-      handle_up_press_on_selected_block(app);
-    }
-    k if common_key_events::high_event(k) => {
-      app.view.search_selected_block = SearchResultBlock::SongSearch;
-      handle_high_press_on_selected_block(app);
-    }
-    k if common_key_events::low_event(k) => {
-      app.view.search_selected_block = SearchResultBlock::SongSearch;
-      handle_low_press_on_selected_block(app);
-    }
-    k if k == app.user_config.keys.like_track => {
-      app.view.search_selected_block = SearchResultBlock::SongSearch;
-      favorite_selected_radio_station(app);
-    }
-    Key::Enter => {
-      app.view.search_selected_block = SearchResultBlock::SongSearch;
-      handle_enter_event_on_selected_block(app);
-    }
-    _ => {}
-  }
-}
-
 /// The row under the cursor of one box of the combined search.
 fn selected_multi_row(app: &App, site: SearchSite) -> Option<MultiSearchRow> {
   let index = app.view.multi_search_cursor[site.index()]?;
@@ -622,10 +537,6 @@ fn handle_multi_search_key(key: Key, app: &mut App) {
 pub fn handler(key: Key, app: &mut App) {
   if app.multi_search().is_some() {
     handle_multi_search_key(key, app);
-    return;
-  }
-  if app.active_source == Source::Radio {
-    handle_radio_key(key, app);
     return;
   }
   match key {
@@ -822,163 +733,11 @@ mod tests {
     app::{ActiveBlock, RouteId, TrackTableContext, View},
     pagination::Paged,
     plugin_api::TrackInfo,
-    test_helpers::{full_track, playlist_info, user_info},
+    test_helpers::{full_track, playlist_info},
     user_config::UserConfig,
   };
   use crate::infra::network::IoEvent;
   use std::{sync::mpsc::channel, time::SystemTime};
-
-  fn station(uri: &str, name: &str) -> TrackInfo {
-    TrackInfo {
-      generated_name: None,
-      uri: Some(uri.to_string()),
-      name: name.to_string(),
-      artists: vec!["ambient".to_string()],
-      album: "US \u{2022} MP3 \u{2022} 128 kbps".to_string(),
-      duration_ms: 0,
-      id: None,
-      album_id: None,
-      artist_refs: vec![],
-      is_playable: true,
-      is_local: false,
-      track_number: 0,
-      explicit: false,
-      image_url: None,
-      release_date: None,
-    }
-  }
-
-  /// Radio results are a single panel: navigation must stay pinned to the
-  /// SongSearch block (the others aren't drawn) and Enter must start the
-  /// highlighted station.
-  #[test]
-  fn radio_results_pin_navigation_and_enter_plays_station() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.active_source = Source::Radio;
-    app.set_search_results(crate::core::app::SearchResult {
-      tracks: Some(Paged {
-        items: vec![
-          station("radio:https://a.example/one", "One FM"),
-          station("radio:https://b.example/two", "Two FM"),
-        ],
-        total: 2,
-        ..Default::default()
-      }),
-      ..Default::default()
-    });
-    app.view.search_selected_tracks_index = Some(0);
-    app.view.search_hovered_block = SearchResultBlock::SongSearch;
-    app.push_navigation_stack(RouteId::Search, ActiveBlock::SearchResultBlock);
-
-    // Down/right-style keys must never hover/select another block.
-    handler(Key::Down, &mut app);
-    assert_eq!(app.view.search_hovered_block, SearchResultBlock::SongSearch);
-    assert_eq!(
-      app.view.search_selected_block,
-      SearchResultBlock::SongSearch
-    );
-    assert_eq!(app.view.search_selected_tracks_index, Some(1));
-
-    // Enter plays the highlighted station via the shared StartPlayback path.
-    handler(Key::Enter, &mut app);
-    match rx.try_recv().unwrap() {
-      IoEvent::StartPlayback(None, Some(uris), Some(1)) => {
-        assert_eq!(uris[1], "radio:https://b.example/two");
-      }
-      _ => panic!("expected a StartPlayback of the station uris"),
-    }
-  }
-
-  #[test]
-  fn radio_results_favorite_key_saves_selected_station() {
-    use crate::core::user_config::UserConfigPaths;
-
-    let dir = tempfile::tempdir().unwrap();
-    let mut user_config = UserConfig::new();
-    user_config.path_to_config = Some(UserConfigPaths {
-      config_file_path: dir.path().join("config.yml"),
-    });
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, user_config, Some(SystemTime::now()));
-    app.state_path = Some(dir.path().join("state.yml"));
-    app.active_source = Source::Radio;
-    app.set_search_results(crate::core::app::SearchResult {
-      tracks: Some(Paged {
-        items: vec![station(
-          "radio:https://ice1.somafm.com/groovesalad-128-mp3",
-          "Groove Salad",
-        )],
-        total: 1,
-        ..Default::default()
-      }),
-      ..Default::default()
-    });
-    app.view.search_selected_tracks_index = Some(0);
-    app.push_navigation_stack(RouteId::Search, ActiveBlock::SearchResultBlock);
-
-    let favorite_key = app.user_config.keys.like_track;
-    handler(favorite_key, &mut app);
-
-    assert_eq!(app.runtime_state.radio_stations.len(), 1);
-    assert_eq!(
-      app.runtime_state.radio_stations[0].url,
-      "https://ice1.somafm.com/groovesalad-128-mp3"
-    );
-    assert_eq!(app.radio_stations().len(), 1);
-    assert_eq!(
-      app.status_message(),
-      Some("Favorited radio station: Groove Salad")
-    );
-  }
-
-  #[test]
-  fn pressing_w_on_search_song_opens_add_to_playlist_picker() {
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    *app.user_mut() = Some(user_info("spotatui-owner"));
-    *app.playlists_mut() = Some(Paged {
-      total: 1,
-      ..Default::default()
-    });
-    *app.all_playlists_mut() = vec![playlist_info(
-      "37i9dQZF1DXcBWIGoYBM5M",
-      "Owned Playlist",
-      "spotatui-owner",
-      false,
-    )];
-    app.set_search_results(crate::core::app::SearchResult {
-      tracks: Some(Paged {
-        items: vec![TrackInfo::from(&full_track(
-          "0000000000000000000001",
-          "Search Track",
-        ))],
-        offset: 0,
-        limit: 1,
-        total: 1,
-        next: None,
-        previous: None,
-      }),
-      ..Default::default()
-    });
-    app.view.search_selected_block = SearchResultBlock::SongSearch;
-    app.view.search_selected_tracks_index = Some(0);
-    app.push_navigation_stack(RouteId::Search, ActiveBlock::SearchResultBlock);
-
-    handler(Key::Char('w'), &mut app);
-
-    assert_eq!(
-      app
-        .pending_playlist_track_add
-        .as_ref()
-        .map(|pending| pending.track_name.as_str()),
-      Some("Search Track")
-    );
-    assert_eq!(
-      app.get_current_route().active_block,
-      ActiveBlock::Dialog(DialogContext::AddTrackToPlaylistPicker)
-    );
-  }
 
   /// Issue #348 regression: `s` on a highlighted search-result track must
   /// toggle its saved/liked state, matching the track-table binding shown in

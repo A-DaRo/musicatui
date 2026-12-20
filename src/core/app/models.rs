@@ -28,11 +28,7 @@ pub enum TrackTableContext {
   PlaylistSearch,
   SavedTracks,
   RecommendedTracks,
-  LocalPlaylist,
-  SubsonicPlaylist,
   YouTubePlaylist,
-  QobuzPlaylist,
-  AppleMusicPlaylist,
   /// The entries of the cross playlist with this name, one row per entry.
   CrossPlaylist(String),
 }
@@ -42,7 +38,7 @@ pub enum TrackTableContext {
 #[derive(Default)]
 pub struct SearchResult {
   /// The query these results answer; `None` for a search that did not name one.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub query: Option<String>,
   pub albums: Option<crate::core::pagination::Paged<crate::core::plugin_api::AlbumInfo>>,
   pub artists: Option<crate::core::pagination::Paged<crate::core::plugin_api::ArtistInfo>>,
@@ -106,10 +102,6 @@ impl App {
 
   /// Show `tracks` in the shared table with the cursor on the top row.
   pub(crate) fn set_track_table(&mut self, tracks: Vec<TrackInfo>, context: TrackTableContext) {
-    // Another list replaced the Music one: its later pages must not land here.
-    if context != TrackTableContext::AppleMusicPlaylist {
-      self.cancel_apple_music_browse();
-    }
     self.track_table_epoch = self.track_table_epoch.wrapping_add(1);
     self.track_table.tracks = tracks;
     self.track_table.context = Some(context);
@@ -151,7 +143,7 @@ impl App {
     }
   }
 
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   /// The liked track ids among the track table, the album page, the artist's top
   /// tracks, recently played and Liked Songs, sorted.
   pub(crate) fn visible_liked_ids(&self) -> Vec<String> {
@@ -187,23 +179,8 @@ impl App {
   }
 
   /// Bump LikedMarks when the liked state of a visible row changes.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
-  pub(super) fn note_liked_marks_changes(&mut self) {
-    #[cfg(feature = "gui")]
-    {
-      let liked = self.visible_liked_ids();
-      if liked != self.liked_marks_view {
-        self.liked_marks_view = liked;
-        self.display_revisions.bump(DisplayDomain::LikedMarks);
-      }
-    }
-  }
-
-  /// The liked marks the LikedMarks revision counted.
-  #[cfg(feature = "gui")]
-  pub(crate) fn liked_marks_view(&self) -> &[String] {
-    &self.liked_marks_view
-  }
+  #[allow(dead_code)]
+  pub(super) fn note_liked_marks_changes(&mut self) {}
 
   /// The playlist the track table holds, once its rows landed.
   fn track_table_uri(&self) -> Option<String> {
@@ -213,13 +190,7 @@ impl App {
       {
         self.playlist_track_table_id.as_ref().map(|id| id.uri())
       }
-      Some(
-        TrackTableContext::LocalPlaylist
-        | TrackTableContext::SubsonicPlaylist
-        | TrackTableContext::YouTubePlaylist
-        | TrackTableContext::QobuzPlaylist
-        | TrackTableContext::AppleMusicPlaylist,
-      ) => self.source_table_uri.clone(),
+      Some(TrackTableContext::YouTubePlaylist) => self.source_table_uri.clone(),
       _ => None,
     }
   }
@@ -255,12 +226,6 @@ impl App {
       radio,
     };
     self.display_revisions.bump(DisplayDomain::TrackTable);
-  }
-
-  /// The track table the TrackTable revision counted.
-  #[cfg(feature = "gui")]
-  pub(crate) fn track_table_view(&self) -> &TrackTableView {
-    &self.track_table_view
   }
 
   /// Name the seed track of the recommendation rows the caller writes with it.

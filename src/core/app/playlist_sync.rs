@@ -69,22 +69,14 @@ impl App {
       })
       .map(|link| link.mirrors.iter().map(|m| m.endpoint.source).collect())
       .unwrap_or_default();
-    let subsonic_configured = self
-      .user_config
-      .behavior
-      .subsonic_url
-      .as_deref()
-      .is_some_and(|url| !url.trim().is_empty());
     Source::ALL
       .into_iter()
-      .filter(|source| *source != master.source && source.supports_playlist_sync())
+      .filter(|source| *source != master.source)
       .filter(|source| !mirrored.contains(source))
       .filter(|source| crate::infra::playlist_sync::missing_sync_feature(*source).is_none())
       .filter(|source| match source {
-        Source::Spotify => self.spotify_connected,
-        Source::Subsonic => subsonic_configured,
-        Source::Qobuz | Source::YouTube | Source::Local | Source::Radio => true,
-        Source::AppleMusic | Source::Bandcamp | Source::SoundCloud => false,
+        Source::YouTube => true,
+        Source::Bandcamp | Source::SoundCloud => false,
       })
       .collect()
   }
@@ -178,7 +170,7 @@ mod tests {
   fn link(id: &str, uri: &str) -> Link {
     Link {
       id: id.to_string(),
-      master: endpoint(Source::Spotify, uri),
+      master: endpoint(Source::SoundCloud, uri),
       mirrors: Vec::new(),
     }
   }
@@ -210,42 +202,6 @@ mod tests {
     app.finish_playlist_sync(report.clone());
 
     assert_eq!(app.playlist_sync_last_report(), Some(&report));
-  }
-
-  #[test]
-  fn the_picker_offers_every_other_reachable_source() {
-    let mut app = make_app_simple();
-    app.spotify_connected = true;
-    app.user_config.behavior.subsonic_url = Some("http://x".to_string());
-    app.pending_playlist_sync_master = Some(endpoint(Source::Qobuz, "qobuz:playlist:9"));
-
-    let sources = app.playlist_sync_picker_sources();
-
-    assert!(!sources.contains(&Source::Qobuz));
-    assert!(!sources.contains(&Source::Local));
-    assert!(!sources.contains(&Source::Radio));
-    assert!(sources.contains(&Source::Spotify));
-    assert_eq!(
-      sources.contains(&Source::Subsonic),
-      cfg!(feature = "subsonic")
-    );
-    assert_eq!(
-      sources.contains(&Source::YouTube),
-      cfg!(feature = "youtube")
-    );
-  }
-
-  #[test]
-  fn the_picker_drops_spotify_without_a_session_and_subsonic_without_a_url() {
-    let mut app = make_app_simple();
-    app.spotify_connected = false;
-    app.user_config.behavior.subsonic_url = None;
-    app.pending_playlist_sync_master = Some(endpoint(Source::Qobuz, "qobuz:playlist:9"));
-
-    let sources = app.playlist_sync_picker_sources();
-
-    assert!(!sources.contains(&Source::Spotify));
-    assert!(!sources.contains(&Source::Subsonic));
   }
 
   #[test]

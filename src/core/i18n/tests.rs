@@ -4,7 +4,6 @@ use super::*;
 fn zh_hans_playlist_sort_title_uses_the_sidebar_word_for_playlists() {
   let playlists = ZH_HANS.sidebar.playlists;
   assert!(ZH_HANS.popups.sort_playlists.contains(playlists));
-  assert!(ZH_HANS.gui.sort_playlists.contains(playlists));
   assert!(ZH_HANS.help.context_sidebar_playlists.contains(playlists));
 }
 

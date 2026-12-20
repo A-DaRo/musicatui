@@ -285,6 +285,7 @@ mod flow_tests {
     assert!(app.import_picker().error.is_none());
   }
 
+  #[cfg(feature = "youtube")]
   #[test]
   fn tab_moves_focus_to_the_picked_list_and_enter_there_imports_the_highlighted_playlist() {
     let dir = tempfile::tempdir().unwrap();

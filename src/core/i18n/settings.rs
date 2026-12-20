@@ -8,10 +8,13 @@ pub use zh_hans::ZH_HANS;
 pub use zh_hant::ZH_HANT;
 
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct SettingsStrings {
   pub behavior_ytdlp_path_description: &'static str,
   pub behavior_ytdlp_path_name: &'static str,
+  pub behavior_credential_command_description: &'static str,
+  pub behavior_credential_command_name: &'static str,
+  pub behavior_cookies_from_browser_description: &'static str,
+  pub behavior_cookies_from_browser_name: &'static str,
   pub behavior_offline_dir_description: &'static str,
   pub behavior_offline_dir_name: &'static str,
   pub behavior_playback_engine_name: &'static str,
@@ -45,6 +48,12 @@ pub struct SettingsStrings {
   pub behavior_animation_tick_rate_milliseconds_description: &'static str,
   pub behavior_status_message_ttl_percent_name: &'static str,
   pub behavior_status_message_ttl_percent_description: &'static str,
+  pub behavior_web_open_name: &'static str,
+  pub behavior_web_open_description: &'static str,
+  pub behavior_web_open_profile_name: &'static str,
+  pub behavior_web_open_profile_description: &'static str,
+  pub behavior_web_open_browser_name: &'static str,
+  pub behavior_web_open_browser_description: &'static str,
   pub behavior_web_open_command_name: &'static str,
   pub behavior_web_open_command_description: &'static str,
   pub behavior_qobuz_quality_name: &'static str,
@@ -121,12 +130,6 @@ pub struct SettingsStrings {
   pub behavior_enable_monthly_recap_prompt_description: &'static str,
   pub behavior_pin_community_playlist_name: &'static str,
   pub behavior_pin_community_playlist_description: &'static str,
-  pub behavior_enable_global_song_count_name: &'static str,
-  pub behavior_enable_global_song_count_description: &'static str,
-  pub behavior_disable_auto_update_name: &'static str,
-  pub behavior_disable_auto_update_description: &'static str,
-  pub behavior_auto_update_delay_name: &'static str,
-  pub behavior_auto_update_delay_description: &'static str,
   pub behavior_announcement_feed_url_name: &'static str,
   pub behavior_announcement_feed_url_description: &'static str,
   pub behavior_sync_token_name: &'static str,
@@ -415,6 +418,14 @@ impl SettingsStrings {
         self.behavior_ytdlp_path_name,
         self.behavior_ytdlp_path_description,
       ),
+      "behavior.credential_command" => (
+        self.behavior_credential_command_name,
+        self.behavior_credential_command_description,
+      ),
+      "behavior.cookies_from_browser" => (
+        self.behavior_cookies_from_browser_name,
+        self.behavior_cookies_from_browser_description,
+      ),
       "behavior.offline_dir" => (
         self.behavior_offline_dir_name,
         self.behavior_offline_dir_description,
@@ -474,6 +485,18 @@ impl SettingsStrings {
       "behavior.status_message_ttl_percent" => (
         self.behavior_status_message_ttl_percent_name,
         self.behavior_status_message_ttl_percent_description,
+      ),
+      "behavior.web_open" => (
+        self.behavior_web_open_name,
+        self.behavior_web_open_description,
+      ),
+      "behavior.web_open_profile" => (
+        self.behavior_web_open_profile_name,
+        self.behavior_web_open_profile_description,
+      ),
+      "behavior.web_open_browser" => (
+        self.behavior_web_open_browser_name,
+        self.behavior_web_open_browser_description,
       ),
       "behavior.web_open_command" => (
         self.behavior_web_open_command_name,
@@ -626,18 +649,6 @@ impl SettingsStrings {
       "behavior.pin_community_playlist" => (
         self.behavior_pin_community_playlist_name,
         self.behavior_pin_community_playlist_description,
-      ),
-      "behavior.enable_global_song_count" => (
-        self.behavior_enable_global_song_count_name,
-        self.behavior_enable_global_song_count_description,
-      ),
-      "behavior.disable_auto_update" => (
-        self.behavior_disable_auto_update_name,
-        self.behavior_disable_auto_update_description,
-      ),
-      "behavior.auto_update_delay" => (
-        self.behavior_auto_update_delay_name,
-        self.behavior_auto_update_delay_description,
       ),
       "behavior.announcement_feed_url" => (
         self.behavior_announcement_feed_url_name,
@@ -1112,7 +1123,7 @@ impl SettingsStrings {
     super::format_template(self.icon_width_template, &[("name", name)])
   }
 
-  #[cfg(any(feature = "self-update", test))]
+  #[cfg(test)]
   pub fn invalid_delay(&self, error: &str) -> String {
     super::format_template(self.invalid_delay_template, &[("error", error)])
   }

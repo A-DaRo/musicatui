@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 /// so switching the active source never interrupts what is currently playing.
 ///
 /// The enum is deliberately unconditional: every variant compiles in every
-/// build (including the slim `telemetry`-only CI build) so handlers and UI code
+/// build (including the slim `tui`-only CI build) so handlers and UI code
 /// never need `#[cfg]`. Only the per-source *data loading* is gated behind that
 /// source's feature (`local-files`, `subsonic`).
 ///
@@ -41,17 +41,10 @@ use serde::{Deserialize, Serialize};
 /// variant strings coincide with the `to_config_str()` tokens, while the
 /// `state.yml` persistence keeps its own lenient hand-written helpers.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
+#[serde(from = "String")]
 pub enum Source {
   #[default]
-  Spotify,
-  Local,
-  Subsonic,
-  Radio,
   YouTube,
-  Qobuz,
-  /// macOS only: a remote for the Music app (feature `apple-music`).
-  AppleMusic,
   /// Bandcamp tracks through yt-dlp (feature `youtube`). Search only: no
   /// library, no playlists, no browse screen yet.
   Bandcamp,
@@ -59,48 +52,22 @@ pub enum Source {
   SoundCloud,
 }
 
+impl From<String> for Source {
+  /// A name that is not a source any more (state written by an older release)
+  /// reads as the default source, so old files never fail to load.
+  fn from(name: String) -> Self {
+    Source::from_config_str(&name)
+  }
+}
+
 impl Source {
   /// Every source, in display order. Add new sources here.
-  pub const ALL: [Source; 9] = [
-    Source::Spotify,
-    Source::Local,
-    Source::Subsonic,
-    Source::Radio,
-    Source::YouTube,
-    Source::Qobuz,
-    Source::AppleMusic,
-    Source::Bandcamp,
-    Source::SoundCloud,
-  ];
+  pub const ALL: [Source; 3] = [Source::YouTube, Source::Bandcamp, Source::SoundCloud];
 
-  /// The sources the `d` picker offers. Apple Music is listed only in a macOS
-  /// build with the `apple-music` feature: elsewhere nothing can reach Music.
+  /// The sources the `d` picker offers; Bandcamp and SoundCloud are search-only
+  /// and have no browse screen.
   pub fn picker_sources() -> &'static [Source] {
-    // Spelled out rather than sliced off `ALL`, so a source added after
-    // Apple Music is not the one that disappears.
-    const WITHOUT_APPLE_MUSIC: [Source; 6] = [
-      Source::Spotify,
-      Source::Local,
-      Source::Subsonic,
-      Source::Radio,
-      Source::YouTube,
-      Source::Qobuz,
-    ];
-    // A build without Spotify offers the same sources minus Spotify.
-    const WITHOUT_SPOTIFY: [Source; 5] = [
-      Source::Local,
-      Source::Subsonic,
-      Source::Radio,
-      Source::YouTube,
-      Source::Qobuz,
-    ];
-    if cfg!(all(feature = "apple-music", target_os = "macos")) {
-      &Self::ALL
-    } else if cfg!(feature = "spotify-session") {
-      &WITHOUT_APPLE_MUSIC
-    } else {
-      &WITHOUT_SPOTIFY
-    }
+    &[Source::YouTube]
   }
 
   /// Stable English name for CLI output, logs and protocol tokens.
@@ -120,32 +87,21 @@ impl Source {
   /// display name changes.
   pub fn to_config_str(self) -> &'static str {
     match self {
-      Source::Spotify => "Spotify",
-      Source::Local => "Local",
-      Source::Subsonic => "Subsonic",
-      Source::Radio => "Radio",
       Source::YouTube => "YouTube",
-      Source::Qobuz => "Qobuz",
-      Source::AppleMusic => "AppleMusic",
       Source::Bandcamp => "Bandcamp",
       Source::SoundCloud => "SoundCloud",
     }
   }
 
   /// Parse the config-file token back to a `Source`.
-  /// Unknown strings fall back to `Spotify` so old or hand-edited configs
+  /// Unknown strings fall back to `YouTube` so old or hand-edited configs
   /// never break startup.
   pub fn from_config_str(s: &str) -> Self {
     match s {
-      "Local" => Source::Local,
-      "Subsonic" => Source::Subsonic,
-      "Radio" => Source::Radio,
       "YouTube" => Source::YouTube,
-      "Qobuz" => Source::Qobuz,
-      "AppleMusic" => Source::AppleMusic,
       "Bandcamp" => Source::Bandcamp,
       "SoundCloud" => Source::SoundCloud,
-      _ => Source::Spotify,
+      _ => Source::YouTube,
     }
   }
 
@@ -153,42 +109,24 @@ impl Source {
   pub fn supports_search(&self) -> bool {
     matches!(
       self,
-      Source::Spotify
-        | Source::Subsonic
-        | Source::Radio
-        | Source::YouTube
-        | Source::Qobuz
-        | Source::AppleMusic
-        | Source::Bandcamp
-        | Source::SoundCloud
+      Source::YouTube | Source::Bandcamp | Source::SoundCloud
     )
   }
 
-  /// Whether this source exposes a saved library — liked songs, saved albums,
-  /// followed artists (implements [`LibraryProvider`]).
-  pub fn supports_library(&self) -> bool {
-    matches!(self, Source::Spotify)
-  }
-
-  /// Whether this source can mutate playlists: Spotify through the Web API,
-  /// YouTube through its local playlist file.
-  pub fn supports_playlist_write(&self) -> bool {
-    matches!(self, Source::Spotify | Source::YouTube)
-  }
-
-  /// Whether this source supports liking / saving the currently-playing track
-  /// (requires a [`LibraryProvider`] that can accept writes). Currently
-  /// equivalent to [`supports_library`](Self::supports_library).
+  /// Whether this source can mutate playlists: YouTube, through its local
+  /// playlist file.
+  /// Whether this source supports liking the playing track. No source here does.
   pub fn supports_like(&self) -> bool {
-    matches!(self, Source::Spotify)
+    false
   }
 
   /// Whether playlists of this source can take part in a cross-source mirror.
   pub fn supports_playlist_sync(&self) -> bool {
-    matches!(
-      self,
-      Source::Spotify | Source::Subsonic | Source::YouTube | Source::Qobuz
-    )
+    matches!(self, Source::YouTube)
+  }
+
+  pub fn supports_playlist_write(&self) -> bool {
+    matches!(self, Source::YouTube)
   }
 }
 
@@ -241,91 +179,17 @@ mod tests {
     }
   }
 
-  #[cfg(feature = "spotify-session")]
   #[test]
-  fn apple_music_is_offered_only_where_it_builds_and_only_searches() {
-    let apple_music = cfg!(all(feature = "apple-music", target_os = "macos"));
-    // The picker is every source, in order, minus Apple Music where it
-    // cannot work: never a source dropped by position. Bandcamp and SoundCloud
-    // are searchable but have no browse screen yet, so the picker leaves them out.
-    let expected: Vec<Source> = Source::ALL
-      .into_iter()
-      .filter(|s| apple_music || *s != Source::AppleMusic)
-      .filter(|s| !matches!(s, Source::Bandcamp | Source::SoundCloud))
-      .collect();
-    assert_eq!(Source::picker_sources(), expected.as_slice());
-    assert!(Source::AppleMusic.supports_search());
-    assert!(!Source::AppleMusic.supports_library());
-    assert!(!Source::AppleMusic.supports_playlist_write());
-    assert!(!Source::AppleMusic.supports_like());
-    assert!(!Source::AppleMusic.supports_playlist_sync());
-  }
-
-  #[test]
-  fn spotify_supports_all_capabilities() {
-    assert!(Source::Spotify.supports_search());
-    assert!(Source::Spotify.supports_library());
-    assert!(Source::Spotify.supports_playlist_write());
-    assert!(Source::Spotify.supports_like());
-  }
-
-  #[test]
-  fn local_supports_no_spotify_only_capabilities() {
-    assert!(!Source::Local.supports_search());
-    assert!(!Source::Local.supports_library());
-    assert!(!Source::Local.supports_playlist_write());
-    assert!(!Source::Local.supports_like());
-  }
-
-  #[test]
-  fn subsonic_supports_search_only() {
-    // Subsonic speaks `search3`, so search is on; library/playlist-write/like
-    // depend on `LibraryProvider`/`PlaylistWriter` impls that are deferred
-    // follow-ups, so they stay off for now.
-    assert!(Source::Subsonic.supports_search());
-    assert!(!Source::Subsonic.supports_library());
-    assert!(!Source::Subsonic.supports_playlist_write());
-    assert!(!Source::Subsonic.supports_like());
-  }
-
-  #[test]
-  fn radio_supports_search_only() {
-    // The radio-browser.info directory is searchable; there is no library,
-    // no playlists to write, and no like/star concept for a live stream.
-    assert!(Source::Radio.supports_search());
-    assert!(!Source::Radio.supports_library());
-    assert!(!Source::Radio.supports_playlist_write());
-    assert!(!Source::Radio.supports_like());
-  }
-
-  #[test]
-  fn youtube_supports_search_and_its_local_playlists() {
-    // YouTube Music searches the catalog and playlists live in a local file; there is
-    // no library and no like/star concept without a Google account.
+  fn youtube_supports_search_and_playlist_writes() {
     assert!(Source::YouTube.supports_search());
-    assert!(!Source::YouTube.supports_library());
     assert!(Source::YouTube.supports_playlist_write());
     assert!(!Source::YouTube.supports_like());
   }
 
   #[test]
-  fn qobuz_supports_search_only() {
-    // `catalog/search` is searchable; favorites and playlists are read through
-    // the sidebar, and like/playlist writes are follow-ups.
-    assert!(Source::Qobuz.supports_search());
-    assert!(!Source::Qobuz.supports_library());
-    assert!(!Source::Qobuz.supports_playlist_write());
-    assert!(!Source::Qobuz.supports_like());
-  }
-
-  #[test]
-  fn playlist_sync_is_on_for_the_four_writable_sources() {
-    assert!(Source::Spotify.supports_playlist_sync());
-    assert!(Source::Subsonic.supports_playlist_sync());
+  fn playlist_sync_is_on_for_the_writable_source() {
     assert!(Source::YouTube.supports_playlist_sync());
-    assert!(Source::Qobuz.supports_playlist_sync());
-    assert!(!Source::Local.supports_playlist_sync());
-    assert!(!Source::Radio.supports_playlist_sync());
+    assert!(!Source::Bandcamp.supports_playlist_sync());
   }
 
   #[test]

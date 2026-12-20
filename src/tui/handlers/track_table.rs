@@ -193,42 +193,13 @@ fn play_random_song(app: &mut App) {
         }
       }
       TrackTableContext::AlbumSearch => {}
-      TrackTableContext::LocalPlaylist | TrackTableContext::SubsonicPlaylist => {
-        // Single-file playback: play one random track from the folder/playlist.
-        // Wire shape changed with the Action conversion: this used to send the
-        // track in the context slot (`StartPlayback(Some(uri), None, None)`).
-        // A one-item URI list is equivalent: the local, Subsonic and YouTube
-        // routers start a one-track queue at offset 0 for both shapes, and the
-        // queue router clears its slot on both.
-        let playable_ids: Vec<String> = app
-          .track_table
-          .tracks
-          .iter()
-          .filter_map(|track| track.uri.clone())
-          .collect();
-        if !playable_ids.is_empty() {
-          let rand_idx = rand::random_range(0..playable_ids.len());
-          app.apply(Action::PlayUris {
-            uris: vec![playable_ids[rand_idx].clone()],
-            offset: None,
-          });
-        }
-      }
-      TrackTableContext::AppleMusicPlaylist
-      | TrackTableContext::YouTubePlaylist
-      | TrackTableContext::QobuzPlaylist => {
+      TrackTableContext::YouTubePlaylist => {
         // Queue the whole playlist and start at a random offset, so
         // Next/Previous and auto-advance keep working within the playlist.
-        // For Music the offset also names which row of a song listed twice.
         let playable_ids: Vec<String> = app
           .track_table
           .tracks
           .iter()
-          // Music: never draw a track it cannot play (it would only be refused).
-          .filter(|track| {
-            app.track_table.context != Some(TrackTableContext::AppleMusicPlaylist)
-              || track.is_playable
-          })
           .filter_map(|track| track.uri.clone())
           .collect();
         if !playable_ids.is_empty() {
@@ -320,11 +291,7 @@ fn on_enter(app: &mut App) {
         });
       }
       TrackTableContext::AlbumSearch => {}
-      TrackTableContext::AppleMusicPlaylist
-      | TrackTableContext::LocalPlaylist
-      | TrackTableContext::SubsonicPlaylist
-      | TrackTableContext::YouTubePlaylist
-      | TrackTableContext::QobuzPlaylist => {
+      TrackTableContext::YouTubePlaylist => {
         // Queue the whole folder/playlist (in displayed order) and start at the
         // selected track, so Next/Previous/auto-advance have a queue to move
         // through. Routed to the local, subsonic or youtube player by URI
@@ -410,36 +377,6 @@ mod tests {
     SavedTrack {
       added_at: Utc::now(),
       track: full_track(id, name),
-    }
-  }
-
-  /// A Spotify playback context on some non-native device. In a slim (no
-  /// streaming) build, any Spotify context reads as an external device.
-  #[allow(deprecated)]
-  fn external_spotify_context() -> rspotify::model::context::CurrentPlaybackContext {
-    use rspotify::model::{
-      context::{Actions, CurrentPlaybackContext},
-      CurrentlyPlayingType, Device, DeviceType, RepeatState,
-    };
-    CurrentPlaybackContext {
-      device: Device {
-        id: Some("external-device".to_string()),
-        is_active: true,
-        is_private_session: false,
-        is_restricted: false,
-        name: "Phone".to_string(),
-        _type: DeviceType::Smartphone,
-        volume_percent: Some(50),
-      },
-      repeat_state: RepeatState::Off,
-      shuffle_state: false,
-      context: None,
-      timestamp: Utc::now(),
-      progress: None,
-      is_playing: true,
-      item: None,
-      currently_playing_type: CurrentlyPlayingType::Track,
-      actions: Actions::default(),
     }
   }
 
@@ -584,66 +521,6 @@ mod tests {
       Some("spotify:track:0000000000000000000004")
     );
     assert!(rx.try_recv().is_err());
-  }
-
-  #[test]
-  fn saved_tracks_queue_on_external_device_dispatches_web_api_add() {
-    let (mut app, rx) = app_with_saved_tracks();
-    let page = saved_tracks_page(
-      0,
-      &["0000000000000000000001", "0000000000000000000002"],
-      false,
-    );
-    app
-      .library_mut()
-      .saved_tracks
-      .upsert_page_by_offset(page.clone());
-    app.library_mut().saved_tracks.index = 0;
-    app.view.track_table_index = 1;
-    app.track_table.tracks = page.items.to_vec();
-    // Simulate controlling an external Spotify Connect device: any Spotify
-    // context with no native streaming device counts as external in the slim
-    // build, so `z` keeps today's Web-API queue behavior.
-    app.current_playback_context = Some(external_spotify_context());
-
-    on_queue(&mut app);
-
-    match rx.recv().unwrap() {
-      IoEvent::AddItemToQueue(uri) => {
-        assert_eq!(uri, "spotify:track:0000000000000000000002");
-      }
-      other => panic!("unexpected event: {:?}", event_name(&other)),
-    }
-    assert!(app.native_queue.is_empty());
-  }
-
-  #[test]
-  fn random_play_in_a_music_playlist_never_draws_a_track_music_cannot_play() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    let track = |id: &str, playable: bool| -> TrackInfo {
-      serde_json::from_value(serde_json::json!({
-        "uri": format!("applemusic:{}", id.repeat(16)),
-        "name": id,
-        "artists": [],
-        "album": "",
-        "duration_ms": 1000,
-        "is_playable": playable,
-      }))
-      .unwrap()
-    };
-    // Seeded through App methods: the handler write counter scans this file.
-    app.set_track_table(
-      vec![track("X", false), track("A", true), track("Y", false)],
-      TrackTableContext::AppleMusicPlaylist,
-    );
-    // A drawn unplayable track would be refused with an error and start
-    // nothing; the playable one starts every time.
-    for _ in 0..20 {
-      handler(Key::Char('S'), &mut app);
-      assert!(rx.try_recv().is_ok(), "each press starts a track");
-      assert!(!app.status_message_is_error(), "no track was refused");
-    }
   }
 
   #[test]
@@ -1017,7 +894,7 @@ mod tests {
       (0..30)
         .map(|i| TrackInfo::from(&full_track(&format!("{i:022}"), &format!("Track {i}"))))
         .collect(),
-      TrackTableContext::LocalPlaylist,
+      TrackTableContext::YouTubePlaylist,
     );
     app.view.size = Viewport {
       width: 80,

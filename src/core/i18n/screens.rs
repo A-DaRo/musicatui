@@ -1,6 +1,5 @@
 //! Localized terminal screen labels.
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct ScreenStrings {
   pub stats_total: &'static str,
   pub folder_track: &'static str,
@@ -128,10 +127,6 @@ pub struct ScreenStrings {
   pub select_hint: &'static str,
   pub welcome: &'static str,
   pub streak_keep: &'static str,
-  pub global_counter_unavailable: &'static str,
-  pub global_counter_loading: &'static str,
-  pub global_counter_disabled: &'static str,
-  pub global_counter_build_disabled: &'static str,
   pub discord_community: &'static str,
   pub spotify_pitch: &'static str,
   pub pitches: &'static str,
@@ -218,7 +213,6 @@ pub struct ScreenStrings {
   pub stats_totals: &'static str,
   pub listening_streak: &'static str,
   pub listened_today: &'static str,
-  pub global_counter: &'static str,
   pub visualization_title: &'static str,
   pub chart_title: &'static str,
   pub peak: &'static str,
@@ -450,10 +444,6 @@ pub const EN: ScreenStrings = ScreenStrings {
   select_hint: " Select  ",
   welcome: "Welcome!",
   streak_keep: " · listen today to keep it!",
-  global_counter_unavailable: "Global song counter unavailable right now.",
-  global_counter_loading: "Loading global song count…",
-  global_counter_disabled: "Global song counter disabled (Settings -> Behavior).",
-  global_counter_build_disabled: "Global song counter unavailable (telemetry disabled in this build).",
   discord_community: "Join the community on Discord: https://spotatui.com/discord",
   spotify_pitch: "Spotify Pitch",
   pitches: "Pitches",
@@ -540,7 +530,6 @@ pub const EN: ScreenStrings = ScreenStrings {
   stats_totals: "  {plays} plays · {duration} listened",
   listening_streak: "{days}-day listening streak",
   listened_today: " · {duration} today",
-  global_counter: "Global songs played with spotatui: {count}",
   visualization_title: "Audio Visualization ({style})",
   chart_title: "{chart} | {fps} FPS | Press {key} to exit",
   peak: "Peak: {percent}%",
@@ -775,10 +764,6 @@ pub const ZH_HANS: ScreenStrings = ScreenStrings {
   select_hint: " 选择  ",
   welcome: "欢迎！",
   streak_keep: " · 今天收听以保持连续记录！",
-  global_counter_unavailable: "全球歌曲计数暂不可用。",
-  global_counter_loading: "正在加载全球歌曲计数…",
-  global_counter_disabled: "全球歌曲计数已关闭（设置 → 行为）。",
-  global_counter_build_disabled: "全球歌曲计数不可用（此版本未启用匿名统计）。",
   discord_community: "加入 Discord 社区：https://spotatui.com/discord",
   spotify_pitch: "Spotify 音高",
   pitches: "音高",
@@ -866,7 +851,6 @@ pub const ZH_HANS: ScreenStrings = ScreenStrings {
   stats_totals: "  播放 {plays} 次 · 收听 {duration}",
   listening_streak: "已连续收听 {days} 天",
   listened_today: " · 今天 {duration}",
-  global_counter: "通过 spotatui 播放的全球歌曲总数：{count}",
   visualization_title: "音频可视化（{style}）",
   chart_title: "{chart} | {fps} FPS | 按 {key} 退出",
   peak: "峰值：{percent}%",
@@ -1103,10 +1087,6 @@ pub const ZH_HANT: ScreenStrings = ScreenStrings {
   select_hint: " 選擇  ",
   welcome: "歡迎！",
   streak_keep: " · 今天聆聽以保持連續紀錄！",
-  global_counter_unavailable: "全球歌曲計數暫時無法使用。",
-  global_counter_loading: "正在載入全球歌曲計數…",
-  global_counter_disabled: "全球歌曲計數已關閉（設定 → 行為）。",
-  global_counter_build_disabled: "全球歌曲計數無法使用（此版本未啟用匿名統計）。",
   discord_community: "加入 Discord 社群：https://spotatui.com/discord",
   spotify_pitch: "Spotify 音高",
   pitches: "音高",
@@ -1194,7 +1174,6 @@ pub const ZH_HANT: ScreenStrings = ScreenStrings {
   stats_totals: "  播放 {plays} 次 · 聆聽 {duration}",
   listening_streak: "已連續聆聽 {days} 天",
   listened_today: " · 今天 {duration}",
-  global_counter: "透過 spotatui 播放的全球歌曲總數：{count}",
   visualization_title: "音訊視覺化（{style}）",
   chart_title: "{chart} | {fps} FPS | 按 {key} 離開",
   peak: "峰值：{percent}%",
@@ -1303,22 +1282,7 @@ pub const ZH_HANT: ScreenStrings = ScreenStrings {
 
 // Each helper's callers sit behind an optional source or frontend, so only the
 // build with all of them (CI's all-sources leg) checks that none is dead.
-#[cfg_attr(
-  not(all(
-    feature = "tui",
-    feature = "streaming",
-    feature = "discord-rpc",
-    feature = "scripting",
-    feature = "mcp-server",
-    feature = "ai-dj",
-    feature = "local-files",
-    feature = "subsonic",
-    feature = "internet-radio",
-    feature = "youtube",
-    feature = "qobuz"
-  )),
-  allow(dead_code)
-)]
+#[allow(dead_code)]
 impl ScreenStrings {
   /// Album type tokens remain unchanged in domain data; only known display labels translate.
   pub fn album_type<'a>(&'a self, kind: Option<&'a str>) -> &'a str {
@@ -1390,9 +1354,6 @@ impl ScreenStrings {
   }
   pub fn listened_today(&self, duration: &str) -> String {
     crate::core::i18n::format_template(self.listened_today, &[("duration", duration)])
-  }
-  pub fn global_counter(&self, count: &str) -> String {
-    crate::core::i18n::format_template(self.global_counter, &[("count", count)])
   }
   pub fn visualization_title(&self, style: &str) -> String {
     crate::core::i18n::format_template(self.visualization_title, &[("style", style)])

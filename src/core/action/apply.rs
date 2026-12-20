@@ -24,14 +24,8 @@ impl App {
     match action {
       Action::Play | Action::Pause => {
         let playing = matches!(action, Action::Play);
-        // Music has its own intent before a loading start produces a snapshot.
-        if self.apple_music_owns_playback() {
-          self.invalidate_radio_restore();
-          self.set_apple_music_playing(playing);
-        } else if effective_is_playing(self) != playing {
+        if effective_is_playing(self) != playing {
           self.toggle_playback();
-        } else {
-          self.invalidate_radio_restore();
         }
       }
       Action::TogglePlayback => self.toggle_playback(),
@@ -105,12 +99,6 @@ impl App {
         self.clear_multi_source_search();
         let source_rev = self.source_revision();
         match self.active_source {
-          crate::core::source::Source::Subsonic => {
-            self.dispatch(IoEvent::GetSubsonicSearchResults(query, source_rev));
-          }
-          crate::core::source::Source::Radio => {
-            self.dispatch(IoEvent::GetRadioSearchResults(query, source_rev));
-          }
           crate::core::source::Source::Bandcamp | crate::core::source::Source::SoundCloud => {
             self.dispatch(IoEvent::GetSiteSearchResults(
               self.active_source,
@@ -124,19 +112,8 @@ impl App {
             self.dispatch(IoEvent::GetYouTubeSearchResults(
               query, source_rev, generation,
             ));
-          }
-          crate::core::source::Source::Qobuz => {
-            self.dispatch(IoEvent::GetQobuzSearchResults(query, source_rev));
-          }
-          crate::core::source::Source::AppleMusic => {
-            self.browse_apple_music(crate::infra::apple_music::Browse::Search(query));
-          }
-          // Spotify and Local both land on the Web API search, exactly like
-          // the search input's if-chain (which has no Local branch).
-          crate::core::source::Source::Spotify | crate::core::source::Source::Local => {
-            let country = self.get_user_country();
-            self.dispatch(IoEvent::GetSearchResults(query, country, source_rev));
-          }
+          } // Spotify and Local both land on the Web API search, exactly like
+            // the search input's if-chain (which has no Local branch).
         }
       }
       Action::SearchPlaylistTracks { playlist_id, query } => {
@@ -206,8 +183,6 @@ impl App {
       Action::AddFriendById(user_id) => self.dispatch(IoEvent::AddFriendById(user_id)),
       Action::UnfollowFriend(user_id) => self.dispatch(IoEvent::UnfollowFriend(user_id)),
       Action::SearchFriendUsers(query) => self.search_friend_users(query),
-      Action::FavoriteRadioStation(station) => self.favorite_radio_station(station),
-      Action::RemoveRadioStation(uri) => self.remove_saved_radio_station(uri),
       Action::Notify(msg, ttl) => self.set_status_message(msg, ttl),
       Action::NotifyError(msg, ttl) => self.set_error_status_message(msg, ttl),
       Action::Navigate(target) => apply_navigate(self, target),
@@ -267,9 +242,6 @@ impl App {
       Action::SelectSource(source) => {
         self.set_active_source(source);
         self.load_source_sidebar(source);
-        if source == crate::core::source::Source::Spotify {
-          self.begin_spotify_login_if_needed();
-        }
       }
       Action::OpenAddTrackDialog => self.begin_add_track_to_playlist_flow_from_selection(),
       Action::OpenAddTrackDialogFor {
@@ -318,11 +290,8 @@ impl App {
           saved: self.save_settings_from_items(),
         };
       }
-      Action::PressSettingButton { id } => self.press_setting_button(&id),
       Action::CycleVisualizerStyle => self.cycle_visualizer_style(),
       Action::AnswerCommunityPinPrompt { keep } => self.answer_community_pin_prompt(keep),
-      Action::DismissSoloistPairing => self.dismiss_soloist_pairing(),
-      Action::AnswerSoloistOffer { set_up } => self.answer_soloist_offer(set_up),
       Action::OpenRecap => self.open_recap(),
       Action::DismissRecapPrompt => self.dismiss_recap_prompt(),
       Action::DisableRecapPrompt => self.disable_recap_prompt(),
@@ -367,39 +336,14 @@ impl App {
       }
       // Gated on `ai-dj`, not `dj-core`: the bodies need the in-app DJ's events.
       Action::AskDj(text) => {
-        #[cfg(feature = "ai-dj")]
-        {
-          self.ask_dj(text);
-        }
-        #[cfg(not(feature = "ai-dj"))]
-        {
-          let _ = text;
-        }
+        let _ = text;
       }
-      Action::DjVibeShift => {
-        #[cfg(feature = "ai-dj")]
-        self.dj_vibe_shift();
-      }
-      Action::ToggleDjAutoQueue => {
-        #[cfg(feature = "ai-dj")]
-        self.toggle_dj_auto_queue();
-      }
-      Action::ToggleDjFreshOnly => {
-        #[cfg(feature = "ai-dj")]
-        self.toggle_dj_fresh_only();
-      }
-      Action::OpenDjSetup => {
-        #[cfg(feature = "ai-dj")]
-        self.open_dj_setup();
-      }
-      Action::DismissDjSetup => {
-        #[cfg(feature = "ai-dj")]
-        self.dismiss_dj_setup();
-      }
-      Action::CommitDjSetup => {
-        #[cfg(feature = "ai-dj")]
-        self.commit_dj_setup();
-      }
+      Action::DjVibeShift => {}
+      Action::ToggleDjAutoQueue => {}
+      Action::ToggleDjFreshOnly => {}
+      Action::OpenDjSetup => {}
+      Action::DismissDjSetup => {}
+      Action::CommitDjSetup => {}
     }
     ActionOutcome::Applied
   }

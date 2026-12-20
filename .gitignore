@@ -36,3 +36,5 @@ gui/dist/
 gui/shots/
 gui/test-results/
 gui/playwright-report/
+.envrc
+.direnv/

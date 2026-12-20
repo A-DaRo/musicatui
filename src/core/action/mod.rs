@@ -11,7 +11,7 @@
 //! native-streaming predicate order is evaluated in one place and the
 //! native fast paths and throttling/coalescing are honoured automatically.
 //!
-//! Design rules (enforced by review plus the gates in `src/gates.rs`):
+//! Design rules (enforced by review):
 //!
 //! - No rspotify type appears in [`Action`]; payloads are strings, scalars,
 //!   and the `core::plugin_api` snapshot types.
@@ -52,7 +52,6 @@ mod tests;
 /// is needed ([`Action::Search`] resolves the user country and
 /// [`Action::UnfollowPlaylist`] the user id at apply time).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum Action {
   /// Start playback if it is not already playing (intent, not a toggle).
   Play,
@@ -238,10 +237,6 @@ pub enum Action {
   /// instead of asking. The network layer only accepts a result while the
   /// live search buffer still equals the query.
   SearchFriendUsers(String),
-  /// Persist an internet-radio station and mirror it into the sidebar.
-  FavoriteRadioStation(TrackInfo),
-  /// Remove a saved station by `radio:` URI.
-  RemoveRadioStation(String),
   /// message, ttl_secs
   Notify(String, u64),
   /// Error message, ttl_secs. Always shown; blocks normal message
@@ -368,23 +363,12 @@ pub enum Action {
     id: String,
     value: SettingInput,
   },
-  /// Press the button of one settings row (Soloist Path: download from
-  /// Spotify). A row without a button changes nothing.
-  PressSettingButton {
-    id: String,
-  },
   /// Cycle the visualizer style and persist it.
   CycleVisualizerStyle,
   /// Answer the community-playlist pin prompt: keep the pin, or hide it and
   /// persist that. Either way the prompt never asks again.
   AnswerCommunityPinPrompt {
     keep: bool,
-  },
-  /// Close the Soloist pairing guide; pairing in Spotify still works after.
-  DismissSoloistPairing,
-  /// Answer the offer to set up Soloist: open Settings at the Playback Engine row, or close it.
-  AnswerSoloistOffer {
-    set_up: bool,
   },
   /// Open the monthly recap in the browser and close its popup.
   OpenRecap,
@@ -427,26 +411,26 @@ pub enum Action {
   SetDjVibe(Option<String>),
   /// The DJ screen's own keys; no-ops outside `ai-dj` builds. `AskDj` refuses
   /// a turn already in flight and bumps the DJ generation exactly once.
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   AskDj(String),
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   DjVibeShift,
   /// A toggle, not a setter: the body bumps the generation and may dispatch
   /// on every call.
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   ToggleDjAutoQueue,
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   ToggleDjFreshOnly,
   /// Opens the DJ screen first when it is not current; does not consult the
   /// configured flag.
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   OpenDjSetup,
   /// Close the DJ brain picker without changing the brain, and persist the
   /// "answered" marker so it does not reappear.
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   DismissDjSetup,
   /// Apply the finished DJ brain picker, close it, and persist the choice.
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   CommitDjSetup,
 }
 
@@ -464,7 +448,6 @@ pub enum ActionOutcome {
 
 /// A settings row's new value from a frontend; a choice row takes `Text`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum SettingInput {
   Bool(bool),
   Number(i64),
@@ -474,7 +457,6 @@ pub enum SettingInput {
 /// An absolute repeat mode, mirroring Spotify's three states without the
 /// rspotify type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum RepeatSetting {
   Off,
   Track,
@@ -483,7 +465,6 @@ pub enum RepeatSetting {
 
 /// Surfaces reachable through [`Action::Navigate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum NavTarget {
   Home,
   Queue,
@@ -537,7 +518,6 @@ impl NavTarget {
 /// A paginated list surface [`Action::LoadMore`] can advance. Grows
 /// additively as later screens adopt continuous pagination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum ListTarget {
   /// The open playlist's track table (MyPlaylists / PlaylistSearch).
   PlaylistTracks,
@@ -555,7 +535,6 @@ pub enum ListTarget {
 
 /// A resource deep-link [`Action::Open`] can address, by id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum OpenTarget {
   /// Open an album page. `from_search` pins the track table to the
   /// album-search context first, matching the search-results Enter; every
@@ -588,7 +567,6 @@ pub enum OpenTarget {
 /// [`NavTarget`]): adding rows there would expand the published plugin
 /// surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum LibraryTarget {
   #[default]
   Discover,
@@ -600,16 +578,12 @@ pub enum LibraryTarget {
   Albums,
   Artists,
   Podcasts,
-  /// Row only present under `local-files`; a no-op without it.
-  LocalFiles,
-  /// Row only present under `ai-dj`; a no-op without it.
-  AiDj,
 }
 
 impl LibraryTarget {
   /// Every target, in the order of `library_row_requirements()`.
   #[cfg(test)]
-  pub const ALL: [LibraryTarget; 11] = [
+  pub const ALL: [LibraryTarget; 9] = [
     LibraryTarget::Discover,
     LibraryTarget::RecentlyPlayed,
     LibraryTarget::Friends,
@@ -619,8 +593,6 @@ impl LibraryTarget {
     LibraryTarget::Albums,
     LibraryTarget::Artists,
     LibraryTarget::Podcasts,
-    LibraryTarget::LocalFiles,
-    LibraryTarget::AiDj,
   ];
 
   /// The sidebar label in the selected language.
@@ -637,8 +609,6 @@ impl LibraryTarget {
       LibraryTarget::Albums => sidebar.albums,
       LibraryTarget::Artists => sidebar.artists,
       LibraryTarget::Podcasts => sidebar.podcasts,
-      LibraryTarget::LocalFiles => sidebar.local_files,
-      LibraryTarget::AiDj => sidebar.ai_dj,
     }
   }
 }
@@ -646,7 +616,6 @@ impl LibraryTarget {
 /// What [`Action::CopyUrl`] copies; both address the item playing now (an
 /// episode gives its episode / show URL).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum CopyTarget {
   CurrentSong,
   CurrentAlbum,

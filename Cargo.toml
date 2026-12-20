@@ -1,6 +1,6 @@
 [package]
 name = "spotatui"
-description = "Terminal music player for Spotify, local files, Subsonic, radio, YouTube, Qobuz"
+description = "Terminal music player for YouTube Music, SoundCloud and Bandcamp"
 homepage = "https://spotatui.com"
 documentation = "https://github.com/LargeModGames/spotatui/tree/main/docs"
 repository = "https://github.com/LargeModGames/spotatui"
@@ -11,17 +11,11 @@ authors = ["LargeModGames <LargeModGames@gmail.com>"]
 edition = "2021"
 rust-version = "1.95"
 license = "MIT"
-# Two [[bin]] targets make a plain `cargo run` ambiguous; the console binary
-# stays the default.
-default-run = "spotatui"
 exclude = [
     ".github/demo.gif",
-    ".github/demo-desktop.gif",
     ".github/workflows",
     ".github/ISSUE_TEMPLATE",
     "target/",
-    "/gui/",
-    "/mobile/",
     "/assets/",
 ]
 
@@ -30,8 +24,6 @@ exclude = [
 [dependencies]
 rspotify = { version = "0.16", default-features = false, features = ["cli", "env-file", "client-reqwest"] }
 ratatui = { version = "0.30", features = ["crossterm", "layout-cache"], default-features = false, optional = true }
-tidewarp = { version = "0.4.5", optional = true, features = ["gpu", "textures"] }
-tidewarp-term = { version = "0.4.5", optional = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_yaml = "0.9"
@@ -55,176 +47,69 @@ chrono = "0.4.45"
 log = "0.4.32"
 fern = "0.7.1"
 open = "5.3"
-self_update = { version = "1.3.3", features = ["archive-tar", "archive-zip", "compression-tar-gz", "compression-zip-deflate", "checksums"], optional = true }
 sha2 = { version = "0.11", optional = true }
 hex = { version = "0.4", optional = true }
 reqwest = { version = "0.12", features = ["json", "rustls-tls-native-roots", "blocking"], default-features = false }
-openssl = { version = "0.10", optional = true }
 cpal = { version = "0.17", optional = true }
 realfft = { version = "3.4", optional = true }
 discord-rich-presence = { version = "1.1", optional = true }
 ratatui-image = { version = "12.0.0", optional = true, default-features = false, features = ["crossterm"] }
 image = { version = "0.25", optional = true }
 mlua = { version = "0.12", features = ["lua54", "vendored", "serde"], optional = true }
-md-5 = { version = "0.11", optional = true }
-# Subsonic, YouTube and Qobuz stream each track to a tempfile before playing it through the shared
+# YouTube streams each track to a tempfile before playing it through the shared
 # rodio sink. Also a dev-dependency (used by tests across features).
 tempfile = { version = "3", optional = true }
-# Qobuz transport: the signed-request and key-derivation primitives plus the
-# bundle scrape. Same `cipher 0.4` line as librespot, so no graph fork.
-base64 = { version = "0.23", optional = true }
-regex = { version = "1", optional = true }
-aes = { version = "0.8", optional = true }
-cbc = { version = "0.1", optional = true }
-ctr = { version = "0.9", optional = true }
-hkdf = { version = "0.13", optional = true }
 hmac = { version = "0.13", optional = true }
-# Qobuz progressive delivery: the chunk type of a stream-download source.
-bytes = { version = "1", optional = true }
 
-# stream-download buffers a byte stream behind a Read+Seek adapter that rodio
-# can decode while the download runs. Internet radio uses it on an infinite HTTP
-# (ICY) stream, without seeking; Qobuz uses it on its segment transport, with
-# seeking. icy-metadata parses in-band StreamTitle now-playing metadata and is
-# only compiled under the opt-in `internet-radio` feature.
-stream-download = { version = "0.25", optional = true, default-features = false, features = ["reqwest-rustls"] }
-icy-metadata = { version = "0.6", optional = true, default-features = false }
-encoding_rs = { version = "0.8", optional = true }
-
-# Local-files media source dependencies
-lofty = { version = "0.25", optional = true }
-# Local-files audio output. Defaults pull in cpal `playback` plus the common
+# Decoded audio output for the YouTube source. Defaults pull in cpal `playback` plus the common
 # codecs (flac/mp3/mp4-aac/vorbis/wav) via symphonia. Drives the default device
 # on all three platforms; the macOS gate in `LocalPlayer` is gone since rodio
-# 0.22 / cpal 0.17 were measured on CoreAudio. Unrelated to librespot's own
-# rodio-backend, which is why librespot keeps portaudio-backend on macOS.
+# 0.22 / cpal 0.17 were measured on CoreAudio.
 # Build cost: this entry keeps rodio's default features on purpose (cpal `playback`, which links
 # ALSA on Linux and CoreAudio on macOS, plus the symphonia flac/mp3/mp4/vorbis/wav codecs; YouTube
-# needs `mp4` for M4A). It is gated by `audio-decode` (the sources), not `streaming`, so it cannot
-# be tied to `streaming`, and it cannot be `default-features = false` without dropping those
-# codecs. Slim, headless and streaming-only builds do not compile it, except on Windows.
-# The non-optional target entry below pulls rodio + cpal into every Windows build.
+# needs `mp4` for M4A). It is gated by `audio-decode`, and it cannot be `default-features = false`
+# without dropping those codecs. Slim and headless builds do not compile it.
 rodio = { version = "0.22", optional = true }
 
-# Streaming dependencies: our maintained librespot fork, published on crates.io
-# as spotatui-librespot-* (upstream 0.8.0 + CDN 530 fallback for silent playback,
-# dealer reconnect/session-loss recovery, OAuth callback listener hardening,
-# previous-on-first-track restarting instead of stopping (#366), Spirc ignoring
-# play-request ids of direct `Player::load`s so a queued track's end cannot stop
-# the next one, a fork-only session disconnect-reason API the app depends on,
-# and the SpClient calls of the internal API that replaces the Web API
-# - upstream 0.8 cannot be substituted). The `package =` rename keeps `librespot_*` imports and
-# `librespot-*/feature` refs unchanged; `=`-pinned so all seven crates upgrade in
-# lockstep. See SPOTATUI_FORK.md in the fork repo for the carried patches.
-# No default features: the TLS stack is chosen per target below.
-librespot-core = { version = "=0.8.10", package = "spotatui-librespot-core", optional = true, default-features = false }
-librespot-connect = { version = "=0.8.10", package = "spotatui-librespot-connect", optional = true, default-features = false }
-librespot-oauth = { version = "=0.8.10", package = "spotatui-librespot-oauth", optional = true, default-features = false }
-librespot-metadata = { version = "=0.8.10", package = "spotatui-librespot-metadata", optional = true, default-features = false }
-librespot-protocol = { version = "=0.8.10", package = "spotatui-librespot-protocol", optional = true, default-features = false }
-protobuf = { version = "3.7", optional = true }
-# Google Cast speakers on the local network: the mDNS browse and the CASTV2 TLS link.
-mdns-sd = { version = "0.22", optional = true }
-rustls = { version = "0.23", optional = true, default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
-tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["aws_lc_rs", "tls12"] }
 futures = "0.3.32"
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
-# The GUI page server's request-head parser.
-httparse = { version = "1.10", optional = true }
 url = "2.5"
 sha1 = "0.11"
-percent-encoding = "2.3.2"
-
-# librespot's TLS: native-tls on desktops, rustls on Android, where native-tls
-# would mean an OpenSSL build with the NDK. The two are mutually exclusive.
-[target.'cfg(not(target_os = "android"))'.dependencies]
-librespot-core = { version = "=0.8.10", package = "spotatui-librespot-core", optional = true, default-features = false, features = ["native-tls"] }
 
 # The phones have no backend; there the media session keeps playback alive.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 keepawake = "0.6"
 
-[target.'cfg(target_os = "ios")'.dependencies]
-librespot-playback = { version = "=0.8.10", package = "spotatui-librespot-playback", optional = true, default-features = false, features = ["rodio-backend"] }
-
-[target.'cfg(target_os = "android")'.dependencies]
-librespot-core = { version = "=0.8.10", package = "spotatui-librespot-core", optional = true, default-features = false, features = ["rustls-tls-webpki-roots"] }
-librespot-playback = { version = "=0.8.10", package = "spotatui-librespot-playback", optional = true, default-features = false, features = ["rodio-backend"] }
-# The phone model, for the default Connect name.
-libc = "0.2"
-
 [target.'cfg(all(target_os = "linux", not(target_env = "musl")))'.dependencies]
 arboard = { version = "3.4", features = ["wayland-data-control"] }
 pipewire = { version = "0.10", optional = true }
-librespot-playback = { version = "=0.8.10", package = "spotatui-librespot-playback", optional = true, default-features = false, features = ["alsa-backend"] }
 
 [target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
 arboard = { version = "3.4", features = ["wayland-data-control"] }
-librespot-playback = { version = "=0.8.10", package = "spotatui-librespot-playback", optional = true, default-features = false, features = ["rodio-backend"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Globalization", "Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 arboard = "3.4"
-# On Windows we default to rodio for audio output.
-# Without this, librespot-playback falls back to the `pipe` sink which writes raw audio bytes
-# to stdout (breaking the TUI and producing no audible output).
-librespot-playback = { version = "=0.8.10", package = "spotatui-librespot-playback", optional = true, default-features = false, features = ["rodio-backend"] }
-smtc-tokio = { version = "0.1.0", optional = true }
-# Our own librespot sink (`infra/player/sink.rs`) replaces the fork's rodio 0.21 one, which
-# hangs forever when the output device is unplugged. Windows only, so the Linux and macOS
-# graphs are unchanged. Unifies with the optional `audio-decode` entry above.
-rodio = { version = "0.22", default-features = false, features = ["playback"] }
 
 # MPRIS D-Bus support (Linux only)
 [target.'cfg(target_os = "linux")'.dependencies]
 mpris-server = { version = "0.10", optional = true }
-# The Soloist child's parent-death signal.
+# Signals to the player child process and the single-instance check.
 libc = "0.2"
 
-# macOS: librespot-playback + Now Playing / Media Key support
-# On macOS we use portaudio-backend by default to avoid the pipe sink fallback (which outputs to stdout).
-# Rodio has compatibility issues with macOS CoreAudio and Bluetooth devices (AirPods, etc.)
-# causing SIGSEGV crashes. See Issue #9 and #20.
 [target.'cfg(target_os = "macos")'.dependencies]
 arboard = "3.4"
-librespot-playback = { version = "=0.8.10", package = "spotatui-librespot-playback", optional = true, default-features = false, features = ["portaudio-backend"] }
-objc2-media-player = { version = "0.3", optional = true }
-objc2-foundation = { version = "0.3", optional = true }
-objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["NSImage"] }
-objc2 = { version = "0.6", optional = true }
-block2 = { version = "0.6", optional = true }
 
 [features]
-default = ["telemetry", "streaming", "audio-viz-cpal", "macos-media", "discord-rpc", "mpris", "self-update", "windows-media", "scripting", "tui"]
-telemetry = []
+default = ["tui", "youtube", "mcp-server", "scripting", "mpris", "discord-rpc", "audio-viz", "audio-viz-cpal", "cover-art"]
 # The terminal frontend: gates `mod tui` and owns the terminal-only crates.
 # The headless CI leg omits it, so any `crate::tui` import from core/infra/cli
 # is a compile error there - that is what keeps a second frontend from silently
 # re-coupling to the terminal one.
 tui = ["dep:unicode-segmentation", "dep:ratatui", "dep:crossterm", "dep:tui-bar-graph", "dep:colorgrad"]
-# The browser frontend: the loopback page server, `run_gui` and the
-# `spotatui-gui` bin shim (which claims the binary name and the Windows
-# console-attach plumbing).
-gui = ["dep:httparse"]
-self-update = ["dep:self_update"]
-# The librespot session without playback: browse, library, search and remote
-# control over Spotify's internal API. `streaming` adds native playback on top.
-spotify-session = ["librespot-core", "librespot-oauth", "librespot-metadata", "librespot-protocol", "protobuf", "dep:mdns-sd", "dep:rustls", "dep:tokio-rustls", "dep:md-5", "dep:base64"]
-streaming = ["spotify-session", "librespot-playback", "librespot-connect", "queue"]
-# Audio backend features
-alsa-backend = ["streaming", "librespot-playback/alsa-backend"]
-pulseaudio-backend = ["streaming", "librespot-playback/pulseaudio-backend"]
-rodio-backend = ["streaming", "librespot-playback/rodio-backend"]
-portaudio-backend = ["streaming", "librespot-playback/portaudio-backend"]
-jackaudio-backend = ["streaming", "librespot-playback/jackaudio-backend"]
-rodiojack-backend = ["streaming", "librespot-playback/rodiojack-backend"]
-sdl-backend = ["streaming", "librespot-playback/sdl-backend"]
-gstreamer-backend = ["streaming", "librespot-playback/gstreamer-backend"]
 audio-viz = ["realfft", "pipewire"]
 audio-viz-cpal = ["realfft", "cpal"]  # Alternative for Windows/macOS or if pipewire issues
 mpris = ["mpris-server"]  # MPRIS D-Bus integration (Linux only)
-macos-media = ["objc2-media-player", "objc2-foundation", "objc2-app-kit", "objc2", "block2", "streaming"]  # macOS Now Playing integration
-windows-media = ["smtc-tokio", "streaming"] # windows SMTC integration
 discord-rpc = ["discord-rich-presence"]
 # The frontend-agnostic decode half of cover art: fetch + `image`-decode into
 # the store frontends render from (also feeds the adaptive theme's palette
@@ -234,81 +119,43 @@ art-decode = ["dep:image", "dep:colorgrad"]
 cover-art = ["tui", "art-decode", "dep:ratatui-image"]
 scripting = ["dep:mlua"]
 # Shared audio decode/output engine (rodio bundles symphonia). Pulled by any
-# source that plays decoded audio through the local sink (local files, Subsonic, Qobuz).
+# source that plays decoded audio through the local sink (YouTube).
 audio-decode = ["dep:rodio"]
 # Meta-feature (only used by sources), this ensures at least one source that supports
 # queues and needs decoding is enabled.
 audio-decode-queue = ["audio-decode", "queue"]
 # Meta-feature (only used by sources), this ensures at least one source with queue
-# support. Namely: `audio-decode-queue` + `streaming`
+# support. Namely: `audio-decode-queue`
 queue = []
 # Meta-feature (only used by sources), this ensures at least one source that supports
 # queues and needs track download / track info fetching.
 queue-download = ["audio-decode-queue", "dep:tempfile"]
-# Convenience alias to pull in every alternative (non-Spotify) source at once,
-# e.g. `cargo run --features all-sources`. Deliberately NOT part of `default`:
-# the release binaries enable these explicitly (see .github/workflows/cd.yml) and
-# adding them to `default` would pull lofty/md-5/stream-download into
-# every plain `cargo build`. It also carries `soloist`, so the release binaries
-# ship the Soloist engine.
-all-sources = ["local-files", "subsonic", "internet-radio", "youtube", "qobuz", "soloist"]
-local-files = ["audio-decode-queue", "queue", "dep:lofty"]
-subsonic = ["dep:md-5", "audio-decode-queue", "queue", "queue-download", "dep:tempfile", "reqwest/stream"]
-internet-radio = ["audio-decode", "dep:stream-download", "dep:icy-metadata", "dep:encoding_rs"]
 # YouTube (no new crates): search YouTube Music's web API through reqwest, with
 # `yt-dlp --flat-playlist --dump-json` as the fallback; an external `yt-dlp`
 # binary downloads the AAC/M4A audio (format 140, which
 # rodio's default `mp4` feature decodes) to a tempfile, play through the shared
 # LocalPlayer. Unofficial-fragile by design — see plan-multi-source.md.
 youtube = ["audio-decode-queue", "queue", "queue-download"]
-# Qobuz through its encrypted CMAF stream: each track is decrypted and rebuilt
-# as a FLAC tempfile while it plays through the shared LocalPlayer.
-qobuz = ["audio-decode-queue", "queue", "queue-download", "reqwest/stream", "dep:stream-download", "dep:bytes", "dep:md-5", "dep:sha2", "dep:hex", "dep:base64", "dep:regex", "dep:aes", "dep:cbc", "dep:ctr", "dep:hkdf"]
-# Spotify Soloist as the engine behind spotatui's own Connect device: a child
-# process the user downloads from Spotify, driven over its loopback WebSocket.
-# No new crates. Opt-in at runtime through `behavior.playback_engine`.
-soloist = ["streaming"]
-# MilkDrop-format visuals from the tidewarp engine as a terminal visualizer style.
-milkdrop = ["tui", "audio-viz-cpal", "dep:tidewarp", "dep:tidewarp-term"]
-# Apple Music on macOS: a remote for the Music app, which plays the audio itself.
-# No decoder and no Apple crates; off by default and not in `all-sources`, since
-# it only works on macOS. The macOS rows in cd.yml and the `macos` CI job enable it.
-apple-music = []
 
 # --- AI DJ / MCP -------------------------------------------------------------
 # Shared tool layer behind both front doors: the taste brief built from the local
 # listening history, the name -> URI resolver, and the bulk enqueue. Pure logic,
 # no new crates (reqwest / tokio "full" / serde_json are already non-optional).
-# Pulled by `mcp-server` and `ai-dj` the same way `audio-decode` is pulled by the
-# media sources.
+# Pulled by `mcp-server`.
 dj-core = []
 # Expose the player and listening history as MCP tools over a `spotatui mcp`
 # stdio server, so Claude Code / Codex / any MCP client can drive playback. No
 # LLM client and no API key are compiled in: `--features mcp-server` alone is a
 # complete "drive it from your coding agent" build.
 mcp-server = ["dj-core", "dep:hmac", "dep:sha2", "dep:hex"]
-# The in-TUI DJ: a DJ screen with a chat prompt, continuous auto-queue and a
-# vibe-shift key, backed by a locally-installed agent CLI, an API key, or a local
-# model. Deliberately not in `default`: it egresses to a third-party provider.
-ai-dj = ["dj-core"]
 
 [dev-dependencies]
 tempfile = "3"
-ts-rs = "=12.0.1"
 # `#[tokio::test(start_paused = true)]` needs `test-util`, which `full` omits.
 tokio = { version = "1", features = ["test-util"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"
-
-# Constraint-only pin (spotatui's build script does not use it): vergen 9.1.0 breaks
-# librespot-core 0.8.0's build script on a fresh resolve (#350). Remove once
-# librespot ships a fix.
-[build-dependencies]
-vergen = { version = ">=9.0.6, <9.1", default-features = false }
-
-[target.'cfg(target_env = "musl")'.dependencies]
-openssl-sys = { version = "0.9", features = ["vendored"] }
 
 [lib]
 name = "spotatui"
@@ -318,17 +165,6 @@ path = "src/lib.rs"
 bench = false
 path = "src/bin/spotatui.rs"
 name = "spotatui"
-
-# The windowed shim. A separate binary because `windows_subsystem` is a
-# crate-root attribute that cannot vary at runtime, and because flipping the
-# console binary would detach the stdout that `spotatui mcp` (JSON-RPC) and
-# `spotatui history recap` (HTML) treat as protocol. Never built unless `gui`
-# is enabled explicitly.
-[[bin]]
-bench = false
-path = "src/bin/spotatui-gui.rs"
-name = "spotatui-gui"
-required-features = ["gui"]
 
 [profile.release]
 codegen-units = 16    # Parallel codegen keeps a local source build within a laptop's memory budget
@@ -346,8 +182,6 @@ depends = "$auto"
 suggests = "yt-dlp, ffmpeg"
 section = "utils"
 priority = "optional"
-# cargo-deb packages every [[bin]] by default, and spotatui-gui only exists
-# in a `gui` build, so the assets are listed explicitly.
 assets = [
   ["target/release/spotatui", "usr/bin/", "755"],
   ["README.md", "usr/share/doc/spotatui/README", "644"],

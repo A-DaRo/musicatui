@@ -235,8 +235,15 @@ impl App {
       self.set_status_message(message, 3);
       return;
     };
-    let command = self.user_config.behavior.web_open_command.clone();
-    let outcome = crate::core::web_open::open_page(&command, site, &url);
+    let behavior = &self.user_config.behavior;
+    let outcome = crate::core::web_open::open_page(
+      &behavior.web_open,
+      &behavior.web_open_profile,
+      &behavior.web_open_browser,
+      &behavior.web_open_command,
+      site,
+      &url,
+    );
     let opened = self.strings().screens.player_page_opened.to_string();
     self.web_open_waits.push(WebOpenWait { outcome, opened });
   }
@@ -423,9 +430,15 @@ impl App {
       return;
     }
     let url = crate::core::pending_match::search_url(site, &track.artist, &track.title);
-    let command = self.user_config.behavior.web_open_command.clone();
-    let outcome =
-      crate::core::web_open::open_page(&command, crate::core::pending_match::site_id(site), &url);
+    let behavior = &self.user_config.behavior;
+    let outcome = crate::core::web_open::open_page(
+      &behavior.web_open,
+      &behavior.web_open_profile,
+      &behavior.web_open_browser,
+      &behavior.web_open_command,
+      crate::core::pending_match::site_id(site),
+      &url,
+    );
     let template = self.strings().screens.player_find_pick;
     let opened = crate::core::i18n::format_template(
       template,

@@ -1,6 +1,4 @@
 use super::common_key_events;
-#[cfg(feature = "local-files")]
-use crate::core::action::LibraryTarget;
 use crate::core::app::App;
 use crate::core::{action::Action, app::SidebarBlock};
 use crate::tui::event::Key;
@@ -50,23 +48,7 @@ pub(super) fn activate_selected(app: &mut App) {
     return;
   };
 
-  #[cfg(feature = "local-files")]
-  if target == LibraryTarget::LocalFiles {
-    open_local_source(app);
-    return;
-  }
   app.apply(Action::OpenLibrary(target));
-}
-
-/// Doubles as the "switch to Local source" shortcut: it flips the active source
-/// so the sidebar re-scopes to local folders, then opens the browser. The
-/// sidebar cursor resets are presentation state and stay in the TUI.
-#[cfg(feature = "local-files")]
-fn open_local_source(app: &mut App) {
-  app.view.selected_playlist_index = Some(0);
-  app.view.local_playlists_index = 0;
-  app.apply(Action::SelectSource(Source::Local));
-  app.apply(Action::OpenLibrary(LibraryTarget::LocalFiles));
 }
 
 #[cfg(test)]
@@ -79,15 +61,6 @@ mod tests {
   use crate::infra::network::IoEvent;
   use std::sync::mpsc::channel;
   use std::time::SystemTime;
-
-  #[cfg(feature = "spotify-session")]
-  /// A source switch persists; without a seeded path it would write the
-  /// developer's real state.yml.
-  fn seed_state_path(app: &mut App) -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
-    app.state_path = Some(dir.path().join("state.yml"));
-    dir
-  }
 
   fn app_selecting(
     target: LibraryTarget,
@@ -118,56 +91,11 @@ mod tests {
     assert!(app.stats_loading());
   }
 
-  #[cfg(feature = "spotify-session")]
-  #[test]
-  fn enter_on_liked_songs_still_fetches_saved_tracks() {
-    let (mut app, rx) = app_selecting(LibraryTarget::LikedSongs, Some(SystemTime::now()));
-    handler(Key::Enter, &mut app);
-    assert_eq!(app.get_current_route().id, RouteId::TrackTable);
-    assert!(matches!(
-      rx.try_recv(),
-      Ok(IoEvent::GetCurrentSavedTracks(None))
-    ));
-  }
-
   #[test]
   fn the_bottom_key_lands_on_the_last_offered_row() {
     let (mut app, _rx) = app_selecting(LibraryTarget::Stats, None);
     handler(Key::Char('L'), &mut app);
     assert_eq!(app.library_cursor(), app.library_rows().len() - 1);
-  }
-
-  #[cfg(feature = "spotify-session")]
-  #[test]
-  fn a_hidden_selection_falls_back_to_the_top_row_and_returns_with_its_source() {
-    let (mut app, _rx) = app_selecting(LibraryTarget::Podcasts, Some(SystemTime::now()));
-    let _dir = seed_state_path(&mut app);
-    app.apply(Action::SelectSource(Source::Local));
-    assert!(!app.library_rows().contains(&LibraryTarget::Podcasts));
-    assert_eq!(app.library_cursor(), 0);
-
-    handler(Key::Enter, &mut app);
-    assert_eq!(app.get_current_route().id, RouteId::Friends);
-
-    app.apply(Action::SelectSource(Source::Spotify));
-    assert_eq!(
-      app.library_rows()[app.library_cursor()],
-      LibraryTarget::Podcasts
-    );
-  }
-
-  #[cfg(feature = "local-files")]
-  #[test]
-  fn enter_on_local_files_switches_source_and_opens_the_browser() {
-    let (mut app, rx) = app_selecting(LibraryTarget::LocalFiles, Some(SystemTime::now()));
-    let _dir = seed_state_path(&mut app);
-    handler(Key::Enter, &mut app);
-    assert_eq!(app.active_source, Source::Local);
-    assert_eq!(app.runtime_state.active_source, Source::Local);
-    assert_eq!(app.get_current_route().id, RouteId::LocalBrowser);
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::GetLocalPlaylists)));
-    assert_eq!(app.view.selected_playlist_index, Some(0));
-    assert_eq!(app.view.local_playlists_index, 0);
   }
 
   // This also applies to playlist block

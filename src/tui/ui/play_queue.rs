@@ -4,7 +4,7 @@
 
 use crate::core::app::{ActiveBlock, App, ClickTarget, InputContext};
 use crate::core::cross_playlists::CandidateSite;
-use crate::core::engine::{Origin, Preview, QueueItem};
+use crate::core::engine::{AlgoMode, Origin, Preview, QueueItem};
 use crate::core::format::millis_to_minutes;
 use crate::core::theme::source_accent;
 use crate::tui::theme::ThemeExt;
@@ -167,15 +167,22 @@ fn draw_rows(f: &mut Frame<'_>, app: &App, area: Rect) {
   if user_len == 0 {
     items.push(ListItem::new(Span::styled("  nothing picked yet", muted)));
   }
+  let partial = queue.mode() == AlgoMode::Partial;
   for (index, item) in queue.user_queue().enumerate() {
-    items.push(
-      ListItem::new(user_row_text(
-        index + 1,
-        item,
-        &marks.row_prefix(Some(&item.uri)),
-      ))
-      .style(Style::default().add_modifier(Modifier::BOLD)),
-    );
+    let mut spans = vec![Span::styled(
+      user_row_text(index + 1, item, &marks.row_prefix(Some(&item.uri))),
+      Style::default().add_modifier(Modifier::BOLD),
+    )];
+    // In partial mode a suggestion based on this track plays right after it.
+    if partial {
+      if let Some(next) = queue.suggestion_after(&item.uri) {
+        spans.push(Span::styled(
+          format!("  ↳ {} — {}", next.artist, next.title),
+          muted.add_modifier(Modifier::DIM),
+        ));
+      }
+    }
+    items.push(ListItem::new(Line::from(spans)));
   }
   let algo_top = items.len() + 1;
   if algo_len > 0 {

@@ -8,7 +8,7 @@
 //! carries the YouTube cookies, SoundCloud's list the OAuth token, and a Bandcamp
 //! page the Bandcamp cookie. The per-call rules are in the table of [`super::site`].
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -29,7 +29,9 @@ use crate::core::cross_playlists::{
   candidate_site_for_uri, resolver, store, Candidate, CandidateSite, Candidates, CrossEntry,
   CrossFile,
 };
-use crate::core::engine::{AlgoMode, Engine, Origin, PlayQueue, QueueItem, RefillRequest};
+use crate::core::engine::{
+  AlgoMode, Engine, Origin, PlayQueue, QueueItem, RefillRequest, SeedRequest, SEED_LIST_CAP,
+};
 use crate::core::mix::{
   dedupe, identity_key, interleave, MixCandidate, MixSource, MixWeights, HISTORY_WINDOW, MIX_SIZE,
 };
@@ -829,6 +831,14 @@ async fn copy_of(
   item: &QueueItem,
   wanted: &[CandidateSite],
 ) -> Option<QueueItem> {
+  let key = (item.uri.clone(), wanted.to_vec());
+  if let Some(known) = bridge_cache()
+    .lock()
+    .ok()
+    .and_then(|c| c.get(&key).cloned())
+  {
+    return known;
+  }
   let mut entry = CrossEntry {
     artist: item.artist.clone(),
     title: item.title.clone(),
@@ -837,6 +847,10 @@ async fn copy_of(
     candidates: Candidates::default(),
     local_path: None,
   };
+  // Copies the cross playlists file already holds for the same recording are not searched again.
+  if let Some(saved) = saved_copies(item).await {
+    entry.candidates = saved;
+  }
   // The item's own copy is known, so the lookup must not search for it again.
   entry.candidates.set(
     item.site,
@@ -846,14 +860,103 @@ async fn copy_of(
       streamable: Some(false),
     },
   );
+  // A Bandcamp copy has no recommender, so when it is not wanted its search is skipped.
+  if !wanted.contains(&CandidateSite::Bandcamp) && entry.candidates.bandcamp.is_none() {
+    entry.candidates.set(
+      CandidateSite::Bandcamp,
+      Candidate {
+        uri: String::new(),
+        verified: false,
+        streamable: Some(false),
+      },
+    );
+  }
   complete_entry(app, &mut entry).await;
-  wanted.iter().find_map(|site| {
-    entry.candidates.get(*site).map(|copy| QueueItem {
-      site: *site,
-      uri: copy.uri.clone(),
-      ..item.clone()
-    })
-  })
+  let found = wanted.iter().find_map(|site| {
+    entry
+      .candidates
+      .get(*site)
+      .filter(|copy| !copy.uri.is_empty())
+      .map(|copy| QueueItem {
+        site: *site,
+        uri: copy.uri.clone(),
+        ..item.clone()
+      })
+  });
+  if let Ok(mut cache) = bridge_cache().lock() {
+    cache.insert(key, found.clone());
+  }
+  found
+}
+
+/// The cross-site copies found for a seed in this session, by the seed's URI and the sites
+/// asked for. A seed plays many times in a session; its copies do not change.
+type BridgeCache = std::sync::Mutex<HashMap<(String, Vec<CandidateSite>), Option<QueueItem>>>;
+
+fn bridge_cache() -> &'static BridgeCache {
+  static CACHE: std::sync::OnceLock<BridgeCache> = std::sync::OnceLock::new();
+  CACHE.get_or_init(Default::default)
+}
+
+/// The copies the cross playlists file holds for the recording `item` is a copy of.
+async fn saved_copies(item: &QueueItem) -> Option<Candidates> {
+  let file = cached_cross_file().await?;
+  let wanted = identity_key(&item.artist, &item.title);
+  file
+    .playlists
+    .iter()
+    .flat_map(|list| list.entries.iter())
+    .find(|entry| identity_key(&entry.artist, &entry.title) == wanted)
+    .map(|entry| entry.candidates.clone())
+}
+
+/// How long a file read for the recommenders is reused before it is read again.
+const READ_CACHE_TTL: Duration = Duration::from_secs(60);
+
+/// The cross playlists file, read on the blocking pool at most once a minute.
+async fn cached_cross_file() -> Option<Arc<CrossFile>> {
+  type Slot = std::sync::Mutex<Option<(std::time::Instant, Arc<CrossFile>)>>;
+  static SLOT: std::sync::OnceLock<Slot> = std::sync::OnceLock::new();
+  let slot = SLOT.get_or_init(Default::default);
+  if let Some((at, file)) = slot.lock().ok()?.as_ref() {
+    if at.elapsed() < READ_CACHE_TTL {
+      return Some(Arc::clone(file));
+    }
+  }
+  let file = tokio::task::spawn_blocking(|| store::load(&store::default_path()?))
+    .await
+    .ok()?
+    .ok()?;
+  let file = Arc::new(file);
+  if let Ok(mut guard) = slot.lock() {
+    *guard = Some((std::time::Instant::now(), Arc::clone(&file)));
+  }
+  Some(file)
+}
+
+/// The listen history, read on the blocking pool at most once a minute.
+async fn cached_listens() -> Arc<Vec<ListenRecord>> {
+  type Slot = std::sync::Mutex<Option<(std::time::Instant, Arc<Vec<ListenRecord>>)>>;
+  static SLOT: std::sync::OnceLock<Slot> = std::sync::OnceLock::new();
+  let slot = SLOT.get_or_init(Default::default);
+  if let Ok(guard) = slot.lock() {
+    if let Some((at, records)) = guard.as_ref() {
+      if at.elapsed() < READ_CACHE_TTL {
+        return Arc::clone(records);
+      }
+    }
+  }
+  let records = Arc::new(
+    tokio::task::spawn_blocking(load_listens)
+      .await
+      .ok()
+      .and_then(Result::ok)
+      .unwrap_or_default(),
+  );
+  if let Ok(mut guard) = slot.lock() {
+    *guard = Some((std::time::Instant::now(), Arc::clone(&records)));
+  }
+  records
 }
 
 /// Bridges the seeds across platforms, so every platform's recommender hears every seed.
@@ -949,61 +1052,111 @@ async fn fetch_refill_lists(
   app: &Arc<Mutex<App>>,
   request: &RefillRequest,
 ) -> Vec<(CandidateSite, String, Vec<MixCandidate>)> {
+  fetch_lists(app, &request.sites, &request.seeds, None).await
+}
+
+/// The suggestions of each site in `sites` for `requested` (a cold start from the listen
+/// history when empty), at most `cap` per site. The sites are asked at the same time.
+async fn fetch_lists(
+  app: &Arc<Mutex<App>>,
+  sites: &[CandidateSite],
+  requested: &[QueueItem],
+  cap: Option<usize>,
+) -> Vec<(CandidateSite, String, Vec<MixCandidate>)> {
   let source = build_source(app).await;
-  let records = tokio::task::spawn_blocking(load_listens)
-    .await
-    .ok()
-    .and_then(Result::ok)
-    .unwrap_or_default();
+  let records = cached_listens().await;
   // A cold start (the play queue has no seeds) takes the listen history's seeds of every platform.
-  let requested = if request.seeds.is_empty() {
+  let requested = if requested.is_empty() {
     recent_seed_items(&records)
   } else {
-    request.seeds.clone()
+    requested.to_vec()
   };
   let seeds = bridge_seeds(app, &requested).await;
-  let mut lists = Vec::new();
-  for site in &request.sites {
-    let mut found = Vec::new();
-    let hint = match site {
-      CandidateSite::YouTube => "YTM Up Next",
-      CandidateSite::SoundCloud => "SC Related",
-      CandidateSite::Bandcamp => "BC Related",
-    };
-    // A recommender with no seed of its own (no confident copy of the seeds on its site) still
-    // takes its turn, from the newest listens on its site, so the 1:1 blend never turns into one
-    // site alone.
-    let own: Vec<QueueItem>;
-    let site_seeds = if home_seeds(&seeds, *site).is_empty() {
-      own = recent_seed_items_on(&records, Some(*site));
-      &own
-    } else {
-      &seeds
-    };
-    log::info!(
-      "home mix refill ({hint}): seeds [{}]",
-      seed_names(site_seeds, *site)
-    );
-    for seed in home_seeds(site_seeds, *site) {
-      match seed {
-        Seed::YouTube(id) => match fetch_youtube_next(&source, INNERTUBE_BASE, &id).await {
-          Ok(more) => found.extend(more),
-          Err(error) => log::info!("home mix: YouTube Music next failed: {error}"),
-        },
-        Seed::SoundCloud(page) => match fetch_soundcloud_related(&source, &page).await {
-          Ok(more) => found.extend(more),
-          Err(error) => log::info!("home mix: SoundCloud related failed: {error:#}"),
-        },
-        Seed::Bandcamp(_) => {}
+  let per_site = sites.iter().map(|site| {
+    let source = &source;
+    let records = &records;
+    let seeds = &seeds;
+    async move {
+      let mut found = Vec::new();
+      let hint = match site {
+        CandidateSite::YouTube => "YTM Up Next",
+        CandidateSite::SoundCloud => "SC Related",
+        CandidateSite::Bandcamp => "BC Related",
+      };
+      // A recommender with no seed of its own (no confident copy of the seeds on its site)
+      // still takes its turn, from the newest listens on its site, so the 1:1 blend never
+      // turns into one site alone.
+      let own: Vec<QueueItem>;
+      let site_seeds = if home_seeds(seeds, *site).is_empty() {
+        own = recent_seed_items_on(records, Some(*site));
+        &own
+      } else {
+        seeds
+      };
+      log::info!(
+        "home mix refill ({hint}): seeds [{}]",
+        seed_names(site_seeds, *site)
+      );
+      for seed in home_seeds(site_seeds, *site) {
+        match seed {
+          Seed::YouTube(id) => match fetch_youtube_next(source, INNERTUBE_BASE, &id).await {
+            Ok(more) => found.extend(more),
+            Err(error) => log::info!("home mix: YouTube Music next failed: {error}"),
+          },
+          Seed::SoundCloud(page) => match fetch_soundcloud_related(source, &page).await {
+            Ok(more) => found.extend(more),
+            Err(error) => log::info!("home mix: SoundCloud related failed: {error:#}"),
+          },
+          Seed::Bandcamp(_) => {}
+        }
       }
+      if let Some(cap) = cap {
+        found.truncate(cap);
+      }
+      log::info!(
+        "home mix refill ({hint}): fetched {} suggestions",
+        found.len()
+      );
+      (*site, hint.to_string(), found)
     }
-    log::info!(
-      "home mix refill ({hint}): fetched {} suggestions",
-      found.len()
-    );
-    lists.push((*site, hint.to_string(), found));
-  }
-  lists
+  });
+  futures::future::join_all(per_site).await
+}
+
+/// How many tracks of the user queue have their suggestions fetched at the same time.
+const SEED_FETCHES_AT_ONCE: usize = 6;
+
+/// Fetches the suggestions that follow each requested track of the user queue, several at
+/// once, and hands each answer to the play queue as it lands. Runs on its own task, off the
+/// pump, so playback and other requests never wait for it. A track whose recommenders answer
+/// with nothing gets an empty list: the spares and the next track cover for it.
+pub(crate) async fn fetch_seed_suggestions(app: Arc<Mutex<App>>, requests: Vec<SeedRequest>) {
+  use futures::StreamExt;
+  let started = std::time::Instant::now();
+  let count = requests.len();
+  futures::stream::iter(requests)
+    .for_each_concurrent(SEED_FETCHES_AT_ONCE, |request| {
+      let app = Arc::clone(&app);
+      async move {
+        let lists = fetch_lists(
+          &app,
+          &request.sites,
+          std::slice::from_ref(&request.seed),
+          Some(SEED_LIST_CAP),
+        )
+        .await;
+        app.lock().await.play_queue_mut().accept_seed_suggestions(
+          request.generation,
+          &request.seed.uri,
+          lists,
+        );
+      }
+    })
+    .await;
+  log::info!(
+    "play queue: suggestions for {count} tracks fetched in {} ms",
+    started.elapsed().as_millis()
+  );
 }
 
 /// The seeds of `site` as `artist — title`, for the refill log.
@@ -1034,7 +1187,7 @@ pub(crate) async fn refill_play_queue(app: &Arc<Mutex<App>>, request: &RefillReq
 pub(crate) async fn play_queue_next(app: &Arc<Mutex<App>>, after_end: bool) -> Option<QueueItem> {
   let mut rounds = 0;
   loop {
-    let (item, request) = {
+    let (item, request, seeds) = {
       let mut guard = app.lock().await;
       let item = if after_end {
         guard.play_queue_mut().advance_after_end().cloned()
@@ -1042,14 +1195,26 @@ pub(crate) async fn play_queue_next(app: &Arc<Mutex<App>>, after_end: bool) -> O
         guard.play_queue_mut().advance().cloned()
       };
       let request = guard.play_queue_mut().refill_request();
-      (item, request)
+      let seeds = guard.play_queue_mut().seed_requests();
+      (item, request, seeds)
     };
+    if !seeds.is_empty() {
+      tokio::spawn(fetch_seed_suggestions(Arc::clone(app), seeds));
+    }
     let refilled = request.is_some();
+    if item.is_some() {
+      // Something plays now, so the refill runs on its own task and the track never waits.
+      if let Some(request) = request {
+        let app = Arc::clone(app);
+        tokio::spawn(async move {
+          refill_play_queue(&app, &request).await;
+        });
+      }
+      return item;
+    }
+    // Nothing to play yet (a mix starting cold): the refill is the only way forward.
     if let Some(request) = request {
       refill_play_queue(app, &request).await;
-    }
-    if item.is_some() {
-      return item;
     }
     rounds += 1;
     if !refilled || rounds >= HOME_FILL_ROUNDS {

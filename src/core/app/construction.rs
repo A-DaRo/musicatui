@@ -26,10 +26,6 @@ impl Default for App {
       browse_view: BrowseView::default(),
       search_liked_view: Vec::new(),
       liked_marks_view: Vec::new(),
-      #[cfg(feature = "gui")]
-      update_status: None,
-      #[cfg(feature = "gui")]
-      visualizer_look: Default::default(),
       source_table_uri: None,
       track_table_view: TrackTableView::default(),
       stats_period: RecapPeriod::ThirtyDays,
@@ -39,13 +35,6 @@ impl Default for App {
       session_plays: Vec::new(),
       recap_prompt: None,
       community_pin_item: PlaylistFolderItem::CommunityPin,
-      local_playlists: Vec::new(),
-      subsonic_playlists: Vec::new(),
-      apple_music: Default::default(),
-      #[cfg(all(feature = "macos-media", target_os = "macos"))]
-      macos_media_manager: None,
-      qobuz_playlists: Vec::new(),
-      radio_stations: Vec::new(),
       youtube_playlists: Vec::new(),
       cross_playlists: Vec::new(),
       sign_ins: Default::default(),
@@ -114,8 +103,6 @@ impl Default for App {
       queue_suspended: None,
       #[cfg(feature = "queue")]
       queue_now: None,
-      #[cfg(feature = "streaming")]
-      spotify_queue_guard_reloads: 0,
       #[cfg(feature = "queue")]
       queue_slot_desired_playing: true,
       playlist_offset: 0,
@@ -147,10 +134,6 @@ impl Default for App {
       song_progress_ms: 0,
       last_tick_at: Instant::now(),
       seek_ms: None,
-      #[cfg(feature = "streaming")]
-      last_native_seek: None,
-      #[cfg(feature = "streaming")]
-      pending_native_seek: None,
       last_api_seek: None,
       pending_api_seek: None,
       last_source_seek: None,
@@ -180,8 +163,6 @@ impl Default for App {
       lyrics_status: LyricsStatus::default(),
       desired_lyrics_identity: None,
       lyrics_synced: false,
-      global_song_count: None,
-      global_song_count_failed: false,
       // Settings defaults
       settings_items: Vec::new(),
       settings_saved_items: Vec::new(),
@@ -190,23 +171,11 @@ impl Default for App {
       native_device_id: None,
       pending_play_file: None,
       native_is_playing: None,
-      #[cfg(feature = "streaming")]
-      native_clock: None,
       native_playback_origin: None,
-      #[cfg(feature = "streaming")]
-      native_spotify_shuffle: None,
-      #[cfg(feature = "streaming")]
-      native_shuffle_generation: 0,
       #[cfg(not(any(target_os = "android", target_os = "ios")))]
       keepawake: Default::default(),
       last_device_activation: None,
       native_activation_pending: false,
-      #[cfg(feature = "streaming")]
-      native_handed_off: false,
-      #[cfg(feature = "streaming")]
-      native_unavailable_halt: false,
-      #[cfg(feature = "streaming")]
-      native_handoff_resume_tried: false,
       // Sort menu defaults
       playlist_sort: SortState::new(),
       album_sort: SortState::new(),
@@ -242,36 +211,8 @@ impl Default for App {
       state_save_error_reported: false,
       pending_volume: None,
       last_dispatched_volume: None,
-      #[cfg(feature = "streaming")]
-      streaming_player: None,
-      #[cfg(feature = "soloist")]
-      soloist_link: None,
-      #[cfg(feature = "soloist")]
-      soloist_generation: 0,
-      #[cfg(feature = "soloist")]
-      soloist_engine_request: 0,
-      #[cfg(feature = "soloist")]
-      soloist_downloading: false,
-      #[cfg(feature = "soloist")]
-      librespot_standby: None,
-      soloist_pairing: false,
-      soloist_offer: false,
-      #[cfg(feature = "soloist")]
-      soloist_offered: false,
       decoded_repeat: RepeatMode::Off,
       decoded_shuffle: false,
-      #[cfg(feature = "local-files")]
-      local_playback: None,
-      #[cfg(feature = "subsonic")]
-      subsonic_playback: None,
-      #[cfg(feature = "qobuz")]
-      qobuz_playback: None,
-      #[cfg(feature = "internet-radio")]
-      radio_playback: None,
-      #[cfg(feature = "internet-radio")]
-      radio_retuning: false,
-      #[cfg(feature = "internet-radio")]
-      playback_requests: 0,
       #[cfg(feature = "youtube")]
       youtube_playback: None,
       #[cfg(feature = "youtube")]
@@ -280,28 +221,6 @@ impl Default for App {
       youtube_search_generation: 0,
       #[cfg(any(test, feature = "audio-decode"))]
       decoded_sink_claim: None,
-      #[cfg(any(feature = "local-files", feature = "internet-radio"))]
-      decoded_start_generation: 0,
-      #[cfg(feature = "streaming")]
-      streaming_recovery_tx: None,
-      #[cfg(feature = "streaming")]
-      pending_start_playback: None,
-      #[cfg(feature = "streaming")]
-      native_backend_pending: false,
-      #[cfg(feature = "streaming")]
-      native_recovery_generation: 0,
-      #[cfg(feature = "streaming")]
-      native_rebuild_started_at: None,
-      #[cfg(feature = "streaming")]
-      native_parked: false,
-      #[cfg(feature = "streaming")]
-      native_load_watchdog: None,
-      #[cfg(feature = "streaming")]
-      native_playback_recovery: None,
-      #[cfg(feature = "streaming")]
-      native_restore_pending: None,
-      #[cfg(feature = "streaming")]
-      native_playback_generation: 0,
       #[cfg(all(feature = "mpris", target_os = "linux"))]
       mpris_manager: None,
       #[cfg(feature = "art-decode")]
@@ -362,13 +281,6 @@ impl App {
     self
   }
 
-  /// This app with sidebar playlist row `index` highlighted, for tests.
-  #[cfg(test)]
-  pub(crate) fn with_sidebar_playlist(mut self, index: usize) -> App {
-    self.view.selected_playlist_index = Some(index);
-    self
-  }
-
   /// This app with a Spotify playback context, for tests.
   #[cfg(all(test, feature = "tui"))]
   pub(crate) fn with_playback(mut self, context: CurrentPlaybackContext) -> App {
@@ -389,12 +301,6 @@ impl App {
   pub(crate) fn with_song_progress(mut self, progress_ms: u128) -> App {
     self.song_progress_ms = progress_ms;
     self
-  }
-
-  /// Mark the native backend parked with no player, for tests.
-  #[cfg(all(test, feature = "streaming"))]
-  pub(crate) fn seed_native_parked(&mut self) {
-    self.native_parked = true;
   }
 
   /// `spotify_session` is `Some` when the test has a Spotify login; the time
@@ -437,8 +343,6 @@ impl App {
     let active_source = runtime_state.active_source;
     // Same reason: read before the move. The config only seeds the DJ's filter;
     // the toggle owns it from then on.
-    #[cfg(feature = "ai-dj")]
-    let dj_avoid_library = user_config.behavior.dj_avoid_library;
     // Resolve configurable per-context default sort states. Config validation
     // already rejected invalid specs at load time, so parse failure here is a
     // defensive fallback to the built-in default sort.
@@ -497,11 +401,6 @@ impl App {
       album_sort,
       artist_sort,
       recently_played_sort,
-      #[cfg(feature = "ai-dj")]
-      dj: crate::infra::dj::DjState {
-        avoid_library: dj_avoid_library,
-        ..crate::infra::dj::DjState::default()
-      },
       ..App::default()
     }
   }
@@ -554,19 +453,5 @@ mod tests {
       assert_eq!(app.active_source, source);
       assert_eq!(app.runtime_state.active_source, source);
     }
-  }
-
-  #[cfg(not(all(feature = "apple-music", target_os = "macos")))]
-  #[test]
-  fn saved_apple_music_source_falls_back_when_the_build_cannot_offer_it() {
-    let mut app = app_restoring(Source::AppleMusic);
-    let fallback = Source::picker_sources()[0];
-    assert_eq!(app.active_source, fallback);
-    assert_eq!(app.runtime_state.active_source, fallback);
-    app.open_source_device_picker();
-    assert_eq!(
-      Source::picker_sources()[app.view.source_list_index],
-      fallback
-    );
   }
 }

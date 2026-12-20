@@ -313,26 +313,6 @@ mod tests {
   }
 
   #[test]
-  fn save_then_load_round_trips_qobuz_playback() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("last_session.yml");
-    let s = session(
-      Some(PersistedPlayback::Qobuz {
-        tracks: vec![track("qobuz:track:1", "Hi-res")],
-        index: 0,
-        position_ms: 12_000,
-        paused: true,
-        repeat: RepeatMode::Context,
-        shuffle_on: false,
-        shuffle: None,
-      }),
-      vec![],
-    );
-    save(&path, &s).unwrap();
-    assert_eq!(load(&path).unwrap(), Some(s));
-  }
-
-  #[test]
   fn save_then_load_round_trips_playback_with_queue() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("last_session.yml");

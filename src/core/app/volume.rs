@@ -60,10 +60,6 @@ impl App {
 
   pub fn flush_pending_volume(&mut self) {
     // Music has its own coalescing state; discard any Spotify volume request.
-    if self.apple_music_owns_playback() {
-      self.cancel_volume_change();
-      return;
-    }
     if self.pending_volume.is_some() && self.playback_owner() == PlaybackOwner::None {
       self.pending_volume = None;
       return;
@@ -98,9 +94,6 @@ impl App {
   /// see the percentage jump back to the old value for a split second before
   /// correcting — especially noticeable when spamming volume up/down.
   pub fn desired_volume(&self) -> u32 {
-    if self.apple_music_owns_playback() {
-      return self.apple_music_volume().into();
-    }
     // The system volume is the one volume: nothing pending or device-side applies.
     if system_volume::active() {
       return self.runtime_state.volume_percent as u32;
@@ -128,10 +121,6 @@ impl App {
   /// volume keys, so Lua actions behave identically to keypresses.
   #[cfg_attr(not(feature = "scripting"), allow(dead_code))]
   pub fn set_volume_percent(&mut self, volume: u8) {
-    if self.apple_music_owns_playback() {
-      self.set_apple_music_volume(volume);
-      return;
-    }
     let next_volume = volume.min(100);
     let current_volume = self.desired_volume() as u8;
 
@@ -154,29 +143,6 @@ impl App {
         return;
       }
       // Use native streaming player for instant control (bypasses event channel latency)
-      #[cfg(feature = "streaming")]
-      if self.is_native_streaming_active_for_playback() {
-        if let Some(ref player) = self.streaming_player {
-          player.set_volume(next_volume);
-
-          // Update UI state immediately
-          if let Some(ctx) = &mut self.current_playback_context {
-            ctx.device.volume_percent = Some(next_volume.into());
-          }
-          self.runtime_state.volume_percent = next_volume;
-          self.schedule_state_save(PersistedRuntimeState::volume_percent(next_volume));
-          self.pending_volume = Some(next_volume);
-
-          // Notify MPRIS clients of the change (VolumeChanged is never emitted by
-          // librespot for local mixer changes, so this is the only way the
-          // Volume D-Bus property stays in sync)
-          #[cfg(all(feature = "mpris", target_os = "linux"))]
-          if let Some(ref mpris) = self.mpris_manager {
-            mpris.set_volume(next_volume);
-          }
-          return;
-        }
-      }
 
       self.queue_api_volume(next_volume);
     }
@@ -185,14 +151,6 @@ impl App {
   /// Bump volume up. Uses `desired_volume()` as the base so rapid presses
   /// don't accidentally calculate from a stale API value.
   pub fn increase_volume(&mut self) {
-    if self.apple_music_owns_playback() {
-      self.set_apple_music_volume(
-        self
-          .apple_music_volume()
-          .saturating_add(self.user_config.behavior.volume_increment),
-      );
-      return;
-    }
     let current_volume = self.desired_volume() as u8;
     let next_volume = min(
       current_volume + self.user_config.behavior.volume_increment,
@@ -218,29 +176,6 @@ impl App {
         return;
       }
       // Use native streaming player for instant control (bypasses event channel latency)
-      #[cfg(feature = "streaming")]
-      if self.is_native_streaming_active_for_playback() {
-        if let Some(ref player) = self.streaming_player {
-          player.set_volume(next_volume);
-
-          // Update UI state immediately
-          if let Some(ctx) = &mut self.current_playback_context {
-            ctx.device.volume_percent = Some(next_volume.into());
-          }
-          self.runtime_state.volume_percent = next_volume;
-          self.schedule_state_save(PersistedRuntimeState::volume_percent(next_volume));
-          self.pending_volume = Some(next_volume);
-
-          // Notify MPRIS clients of the change (VolumeChanged is never emitted by
-          // librespot for local mixer changes, so this is the only way the
-          // Volume D-Bus property stays in sync)
-          #[cfg(all(feature = "mpris", target_os = "linux"))]
-          if let Some(ref mpris) = self.mpris_manager {
-            mpris.set_volume(next_volume);
-          }
-          return;
-        }
-      }
 
       self.queue_api_volume(next_volume);
     }
@@ -249,14 +184,6 @@ impl App {
   /// Bump volume down. Uses `desired_volume()` as the base so rapid presses
   /// don't accidentally calculate from a stale API value.
   pub fn decrease_volume(&mut self) {
-    if self.apple_music_owns_playback() {
-      self.set_apple_music_volume(
-        self
-          .apple_music_volume()
-          .saturating_sub(self.user_config.behavior.volume_increment),
-      );
-      return;
-    }
     let current_volume = self.desired_volume() as i8;
     let next_volume = max(
       current_volume - self.user_config.behavior.volume_increment as i8,
@@ -287,29 +214,6 @@ impl App {
         return;
       }
       // Use native streaming player for instant control (bypasses event channel latency)
-      #[cfg(feature = "streaming")]
-      if self.is_native_streaming_active_for_playback() {
-        if let Some(ref player) = self.streaming_player {
-          player.set_volume(next_volume_u8);
-
-          // Update UI state immediately
-          if let Some(ctx) = &mut self.current_playback_context {
-            ctx.device.volume_percent = Some(next_volume_u8.into());
-          }
-          self.runtime_state.volume_percent = next_volume_u8;
-          self.schedule_state_save(PersistedRuntimeState::volume_percent(next_volume_u8));
-          self.pending_volume = Some(next_volume_u8);
-
-          // Notify MPRIS clients of the change (VolumeChanged is never emitted by
-          // librespot for local mixer changes, so this is the only way the
-          // Volume D-Bus property stays in sync)
-          #[cfg(all(feature = "mpris", target_os = "linux"))]
-          if let Some(ref mpris) = self.mpris_manager {
-            mpris.set_volume(next_volume_u8);
-          }
-          return;
-        }
-      }
 
       self.queue_api_volume(next_volume_u8);
     }
@@ -319,20 +223,6 @@ impl App {
 #[cfg(test)]
 mod tests {
   use crate::core::app::test_support::*;
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn a_volume_change_on_the_parked_device_sends_no_web_api_volume() {
-    let (mut app, rx, _recovery_rx) = parked_native_app();
-
-    app.increase_volume();
-
-    assert!(rx.try_recv().is_err());
-    assert!(app.pending_volume.is_none());
-    app.native_backend_pending = true;
-    app.increase_volume();
-    assert_eq!(app.status_message(), Some("Reconnecting native streaming…"));
-  }
 
   // Regression for transport-4: with no Spotify device volume and no pending
   // volume (the state while a decoded source plays, and the whole slim build),

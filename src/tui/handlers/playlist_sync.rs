@@ -52,8 +52,8 @@ mod tests {
     Link {
       id: id.to_string(),
       master: Endpoint {
-        source: Source::Qobuz,
-        playlist_uri: format!("qobuz:playlist:{id}"),
+        source: Source::SoundCloud,
+        playlist_uri: format!("youtube:playlist:{id}"),
         name: name.to_string(),
       },
       mirrors: Vec::new(),
