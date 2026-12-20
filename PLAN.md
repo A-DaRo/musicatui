@@ -178,7 +178,7 @@ same commit as the change they describe.
 | Remove the Spotify Web API layer and playlist sync | `chore/strip-spotify-api` | Merged |
 | Own defaults, no upstream calls | `chore/own-defaults` | Planned, after the rename and before the host change |
 | Keys and latency | `feat/keys-and-latency` | Planned, after own defaults |
-| TUI harness and MCP driver tools | `test/tui-harness` | Planned |
+| TUI harness and MCP driver tools | `test/tui-harness` | Ready (`6d4bcfdd`): driver, six end-to-end tests, the three MCP tools; recorded fixtures, `insta` snapshots and the lock-hold check still to do |
 | `Site` trait | `refactor/site-trait` | Planned |
 | Automatic cross-link matcher | `feat/auto-cross-link` | Planned |
 | ListenBrainz | `feat/listenbrainz` | Planned |
@@ -388,3 +388,10 @@ has only been run with a stand-in yt-dlp.
 - 2026-12-20: the rename to musicatui on its own branch: 138 files, upstream links, website and
   changelog history kept. A smoke test in an isolated home copied the config (with plugins),
   state and cache folders, kept the old ones, and moved the default offline folder at UI start.
+- 2026-12-20: the TUI harness on its own branch. `src/runtime/drive.rs` is a socket client that keeps
+  a `vt100` screen and offers `press`, `screen`, `wait_for` and `detach`; `tests/tui.rs` runs the
+  built binary with `--serve` in scratch XDG folders (no systemd needed) and checks the home screen,
+  help, search, quit, client takeover and key-to-frame latency (p95 about 6 ms over 20 presses,
+  bound 200 ms for now). `tui_screen`, `tui_press` and `tui_wait_for` use the same driver and take
+  the screen from an attached terminal. Mocked `mpv` and fixtures are not needed yet: the app starts
+  `mpv` only when something plays.
