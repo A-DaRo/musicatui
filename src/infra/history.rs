@@ -559,10 +559,7 @@ pub fn export_history_recap_with(
     RecapPeriod::All
   };
   let alt_filtered = filter_listens_for_period(&listens, alt_period);
-  let covers = [
-    top_track_cover(&filtered, strings, COVER_SEARCH_URL),
-    top_track_cover(&alt_filtered, strings, COVER_SEARCH_URL),
-  ];
+  let covers = [None, None];
   let html = render_history_recap_html_with(
     period,
     &filtered,
@@ -1047,66 +1044,6 @@ fn source_shares(listens: &[ListenRecord], strings: &crate::core::i18n::Strings)
     })
     .collect::<Vec<_>>()
     .join(" · ")
-}
-
-const COVER_SEARCH_URL: &str = "https://itunes.apple.com/search";
-const COVER_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
-
-/// The search term for a cover: the title without its bracketed notes, then the artist.
-fn cover_search_term(title: &str, artist: &str) -> String {
-  let mut clean = String::with_capacity(title.len());
-  let mut closer = None;
-  for c in title.chars() {
-    match (closer, c) {
-      (Some(end), c) if c == end => closer = None,
-      (Some(_), _) => {}
-      (None, '(') => closer = Some(')'),
-      (None, '[') => closer = Some(']'),
-      (None, c) => clean.push(c),
-    }
-  }
-  format!("{} {}", clean.trim(), artist.trim())
-    .trim()
-    .to_string()
-}
-
-/// The cover of the most played track of `listens`, from the song search at `search_url`.
-/// The browser cannot ask for it: the search sends no CORS header to a page.
-fn top_track_cover(
-  listens: &[ListenRecord],
-  strings: &crate::core::i18n::Strings,
-  search_url: &str,
-) -> Option<String> {
-  let top = aggregate_top_tracks_with(listens, 1, strings);
-  let (title, artist) = split_track_display(&top.first()?.display);
-  let term = cover_search_term(title, artist);
-  let search_url = search_url.to_string();
-  // Its own thread: the blocking client cannot run on an async runtime thread.
-  std::thread::spawn(move || lookup_cover_url(&search_url, &term))
-    .join()
-    .ok()
-    .flatten()
-}
-
-fn lookup_cover_url(search_url: &str, term: &str) -> Option<String> {
-  let found: serde_json::Value = reqwest::blocking::Client::builder()
-    .timeout(COVER_LOOKUP_TIMEOUT)
-    .build()
-    .ok()?
-    .get(search_url)
-    .query(&[("term", term), ("limit", "1"), ("entity", "song")])
-    .send()
-    .ok()?
-    .json()
-    .ok()?;
-  let url = found
-    .get("results")?
-    .get(0)?
-    .get("artworkUrl100")?
-    .as_str()?;
-  url
-    .starts_with("https://")
-    .then(|| url.replace("100x100bb", "600x600bb"))
 }
 
 #[cfg(test)]
@@ -3530,71 +3467,6 @@ mod tests {
     assert!(html.contains("const CARD_H = 726;"));
     assert!(!html.contains("660"));
     assert!(!html.contains("github.com/LargeModGames"));
-  }
-
-  #[test]
-  fn the_cover_search_term_drops_bracketed_notes() {
-    assert_eq!(
-      cover_search_term("Firestone (feat. Conrad Sewell) [Live]", "Kygo"),
-      "Firestone Kygo"
-    );
-    assert_eq!(cover_search_term("Plain", ""), "Plain");
-  }
-
-  /// Answers one HTTP request with `body` and returns the request line it got.
-  fn serve_once(body: &'static str) -> (String, std::thread::JoinHandle<String>) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/search", listener.local_addr().unwrap());
-    let server = std::thread::spawn(move || {
-      let (mut stream, _) = listener.accept().unwrap();
-      let mut request = [0u8; 2048];
-      let read = stream.read(&mut request).unwrap();
-      write!(
-        stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body.len(),
-        body
-      )
-      .unwrap();
-      String::from_utf8_lossy(&request[..read])
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .to_string()
-    });
-    (url, server)
-  }
-
-  #[test]
-  fn the_recap_card_gets_the_cover_of_the_top_track_from_the_search() {
-    let (url, server) = serve_once(
-      r#"{"resultCount":1,"results":[{"artworkUrl100":"https://img.test/a/100x100bb.jpg"}]}"#,
-    );
-    let mut record = record_at(20, 120_000, true);
-    record.title = "Song (Radio Edit)".to_string();
-
-    let cover = top_track_cover(&[record], &crate::core::i18n::EN, &url);
-
-    assert_eq!(cover.as_deref(), Some("https://img.test/a/600x600bb.jpg"));
-    assert_eq!(
-      server.join().unwrap(),
-      "GET /search?term=Song+Artist&limit=1&entity=song HTTP/1.1"
-    );
-  }
-
-  #[test]
-  fn the_recap_card_has_no_cover_when_the_search_finds_nothing() {
-    let (url, server) = serve_once(r#"{"resultCount":0,"results":[]}"#);
-
-    let cover = top_track_cover(
-      &[record_at(20, 120_000, true)],
-      &crate::core::i18n::EN,
-      &url,
-    );
-
-    assert_eq!(cover, None);
-    server.join().unwrap();
-    assert_eq!(top_track_cover(&[], &crate::core::i18n::EN, &url), None);
   }
 
   #[test]
