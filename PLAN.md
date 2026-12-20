@@ -174,8 +174,8 @@ same commit as the change they describe.
 | Browser sign-in through yt-dlp | `feat/browser-sign-in` | Merged; untested against a real browser |
 | Web page presets | `feat/web-open-presets` | Merged; Chinese strings unchecked |
 | Strip upstream | `chore/strip-upstream` | Merged (`8a291146`) |
-| Minimal flake and single CI | `build/minimal-flake-zbook` | Ready: `nix flake check` passes, 3124 tests in the sandbox; awaiting merge approval |
-| Remove the Spotify Web API layer and playlist sync | `chore/strip-spotify-api` | Ready (`06945733`): gate green on both feature sets (2067 and 1363 tests), 21 crates removed; awaiting merge approval |
+| Minimal flake and single CI | `build/minimal-flake-zbook` | Merged |
+| Remove the Spotify Web API layer and playlist sync | `chore/strip-spotify-api` | Merged |
 | Own defaults, no upstream calls | `chore/own-defaults` | Planned, after the Spotify cleanup |
 | Keys and latency | `feat/keys-and-latency` | Planned, after own defaults |
 | TUI harness and MCP driver tools | `test/tui-harness` | Planned |
@@ -369,3 +369,6 @@ has only been run with a stand-in yt-dlp.
   party, the Spotify-only DJ and MCP tools, the Discover, Recently Played, Albums, Artists and
   Podcasts screens, the sort menu and the Spotify-only settings removed. Old config and state files
   with those keys still load (tests). Cross playlists keep their own like and new-playlist keys.
+- 2026-12-20: the Spotify cleanup and the flake branch merged into `zbook`. `nix flake check` on the
+  merge passed with 2067 tests in the sandbox; `nix build .#default` gives `spotatui 0.50.0`, closure
+  1024 MiB.
