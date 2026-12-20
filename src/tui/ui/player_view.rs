@@ -254,11 +254,13 @@ pub(crate) fn render(f: &mut Frame<'_>, app: &App, facts: &PlayerFacts, area: Re
   );
   // The last status message takes the footer's place while it lasts, so every outcome of a key
   // here shows on this screen, whatever the playbar has room for.
-  let footer_line = match app.status_message() {
-    Some(message) if app.status_message_is_error() => {
+  let footer_line = match super::util::bottom_status_text(app) {
+    Some((message, true)) => {
       Paragraph::new(message).style(Style::default().fg(theme.error_text.into()))
     }
-    Some(message) => Paragraph::new(message).style(Style::default().fg(theme.active.into())),
+    Some((message, false)) => {
+      Paragraph::new(message).style(Style::default().fg(theme.active.into()))
+    }
     None => Paragraph::new(keys).style(Style::default().fg(theme.inactive.into())),
   };
   f.render_widget(footer_line, footer);

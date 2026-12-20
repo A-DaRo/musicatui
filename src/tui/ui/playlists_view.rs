@@ -17,7 +17,7 @@ use ratatui::{
 
 /// The hint line under the list.
 pub const PLAYLISTS_VIEW_HINTS: &str =
-  "[Enter] Play [s] Shuffle [i] Open [N] New [I] Import [r] Rename [D] Delete [O] Offline [x] Re-scan [1] Home";
+  "[Enter] Play [s] Shuffle [i] Open [c] New [I] Import [E] Rename [D] Delete [O] Offline [x] Re-scan [1] Home";
 
 /// A byte count as the row shows it: whole megabytes, or gigabytes with a decimal.
 pub fn human_size(bytes: u64) -> String {
@@ -227,7 +227,9 @@ fn row_line(app: &App, list: &CrossPlaylistSummary) -> Line<'static> {
 
 pub fn draw_playlists_view(f: &mut Frame<'_>, app: &App, area: Rect) {
   // The hint wraps onto a second line on a narrow view rather than losing its last keys.
-  let hint_rows = if area.width as usize >= PLAYLISTS_VIEW_HINTS.chars().count() {
+  let status = super::util::bottom_status_text(app);
+  let hint_rows = if status.is_some() || area.width as usize >= PLAYLISTS_VIEW_HINTS.chars().count()
+  {
     1
   } else {
     2
@@ -281,6 +283,16 @@ pub fn draw_playlists_view(f: &mut Frame<'_>, app: &App, area: Rect) {
   }
   if prompting(app) {
     f.render_widget(Paragraph::new(prompt_line(app)).style(muted), hint_area);
+  } else if let Some((msg, is_error)) = status {
+    let style = if is_error {
+      Style::default().fg(app.user_config.theme.error_text.into())
+    } else {
+      active
+    };
+    f.render_widget(
+      Paragraph::new(msg).style(style).wrap(Wrap { trim: false }),
+      hint_area,
+    );
   } else {
     f.render_widget(
       Paragraph::new(PLAYLISTS_VIEW_HINTS)
@@ -316,6 +328,7 @@ mod tests {
       uri: uri.into(),
       verified: false,
       streamable: None,
+      evidence: None,
     })
   }
 

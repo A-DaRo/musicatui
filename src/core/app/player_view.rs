@@ -300,11 +300,9 @@ impl App {
       failure: None,
     });
     for name in names {
-      self.copy_lookups.push(CopyLookup {
-        playlist: name.clone(),
-        artist: artist.clone(),
-        title: title.clone(),
-      });
+      self
+        .copy_lookups
+        .push(CopyLookup::new(name.clone(), artist.clone(), title.clone()));
       self.dispatch(IoEvent::FillCrossCopies {
         playlist: name,
         artist: artist.clone(),

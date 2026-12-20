@@ -1,5 +1,6 @@
 use super::common_key_events;
-use crate::core::app::{App, LikeTarget};
+use crate::core::app::{App, LikeTarget, PlayerFind};
+use crate::core::cross_playlists::resolver;
 use crate::tui::event::Key;
 
 /// The keys the detail screen takes before the global bindings that share their letters
@@ -7,7 +8,8 @@ use crate::tui::event::Key;
 pub fn captures_key_before_globals(key: Key) -> bool {
   matches!(
     key,
-    Key::Char('s' | 'd' | 'P' | 'w' | 'J' | 'K' | '+' | 'a' | 'x' | 'i' | 'D' | 'L') | Key::Enter
+    Key::Char('s' | 'd' | 'P' | 'w' | 'J' | 'K' | '+' | 'a' | 'x' | 'i' | 'D' | 'L' | 'f')
+      | Key::Enter
   )
 }
 
@@ -59,6 +61,25 @@ pub fn handler(key: Key, app: &mut App) {
         .map(crate::core::cross_playlists::table_row);
       if let Some(track) = track {
         app.toggle_like(LikeTarget::from_track(&track));
+      }
+    }
+    Key::Char('f') => {
+      let target = app
+        .playlist_detail()
+        .and_then(|detail| detail.entries.get(cursor))
+        .map(|entry| {
+          let uri = resolver::play_order(entry)
+            .first()
+            .map(|p| p.uri.to_string());
+          PlayerFind {
+            artist: entry.artist.clone(),
+            title: entry.title.clone(),
+            duration_ms: entry.duration_ms,
+            uri,
+          }
+        });
+      if let Some(target) = target {
+        app.open_player_find(target);
       }
     }
     _ => {}

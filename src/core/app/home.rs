@@ -618,7 +618,11 @@ impl App {
     }
     // The play queue starts the playlist: its first track plays from the native queue, and each
     // track end takes the next one from the queue.
-    self.set_status_message(format!("Playing {name}"), 3);
+    if shuffle {
+      self.set_status_message(format!("Shuffling {name}"), 3);
+    } else {
+      self.set_status_message(format!("Playing {name}"), 3);
+    }
     self.dispatch(IoEvent::StartHomeMix { shuffle: false });
   }
 
@@ -656,7 +660,11 @@ impl App {
       }
       HomeMixRow::Placeholder(_) => return,
     };
-    self.set_status_message(format!("Playing {name}"), 3);
+    if shuffle {
+      self.set_status_message(format!("Shuffling {name}"), 3);
+    } else {
+      self.set_status_message(format!("Playing {name}"), 3);
+    }
     self.dispatch(IoEvent::StartHomeMix { shuffle });
   }
 
@@ -1010,6 +1018,7 @@ mod tests {
           uri: format!("youtube:{title}"),
           verified: false,
           streamable: None,
+          evidence: None,
         },
       );
     }
@@ -1020,6 +1029,7 @@ mod tests {
           uri: format!("soundcloud:{title}"),
           verified: false,
           streamable: None,
+          evidence: None,
         },
       );
     }
@@ -1188,6 +1198,7 @@ mod tests {
               uri: (*uri).into(),
               verified: false,
               streamable: None,
+              evidence: None,
             },
           );
           CrossEntry {

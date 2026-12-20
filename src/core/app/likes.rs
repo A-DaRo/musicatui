@@ -135,6 +135,11 @@ impl App {
         album_wishlisted,
       });
     }
+    // Mirror likes/unlikes to ListenBrainz love feedback when a recording MBID is known.
+    let mbid_key = lb_track_key(&target.artist, &target.title);
+    if let Some(mbid) = self.listenbrainz.known_mbids.get(&mbid_key).cloned() {
+      self.sync_listenbrainz_love(&mbid, liked);
+    }
     if liked && on_platform.is_some() && self.user_config.behavior.auto_cross_link {
       if let Some(entry) = self.cross_file().playlist(LIKED_PLAYLIST).and_then(|list| {
         list

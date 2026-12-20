@@ -99,9 +99,9 @@ fn key_reaches_handlers_before_back(app: &App, key: Key) -> bool {
   help_menu_captures_key_before_back(app, key)
 }
 
-/// The Player's find chooser takes every key, Esc included, until it closes.
+/// The find chooser takes every key, Esc included, until it closes.
 fn player_find_captures_key_before_back(app: &App) -> bool {
-  app.get_current_route().active_block == ActiveBlock::Player && app.player_find().is_some()
+  app.player_find().is_some()
 }
 
 /// Returns the cursor position when the focused search box is drawable.

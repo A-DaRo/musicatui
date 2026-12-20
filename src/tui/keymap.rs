@@ -570,6 +570,7 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       help.context_player,
     ),
     row(help.player_find, Literal("f"), help.context_player),
+    row(help.player_find, Literal("f"), help.context_playlist),
     row(help.player_like, Literal("L"), help.context_player),
     row(help.player_like, Literal("L"), help.context_playlist),
     // The Home cards, appended after the Player rows like them.

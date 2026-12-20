@@ -47,6 +47,7 @@ mod tests {
       uri: uri.to_string(),
       verified,
       streamable,
+      evidence: None,
     }
   }
 

@@ -267,6 +267,7 @@ pub(crate) mod key_flow_tests {
         uri: "youtube:dQw4w9WgXcQ".into(),
         verified: false,
         streamable: None,
+        evidence: None,
       },
     );
     CrossEntry {

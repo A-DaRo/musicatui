@@ -63,6 +63,7 @@ fn playlists_file(dir: &tempfile::TempDir) {
         uri: format!("youtube:{title}"),
         verified: true,
         streamable: None,
+        evidence: None,
       }),
       ..Default::default()
     },

@@ -453,6 +453,39 @@ impl PlayQueue {
     self.origin = origin;
   }
 
+  /// Shuffles the remaining user-queued playlist tracks in place, or restores the original
+  /// unplayed order when already shuffled. Returns `Some(new_shuffled_state)` when the queue
+  /// held a shuffleable list, or `None` when nothing could be shuffled.
+  pub fn toggle_playlist_shuffle(&mut self) -> Option<bool> {
+    use rand::seq::SliceRandom;
+    if self.user.is_empty() {
+      return None;
+    }
+    if self.shuffled && !self.origin.is_empty() {
+      let mut remaining: Vec<QueueItem> = self.user.drain(..).collect();
+      let rank = |item: &QueueItem| {
+        self
+          .origin
+          .iter()
+          .position(|o| o.uri == item.uri)
+          .unwrap_or(usize::MAX)
+      };
+      remaining.sort_by_key(rank);
+      self.user = remaining.into();
+      self.shuffled = false;
+    } else {
+      let mut remaining: Vec<QueueItem> = self.user.drain(..).collect();
+      if self.origin.is_empty() {
+        self.origin = remaining.clone();
+      }
+      remaining.shuffle(&mut rand::rng());
+      self.user = remaining.into();
+      self.shuffled = true;
+    }
+    self.invalidate_buffer();
+    Some(self.shuffled)
+  }
+
   fn begin_list(&mut self, tracks: Vec<QueueItem>, shuffled: bool) {
     self.context = QueueContext::List;
     self.mode = AlgoMode::Partial;

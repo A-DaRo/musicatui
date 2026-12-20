@@ -106,6 +106,7 @@ pub fn entry_for_copy(
       uri: uri.to_string(),
       verified: true,
       streamable: None,
+      evidence: None,
     },
   );
   Some(CrossEntry {
@@ -126,12 +127,57 @@ pub struct SaveOverlay {
   pub cursor: usize,
 }
 
+/// Current stage of a background cross-link job, shown in the bottom row.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum CrossLookupStage {
+  #[default]
+  Queued,
+  ReadingMetadata,
+  CheckingMusicBrainz,
+  SearchingSite(CandidateSite),
+  Fingerprinting(CandidateSite),
+  Saving,
+}
+
+impl CrossLookupStage {
+  pub fn label(&self) -> &'static str {
+    match self {
+      CrossLookupStage::Queued => "queued",
+      CrossLookupStage::ReadingMetadata => "reading metadata & links",
+      CrossLookupStage::CheckingMusicBrainz => "checking MusicBrainz",
+      CrossLookupStage::SearchingSite(CandidateSite::Bandcamp) => "searching Bandcamp",
+      CrossLookupStage::SearchingSite(CandidateSite::YouTube) => "searching YouTube",
+      CrossLookupStage::SearchingSite(CandidateSite::SoundCloud) => "searching SoundCloud",
+      CrossLookupStage::Fingerprinting(CandidateSite::Bandcamp) => "fingerprinting Bandcamp",
+      CrossLookupStage::Fingerprinting(CandidateSite::YouTube) => "fingerprinting YouTube",
+      CrossLookupStage::Fingerprinting(CandidateSite::SoundCloud) => "fingerprinting SoundCloud",
+      CrossLookupStage::Saving => "saving links",
+    }
+  }
+}
+
 /// A background lookup of the copies of one entry in one playlist.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CopyLookup {
   pub playlist: String,
   pub artist: String,
   pub title: String,
+  pub stage: CrossLookupStage,
+  pub done_steps: u8,
+  pub total_steps: u8,
+}
+
+impl CopyLookup {
+  pub fn new(playlist: String, artist: String, title: String) -> Self {
+    Self {
+      playlist,
+      artist,
+      title,
+      stage: CrossLookupStage::Queued,
+      done_steps: 0,
+      total_steps: 0,
+    }
+  }
 }
 
 impl App {
@@ -272,11 +318,11 @@ impl App {
     if !lacks_a_copy(entry) || self.copy_lookup_pending(playlist, &entry.artist, &entry.title) {
       return false;
     }
-    let lookup = CopyLookup {
-      playlist: playlist.to_string(),
-      artist: entry.artist.clone(),
-      title: entry.title.clone(),
-    };
+    let lookup = CopyLookup::new(
+      playlist.to_string(),
+      entry.artist.clone(),
+      entry.title.clone(),
+    );
     self.copy_lookups.push(lookup.clone());
     self.dispatch(IoEvent::FillCrossCopies {
       playlist: lookup.playlist,
@@ -307,6 +353,52 @@ impl App {
         uri,
       )
     })
+  }
+
+  /// Updates the active stage of a running copy lookup so the bottom row stays responsive.
+  pub(crate) fn set_copy_lookup_stage(
+    &mut self,
+    playlist: &str,
+    artist: &str,
+    title: &str,
+    stage: CrossLookupStage,
+    done_steps: u8,
+    total_steps: u8,
+  ) {
+    if let Some(lookup) = self
+      .copy_lookups
+      .iter_mut()
+      .find(|l| l.playlist == playlist && l.artist == artist && l.title == title)
+    {
+      lookup.stage = stage;
+      lookup.done_steps = done_steps;
+      lookup.total_steps = total_steps;
+      self.note_display_changes();
+    }
+  }
+
+  /// Formats the active cross-link job(s) for the bottom row, or `None` when idle.
+  pub(crate) fn cross_link_progress_line(&self) -> Option<String> {
+    let first = self.copy_lookups.first()?;
+    let step = if first.total_steps > 0 {
+      format!(" ({}/{})", first.done_steps, first.total_steps)
+    } else {
+      String::new()
+    };
+    if self.copy_lookups.len() == 1 {
+      Some(format!(
+        "⟳ Cross-linking \"{}\": {}{step}",
+        first.title,
+        first.stage.label()
+      ))
+    } else {
+      Some(format!(
+        "⟳ Cross-linking {} tracks — \"{}\": {}{step}",
+        self.copy_lookups.len(),
+        first.title,
+        first.stage.label()
+      ))
+    }
   }
 
   /// Whether the copies of this entry are being looked up.
@@ -383,6 +475,7 @@ mod tests {
         uri: "soundcloud:x".into(),
         verified: false,
         streamable: None,
+        evidence: None,
       },
     );
     merge_entry(&mut list, &first, "2026-12-14T11:00:00Z");

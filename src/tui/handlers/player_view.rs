@@ -29,7 +29,7 @@ pub fn handler(key: Key, app: &mut App) {
 
 /// The find chooser is a modal: its three site keys choose, Esc cancels, and every other key is
 /// ignored until it closes.
-fn find_chooser_handler(key: Key, app: &mut App) {
+pub(crate) fn find_chooser_handler(key: Key, app: &mut App) {
   match key {
     Key::Char('y') => app.choose_player_find_site(CandidateSite::YouTube),
     Key::Char('s') => app.choose_player_find_site(CandidateSite::SoundCloud),

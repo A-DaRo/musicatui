@@ -72,6 +72,9 @@ futures = "0.3.32"
 url = "2.5"
 sha1 = "0.11"
 vt100 = { version = "0.18.1", optional = true }
+tokio-util = { version = "0.7.20", default-features = false }
+governor = { version = "0.10.4", optional = true, default-features = false, features = ["std", "jitter"] }
+rusty-chromaprint = { version = "0.3.0", optional = true }
 
 # The phones have no backend; there the media session keeps playback alive.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
@@ -132,7 +135,7 @@ queue-download = ["audio-decode-queue", "dep:tempfile"]
 # binary downloads the AAC/M4A audio (format 140, which
 # rodio's default `mp4` feature decodes) to a tempfile, play through the shared
 # LocalPlayer. Unofficial-fragile by design — see plan-multi-source.md.
-youtube = ["audio-decode-queue", "queue", "queue-download"]
+youtube = ["audio-decode-queue", "queue", "queue-download", "dep:governor", "dep:rusty-chromaprint"]
 
 # --- AI DJ / MCP -------------------------------------------------------------
 # Shared tool layer behind both front doors: the taste brief built from the local

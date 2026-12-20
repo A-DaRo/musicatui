@@ -387,6 +387,7 @@ mod tests {
           uri: uri.into(),
           verified: true,
           streamable: None,
+          evidence: None,
         },
       );
     }

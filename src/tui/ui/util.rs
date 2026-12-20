@@ -1,4 +1,3 @@
-#[cfg(feature = "cover-art")]
 use crate::core::app::App;
 use crate::core::user_config::Theme;
 use ratatui::{
@@ -7,6 +6,28 @@ use ratatui::{
 };
 #[cfg(feature = "audio-decode")]
 use std::time::Duration;
+
+/// Shared bottom-row status line with priority:
+/// 1. Error status message
+/// 2. Active `f` find-in-web-app chooser prompt
+/// 3. Active automatic cross-link progress (live step/progress)
+/// 4. Transient info status message
+///
+/// Returns `(text, is_error)`, or `None` when the view should show its key hints.
+pub fn bottom_status_text(app: &App) -> Option<(String, bool)> {
+  if let Some(message) = app.status_message() {
+    if app.status_message_is_error() {
+      return Some((message.to_string(), true));
+    }
+  }
+  if app.player_find().is_some() {
+    return Some((app.strings().screens.player_find_prompt.to_string(), false));
+  }
+  if let Some(progress) = app.cross_link_progress_line() {
+    return Some((progress, false));
+  }
+  app.status_message().map(|m| (m.to_string(), false))
+}
 
 /// Bold key hint for help bars, e.g. the "↑/↓" in "↑/↓ Navigate".
 pub fn hint_span(key: &'static str, theme: Theme) -> Span<'static> {

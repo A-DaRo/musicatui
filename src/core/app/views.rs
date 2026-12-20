@@ -16,16 +16,18 @@ pub enum View {
   Queue,
   Player,
   Playlists,
+  ListenBrainz,
 }
 
 impl View {
   /// Every view, in sidebar order.
-  pub const ALL: [View; 5] = [
+  pub const ALL: [View; 6] = [
     View::Home,
     View::Search,
     View::Queue,
     View::Player,
     View::Playlists,
+    View::ListenBrainz,
   ];
 
   /// The digit key that switches to this view.
@@ -36,6 +38,7 @@ impl View {
       View::Queue => '3',
       View::Player => '4',
       View::Playlists => '5',
+      View::ListenBrainz => '6',
     }
   }
 
@@ -52,6 +55,7 @@ impl View {
       View::Queue => "Queue",
       View::Player => "Player",
       View::Playlists => "Playlists",
+      View::ListenBrainz => "ListenBrainz",
     }
   }
 
@@ -63,6 +67,7 @@ impl View {
       View::Queue => RouteId::PlayQueue,
       View::Player => RouteId::Player,
       View::Playlists => RouteId::Playlists,
+      View::ListenBrainz => RouteId::ListenBrainz,
     }
   }
 
@@ -93,12 +98,15 @@ impl App {
       View::Queue => ActiveBlock::PlayQueue,
       View::Player => ActiveBlock::Player,
       View::Playlists => ActiveBlock::Playlists,
+      View::ListenBrainz => ActiveBlock::ListenBrainz,
     };
     if view == View::Queue {
       self.discard_preview();
     }
     // A track preview belongs to the Player view: any switch ends it.
     self.close_player_preview();
+    // Close any open find chooser when changing views.
+    self.player_find = None;
     if view == View::Search {
       self.view.input_context = InputContext::GlobalSearch;
     }
@@ -118,6 +126,14 @@ impl App {
     self.display_revisions.bump(DisplayDomain::Route);
     if view == View::Home {
       self.refresh_home_playlists();
+    }
+    if view == View::ListenBrainz
+      && matches!(
+        self.listenbrainz.auth,
+        LbAuthState::Unknown | LbAuthState::LoggedOut { .. }
+      )
+    {
+      self.request_listenbrainz_refresh(true);
     }
   }
 
@@ -190,8 +206,9 @@ mod tests {
   #[test]
   fn digits_map_to_views_in_sidebar_order() {
     let digits: String = View::ALL.iter().map(|view| view.digit()).collect();
-    assert_eq!(digits, "12345");
+    assert_eq!(digits, "123456");
     assert_eq!(View::from_digit('4'), Some(View::Player));
-    assert_eq!(View::from_digit('6'), None);
+    assert_eq!(View::from_digit('6'), Some(View::ListenBrainz));
+    assert_eq!(View::from_digit('7'), None);
   }
 }

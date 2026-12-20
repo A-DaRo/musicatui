@@ -90,6 +90,19 @@ impl App {
   }
 
   pub fn shuffle(&mut self) {
+    // PlayQueue: shuffle or restore the queued playlist tracks in place.
+    if let Some(shuffled) = self.play_queue.toggle_playlist_shuffle() {
+      self.decoded_shuffle = shuffled;
+      let label = if shuffled {
+        self.strings().status.app.shuffle_on
+      } else {
+        self.strings().status.app.shuffle_off
+      };
+      self.request_play_queue_refill();
+      self.set_status_message(label, 2);
+      return;
+    }
+
     // Decoded sources: toggle the player-global decoded shuffle and
     // reorder the owning source's queue in place (the current track stays at the
     // front, so playback continues uninterrupted).

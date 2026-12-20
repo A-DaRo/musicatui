@@ -280,13 +280,18 @@ impl Driver {
           self.lb_scrobbled = false;
           if snap.is_playing {
             let helper = app.user_config.behavior.credential_command.clone();
+            let (origin_url, music_service) =
+              crate::infra::listenbrainz::origin_and_service_for_uri(snap.item_uri.as_deref());
+            let mbid_key =
+              crate::core::app::lb_track_key(&snap.primary_artist(), &snap.metadata.title);
+            let recording_mbid = app.listenbrainz.known_mbids.get(&mbid_key).cloned();
             let now_payload = crate::infra::listenbrainz::PlayingNow {
               artist_name: snap.primary_artist(),
               track_name: snap.metadata.title.clone(),
               release_name: (!snap.metadata.album.is_empty()).then(|| snap.metadata.album.clone()),
-              origin_url: snap.item_uri.clone(),
-              music_service: None,
-              recording_mbid: None,
+              origin_url,
+              music_service,
+              recording_mbid,
             };
             spawn_listenbrainz_playing_now(helper, now_payload);
           }
@@ -298,14 +303,19 @@ impl Driver {
           {
             self.lb_scrobbled = true;
             let helper = app.user_config.behavior.credential_command.clone();
+            let (origin_url, music_service) =
+              crate::infra::listenbrainz::origin_and_service_for_uri(snap.item_uri.as_deref());
+            let mbid_key =
+              crate::core::app::lb_track_key(&snap.primary_artist(), &snap.metadata.title);
+            let recording_mbid = app.listenbrainz.known_mbids.get(&mbid_key).cloned();
             let listen = crate::infra::listenbrainz::QueuedListen {
               listened_at: chrono::Utc::now().timestamp(),
               artist_name: snap.primary_artist(),
               track_name: snap.metadata.title.clone(),
               release_name: (!snap.metadata.album.is_empty()).then(|| snap.metadata.album.clone()),
-              origin_url: snap.item_uri.clone(),
-              music_service: None,
-              recording_mbid: None,
+              origin_url,
+              music_service,
+              recording_mbid,
             };
             spawn_listenbrainz_scrobble(helper, listen);
           }
@@ -868,10 +878,12 @@ fn spawn_listenbrainz_playing_now(
     .ok()
     .flatten();
     if let Some(token) = token {
-      let client = crate::infra::listenbrainz::ListenBrainzClient::new(
-        crate::infra::listenbrainz::DEFAULT_BASE_URL,
-        token,
+      let base = crate::infra::listenbrainz::base_url_with(
+        std::env::var(crate::infra::listenbrainz::LISTENBRAINZ_BASE_URL_ENV)
+          .ok()
+          .as_deref(),
       );
+      let client = crate::infra::listenbrainz::ListenBrainzClient::new(base, token);
       if let Err(err) = client.submit_playing_now(&now).await {
         log::debug!("[listenbrainz] playing_now failed: {err:#}");
       }
@@ -898,10 +910,12 @@ fn spawn_listenbrainz_scrobble(
     let Some(token) = token else {
       return;
     };
-    let client = crate::infra::listenbrainz::ListenBrainzClient::new(
-      crate::infra::listenbrainz::DEFAULT_BASE_URL,
-      token,
+    let base = crate::infra::listenbrainz::base_url_with(
+      std::env::var(crate::infra::listenbrainz::LISTENBRAINZ_BASE_URL_ENV)
+        .ok()
+        .as_deref(),
     );
+    let client = crate::infra::listenbrainz::ListenBrainzClient::new(base, token);
     let mut queue = queue_path
       .as_deref()
       .and_then(|p| crate::infra::listenbrainz::OfflineQueue::load(p).ok())

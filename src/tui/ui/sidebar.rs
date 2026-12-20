@@ -108,7 +108,7 @@ pub fn draw_sidebar(f: &mut Frame<'_>, app: &App, area: Rect) {
   f.render_widget(Paragraph::new(sign_in_line(app)), sign_in_area);
 }
 
-/// `YT ● SC ● BC ●`: a dot in the source's colour when it is signed in, hollow when it is not.
+/// `YT ● SC ● BC ● LB ●`: a dot in the source's colour when it is signed in, hollow when it is not.
 fn sign_in_line(app: &App) -> Line<'static> {
   let signs = app.sign_ins();
   let muted = Style::default().fg(app.user_config.theme.inactive.into());
@@ -117,6 +117,11 @@ fn sign_in_line(app: &App) -> Line<'static> {
     ("YT", signs.youtube, source_accent::YOUTUBE_MUSIC),
     ("SC", signs.soundcloud, source_accent::SOUNDCLOUD),
     ("BC", signs.bandcamp, source_accent::BANDCAMP),
+    (
+      "LB",
+      app.listenbrainz.is_logged_in(),
+      crate::core::theme::Color::Rgb(100, 210, 140),
+    ),
   ] {
     if !spans.is_empty() {
       spans.push(Span::raw(" "));
@@ -154,7 +159,14 @@ mod tests {
     let mut app = App::default();
     app.switch_view(View::Queue);
     let text = screen_text(&app, 20, 10);
-    for row in ["1 Home", "2 Search", "3 Queue", "4 Player", "5 Playlists"] {
+    for row in [
+      "1 Home",
+      "2 Search",
+      "3 Queue",
+      "4 Player",
+      "5 Playlists",
+      "6 ListenBrainz",
+    ] {
       assert!(text.contains(row), "{row} missing:\n{text}");
     }
   }
@@ -202,6 +214,7 @@ mod tests {
     assert_eq!(row(3), "3 ");
     assert_eq!(row(4), "4 ");
     assert_eq!(row(5), "5 ");
+    assert_eq!(row(6), "6 ");
     assert!(!screen_text(&app, 4, 8).contains("Home"));
   }
 
@@ -212,7 +225,7 @@ mod tests {
     assert_eq!(view_at_row(area, 1), Some(View::Home));
     assert_eq!(view_at_row(area, 3), Some(View::Queue));
     assert_eq!(view_at_row(area, 5), Some(View::Playlists));
-    assert_eq!(view_at_row(area, 6), None);
+    assert_eq!(view_at_row(area, 6), Some(View::ListenBrainz));
     assert_eq!(view_at_row(area, 7), None);
   }
 }

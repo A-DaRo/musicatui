@@ -16,6 +16,20 @@ use crate::core::auth::write_private_file_atomic;
 /// Default ListenBrainz API root.
 pub const DEFAULT_BASE_URL: &str = "https://api.listenbrainz.org";
 
+/// Environment variable overriding the ListenBrainz API base URL (for self-hosted / local tests).
+pub const LISTENBRAINZ_BASE_URL_ENV: &str = "MUSICATUI_LISTENBRAINZ_BASE_URL";
+
+/// Resolves the ListenBrainz API base URL from an optional env value, defaulting to
+/// [`DEFAULT_BASE_URL`].
+pub fn base_url_with(env_value: Option<&str>) -> String {
+  env_value
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .unwrap_or(DEFAULT_BASE_URL)
+    .trim_end_matches('/')
+    .to_string()
+}
+
 /// Environment variable holding a ListenBrainz user token.
 #[allow(dead_code)]
 pub const LISTENBRAINZ_TOKEN_ENV: &str = "MUSICATUI_LISTENBRAINZ_TOKEN";
@@ -136,6 +150,129 @@ impl OfflineQueue {
   }
 }
 
+/// Time range accepted by ListenBrainz user stats endpoints.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StatsRange {
+  #[default]
+  ThisWeek,
+  ThisMonth,
+  ThisYear,
+  AllTime,
+}
+
+impl StatsRange {
+  pub const ALL: [StatsRange; 4] = [
+    StatsRange::ThisWeek,
+    StatsRange::ThisMonth,
+    StatsRange::ThisYear,
+    StatsRange::AllTime,
+  ];
+
+  pub fn as_api_str(self) -> &'static str {
+    match self {
+      StatsRange::ThisWeek => "this_week",
+      StatsRange::ThisMonth => "this_month",
+      StatsRange::ThisYear => "this_year",
+      StatsRange::AllTime => "all_time",
+    }
+  }
+
+  pub fn label(self) -> &'static str {
+    match self {
+      StatsRange::ThisWeek => "Week",
+      StatsRange::ThisMonth => "Month",
+      StatsRange::ThisYear => "Year",
+      StatsRange::AllTime => "All Time",
+    }
+  }
+
+  pub fn next(self) -> Self {
+    match self {
+      StatsRange::ThisWeek => StatsRange::ThisMonth,
+      StatsRange::ThisMonth => StatsRange::ThisYear,
+      StatsRange::ThisYear => StatsRange::AllTime,
+      StatsRange::AllTime => StatsRange::ThisWeek,
+    }
+  }
+
+  pub fn prev(self) -> Self {
+    match self {
+      StatsRange::ThisWeek => StatsRange::AllTime,
+      StatsRange::ThisMonth => StatsRange::ThisWeek,
+      StatsRange::ThisYear => StatsRange::ThisMonth,
+      StatsRange::AllTime => StatsRange::ThisYear,
+    }
+  }
+}
+
+/// Validated ListenBrainz user identity from `/1/validate-token`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedUser {
+  pub user_name: String,
+}
+
+/// One artist entry from ListenBrainz user stats.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LbArtistStat {
+  pub artist_name: String,
+  pub listen_count: u64,
+}
+
+/// One recording entry from ListenBrainz user stats.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LbRecordingStat {
+  pub artist_name: String,
+  pub track_name: String,
+  pub recording_mbid: Option<String>,
+  pub listen_count: u64,
+}
+
+/// One time bucket from ListenBrainz listening-activity stats.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LbActivityBin {
+  pub label: String,
+  pub listen_count: u64,
+}
+
+/// Converts an internal `youtube:`/`soundcloud:`/`bandcamp:` URI to a real HTTPS `origin_url`
+/// and `music_service` domain for ListenBrainz submissions.
+pub fn origin_and_service_for_uri(uri: Option<&str>) -> (Option<String>, Option<String>) {
+  let Some(uri) = uri else {
+    return (None, None);
+  };
+  if let Some(id) = uri.strip_prefix("youtube:") {
+    if !id.is_empty() && !id.contains(':') {
+      return (
+        Some(format!("https://music.youtube.com/watch?v={id}")),
+        Some("music.youtube.com".to_string()),
+      );
+    }
+  }
+  #[cfg(feature = "youtube")]
+  if let Ok((site, url)) = crate::infra::youtube::site::Site::target_from_uri(uri) {
+    let service = match site {
+      crate::infra::youtube::site::Site::YouTube => "music.youtube.com",
+      crate::infra::youtube::site::Site::SoundCloud => "soundcloud.com",
+      crate::infra::youtube::site::Site::Bandcamp => "bandcamp.com",
+    };
+    let origin = match site {
+      crate::infra::youtube::site::Site::YouTube => {
+        format!("https://music.youtube.com/watch?v={url}")
+      }
+      crate::infra::youtube::site::Site::SoundCloud
+      | crate::infra::youtube::site::Site::Bandcamp => url,
+    };
+    return (Some(origin), Some(service.to_string()));
+  }
+  if uri.starts_with("https://") {
+    let service = url::Url::parse(uri)
+      .ok()
+      .and_then(|u| u.host_str().map(ToString::to_string));
+    return (Some(uri.to_string()), service);
+  }
+  (None, None)
+}
+
 /// A friend's recent or playing-now listen.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FriendListen {
@@ -144,6 +281,8 @@ pub struct FriendListen {
   pub track_name: String,
   pub recording_mbid: Option<String>,
   pub playing_now: bool,
+  #[serde(default)]
+  pub listened_at: Option<i64>,
 }
 
 /// A loved recording entry returned by ListenBrainz feedback API.
@@ -257,21 +396,174 @@ impl ListenBrainzClient {
     Ok(sent)
   }
 
+  /// Validates the configured token and returns the associated ListenBrainz username.
+  pub async fn validate_token(&self) -> Result<ValidatedUser> {
+    let body = self.get_json("/1/validate-token").await?;
+    let valid = body.get("valid").and_then(|v| v.as_bool()).unwrap_or(false);
+    if !valid {
+      let msg = body
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("token rejected by ListenBrainz");
+      bail!("{msg}");
+    }
+    let user_name = body
+      .get("user_name")
+      .and_then(|v| v.as_str())
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .context("ListenBrainz validate-token response omitted user_name")?;
+    Ok(ValidatedUser {
+      user_name: user_name.to_string(),
+    })
+  }
+
+  /// Fetches top artists for `user` over `range`.
+  pub async fn fetch_artist_stats(
+    &self,
+    user: &str,
+    range: StatsRange,
+    count: usize,
+  ) -> Result<Vec<LbArtistStat>> {
+    let path = format!(
+      "/1/stats/user/{user}/artists?range={}&count={count}",
+      range.as_api_str()
+    );
+    let body = self.get_json(&path).await?;
+    let mut out = Vec::new();
+    if let Some(items) = body
+      .get("payload")
+      .and_then(|p| p.get("artists"))
+      .and_then(|v| v.as_array())
+    {
+      for item in items {
+        let Some(name) = item.get("artist_name").and_then(|v| v.as_str()) else {
+          continue;
+        };
+        let listen_count = item
+          .get("listen_count")
+          .and_then(|v| v.as_u64())
+          .unwrap_or(0);
+        out.push(LbArtistStat {
+          artist_name: name.to_string(),
+          listen_count,
+        });
+      }
+    }
+    Ok(out)
+  }
+
+  /// Fetches top recordings for `user` over `range`.
+  pub async fn fetch_recording_stats(
+    &self,
+    user: &str,
+    range: StatsRange,
+    count: usize,
+  ) -> Result<Vec<LbRecordingStat>> {
+    let path = format!(
+      "/1/stats/user/{user}/recordings?range={}&count={count}",
+      range.as_api_str()
+    );
+    let body = self.get_json(&path).await?;
+    let mut out = Vec::new();
+    if let Some(items) = body
+      .get("payload")
+      .and_then(|p| p.get("recordings"))
+      .and_then(|v| v.as_array())
+    {
+      for item in items {
+        let Some(track_name) = item.get("track_name").and_then(|v| v.as_str()) else {
+          continue;
+        };
+        let artist_name = item
+          .get("artist_name")
+          .and_then(|v| v.as_str())
+          .unwrap_or_default()
+          .to_string();
+        let recording_mbid = item
+          .get("recording_mbid")
+          .and_then(|v| v.as_str())
+          .filter(|s| !s.is_empty())
+          .map(ToString::to_string);
+        let listen_count = item
+          .get("listen_count")
+          .and_then(|v| v.as_u64())
+          .unwrap_or(0);
+        out.push(LbRecordingStat {
+          artist_name,
+          track_name: track_name.to_string(),
+          recording_mbid,
+          listen_count,
+        });
+      }
+    }
+    Ok(out)
+  }
+
+  /// Fetches listening activity bins for `user` over `range`.
+  pub async fn fetch_listening_activity(
+    &self,
+    user: &str,
+    range: StatsRange,
+  ) -> Result<Vec<LbActivityBin>> {
+    let path = format!(
+      "/1/stats/user/{user}/listening-activity?range={}",
+      range.as_api_str()
+    );
+    let body = self.get_json(&path).await?;
+    let mut out = Vec::new();
+    if let Some(items) = body
+      .get("payload")
+      .and_then(|p| p.get("listening_activity"))
+      .and_then(|v| v.as_array())
+    {
+      for item in items {
+        let label = item
+          .get("time_range")
+          .and_then(|v| v.as_str())
+          .unwrap_or_default()
+          .to_string();
+        let listen_count = item
+          .get("listen_count")
+          .and_then(|v| v.as_u64())
+          .unwrap_or(0);
+        out.push(LbActivityBin {
+          label,
+          listen_count,
+        });
+      }
+    }
+    Ok(out)
+  }
+
+  /// Fetches the usernames followed by `user`.
+  pub async fn fetch_following(&self, user: &str) -> Result<Vec<String>> {
+    let path = format!("/1/user/{user}/following");
+    let body = self.get_json(&path).await?;
+    let out = body
+      .get("following")
+      .and_then(|v| v.as_array())
+      .map(|items| {
+        items
+          .iter()
+          .filter_map(|v| v.as_str().map(ToString::to_string))
+          .collect()
+      })
+      .unwrap_or_default();
+    Ok(out)
+  }
+
+  /// Fetches the track `user` is currently playing, if any.
+  pub async fn fetch_playing_now(&self, user: &str) -> Result<Option<FriendListen>> {
+    let path = format!("/1/user/{user}/playing-now");
+    let body = self.get_json(&path).await?;
+    Ok(parse_listens(user, &body, true).into_iter().next())
+  }
+
   /// Fetches loved recordings (`score=1`) for `user`.
   pub async fn fetch_loved(&self, user: &str) -> Result<Vec<LovedRecording>> {
-    let url = format!(
-      "{}/1/feedback/user/{user}/get-feedback?score=1",
-      self.base_url
-    );
-    let body: serde_json::Value = self
-      .http
-      .get(&url)
-      .header("Authorization", self.auth_header())
-      .send()
-      .await?
-      .error_for_status()?
-      .json()
-      .await?;
+    let path = format!("/1/feedback/user/{user}/get-feedback?score=1");
+    let body = self.get_json(&path).await?;
     let mut out = Vec::new();
     if let Some(items) = body.get("feedback").and_then(|v| v.as_array()) {
       for item in items {
@@ -290,17 +582,24 @@ impl ListenBrainzClient {
 
   /// Fetches a user's recent listens for the friends' listens view.
   pub async fn fetch_user_listens(&self, user: &str, count: usize) -> Result<Vec<FriendListen>> {
-    let url = format!("{}/1/user/{user}/listens?count={count}", self.base_url);
-    let body: serde_json::Value = self
+    let path = format!("/1/user/{user}/listens?count={count}");
+    let body = self.get_json(&path).await?;
+    Ok(parse_listens(user, &body, false))
+  }
+
+  async fn get_json(&self, path: &str) -> Result<serde_json::Value> {
+    let url = format!("{}{path}", self.base_url);
+    let resp = self
       .http
       .get(&url)
       .header("Authorization", self.auth_header())
       .send()
-      .await?
-      .error_for_status()?
-      .json()
       .await?;
-    Ok(parse_listens(user, &body, false))
+    let status = resp.status();
+    if !status.is_success() {
+      bail!("ListenBrainz {path} failed with HTTP {status}");
+    }
+    Ok(resp.json().await?)
   }
 
   async fn post_json(&self, path: &str, payload: &serde_json::Value) -> Result<()> {
@@ -381,12 +680,14 @@ fn parse_listens(user: &str, body: &serde_json::Value, playing_now: bool) -> Vec
       .and_then(|a| a.get("recording_mbid"))
       .and_then(|v| v.as_str())
       .map(ToString::to_string);
+    let listened_at = item.get("listened_at").and_then(|v| v.as_i64());
     out.push(FriendListen {
       user_name: user.to_string(),
       artist_name,
       track_name,
       recording_mbid,
       playing_now,
+      listened_at,
     });
   }
   out
@@ -520,5 +821,80 @@ mod tests {
     let seen = server.await.unwrap();
     assert_eq!(seen.len(), 4);
     assert!(seen.iter().all(|(_, authed)| *authed));
+  }
+
+  #[tokio::test]
+  async fn loopback_client_validates_token_and_fetches_stats_activity_and_friends() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+      for _ in 0..6 {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 4096];
+        let n = socket.read(&mut buf).await.unwrap();
+        let req = String::from_utf8_lossy(&buf[..n]).to_string();
+        let first_line = req.lines().next().unwrap_or_default();
+        let body = if first_line.starts_with("GET /1/validate-token") {
+          r#"{"valid":true,"user_name":"daro"}"#
+        } else if first_line.starts_with("GET /1/stats/user/daro/artists") {
+          r#"{"payload":{"artists":[{"artist_name":"Lone","listen_count":42}]}}"#
+        } else if first_line.starts_with("GET /1/stats/user/daro/recordings") {
+          r#"{"payload":{"recordings":[{"artist_name":"Lone","track_name":"Airglow Fires","recording_mbid":"mbid-9","listen_count":18}]}}"#
+        } else if first_line.starts_with("GET /1/stats/user/daro/listening-activity") {
+          r#"{"payload":{"listening_activity":[{"time_range":"Mon","listen_count":14}]}}"#
+        } else if first_line.starts_with("GET /1/user/daro/following") {
+          r#"{"following":["alice"]}"#
+        } else {
+          r#"{"payload":{"listens":[{"track_metadata":{"artist_name":"Four Tet","track_name":"Two Thousand and Seventeen"}}]}}"#
+        };
+        let resp = format!(
+          "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+          body.len()
+        );
+        socket.write_all(resp.as_bytes()).await.unwrap();
+      }
+    });
+
+    let client = ListenBrainzClient::new(format!("http://{addr}"), "secret");
+    assert_eq!(client.validate_token().await.unwrap().user_name, "daro");
+    let artists = client
+      .fetch_artist_stats("daro", StatsRange::ThisWeek, 10)
+      .await
+      .unwrap();
+    assert_eq!(artists[0].artist_name, "Lone");
+    assert_eq!(artists[0].listen_count, 42);
+    let recs = client
+      .fetch_recording_stats("daro", StatsRange::ThisWeek, 10)
+      .await
+      .unwrap();
+    assert_eq!(recs[0].track_name, "Airglow Fires");
+    assert_eq!(recs[0].recording_mbid.as_deref(), Some("mbid-9"));
+    let act = client
+      .fetch_listening_activity("daro", StatsRange::ThisWeek)
+      .await
+      .unwrap();
+    assert_eq!(act[0].label, "Mon");
+    assert_eq!(act[0].listen_count, 14);
+    assert_eq!(client.fetch_following("daro").await.unwrap(), vec!["alice"]);
+    let now = client.fetch_playing_now("alice").await.unwrap().unwrap();
+    assert!(now.playing_now);
+    assert_eq!(now.artist_name, "Four Tet");
+    server.await.unwrap();
+  }
+
+  #[test]
+  fn origin_url_maps_internal_uris_to_https_urls() {
+    assert_eq!(
+      origin_and_service_for_uri(Some("youtube:abcdefghijk")),
+      (
+        Some("https://music.youtube.com/watch?v=abcdefghijk".into()),
+        Some("music.youtube.com".into())
+      )
+    );
+    assert_eq!(
+      base_url_with(Some(" http://127.0.0.1:9999/ ")),
+      "http://127.0.0.1:9999"
+    );
+    assert_eq!(base_url_with(None), DEFAULT_BASE_URL);
   }
 }

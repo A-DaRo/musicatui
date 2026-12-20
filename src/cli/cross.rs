@@ -739,11 +739,13 @@ mod tests {
           uri: "bandcamp:x".into(),
           verified: true,
           streamable: Some(false),
+          evidence: None,
         }),
         youtube: Some(Candidate {
           uri: "youtube:y".into(),
           verified: false,
           streamable: None,
+          evidence: None,
         }),
         soundcloud: None,
       },
@@ -1273,6 +1275,7 @@ mod picker_tests {
           uri: uri.to_string(),
           verified: true,
           streamable: None,
+          evidence: None,
         },
       );
     }

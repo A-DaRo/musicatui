@@ -194,10 +194,10 @@ history on `main`. Every change below is merged there.
 | ListenBrainz | `feat/listenbrainz` | Env/helper token client, offline FIFO queue, scrobble threshold, `playing_now`/listen spawned off the `App` lock from `Driver::tick` |
 | Extras | `feat/extras` | Command palette `:`, Not interested `N` (with 5 s artist escalation), sleep timer and stop-after-track with footer/fade, LRCLIB synced lyrics parser |
 | Recap iTunes removal | none | Dropped the iTunes cover lookup from `history.rs`; no Discord app id registered |
+| ListenBrainz view, live 4-stage cross-linking & Playlist find | `feat/listenbrainz-crosslink-playlists-find` | `6 ListenBrainz` view (login gate, stats, activity incl. narrow layout, friends' listens, love sync, HTTPS `origin_url`/`music_service`/`recording_mbid`); live 4-stage matcher (`SiteClient`, MusicBrainz 1 req/s via `governor`, `check_guardrails`, `ffmpeg` + `rusty-chromaprint`, `Candidate.evidence`) spawned off the pump with bottom-row progress; `f` + `[y\|s\|b]` in `PlaylistDetail`; `Ctrl+s`/`s` playlist queue shuffle & `show_queue` collision guard; MCP screen-tool toast suppression; verified live via `musicatui mcp` |
 
-Gate on `main`: clippy `-D warnings` clean on both feature sets; 2048 library tests and 14
-end-to-end tests on the default build (50 ms p95 latency bound, command palette), 1333 and 14 on
-the slim build.
+Gate on `main`: clippy `-D warnings` clean on both feature sets; 2054 library tests and 14
+end-to-end tests on the default build, 1337 and 14 on the slim build.
 
 ### Remaining
 
@@ -437,3 +437,11 @@ web-open settings.
   escalation, command palette `:` overlay (fixing `Esc` capture before global back), Home footer
   `c new playlist` hints, and the 50 ms p95 latency bound in `tests/tui.rs`. Gate green on both
   feature sets (`2048` + `14` default, `1333` + `14` slim).
+- 2026-12-20: `feat/listenbrainz-crosslink-playlists-find`: added `6 ListenBrainz` view (login
+  gate, stats, activity on wide & narrow layouts, friends' live/recent listens, `LB ●`/`○`, love
+  feedback sync, HTTPS `origin_url`/`music_service`/`recording_mbid`), live four-stage cross-link
+  pipeline (`governor` 1 req/s MusicBrainz limiter, `tokio-util` cancellation, `rusty-chromaprint`
+  + `ffmpeg`, `Candidate.evidence` persistence) spawned off the serial pump with shared bottom-row
+  progress, `f` + `[y|s|b]` inside `PlaylistDetail`, `Ctrl+s`/`s` PlayQueue shuffling, `show_queue`
+  collision guard, and fixes caught by live `musicatui mcp` verification (outer Playlists `f` hint,
+  Home empty-playlist `c` hint, MCP screen-tool toast suppression).

@@ -6,6 +6,7 @@ pub mod help;
 pub mod home;
 pub mod library;
 pub mod link_overlay;
+pub mod listenbrainz;
 pub mod lyrics;
 pub mod now_playing;
 pub mod panes;
@@ -102,6 +103,9 @@ fn draw_route_content(f: &mut Frame<'_>, app: &App, content_area: Rect) {
     }
     RouteId::Stats => {
       draw_stats(f, app, content_area);
+    }
+    RouteId::ListenBrainz => {
+      listenbrainz::draw_listenbrainz(f, app, content_area);
     }
     RouteId::Error
     | RouteId::SourcePicker

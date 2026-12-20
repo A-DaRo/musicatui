@@ -101,6 +101,7 @@ impl Default for App {
       settings_items: Vec::new(),
       settings_saved_items: Vec::new(),
       sleep_timer: None,
+      listenbrainz: ListenBrainzState::default(),
       not_interested: {
         #[cfg(test)]
         {

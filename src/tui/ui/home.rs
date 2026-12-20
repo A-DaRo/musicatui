@@ -84,15 +84,16 @@ pub(crate) fn render_home(f: &mut Frame<'_>, app: &App, facts: &PlayerFacts, are
       Paragraph::new(format!("{NEW_PLAYLIST_PROMPT}{name}")).style(muted),
       hint,
     );
-  } else if let Some(message) = app.status_message() {
-    // The status line is the only place a result shows on this screen (playback has no bar
-    // of its own), so a played or failed start is said here, in place of the key hints.
-    let style = if app.status_message_is_error() {
+  } else if let Some((message, is_error)) = super::util::bottom_status_text(app) {
+    // The status line is the only place a result or cross-link progress shows on this screen.
+    let style = if is_error {
       Style::default().fg(app.user_config.theme.error_text.into())
+    } else if app.cross_link_progress_line().is_some() || app.player_find().is_some() {
+      Style::default().fg(app.user_config.theme.active.into())
     } else {
       muted
     };
-    f.render_widget(Paragraph::new(message.to_string()).style(style), hint);
+    f.render_widget(Paragraph::new(message).style(style), hint);
   } else {
     let card = app.view.home_card.min(HOME_CARDS - 1);
     f.render_widget(Paragraph::new(HINTS[card]).style(muted), hint);
@@ -320,7 +321,7 @@ fn draw_playlists_pane(f: &mut Frame<'_>, app: &App, area: Rect) {
   let playlists = app.cross_playlists();
   if playlists.is_empty() {
     f.render_widget(
-      Paragraph::new("No playlists yet. Press N to create one.")
+      Paragraph::new("No playlists yet. Press c to create one.")
         .style(muted)
         .block(block),
       area,
@@ -715,7 +716,7 @@ pub(crate) mod snapshot_tests {
     assert!(rows.iter().any(|row| row.contains("▶ Total Mix · Mix 1")));
     assert!(rows
       .iter()
-      .any(|row| row.contains("No playlists yet. Press N to create one.")));
+      .any(|row| row.contains("No playlists yet. Press c to create one.")));
     assert_no_forbidden_words(&rows);
   }
 }

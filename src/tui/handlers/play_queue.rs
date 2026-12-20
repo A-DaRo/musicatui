@@ -10,7 +10,7 @@ pub fn captures_key_before_globals(key: Key) -> bool {
   matches!(
     key,
     Key::Char(
-      'a' | 'm' | 'c' | 'x' | 'd' | 'e' | 'J' | 'K' | 'P' | 'w' | 'C' | 'S' | 'R' | 'N' | '+'
+      'a' | 'm' | 'c' | 'x' | 'd' | 'e' | 'J' | 'K' | 'P' | 'w' | 'C' | 'S' | 's' | 'R' | 'N' | '+',
     ) | Key::Enter
   )
 }
@@ -42,6 +42,7 @@ pub fn handler(key: Key, app: &mut App) {
     Key::Char('C') => app.begin_clear_play_queue(),
     Key::Char('S') => app.begin_save_play_queue_name(),
     Key::Char('R') => app.play_queue_cycle_repeat(),
+    Key::Char('s') => app.shuffle(),
     Key::Char('a' | 'm') => app.play_queue_cycle_mode(),
     Key::Char('e') => app.play_queue_cycle_engine(),
     Key::Char('c' | 'x') => app.play_queue_reroll(),
