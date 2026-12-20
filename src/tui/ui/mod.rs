@@ -1,7 +1,6 @@
 pub mod audio_analysis;
 pub mod click_regions;
 pub mod columns;
-pub mod friends;
 pub mod head_unit;
 pub mod help;
 pub mod home;
@@ -32,7 +31,6 @@ use crate::core::app::{App, RouteId};
 use crate::tui::layout::{compute_main_layout, main_hidden};
 use ratatui::{layout::Rect, Frame};
 
-pub use self::friends::draw_friends;
 pub use self::home::draw_home;
 pub use self::library::draw_user_block;
 pub use self::lyrics::draw_lyrics_view;
@@ -42,8 +40,8 @@ pub use self::player::draw_miniplayer;
 pub use self::player::{draw_playbar, draw_source_picker};
 pub use self::plugin_screen::draw_plugin_screen;
 pub use self::popups::{
-  draw_announcement_prompt, draw_dialog, draw_error_screen, draw_exit_prompt, draw_help_menu,
-  draw_plugin_popup, draw_queue, draw_recap_prompt, ensure_help_menu_model,
+  draw_dialog, draw_error_screen, draw_exit_prompt, draw_help_menu, draw_plugin_popup, draw_queue,
+  ensure_help_menu_model,
 };
 pub use self::search::draw_search_results;
 pub use self::stats::draw_stats;
@@ -102,9 +100,6 @@ fn draw_route_content(f: &mut Frame<'_>, app: &App, content_area: Rect) {
     RouteId::Playlists => {
       playlists_view::draw_playlists_view(f, app, content_area);
     }
-    RouteId::Friends => {
-      draw_friends(f, app, content_area);
-    }
     RouteId::Stats => {
       draw_stats(f, app, content_area);
     }
@@ -114,8 +109,6 @@ fn draw_route_content(f: &mut Frame<'_>, app: &App, content_area: Rect) {
     | RouteId::LyricsView
     | RouteId::CoverArtView
     | RouteId::MiniPlayer
-    | RouteId::AnnouncementPrompt
-    | RouteId::RecapPrompt
     | RouteId::ExitPrompt
     | RouteId::Settings
     | RouteId::HelpMenu

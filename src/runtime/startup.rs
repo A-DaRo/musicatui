@@ -295,50 +295,13 @@ pub(super) async fn shutdown_frontend(
     }
   }
 
-  // Stop the collector and all network work it owns before the final sync and
-  // clear. In particular, a pause-triggered now-playing push must not race the
-  // exit clear and recreate a stale public widget.
+  // Stop the collector and the network work it owns before the frontend goes.
   history_collector.shutdown().await;
 
-  // Restore the frontend before the exit network calls: there is no reason to
-  // hold the alternate screen and raw mode while waiting on HTTP.
+  // Restore the frontend before the remaining teardown.
   restore_frontend(driver);
 
-  // Sync history to cloud on exit
-  let sync_token_opt = {
-    let app_guard = app.lock().await;
-    app_guard.user_config.behavior.sync_token.clone()
-  };
-
-  if let Some(token) = sync_token_opt {
-    info!("Synchronizing listening history to cloud before exit...");
-    // Keep the clear strictly last after the collector has stopped: now-playing
-    // updates are upserts, so a late push would otherwise recreate a stale
-    // "paused" card on the public widget.
-    //
-    // Each call is bounded separately rather than sharing one budget, so a slow
-    // history upload cannot starve the clear. Without these the shared client
-    // allows a 10s connect plus a 30s request, stalling quit for up to a minute
-    // on a half-open connection.
-    let history_sync = crate::infra::history::sync_history_to_cloud(&token);
-    match tokio::time::timeout(std::time::Duration::from_secs(2), history_sync).await {
-      Ok(Err(e)) => log::warn!("failed to run exit history cloud sync: {}", e),
-      Err(_) => log::warn!("exit history cloud sync timed out; records will sync next run"),
-      Ok(Ok(())) => {}
-    }
-
-    let clear_now_playing = crate::infra::history::clear_now_playing_from_cloud(&token);
-    match tokio::time::timeout(std::time::Duration::from_secs(1), clear_now_playing).await {
-      Ok(Err(e)) => log::warn!("failed to clear now-playing on exit: {}", e),
-      Err(_) => log::warn!("clearing now-playing on exit timed out"),
-      Ok(Ok(())) => {}
-    }
-  }
-
   driver.clear_presence();
-
-  // Last, so the terminal restore and the exit HTTP calls overlap the
-  // teardown the park started.
 }
 
 pub(super) async fn prepare_playback_restore(

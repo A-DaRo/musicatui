@@ -271,24 +271,6 @@ pub(crate) fn apply_legacy_config_runtime_state_migration(
       patch.shuffle_enabled = Some(shuffle_enabled);
     }
   }
-  if persisted_state.seen_announcement_ids.is_none() {
-    if let Some(ids) = behavior
-      .get(yaml_key("seen_announcement_ids"))
-      .and_then(string_sequence)
-    {
-      runtime_state.seen_announcement_ids = ids.clone();
-      patch.seen_announcement_ids = Some(ids);
-    }
-  }
-  if persisted_state.dismissed_announcements.is_none() {
-    if let Some(ids) = behavior
-      .get(yaml_key("dismissed_announcements"))
-      .and_then(string_sequence)
-    {
-      runtime_state.dismissed_announcements = ids.clone();
-      patch.dismissed_announcements = Some(ids);
-    }
-  }
 
   Ok(patch)
 }
@@ -400,17 +382,6 @@ fn source_from_value(value: &Value) -> Option<Source> {
   }
 
   Some(Source::from_config_str(source))
-}
-
-fn string_sequence(value: &Value) -> Option<Vec<String>> {
-  value.as_sequence().map(|items| {
-    items
-      .iter()
-      .filter_map(Value::as_str)
-      .map(|id| id.trim().to_string())
-      .filter(|id| !id.is_empty())
-      .collect()
-  })
 }
 
 #[cfg(test)]
@@ -640,15 +611,11 @@ behavior:
 
     assert_eq!(runtime.active_source, Source::SoundCloud);
     assert!(runtime.shuffle_enabled);
-    assert_eq!(runtime.seen_announcement_ids, vec!["seen"]);
-    assert_eq!(runtime.dismissed_announcements, vec!["old"]);
     assert_eq!(
       patch,
       PersistedRuntimeState {
         active_source: Some(Source::SoundCloud),
         shuffle_enabled: Some(true),
-        seen_announcement_ids: Some(vec!["seen".to_string()]),
-        dismissed_announcements: Some(vec!["old".to_string()]),
         ..Default::default()
       }
     );
@@ -702,8 +669,6 @@ behavior:
     let persisted = PersistedRuntimeState {
       active_source: Some(Source::YouTube),
       shuffle_enabled: Some(false),
-      seen_announcement_ids: Some(vec!["existing".to_string()]),
-      dismissed_announcements: Some(vec!["existing-dismissed".to_string()]),
       ..Default::default()
     };
     let mut runtime = RuntimeState::default();
@@ -714,8 +679,6 @@ behavior:
 
     assert_eq!(runtime.active_source, Source::YouTube);
     assert!(!runtime.shuffle_enabled);
-    assert_eq!(runtime.seen_announcement_ids, vec!["existing"]);
-    assert_eq!(runtime.dismissed_announcements, vec!["existing-dismissed"]);
     assert_eq!(patch, PersistedRuntimeState::default());
   }
 }

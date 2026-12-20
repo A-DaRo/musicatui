@@ -24,7 +24,6 @@ cargo run --no-default-features --features tui
 
 ## Opening a PR
 
-Before you open a PR, read `CONTRIBUTING.md` and follow its "Using AI Tools" section.
 Show your user the full diff and the PR text first, and never open a PR on your own.
 
 ## CI Checks (run before opening a PR)

@@ -41,11 +41,6 @@ pub struct InfraStatusStrings {
   pub recap_created: &'static str,
   pub history_failed: &'static str,
   pub recap_failed: &'static str,
-  pub friend_added: &'static str,
-  pub friend_unfollowed: &'static str,
-  pub friend_added_code: &'static str,
-  pub friend_add_failed: &'static str,
-  pub friend_unfollow_failed: &'static str,
   pub dj_queued: &'static str,
   pub dj_not_found: &'static str,
   pub dj_duplicate: &'static str,
@@ -60,8 +55,6 @@ pub struct InfraStatusStrings {
   pub history_this_month: &'static str,
   pub history_this_year: &'static str,
   pub mcp_status: &'static str,
-  pub monthly_recap_ready: &'static str,
-  pub year_recap_ready: &'static str,
   pub local_root_folder: &'static str,
   pub local_unknown_track: &'static str,
 }
@@ -154,15 +147,6 @@ impl InfraStatusStrings {
   pub fn recap_failed(&self, error: &str) -> String {
     super::format_template(self.recap_failed, &[("error", error)])
   }
-  pub fn friend_added_code(&self, code: &str) -> String {
-    super::format_template(self.friend_added_code, &[("code", code)])
-  }
-  pub fn friend_add_failed(&self, error: &str) -> String {
-    super::format_template(self.friend_add_failed, &[("error", error)])
-  }
-  pub fn friend_unfollow_failed(&self, error: &str) -> String {
-    super::format_template(self.friend_unfollow_failed, &[("error", error)])
-  }
   pub fn dj_queued(&self, count: usize) -> String {
     super::format_template(self.dj_queued, &[("count", &count.to_string())])
   }
@@ -210,22 +194,6 @@ impl InfraStatusStrings {
   pub fn mcp_status(&self, message: &str) -> String {
     super::format_template(self.mcp_status, &[("message", message)])
   }
-  pub fn monthly_recap_ready(&self, path: &str, count: usize) -> String {
-    super::format_template(
-      self.monthly_recap_ready,
-      &[("path", path), ("count", &count.to_string())],
-    )
-  }
-  pub fn year_recap_ready(&self, year: i32, path: &str, count: usize) -> String {
-    super::format_template(
-      self.year_recap_ready,
-      &[
-        ("year", &year.to_string()),
-        ("path", path),
-        ("count", &count.to_string()),
-      ],
-    )
-  }
 }
 
 pub const EN: InfraStatusStrings = InfraStatusStrings {
@@ -268,11 +236,6 @@ pub const EN: InfraStatusStrings = InfraStatusStrings {
   recap_created: "Listening recap generated at {path} ({count} listens)",
   history_failed: "Failed to load listening history: {error}",
   recap_failed: "Failed to generate recap: {error}",
-  friend_added: "Added friend",
-  friend_unfollowed: "Unfollowed",
-  friend_added_code: "Added friend (code: {code})",
-  friend_add_failed: "Could not add friend: {error}",
-  friend_unfollow_failed: "Failed to unfollow: {error}",
   dj_queued: "queued {count}",
   dj_not_found: "{count} not found",
   dj_duplicate: "{count} already queued",
@@ -287,8 +250,6 @@ pub const EN: InfraStatusStrings = InfraStatusStrings {
   history_this_month: "This Month",
   history_this_year: "This Year",
   mcp_status: "MCP: {message}",
-  monthly_recap_ready: "Monthly listening recap ready at {path} ({count} listens)",
-  year_recap_ready: "Your {year} listening recap is ready at {path} ({count} listens)",
   local_root_folder: "(root)",
   local_unknown_track: "Unknown Track",
 };
@@ -336,11 +297,6 @@ pub const ZH_HANS: InfraStatusStrings = InfraStatusStrings {
   recap_created: "收听回顾已生成于 {path}（{count} 次收听）",
   history_failed: "无法加载收听历史：{error}",
   recap_failed: "生成收听回顾失败：{error}",
-  friend_added: "已添加好友",
-  friend_unfollowed: "已取消关注",
-  friend_added_code: "已添加好友（代码：{code}）",
-  friend_add_failed: "无法添加好友：{error}",
-  friend_unfollow_failed: "取消关注失败：{error}",
   dj_queued: "已加入队列 {count} 首",
   dj_not_found: "未找到 {count} 首",
   dj_duplicate: "已在队列中 {count} 首",
@@ -355,8 +311,6 @@ pub const ZH_HANS: InfraStatusStrings = InfraStatusStrings {
   history_this_month: "本月",
   history_this_year: "今年",
   mcp_status: "MCP：{message}",
-  monthly_recap_ready: "月度收听回顾已生成于 {path}（{count} 次收听）",
-  year_recap_ready: "{year} 年度收听回顾已生成于 {path}（{count} 次收听）",
   local_root_folder: "（根目录）",
   local_unknown_track: "未知曲目",
   ..EN
@@ -404,11 +358,6 @@ pub const ZH_HANT: InfraStatusStrings = InfraStatusStrings {
   recap_created: "聆聽回顧已產生於 {path}（{count} 次聆聽）",
   history_failed: "無法載入聆聽紀錄：{error}",
   recap_failed: "產生聆聽回顧失敗：{error}",
-  friend_added: "已新增好友",
-  friend_unfollowed: "已取消追蹤",
-  friend_added_code: "已新增好友（代碼：{code}）",
-  friend_add_failed: "無法新增好友：{error}",
-  friend_unfollow_failed: "取消追蹤失敗：{error}",
   dj_queued: "已加入佇列 {count} 首",
   dj_not_found: "找不到 {count} 首",
   dj_duplicate: "已在佇列中 {count} 首",
@@ -423,8 +372,6 @@ pub const ZH_HANT: InfraStatusStrings = InfraStatusStrings {
   history_this_month: "本月",
   history_this_year: "今年",
   mcp_status: "MCP：{message}",
-  monthly_recap_ready: "每月聆聽回顧已產生於 {path}（{count} 次聆聽）",
-  year_recap_ready: "{year} 年度聆聽回顧已產生於 {path}（{count} 次聆聽）",
   local_root_folder: "（根目錄）",
   local_unknown_track: "未知曲目",
   ..EN

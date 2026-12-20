@@ -7,8 +7,6 @@ impl App {
     // Apply settings to user_config and save to file
     self.apply_settings_changes();
 
-    // If the user just turned the global counter on, fetch the current count now so
-    // the home banner reflects it without waiting for the next launch.
     #[cfg(target_os = "macos")]
     if self.user_config.keys.open_settings != Key::Ctrl(',') {
       self.keybinding_runtime.effective_open_settings = None;
@@ -268,19 +266,9 @@ impl App {
             self.user_config.behavior.mix_autoplay = *v;
           }
         }
-        "behavior.enable_announcements" => {
-          if let SettingValue::Bool(v) = &setting.value {
-            self.user_config.behavior.enable_announcements = *v;
-          }
-        }
         "behavior.enable_lyrics" => {
           if let SettingValue::Bool(v) = &setting.value {
             self.user_config.behavior.enable_lyrics = *v;
-          }
-        }
-        "behavior.enable_monthly_recap_prompt" => {
-          if let SettingValue::Bool(v) = &setting.value {
-            self.user_config.behavior.enable_monthly_recap_prompt = *v;
           }
         }
         #[cfg(feature = "youtube")]
@@ -308,26 +296,6 @@ impl App {
             if let Some(dir) = trimmed(v) {
               self.user_config.behavior.offline_dir = dir;
             }
-          }
-        }
-        "behavior.announcement_feed_url" => {
-          if let SettingValue::String(v) = &setting.value {
-            let trimmed = v.trim();
-            self.user_config.behavior.announcement_feed_url = if trimmed.is_empty() {
-              None
-            } else {
-              Some(trimmed.to_string())
-            };
-          }
-        }
-        "behavior.sync_token" => {
-          if let SettingValue::String(v) = &setting.value {
-            let trimmed = v.trim();
-            self.user_config.behavior.sync_token = if trimmed.is_empty() {
-              None
-            } else {
-              Some(trimmed.to_string())
-            };
           }
         }
         "behavior.liked_icon" => {

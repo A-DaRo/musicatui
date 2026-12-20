@@ -69,12 +69,9 @@ pub enum ActiveBlock {
   SourcePicker,
   Dialog(DialogContext),
 
-  AnnouncementPrompt,
-  RecapPrompt,
   ExitPrompt,
   Settings,
   Queue,
-  Friends,
   Stats,
   /// A plugin-registered custom screen (the screen name lives in
   /// [`RouteId::PluginScreen`]; `ActiveBlock` is `Copy` and can't carry it).
@@ -150,13 +147,10 @@ pub enum RouteId {
   SourcePicker,
   Dialog,
 
-  AnnouncementPrompt,
-  RecapPrompt,
   ExitPrompt,
   Settings,
   HelpMenu,
   Queue,
-  Friends,
   Stats,
   /// A plugin-registered custom screen, keyed by its registered name.
   /// Only script effects construct it.

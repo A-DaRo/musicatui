@@ -941,7 +941,6 @@ pub enum Exposure<S> {
 }
 
 const ENTER: &str = "<Enter>";
-const ESC: &str = "<Esc>";
 const PLUGIN_ONLY: &str = "plugin-only: the scripting engine is its only producer";
 const NO_AI_DJ: Exposure<TuiSurface> =
   Exposure::Unbound("the AI DJ keys exist only in ai-dj builds");
@@ -992,10 +991,6 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
     Action::AddTrackToPlaylist { .. } => literal(ENTER, "Add to playlist picker"),
     Action::RemoveTrackFromPlaylist { .. } => literal(ENTER, "Remove track confirmation"),
     Action::DeletePlaylist(_) => literal("D", "Playlist"),
-    Action::AddFriendByCode(_) => literal(ENTER, "Add friend dialog"),
-    Action::AddFriendById(_) => literal(ENTER, "Add friend dialog"),
-    Action::UnfollowFriend(_) => literal("u", "Friends"),
-    Action::SearchFriendUsers(_) => literal("typing", "Add friend dialog"),
     Action::Notify(..) => Unbound("a status message is a consequence, never a gesture"),
     Action::NotifyError(..) => Unbound("a status message is a consequence, never a gesture"),
     Action::Navigate(NavTarget::Home) => {
@@ -1009,10 +1004,10 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
     Action::Navigate(NavTarget::Analysis) => binding(|k| k.audio_analysis),
     Action::Navigate(NavTarget::MiniPlayer) => binding(|k| k.miniplayer_view),
     Action::Back => Unbound(
-      "the back key runs the runner's richer path: filter clear, settings prompt, announcement dismissal, search double-pop, exit prompt",
+      "the back key runs the runner's richer path: filter clear, settings prompt, search double-pop, exit prompt",
     ),
     Action::Open(_) => literal(ENTER, "Selected block"),
-    Action::OpenLibrary(LibraryTarget::Friends | LibraryTarget::Stats) => {
+    Action::OpenLibrary(LibraryTarget::Stats) => {
       literal(ENTER, "Library sidebar")
     }
     Action::SelectSource(_) => literal(ENTER, "Source picker"),
@@ -1073,13 +1068,6 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
       {
         NO_AI_DJ
       }
-    }
-    Action::OpenRecap => literal(ENTER, "Recap prompt"),
-    Action::DismissRecapPrompt => literal(ESC, "Recap prompt"),
-    Action::DisableRecapPrompt => literal("d", "Recap prompt"),
-    Action::DismissAnnouncement { .. } => literal(ENTER, "Announcement prompt"),
-    Action::OpenAnnouncementUrl { .. } => {
-      Unbound("the announcement prompt shows its link as text; the GUI strip opens it")
     }
     Action::OpenChangelogLink { .. } => {
       Unbound("the terminal Home shows its links as text; the GUI Welcome page opens them")
@@ -1196,7 +1184,6 @@ mod tests {
     "GenerateStatsRecap",
     "Notify",
     "NotifyError",
-    "OpenAnnouncementUrl",
     "OpenChangelogLink",
     "Pause",
     "Play",
@@ -1404,10 +1391,6 @@ mod tests {
         position: 0,
       },
       Action::DeletePlaylist(text()),
-      Action::AddFriendByCode(text()),
-      Action::AddFriendById(text()),
-      Action::UnfollowFriend(text()),
-      Action::SearchFriendUsers(text()),
       Action::Notify(text(), 0),
       Action::NotifyError(text(), 0),
       Action::Navigate(NavTarget::Queue),
@@ -1442,11 +1425,6 @@ mod tests {
         value: SettingInput::Bool(true),
       },
       Action::CycleVisualizerStyle,
-      Action::OpenRecap,
-      Action::DismissRecapPrompt,
-      Action::DisableRecapPrompt,
-      Action::DismissAnnouncement { id: text() },
-      Action::OpenAnnouncementUrl { id: text() },
       Action::OpenChangelogLink { url: text() },
       Action::SetScreenContent {
         name: text(),

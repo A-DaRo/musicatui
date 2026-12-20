@@ -1,15 +1,14 @@
-# musicatui, personal fork (`zbook`)
+# musicatui, personal fork
 
 This is a personal fork of **[musicatui](https://github.com/LargeModGames/spotatui)**, the terminal and
 desktop music player by LargeModGames and its contributors. For the real project (downloads,
 installation, documentation, Spotify, the desktop app, the community), go there:
 
 - Project and releases: <https://github.com/LargeModGames/spotatui>
-- Website and downloads: <https://spotatui.com>
 - Upstream documentation: [`docs/`](https://github.com/LargeModGames/spotatui/tree/main/docs)
 
 The fork is built for one machine: it is not published, packaged or supported, and it is not meant
-to be installed by anyone else. It is built from the `zbook` branch by a NixOS configuration as a
+to be installed by anyone else. It is built from the `main` branch by a NixOS configuration as a
 flake input, with `mpv` and `yt-dlp` on its `PATH` and its sign-ins supplied by a separate
 credential helper. This file describes what the fork changes; upstream's README describes the
 player itself.
@@ -72,7 +71,7 @@ with `git cherry-pick -x` when they touch code the fork builds (for example the 
 capture fix #1314); large upstream features that overlap the fork's YouTube, search or runner
 code are merged only when there is time to reconcile them.
 
-Commits on `zbook` use conventional commits. The checks are upstream's: `cargo fmt`, `cargo clippy
+Commits on `main` use conventional commits. The checks are upstream's: `cargo fmt`, `cargo clippy
 -- -D warnings` and `cargo test` with the feature set the NixOS build uses
 (`telemetry,tui,self-update,discord-rpc,scripting,audio-viz-cpal,cover-art,mcp-server,youtube,mpris,audio-viz`).
 

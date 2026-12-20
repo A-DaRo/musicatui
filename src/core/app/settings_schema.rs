@@ -412,56 +412,10 @@ impl App {
         value: SettingValue::Number(self.user_config.behavior.small_terminal_height as i64),
       },
       SettingItem {
-        id: "behavior.enable_announcements".to_string(),
-        name: strings.behavior_enable_announcements_name.to_string(),
-        description: strings
-          .behavior_enable_announcements_description
-          .to_string(),
-        value: SettingValue::Bool(self.user_config.behavior.enable_announcements),
-      },
-      SettingItem {
         id: "behavior.enable_lyrics".to_string(),
         name: strings.behavior_enable_lyrics_name.to_string(),
         description: strings.behavior_enable_lyrics_description.to_string(),
         value: SettingValue::Bool(self.user_config.behavior.enable_lyrics),
-      },
-      SettingItem {
-        id: "behavior.enable_monthly_recap_prompt".to_string(),
-        name: strings
-          .behavior_enable_monthly_recap_prompt_name
-          .to_string(),
-        description: strings
-          .behavior_enable_monthly_recap_prompt_description
-          .to_string(),
-        value: SettingValue::Bool(self.user_config.behavior.enable_monthly_recap_prompt),
-      },
-      SettingItem {
-        id: "behavior.announcement_feed_url".to_string(),
-        name: strings.behavior_announcement_feed_url_name.to_string(),
-        description: strings
-          .behavior_announcement_feed_url_description
-          .to_string(),
-        value: SettingValue::String(
-          self
-            .user_config
-            .behavior
-            .announcement_feed_url
-            .clone()
-            .unwrap_or_default(),
-        ),
-      },
-      SettingItem {
-        id: "behavior.sync_token".to_string(),
-        name: strings.behavior_sync_token_name.to_string(),
-        description: strings.behavior_sync_token_description.to_string(),
-        value: SettingValue::String(
-          self
-            .user_config
-            .behavior
-            .sync_token
-            .clone()
-            .unwrap_or_default(),
-        ),
       },
       #[cfg(feature = "cover-art")]
       SettingItem {

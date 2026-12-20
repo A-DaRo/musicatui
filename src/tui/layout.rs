@@ -240,7 +240,6 @@ pub fn route_draws_main_layout(app: &App) -> bool {
     | ActiveBlock::Analysis
     | ActiveBlock::LyricsView
     | ActiveBlock::MiniPlayer
-    | ActiveBlock::AnnouncementPrompt
     | ActiveBlock::ExitPrompt
     | ActiveBlock::Settings
     | ActiveBlock::PluginScreen => false,
@@ -269,8 +268,6 @@ pub fn main_layout_has_keys(app: &App) -> bool {
       | ActiveBlock::LyricsView
       | ActiveBlock::MiniPlayer
       | ActiveBlock::CoverArtView
-      | ActiveBlock::AnnouncementPrompt
-      | ActiveBlock::RecapPrompt
       | ActiveBlock::ExitPrompt
       | ActiveBlock::Settings
       | ActiveBlock::PluginScreen

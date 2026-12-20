@@ -1,5 +1,4 @@
-//! The command-line surface: clap assembly, the self-update plumbing, and
-//! CLI-mode dispatch of one subcommand against the network layer.
+//! The command-line surface: clap assembly and CLI-mode dispatch of one subcommand against the network layer.
 
 use super::bootstrap::BootOptions;
 use crate::cli;

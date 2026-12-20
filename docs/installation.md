@@ -4,20 +4,6 @@ musicatui comes as a terminal app and as a [desktop app](#desktop-app). Both pla
 
 ## Quick Install
 
-### One-line installer
-
-The installer downloads the prebuilt binary for your system, checks its checksum, and puts `musicatui` on your `PATH`. No Rust needed.
-
-```bash
-# macOS, Linux, WSL
-curl -fsSL https://spotatui.com/install.sh | bash
-```
-
-```powershell
-# Windows PowerShell
-irm https://spotatui.com/install.ps1 | iex
-```
-
 ### Which build has which features
 
 The prebuilt terminal binaries (the installer, GitHub Releases, Homebrew, `musicatui-bin`, winget) include every source (Local Files, Subsonic, Internet Radio, YouTube, Qobuz, and Apple Music on macOS), the MCP server, the AI DJ and the [Soloist](soloist.md) engine. The Nix flake builds the same set. A plain `cargo install` builds the smaller default set: Spotify only, without album art. `cargo binstall` gets the full build only when a release artifact matches your platform; otherwise it falls back to `cargo install` and you get the default set. Add the sources and album art with:
@@ -132,16 +118,13 @@ The flake provides `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`. nixpkgs
 
 The desktop app is the same player in its own window, with a Spotify-style layout (Home, album and artist pages, Your Library, lyrics). It uses the same login, settings and history as the terminal app, and only one of the two runs at a time. Closing the window quits it. It plays the same sources as the terminal app.
 
-Each link downloads the file of the latest release. The same files are on [GitHub Releases](https://github.com/LargeModGames/spotatui/releases/latest).
+The files are on [GitHub Releases](https://github.com/A-DaRo/musicatui/releases/latest):
 
-| System | Download | File on the release page |
-|---|---|---|
-| Windows 10/11 (64-bit) | [Installer](https://spotatui.com/download/windows) | `musicatui-desktop_<version>_x64-setup.exe` |
-| macOS, Apple Silicon | [.dmg](https://spotatui.com/download/macos) | `musicatui_<version>_aarch64.dmg` |
-| macOS, Intel | [.dmg](https://spotatui.com/download/macos-intel) | `musicatui_<version>_x64.dmg` |
-| Debian/Ubuntu | [amd64](https://spotatui.com/download/linux-deb) · [arm64](https://spotatui.com/download/linux-deb-arm64) | `musicatui-desktop_<version>_amd64.deb` or `_arm64.deb` |
-| Fedora | [x86_64](https://spotatui.com/download/linux-rpm) · [aarch64](https://spotatui.com/download/linux-rpm-arm64) | `musicatui-desktop-<version>-1.x86_64.rpm` or `.aarch64.rpm` |
-| Other Linux | [x86_64](https://spotatui.com/download/linux-appimage) · [aarch64](https://spotatui.com/download/linux-appimage-arm64) | `musicatui-desktop_<version>_amd64.AppImage` or `_aarch64.AppImage` |
+- Windows 10/11 (64-bit): `musicatui-desktop_<version>_x64-setup.exe`
+- macOS, Apple Silicon: `musicatui_<version>_aarch64.dmg`; Intel: `musicatui_<version>_x64.dmg`
+- Debian/Ubuntu: `musicatui-desktop_<version>_amd64.deb` or `_arm64.deb`
+- Fedora: `musicatui-desktop-<version>-1.x86_64.rpm` or `.aarch64.rpm`
+- Other Linux: `musicatui-desktop_<version>_amd64.AppImage` or `_aarch64.AppImage`
 
 The installers are not signed yet, so your system warns on the first start:
 
@@ -246,27 +229,6 @@ sudo apt-get install -y pkg-config libssl-dev libxcb1-dev libxcb-render0-dev lib
 The PipeWire visualizer backend (`--features audio-viz`, Linux only) also needs `libpipewire-0.3-dev libspa-0.2-dev` (Debian/Ubuntu), `pipewire` (Arch) or `pipewire-devel` (Fedora).
 
 ---
-
-## Updating
-
-When you start the terminal UI, musicatui checks GitHub Releases. If a newer version is available, it verifies the download against the release's `checksums.txt`, installs it, and restarts. Running a subcommand never triggers the check, and neither does the `musicatui-gui` build.
-
-The default `auto_update_delay` is `0`, so an available update installs immediately. You can delay installation with values such as `30s`, `10m`, `2h`, or `7d`. The first launch that sees a new version records the notice; while it waits, the terminal prints `Update vX detected — will install in …`. Once the delay has passed, the next launch installs it. A newer release restarts the wait.
-
-To disable automatic updates, set this in `config.yml` or use the Settings row:
-
-```yaml
-behavior:
-  disable_auto_update: true
-  # or keep updates enabled, but wait a day before installing:
-  # auto_update_delay: "1d"
-```
-
-To skip the check for one run, use `musicatui --no-update` (or `-U`) or set `MUSICATUI_SKIP_UPDATE`. These options, the `update` subcommand, and the Settings rows are available in builds with the `self-update` feature, which is enabled in the default and release builds.
-
-`musicatui update` shows your current and latest versions. Add `--install` to install the update immediately. If your package manager owns the installation, set `disable_auto_update: true` so musicatui does not replace its binary.
-
-The desktop app has its own updater: installed from the Windows installer, the macOS app or the AppImage, it checks the latest stable release, verifies the update's signature, and installs it the next time you quit. The same two settings control it, also on its Settings page. A `.deb` or `.rpm` install does not update itself.
 
 ---
 

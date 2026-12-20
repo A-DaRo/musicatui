@@ -746,7 +746,6 @@ impl Driver {
     // A persisted active source needs its sidebar data loaded
     // too (all of these are inert no-ops when the feature is off).
     app.load_source_sidebar(app.active_source);
-    app.dispatch(IoEvent::FetchAnnouncements);
 
     // `--play-file`: kick off local playback now that dispatch is wired.
     if let Some(uri) = app.pending_play_file.take() {

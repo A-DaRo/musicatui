@@ -25,7 +25,6 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::{
   cmp::{max, min},
-  collections::HashSet,
   time::{Duration, Instant},
 };
 use unicode_width::UnicodeWidthStr;
@@ -56,7 +55,6 @@ mod album_theme;
 mod construction;
 mod display_revisions;
 mod dj;
-mod friends;
 mod help;
 mod home;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -84,7 +82,6 @@ mod playlists;
 mod plugins;
 mod queue;
 mod queue_suspend;
-mod recap;
 mod route;
 mod save_overlay;
 mod seek;
@@ -106,7 +103,6 @@ mod welcome;
 mod test_support;
 
 pub use display_revisions::*;
-pub use friends::*;
 pub use help::*;
 pub use home::*;
 pub use keybindings::*;
@@ -124,7 +120,6 @@ pub use route::*;
 pub use save_overlay::*;
 pub use session::*;
 pub use settings_schema::*;
-pub use status::*;
 pub use view::*;
 
 /// What the Playback revision counts: snapshot without position, and volume.
@@ -306,12 +301,6 @@ pub struct App {
   pending_keybinding_persist: Option<PendingKeybindingPersist>,
   pub keybinding_runtime: KeybindingRuntimeState,
 
-  pub active_announcement: Option<Announcement>,
-  pending_announcements: Vec<Announcement>,
-  /// Every announcement of the last fetched feed inside its time window, seen or not.
-  announcement_feed: Vec<Announcement>,
-  /// How many announcements of the batch on screen were dismissed.
-  announcement_batch_dismissed: usize,
   lyrics: Option<Vec<(u128, String)>>,
   lyrics_status: LyricsStatus,
   /// Title/artist pair whose lyrics response is currently desired. Detached
@@ -346,8 +335,6 @@ pub struct App {
   pub listening_streaks: Option<StreakSummary>,
   /// The plays finished since this process started, oldest first.
   session_plays: Vec<SessionPlay>,
-  /// Pending monthly recap popup (path + listen count)
-  recap_prompt: Option<RecapPromptState>,
   /// Ephemeral status message shown in the playbar. Read through
   /// [`App::status_message`]; every writer is a setter in `status.rs`.
   status_message: Option<String>,
@@ -395,18 +382,6 @@ pub struct App {
   /// Reference to MPRIS manager for emitting Seeked signals after native seeks
   #[cfg(all(feature = "mpris", target_os = "linux"))]
   pub mpris_manager: Option<Arc<crate::infra::mpris::MprisManager>>,
-
-  // Friends screen state
-  /// All friends fetched from spotatui.com (follows list)
-  pub friends: Vec<FriendEntry>,
-  /// Whether friends are currently loading from the API
-  pub friends_loading: bool,
-  /// Own friend code fetched from spotatui.com
-  pub friend_code: Option<String>,
-  /// Results from searching users by name
-  pub friend_user_search_results: Vec<FriendSearchResult>,
-  /// Timestamp of the last time friends were refreshed (for periodic polling)
-  last_friends_refresh_at: Instant,
 
   // Create Playlist form state
   /// Commands queued by keybindings for the scripting engine to run.

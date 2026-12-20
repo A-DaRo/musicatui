@@ -135,14 +135,6 @@ pub enum Action {
   },
   /// Delete a local `youtube:playlist:` playlist.
   DeletePlaylist(String),
-  /// The spotatui.com social graph (friend code / user id).
-  AddFriendByCode(String),
-  AddFriendById(String),
-  UnfollowFriend(String),
-  /// A query under the server's two-byte minimum clears the stale results
-  /// instead of asking. The network layer only accepts a result while the
-  /// live search buffer still equals the query.
-  SearchFriendUsers(String),
   /// message, ttl_secs
   Notify(String, u64),
   /// Error message, ttl_secs. Always shown; blocks normal message
@@ -214,24 +206,8 @@ pub enum Action {
   },
   /// Cycle the visualizer style and persist it.
   CycleVisualizerStyle,
-  /// Open the monthly recap in the browser and close its popup.
-  OpenRecap,
-  /// Close the recap popup without opening the recap.
-  DismissRecapPrompt,
-  /// Close the recap popup and switch the monthly prompt off in `config.yml`.
-  DisableRecapPrompt,
-  /// Dismiss the active announcement if it has this id, persist it as seen,
-  /// and show the next pending one.
-  DismissAnnouncement {
-    id: String,
-  },
-  /// Open the link of the active or a fetched announcement with this id in the
-  /// system browser; the URL comes from the feed, never the producer.
-  OpenAnnouncementUrl {
-    id: String,
-  },
-  /// Open a Welcome page link in the system browser: the Discord invite or a
-  /// link target in the embedded changelog, any other URL is ignored.
+  /// Open a Welcome page link in the system browser: a link target in the
+  /// embedded changelog; any other URL is ignored.
   OpenChangelogLink {
     url: String,
   },
@@ -366,7 +342,6 @@ pub enum OpenTarget {
 /// surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum LibraryTarget {
-  Friends,
   #[default]
   Stats,
 }

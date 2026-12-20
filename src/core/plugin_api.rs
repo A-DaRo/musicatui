@@ -315,8 +315,7 @@ pub struct LyricsSnapshot {
 }
 
 /// Safe, plugin-visible behavior settings. Secrets and service credentials
-/// (sync_token, relay_server_url, subsonic credentials, discord client id,
-/// announcement feeds) are deliberately excluded.
+/// (subsonic credentials, discord client id) are deliberately excluded.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct BehaviorSnapshot {
   pub seek_milliseconds: u32,
@@ -490,13 +489,10 @@ pub fn route_name(route: &crate::core::app::Route) -> String {
     RouteId::Analysis => "analysis",
     RouteId::SourcePicker => "source_picker",
     RouteId::Dialog => "dialog",
-    RouteId::AnnouncementPrompt => "announcement",
-    RouteId::RecapPrompt => "recap_prompt",
     RouteId::ExitPrompt => "exit_prompt",
     RouteId::Settings => "settings",
     RouteId::HelpMenu => "help",
     RouteId::Queue => "queue",
-    RouteId::Friends => "friends",
     RouteId::Stats => "stats",
     RouteId::PluginScreen(name) => return format!("plugin:{name}"),
   }

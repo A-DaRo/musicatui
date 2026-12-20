@@ -3,7 +3,6 @@
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 pub struct SidebarStrings {
   pub library: &'static str,
-  pub friends: &'static str,
   pub stats: &'static str,
   pub artists: &'static str,
   pub youtube_playlists: &'static str,
@@ -15,7 +14,6 @@ pub struct SidebarStrings {
 
 pub const EN: SidebarStrings = SidebarStrings {
   library: "Library",
-  friends: "Friends",
   stats: "Stats",
   artists: "Artists",
   youtube_playlists: "YouTube Playlists",
@@ -27,7 +25,6 @@ pub const EN: SidebarStrings = SidebarStrings {
 
 pub const ZH_HANS: SidebarStrings = SidebarStrings {
   library: "音乐库",
-  friends: "好友",
   stats: "统计",
   artists: "艺人",
   youtube_playlists: "YouTube 播放列表",
@@ -36,7 +33,6 @@ pub const ZH_HANS: SidebarStrings = SidebarStrings {
 };
 pub const ZH_HANT: SidebarStrings = SidebarStrings {
   library: "音樂庫",
-  friends: "好友",
   stats: "統計",
   artists: "藝人",
   youtube_playlists: "YouTube 播放清單",

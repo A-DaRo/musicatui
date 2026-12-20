@@ -1,4 +1,4 @@
-use crate::core::app::{ActiveBlock, App, RecapPromptState, SessionPlay};
+use crate::core::app::{App, SessionPlay};
 use crate::core::source::Source;
 use crate::infra::media_metadata::{tracking_playback_snapshot, PlaybackSnapshot};
 use anyhow::{anyhow, Result};
@@ -6,27 +6,14 @@ use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone, Timelike,
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 use tokio::sync::{oneshot, Mutex};
 use tokio::task::{JoinHandle, JoinSet};
 
 const HISTORY_SUBDIR: &str = "history";
 const LISTENS_FILE_NAME: &str = "listens.jsonl";
-const LAST_RECAP_FILE_NAME: &str = "last_recap_at.txt";
-const LAST_YEAR_RECAP_FILE_NAME: &str = "last_year_recap.txt";
-const LAST_SYNCED_FILE_NAME: &str = "last_synced_at.txt";
-const SYNC_BASE_URL: &str = "https://spotatui.com";
-const CLOUD_SYNC_PATH: &str = "/api/sync";
-const NOW_PLAYING_SYNC_PATH: &str = "/api/sync/now-playing";
-/// Heartbeat interval: must be well under the 5-minute online threshold used by the website.
-const NOW_PLAYING_HEARTBEAT_SECS: u64 = 60;
-/// Push immediately when observed progress deviates this far from the progress
-/// expected since the last push (a seek), keeping the widget's bar honest.
-const NOW_PLAYING_SEEK_THRESHOLD_MS: u128 = 5_000;
-const SYNC_BASE_URL_ENV_KEY: &str = "MUSICATUI_SYNC_BASE_URL";
 /// A jump longer than this between two snapshots is a seek, not play. The
 /// collector samples about once a second, so this is a conservative bound for
 /// honest movement, not a guarantee that every real step fits under it.
@@ -124,108 +111,6 @@ impl Default for HistoryCollector {
       current: None,
       sink: append_listen_record,
     }
-  }
-}
-
-#[derive(Clone, Debug, Serialize)]
-struct NowPlayingPayload {
-  title: String,
-  artists: Vec<String>,
-  album: String,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  image_url: Option<String>,
-  duration_ms: u32,
-  progress_ms: u64,
-  is_playing: bool,
-  is_live: bool,
-  /// Client Unix millis when `progress_ms` was sampled, so the backend can
-  /// extrapolate the widget's progress bar between heartbeats.
-  progress_at_ms: i64,
-}
-
-impl NowPlayingPayload {
-  fn from_snapshot(snapshot: &PlaybackSnapshot, sampled_at_ms: i64) -> Self {
-    Self {
-      title: snapshot.metadata.title.clone(),
-      artists: snapshot.metadata.artists.clone(),
-      album: snapshot.metadata.album.clone(),
-      image_url: snapshot.metadata.image_url.clone(),
-      duration_ms: snapshot.metadata.duration_ms,
-      progress_ms: snapshot.progress_ms.min(u64::MAX as u128) as u64,
-      is_playing: snapshot.is_playing,
-      is_live: snapshot.is_live,
-      progress_at_ms: sampled_at_ms,
-    }
-  }
-}
-
-#[derive(Debug)]
-enum NowPlayingAction {
-  Push(NowPlayingPayload),
-  Clear,
-}
-
-/// State captured at the last push; `Some` exactly while the cloud holds
-/// now-playing state for this session.
-struct PushedState {
-  title: String,
-  artists: Vec<String>,
-  is_playing: bool,
-  progress_ms: u128,
-  at: Instant,
-}
-
-/// Decides when the cloud now-playing state needs an update. Pushes on track
-/// change, play/pause flip, seek discontinuity, and a heartbeat (also while
-/// paused, so the public widget can show "paused" instead of decaying to
-/// offline); clears once when track playback stops mid-session.
-#[derive(Default)]
-struct NowPlayingTracker {
-  pushed: Option<PushedState>,
-}
-
-impl NowPlayingTracker {
-  fn observe(
-    &mut self,
-    snapshot: Option<&PlaybackSnapshot>,
-    now: Instant,
-  ) -> Option<NowPlayingAction> {
-    let Some(snap) = snapshot else {
-      return self.pushed.take().map(|_| NowPlayingAction::Clear);
-    };
-
-    let should_push = match &self.pushed {
-      None => true,
-      Some(pushed) => {
-        let identity_changed =
-          pushed.title != snap.metadata.title || pushed.artists != snap.metadata.artists;
-        let play_state_changed = pushed.is_playing != snap.is_playing;
-        let heartbeat_due = now.duration_since(pushed.at).as_secs() >= NOW_PLAYING_HEARTBEAT_SECS;
-        let expected_progress = if pushed.is_playing {
-          pushed.progress_ms + now.duration_since(pushed.at).as_millis()
-        } else {
-          pushed.progress_ms
-        };
-        let seek_detected =
-          snap.progress_ms.abs_diff(expected_progress) > NOW_PLAYING_SEEK_THRESHOLD_MS;
-        identity_changed || play_state_changed || heartbeat_due || seek_detected
-      }
-    };
-
-    if should_push {
-      self.pushed = Some(PushedState {
-        title: snap.metadata.title.clone(),
-        artists: snap.metadata.artists.clone(),
-        is_playing: snap.is_playing,
-        progress_ms: snap.progress_ms,
-        at: now,
-      });
-      return Some(NowPlayingAction::Push(NowPlayingPayload::from_snapshot(
-        snap,
-        Utc::now().timestamp_millis(),
-      )));
-    }
-    None
   }
 }
 
@@ -531,32 +416,6 @@ fn streaks_from_days(days: &BTreeSet<NaiveDate>, today: NaiveDate, today_ms: u64
   }
 }
 
-/// Spawn a cloud history sync unless one is already in flight. Overlapping
-/// syncs would race on the append cursor and double-send records; a skipped
-/// sync is harmless because the next trigger (next song or exit) resumes from
-/// the same cursor.
-fn spawn_cloud_history_sync(
-  client: &reqwest::Client,
-  sync_token: &str,
-  in_flight: &Arc<std::sync::atomic::AtomicBool>,
-  network_tasks: &mut JoinSet<()>,
-) {
-  use std::sync::atomic::Ordering;
-
-  if in_flight.swap(true, Ordering::AcqRel) {
-    return;
-  }
-  let client = client.clone();
-  let token = sync_token.to_string();
-  let in_flight = Arc::clone(in_flight);
-  network_tasks.spawn(async move {
-    if let Err(e) = sync_history_to_cloud_with_client(&client, &token).await {
-      log::warn!("failed to sync listening history to cloud: {}", e);
-    }
-    in_flight.store(false, Ordering::Release);
-  });
-}
-
 pub struct HistoryCollectorHandle {
   shutdown_tx: Option<oneshot::Sender<()>>,
   task: JoinHandle<()>,
@@ -587,12 +446,7 @@ pub fn spawn_history_collector(app: Arc<Mutex<App>>) -> HistoryCollectorHandle {
   let task = tokio::spawn(async move {
     let mut collector = HistoryCollector::default();
     let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(1));
-    let mut last_auto_check = Instant::now();
-    let http_client = crate::infra::network::shared_http_client().clone();
-    let mut network_tasks = JoinSet::new();
-
-    // Check on startup
-    perform_auto_recap_check(&app).await;
+    let mut network_tasks: JoinSet<()> = JoinSet::new();
 
     // Streak cache: load the full history once, then keep per-day totals
     // updated incrementally from the records this collector appends (avoids
@@ -621,37 +475,6 @@ pub fn spawn_history_collector(app: Arc<Mutex<App>>) -> HistoryCollectorHandle {
       app.lock().await.listening_streaks = Some(streaks_from_day_totals(totals));
     }
 
-    // Sync history to cloud on startup. This takes the lock properly rather
-    // than `try_lock`: the startup work above ends by acquiring (and releasing)
-    // the app mutex, and tokio's fair mutex hands the freed permit straight to
-    // any queued waiter, so a `try_lock` here intermittently loses to the
-    // render loop. Losing it silently pinned the token to `None` for the whole
-    // process, disabling per-song and now-playing sync and dumping the entire
-    // session onto the exit sync.
-    let mut sync_token_opt: Option<String> =
-      app.lock().await.user_config.behavior.sync_token.clone();
-    log::info!(
-      "cloud sync {} at history collector startup",
-      if sync_token_opt.is_some() {
-        "enabled"
-      } else {
-        "disabled (no sync token configured)"
-      }
-    );
-
-    let history_sync_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    if let Some(ref token) = sync_token_opt {
-      spawn_cloud_history_sync(
-        &http_client,
-        token,
-        &history_sync_in_flight,
-        &mut network_tasks,
-      );
-    }
-
-    // Now-playing tracking state
-    let mut now_playing_tracker = NowPlayingTracker::default();
-
     loop {
       tokio::select! {
         _ = interval.tick() => {}
@@ -663,60 +486,10 @@ pub fn spawn_history_collector(app: Arc<Mutex<App>>) -> HistoryCollectorHandle {
         }
       }
 
-      if last_auto_check.elapsed().as_secs() >= 3600 {
-        last_auto_check = Instant::now();
-        perform_auto_recap_check(&app).await;
-      }
-
-      // Re-read the token from the guard we already hold: it can be pasted or
-      // cleared in Settings mid-session, and the collector is only spawned once.
-      let (snapshot, latest_token) = if let Ok(app_guard) = app.try_lock() {
-        (
-          tracking_playback_snapshot(&app_guard),
-          app_guard.user_config.behavior.sync_token.clone(),
-        )
-      } else {
-        continue;
+      let snapshot = match app.try_lock() {
+        Ok(app_guard) => tracking_playback_snapshot(&app_guard),
+        Err(_) => continue,
       };
-
-      if latest_token != sync_token_opt {
-        log::info!(
-          "cloud sync token {}",
-          if latest_token.is_some() {
-            "configured"
-          } else {
-            "cleared"
-          }
-        );
-        sync_token_opt = latest_token;
-      }
-
-      // Now-playing sync: push on track change, play/pause flip, seek, or
-      // heartbeat; clear once when track playback stops.
-      if let Some(ref token) = sync_token_opt {
-        let action = now_playing_tracker.observe(snapshot.as_ref(), Instant::now());
-        match action {
-          Some(NowPlayingAction::Push(payload)) => {
-            let token_clone = token.clone();
-            let client = http_client.clone();
-            network_tasks.spawn(async move {
-              if let Err(e) = sync_now_playing_to_cloud(&client, &token_clone, &payload).await {
-                log::warn!("failed to sync now-playing: {}", e);
-              }
-            });
-          }
-          Some(NowPlayingAction::Clear) => {
-            let token_clone = token.clone();
-            let client = http_client.clone();
-            network_tasks.spawn(async move {
-              if let Err(e) = clear_now_playing_with_client(&client, &token_clone).await {
-                log::warn!("failed to clear now-playing: {}", e);
-              }
-            });
-          }
-          None => {}
-        }
-      }
 
       match collector.observe(snapshot) {
         Ok(Some(record)) => {
@@ -738,17 +511,6 @@ pub fn spawn_history_collector(app: Arc<Mutex<App>>) -> HistoryCollectorHandle {
           if let Some(pending) = crate::infra::youtube::crossfeed::prepare(&app, &record).await {
             network_tasks.spawn(pending.run(app.clone()));
           }
-          // Push the finished listen to the cloud right away instead of only
-          // at startup/exit; long sessions otherwise pile up records that
-          // stall the exit sync.
-          if let Some(ref token) = sync_token_opt {
-            spawn_cloud_history_sync(
-              &http_client,
-              token,
-              &history_sync_in_flight,
-              &mut network_tasks,
-            );
-          }
         }
         Ok(None) => {}
         Err(error) => {
@@ -769,154 +531,12 @@ pub fn spawn_history_collector(app: Arc<Mutex<App>>) -> HistoryCollectorHandle {
   }
 }
 
-/// Default output path for the shareable recap page, used by the automatic
-/// monthly check and the in-app `generate_recap` key.
+/// Default output path for the shareable recap page, used by the in-app
+/// `generate_recap` key.
 pub fn recap_output_path() -> Result<PathBuf> {
   crate::core::paths::app_state_dir()
     .map(|dir| dir.join("musicatui-recap.html"))
     .ok_or_else(|| anyhow!("cannot resolve the musicatui state directory"))
-}
-
-fn last_recap_file_path() -> Result<PathBuf> {
-  history_state_file_path(LAST_RECAP_FILE_NAME)
-}
-
-fn auto_recap_is_due(last_recap_contents: Option<&str>, now_ts: i64) -> bool {
-  match last_recap_contents {
-    Some(content) => match content.trim().parse::<i64>() {
-      Ok(ts) => now_ts - ts >= 30 * 24 * 3600,
-      Err(_) => true,
-    },
-    None => true,
-  }
-}
-
-async fn perform_auto_recap_check(app: &Arc<Mutex<App>>) {
-  if !app
-    .lock()
-    .await
-    .user_config
-    .behavior
-    .enable_monthly_recap_prompt
-  {
-    return;
-  }
-
-  let path = match last_recap_file_path() {
-    Ok(p) => p,
-    Err(e) => {
-      log::warn!("failed to get last recap file path: {}", e);
-      return;
-    }
-  };
-
-  let now = Utc::now();
-  let year_path = history_state_file_path(LAST_YEAR_RECAP_FILE_NAME).ok();
-  let year = year_recap_due(
-    year_path
-      .as_ref()
-      .and_then(|path| fs::read_to_string(path).ok())
-      .as_deref(),
-    now.with_timezone(&Local).date_naive(),
-  );
-  if year.is_none()
-    && !auto_recap_is_due(fs::read_to_string(&path).ok().as_deref(), now.timestamp())
-  {
-    return;
-  }
-
-  let output_path = match recap_output_path() {
-    Ok(p) => p,
-    Err(_) => return,
-  };
-
-  let offer = AutoRecap {
-    stamp_path: path,
-    year: year.zip(year_path),
-    output_path,
-    now,
-  };
-  perform_auto_recap_check_with(app, offer, export_history_recap_with).await;
-}
-
-/// The year whose recap the December prompt offers: only in December, and only once a year.
-fn year_recap_due(last_year_recap: Option<&str>, today: NaiveDate) -> Option<i32> {
-  let offered = last_year_recap.and_then(|content| content.trim().parse::<i32>().ok());
-  (today.month() == 12 && offered != Some(today.year())).then(|| today.year())
-}
-
-/// One automatic recap: the monthly one, or the year one with the file that records its year.
-struct AutoRecap {
-  stamp_path: PathBuf,
-  year: Option<(i32, PathBuf)>,
-  output_path: PathBuf,
-  now: DateTime<Utc>,
-}
-
-async fn perform_auto_recap_check_with(
-  app: &Arc<Mutex<App>>,
-  offer: AutoRecap,
-  export: impl FnOnce(RecapPeriod, &Path, &crate::core::i18n::Strings) -> Result<usize> + Send + 'static,
-) {
-  let AutoRecap {
-    stamp_path: path,
-    year,
-    output_path,
-    now,
-  } = offer;
-  let period = match year {
-    Some(_) => RecapPeriod::Year,
-    None => RecapPeriod::ThirtyDays,
-  };
-  let strings = app.lock().await.strings();
-  // The export reads and renders the whole history file; keep it off the
-  // runtime worker threads.
-  let export_path = output_path.clone();
-  let result = tokio::task::spawn_blocking(move || export(period, &export_path, strings))
-    .await
-    .map_err(anyhow::Error::from)
-    .and_then(|result| result);
-
-  match result {
-    Ok(count) => {
-      if count > 0 {
-        // The year recap also counts as this month's, so the two popups never follow each other.
-        if let Err(e) = fs::write(&path, now.timestamp().to_string()) {
-          log::warn!("failed to write last recap timestamp: {}", e);
-        }
-        if let Some((year, year_path)) = &year {
-          if let Err(e) = fs::write(year_path, year.to_string()) {
-            log::warn!("failed to write the year of the last year recap: {}", e);
-          }
-        }
-        let year = year.map(|(year, _)| year);
-
-        let mut app_guard = app.lock().await;
-        if app_guard.get_current_route().active_block == ActiveBlock::Input {
-          // Never steal keystrokes from an input field; fall back to a status
-          // message instead of the popup.
-          let strings = app_guard.strings();
-          let path = output_path.display().to_string();
-          app_guard.set_status_message(
-            match year {
-              Some(year) => strings.status.infra.year_recap_ready(year, &path, count),
-              None => strings.status.infra.monthly_recap_ready(&path, count),
-            },
-            10,
-          );
-        } else {
-          app_guard.show_recap_prompt(RecapPromptState {
-            path: output_path,
-            listens: count,
-            year,
-          });
-        }
-      }
-    }
-    Err(e) => {
-      log::warn!("failed to automatically generate recap: {}", e);
-    }
-  }
 }
 
 /// CLI exports deliberately retain English regardless of the interface language.
@@ -2105,7 +1725,7 @@ fn render_history_recap_html_with(
             
             <div class="card-footer">
               <span class="card-footer-left">{generated_by}<strong>musicatui</strong></span>
-              <span class="card-footer-right">spotatui.com</span>
+              <span class="card-footer-right">musicatui</span>
             </div>
           </div>
         </div>
@@ -2385,7 +2005,7 @@ fn render_history_recap_html_with(
       ctx.textAlign = 'right';
       ctx.fillStyle = ACCENT;
       ctx.font = '400 11px "JetBrains Mono", monospace';
-      ctx.fillText('spotatui.com', CARD_W - 32, 708);
+      ctx.fillText('musicatui', CARD_W - 32, 708);
       ctx.restore();
 
       // Card border on top of everything
@@ -2893,224 +2513,11 @@ fn js_string(input: &str) -> String {
     .replace("</", "<\\/")
 }
 
-fn last_synced_file_path() -> Result<PathBuf> {
-  history_state_file_path(LAST_SYNCED_FILE_NAME)
-}
-
-#[derive(Clone, Copy, Debug)]
-enum SyncCursor {
-  LegacyTimestamp(DateTime<Utc>),
-  Offset(u64),
-}
-
-fn read_sync_cursor(path: &Path) -> Result<SyncCursor> {
-  let epoch = Utc
-    .timestamp_opt(0, 0)
-    .single()
-    .ok_or_else(|| anyhow!("failed to construct Unix epoch timestamp"))?;
-
-  let Ok(content) = fs::read_to_string(path) else {
-    return Ok(SyncCursor::LegacyTimestamp(epoch));
-  };
-  let content = content.trim();
-
-  if let Some(offset) = content
-    .strip_prefix("offset:")
-    .and_then(|offset| offset.parse::<u64>().ok())
-  {
-    return Ok(SyncCursor::Offset(offset));
-  }
-
-  Ok(SyncCursor::LegacyTimestamp(
-    DateTime::parse_from_rfc3339(content)
-      .map(|timestamp| timestamp.with_timezone(&Utc))
-      .unwrap_or(epoch),
-  ))
-}
-
-/// Load complete JSONL records after the append offset. A legacy timestamp
-/// cursor reads the whole file once, then migrates to the returned offset.
-///
-/// The returned offset stops at the last newline observed. This matters when a
-/// concurrent append has written part, but not all, of its JSON record.
-fn load_sync_batch(path: &Path, cursor: SyncCursor) -> Result<(Vec<ListenRecord>, u64)> {
-  let mut file = match fs::File::open(path) {
-    Ok(file) => file,
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), 0)),
-    Err(error) => return Err(error.into()),
-  };
-  let file_len = file.metadata()?.len();
-  let start_offset = match cursor {
-    SyncCursor::Offset(offset) if offset <= file_len => offset,
-    SyncCursor::Offset(_) | SyncCursor::LegacyTimestamp(_) => 0,
-  };
-  file.seek(SeekFrom::Start(start_offset))?;
-
-  let mut bytes = Vec::new();
-  file.read_to_end(&mut bytes)?;
-  let complete_len = bytes
-    .iter()
-    .rposition(|byte| *byte == b'\n')
-    .map_or(0, |index| index + 1);
-  let next_offset = start_offset + complete_len as u64;
-
-  let mut listens = Vec::new();
-  for line in BufReader::new(&bytes[..complete_len]).lines() {
-    let line = line?;
-    if line.trim().is_empty() {
-      continue;
-    }
-
-    match serde_json::from_str::<ListenRecord>(&line) {
-      Ok(record) => listens.push(record),
-      Err(error) => log::warn!("skipping malformed history line: {}", error),
-    }
-  }
-
-  if let SyncCursor::LegacyTimestamp(last_synced_at) = cursor {
-    listens.retain(|record| record.ended_at > last_synced_at);
-  }
-
-  Ok((listens, next_offset))
-}
-
-fn write_sync_offset(path: &Path, offset: u64) -> Result<()> {
-  if let Some(parent) = path.parent() {
-    fs::create_dir_all(parent)?;
-  }
-  fs::write(path, format!("offset:{offset}"))?;
-  Ok(())
-}
-
-/// Resolve a sync endpoint, honoring the `MUSICATUI_SYNC_BASE_URL` override
-/// (useful for pointing the client at a local backend during development).
-fn resolve_sync_url(path: &str) -> String {
-  let base = match std::env::var(SYNC_BASE_URL_ENV_KEY) {
-    Ok(base) if !base.trim().is_empty() => base.trim().trim_end_matches('/').to_string(),
-    _ => SYNC_BASE_URL.to_string(),
-  };
-  format!("{}{}", base, path)
-}
-
-/// Post the current now-playing state to the cloud dashboard / public widget.
-/// Uses a shared HTTP client to reuse the connection pool across frequent calls.
-async fn sync_now_playing_to_cloud(
-  client: &reqwest::Client,
-  sync_token: &str,
-  payload: &NowPlayingPayload,
-) -> Result<()> {
-  let response = client
-    .post(resolve_sync_url(NOW_PLAYING_SYNC_PATH))
-    .header("Authorization", format!("Bearer {}", sync_token))
-    .json(payload)
-    .send()
-    .await?;
-
-  if !response.status().is_success() {
-    let status = response.status();
-    let body = response.text().await.unwrap_or_default();
-    return Err(anyhow!("now-playing sync failed ({}): {}", status, body));
-  }
-  Ok(())
-}
-
-/// Clear the now-playing status (playback stopped or the TUI is exiting).
-async fn clear_now_playing_with_client(client: &reqwest::Client, sync_token: &str) -> Result<()> {
-  let response = client
-    .delete(resolve_sync_url(NOW_PLAYING_SYNC_PATH))
-    .header("Authorization", format!("Bearer {}", sync_token))
-    .send()
-    .await?;
-
-  if !response.status().is_success() {
-    let status = response.status();
-    let body = response.text().await.unwrap_or_default();
-    return Err(anyhow!("clear now-playing failed ({}): {}", status, body));
-  }
-  Ok(())
-}
-
-/// Clear the now-playing status when the TUI exits.
-pub async fn clear_now_playing_from_cloud(sync_token: &str) -> Result<()> {
-  clear_now_playing_with_client(crate::infra::network::shared_http_client(), sync_token).await
-}
-
-/// Sync new listen records to the cloud using the given HTTP client.
-async fn sync_history_to_cloud_with_client(
-  client: &reqwest::Client,
-  sync_token: &str,
-) -> Result<()> {
-  let path = last_synced_file_path()?;
-
-  // Reading the cursor and parsing the whole listens file is blocking IO on an
-  // ever-growing file; keep it off the runtime worker (matches the streak-cache
-  // load in `spawn_history_collector`).
-  let cursor_path = path.clone();
-  let listens_path = listens_file_path()?;
-  let (new_listens, next_offset) = tokio::task::spawn_blocking(move || {
-    let cursor = read_sync_cursor(&cursor_path)?;
-    load_sync_batch(&listens_path, cursor)
-  })
-  .await??;
-
-  if new_listens.is_empty() {
-    tokio::task::spawn_blocking(move || write_sync_offset(&path, next_offset)).await??;
-    log::info!("no new listening history records to sync");
-    return Ok(());
-  }
-
-  let upload: Vec<ListenRecord> = new_listens.into_iter().map(without_local_paths).collect();
-  let response = client
-    .post(resolve_sync_url(CLOUD_SYNC_PATH))
-    .header("Authorization", format!("Bearer {}", sync_token))
-    .json(&upload)
-    .send()
-    .await?;
-
-  if response.status().is_success() {
-    // Advance by append position rather than timestamp. Any record appended
-    // during this request remains beyond `next_offset` and is picked up by the
-    // next sync even if its clock timestamp is older than this batch.
-    tokio::task::spawn_blocking(move || write_sync_offset(&path, next_offset)).await??;
-    log::info!(
-      "successfully synchronized listening history to cloud ({} tracks)",
-      upload.len()
-    );
-  } else {
-    let status = response.status();
-    let err_body = response.text().await.unwrap_or_default();
-    log::warn!(
-      "failed to synchronize history: {} (status {})",
-      err_body,
-      status
-    );
-    return Err(anyhow!("Sync failed: {}", err_body));
-  }
-
-  Ok(())
-}
-
-/// `record` without a `file:` URI, which is an absolute path with the user name in it.
-fn without_local_paths(mut record: ListenRecord) -> ListenRecord {
-  // Listens recorded by older releases can still carry a path.
-  let local = |uri: &Option<String>| uri.as_deref().is_some_and(|uri| uri.starts_with("file:"));
-  if local(&record.item_uri) {
-    record.item_uri = None;
-  }
-  if local(&record.context_uri) {
-    record.context_uri = None;
-  }
-  record
-}
-
-pub async fn sync_history_to_cloud(sync_token: &str) -> Result<()> {
-  sync_history_to_cloud_with_client(crate::infra::network::shared_http_client(), sync_token).await
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
   use chrono::{FixedOffset, TimeZone};
+  use std::io::Read;
 
   #[test]
   fn listens_from_bandcamp_and_soundcloud_are_attributed_to_their_own_sources() {
@@ -3440,22 +2847,6 @@ mod tests {
     assert_eq!(titles(&filtered), ["Track 1"]);
   }
 
-  #[test]
-  fn cloud_sync_uses_public_musicatui_domain() {
-    assert_eq!(
-      resolve_sync_url(CLOUD_SYNC_PATH),
-      "https://spotatui.com/api/sync"
-    );
-  }
-
-  #[test]
-  fn now_playing_uses_public_musicatui_domain() {
-    assert_eq!(
-      resolve_sync_url(NOW_PLAYING_SYNC_PATH),
-      "https://spotatui.com/api/sync/now-playing"
-    );
-  }
-
   fn snapshot(title: &str, is_playing: bool) -> PlaybackSnapshot {
     PlaybackSnapshot {
       metadata: crate::infra::media_metadata::PlaybackMetadata {
@@ -3747,149 +3138,6 @@ mod tests {
     assert!(!placeholder.resolves_to(&other));
   }
 
-  #[test]
-  fn now_playing_payload_serializes_contract_fields() {
-    let payload = NowPlayingPayload::from_snapshot(&snapshot("Song", true), 1_700_000_000_000);
-    let value = serde_json::to_value(&payload).unwrap();
-    let object = value.as_object().unwrap();
-    let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
-    keys.sort_unstable();
-    assert_eq!(
-      keys,
-      [
-        "album",
-        "artists",
-        "duration_ms",
-        "image_url",
-        "is_live",
-        "is_playing",
-        "progress_at_ms",
-        "progress_ms",
-        "title",
-      ]
-    );
-    assert_eq!(object["title"], "Song");
-    assert_eq!(object["artists"], serde_json::json!(["Artist"]));
-    assert_eq!(object["progress_at_ms"], 1_700_000_000_000_i64);
-  }
-
-  #[test]
-  fn now_playing_payload_omits_missing_image_url() {
-    let mut snap = snapshot("Song", true);
-    snap.metadata.image_url = None;
-    let value = serde_json::to_value(NowPlayingPayload::from_snapshot(&snap, 0)).unwrap();
-    assert!(value.as_object().unwrap().get("image_url").is_none());
-  }
-
-  #[test]
-  fn append_cursor_keeps_out_of_order_record_added_during_sync() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join(LISTENS_FILE_NAME);
-    let first = record_at(21, 120_000, true);
-    append_records_for_test(&path, std::slice::from_ref(&first));
-
-    // This snapshot represents the request body already in flight.
-    let epoch = Utc.timestamp_opt(0, 0).single().unwrap();
-    let (in_flight_batch, synced_offset) =
-      load_sync_batch(&path, SyncCursor::LegacyTimestamp(epoch)).unwrap();
-    assert_eq!(in_flight_batch, vec![first]);
-
-    // A second instance appends an older timestamp before that request
-    // succeeds and persists `synced_offset`.
-    let out_of_order = record_at(20, 90_000, true);
-    append_records_for_test(&path, std::slice::from_ref(&out_of_order));
-
-    let (next_batch, _) = load_sync_batch(&path, SyncCursor::Offset(synced_offset)).unwrap();
-    assert_eq!(next_batch, vec![out_of_order]);
-  }
-
-  fn append_records_for_test(path: &Path, records: &[ListenRecord]) {
-    let mut file = OpenOptions::new()
-      .create(true)
-      .append(true)
-      .open(path)
-      .unwrap();
-    for record in records {
-      serde_json::to_writer(&mut file, record).unwrap();
-      writeln!(file).unwrap();
-    }
-  }
-
-  #[test]
-  fn tracker_pushes_on_track_change_and_not_within_heartbeat() {
-    let mut tracker = NowPlayingTracker::default();
-    let t0 = Instant::now();
-    assert!(matches!(
-      tracker.observe(Some(&snapshot("One", true)), t0),
-      Some(NowPlayingAction::Push(_))
-    ));
-    // Same track one second later, progress advancing in step: no push.
-    let mut later = snapshot("One", true);
-    later.progress_ms = 11_000;
-    assert!(tracker
-      .observe(Some(&later), t0 + std::time::Duration::from_secs(1))
-      .is_none());
-    assert!(matches!(
-      tracker.observe(
-        Some(&snapshot("Two", true)),
-        t0 + std::time::Duration::from_secs(2)
-      ),
-      Some(NowPlayingAction::Push(_))
-    ));
-  }
-
-  #[test]
-  fn tracker_pushes_on_play_pause_flip() {
-    let mut tracker = NowPlayingTracker::default();
-    let t0 = Instant::now();
-    tracker.observe(Some(&snapshot("One", true)), t0);
-    let action = tracker.observe(
-      Some(&snapshot("One", false)),
-      t0 + std::time::Duration::from_secs(1),
-    );
-    assert!(matches!(
-      action,
-      Some(NowPlayingAction::Push(ref payload)) if !payload.is_playing
-    ));
-  }
-
-  #[test]
-  fn tracker_heartbeats_even_when_paused() {
-    let mut tracker = NowPlayingTracker::default();
-    let t0 = Instant::now();
-    tracker.observe(Some(&snapshot("One", false)), t0);
-    let action = tracker.observe(
-      Some(&snapshot("One", false)),
-      t0 + std::time::Duration::from_secs(NOW_PLAYING_HEARTBEAT_SECS + 1),
-    );
-    assert!(matches!(action, Some(NowPlayingAction::Push(_))));
-  }
-
-  #[test]
-  fn tracker_pushes_on_seek_discontinuity() {
-    let mut tracker = NowPlayingTracker::default();
-    let t0 = Instant::now();
-    tracker.observe(Some(&snapshot("One", true)), t0);
-    let mut seeked = snapshot("One", true);
-    seeked.progress_ms = 120_000;
-    let action = tracker.observe(Some(&seeked), t0 + std::time::Duration::from_secs(2));
-    assert!(matches!(action, Some(NowPlayingAction::Push(_))));
-  }
-
-  #[test]
-  fn tracker_clears_once_when_playback_stops() {
-    let mut tracker = NowPlayingTracker::default();
-    let t0 = Instant::now();
-    tracker.observe(Some(&snapshot("One", true)), t0);
-    assert!(matches!(
-      tracker.observe(None, t0 + std::time::Duration::from_secs(1)),
-      Some(NowPlayingAction::Clear)
-    ));
-    assert!(tracker
-      .observe(None, t0 + std::time::Duration::from_secs(2))
-      .is_none());
-  }
-
   fn day(year: i32, month: u32, day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(year, month, day).unwrap()
   }
@@ -4081,22 +3329,6 @@ mod tests {
   }
 
   #[test]
-  fn a_local_file_path_stays_out_of_the_cloud_upload() {
-    let mut record = record_at(3, 60_000, true);
-    record.item_uri = Some("file:///home/alice/Music/a.flac".to_string());
-    record.context_uri = Some("file:///home/alice/Music".to_string());
-    let line = serde_json::to_string(&without_local_paths(record)).unwrap();
-    assert!(!line.contains("alice"), "{line}");
-
-    let mut record = record_at(3, 60_000, true);
-    record.item_uri = Some("spotify:track:abc".to_string());
-    assert_eq!(
-      without_local_paths(record).item_uri.as_deref(),
-      Some("spotify:track:abc")
-    );
-  }
-
-  #[test]
   fn the_cover_url_stays_out_of_the_listens_file() {
     let mut record = record_at(3, 60_000, true);
     record.image_url = Some("https://i.scdn.co/image/abc".to_string());
@@ -4119,13 +3351,13 @@ mod tests {
   }
 
   #[test]
-  fn english_recap_html_keeps_the_original_bytes() {
+  fn english_recap_html_keeps_its_bytes() {
     let html = render_history_recap_html(RecapPeriod::All, &[], RecapPeriod::ThirtyDays, &[]);
     // FNV-1a of the complete empty English export, including JS and CSS.
     let hash = html.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
       (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
     });
-    assert_eq!(hash, 0x6ad26a77480b4f7f);
+    assert_eq!(hash, 0x5a0942abadb621a7);
   }
 
   #[test]
@@ -4291,8 +3523,8 @@ mod tests {
     assert!(html.contains("54, 'Sources', card.sources);"));
     assert!(html.contains(r#"<span id="card-period" class="period-badge">2026</span>"#));
     assert!(html.contains(r#"period: "2026", track:"#));
-    assert!(html.contains(r#"<span class="card-footer-right">spotatui.com</span>"#));
-    assert!(html.contains("ctx.fillText('spotatui.com', CARD_W - 32, 708);"));
+    assert!(html.contains(r#"<span class="card-footer-right">musicatui</span>"#));
+    assert!(html.contains("ctx.fillText('musicatui', CARD_W - 32, 708);"));
     // The page card, its wrapper and the canvas share one height.
     assert_eq!(html.matches("height: 726px;").count(), 2);
     assert!(html.contains("const CARD_H = 726;"));
@@ -4388,133 +3620,6 @@ mod tests {
     assert_eq!(js_string("plain"), r#""plain""#);
     assert_eq!(js_string(r#"a "b" & c"#), r#""a \"b\" & c""#);
     assert_eq!(js_string("</script>"), r#""<\/script>""#);
-  }
-
-  #[tokio::test]
-  async fn automatic_recap_exports_with_the_current_language_before_offering_the_file() {
-    use crate::core::i18n::Language;
-    for language in [Language::En, Language::ZhHans, Language::ZhHant] {
-      let dir = tempfile::tempdir().unwrap();
-      let output = dir.path().join("recap.html");
-      let stamp = dir.path().join("last-recap");
-      let mut state = App::default();
-      state.user_config.behavior.language = language;
-      state.refresh_language();
-      let strings = state.strings();
-      let app = Arc::new(Mutex::new(state));
-      perform_auto_recap_check_with(
-        &app,
-        AutoRecap {
-          stamp_path: stamp.clone(),
-          year: None,
-          output_path: output.clone(),
-          now: Utc::now(),
-        },
-        move |period, path, active| {
-          assert!(std::ptr::eq(active, strings));
-          assert_eq!(period, RecapPeriod::ThirtyDays);
-          fs::write(
-            path,
-            render_history_recap_html_with(
-              period,
-              &[],
-              RecapPeriod::All,
-              &[],
-              [None, None],
-              active,
-            ),
-          )?;
-          Ok(1)
-        },
-      )
-      .await;
-      let html = fs::read_to_string(&output).unwrap();
-      assert!(html.contains(&format!("<p>{}</p>", strings.recap.title)));
-      assert!(stamp.exists());
-      assert!(app.lock().await.recap_prompt().is_some());
-    }
-  }
-
-  #[test]
-  fn the_year_recap_is_offered_once_in_december() {
-    let day = |year, month, day| NaiveDate::from_ymd_opt(year, month, day).unwrap();
-
-    assert_eq!(year_recap_due(None, day(2026, 11, 30)), None);
-    assert_eq!(year_recap_due(None, day(2026, 12, 1)), Some(2026));
-    assert_eq!(year_recap_due(Some("2025"), day(2026, 12, 31)), Some(2026));
-    assert_eq!(
-      year_recap_due(Some("not a year"), day(2026, 12, 5)),
-      Some(2026)
-    );
-    assert_eq!(year_recap_due(Some("2026\n"), day(2026, 12, 5)), None);
-    assert_eq!(year_recap_due(Some("2026"), day(2027, 1, 1)), None);
-  }
-
-  #[tokio::test]
-  async fn the_december_recap_covers_the_year_and_records_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let output = dir.path().join("recap.html");
-    let stamp = dir.path().join("last-recap");
-    let year_stamp = dir.path().join("last-year-recap");
-    let app = Arc::new(Mutex::new(App::default()));
-
-    perform_auto_recap_check_with(
-      &app,
-      AutoRecap {
-        stamp_path: stamp.clone(),
-        year: Some((2026, year_stamp.clone())),
-        output_path: output.clone(),
-        now: Utc::now(),
-      },
-      |period, _, _| {
-        assert_eq!(period, RecapPeriod::Year);
-        Ok(321)
-      },
-    )
-    .await;
-
-    assert_eq!(fs::read_to_string(&year_stamp).unwrap(), "2026");
-    assert!(stamp.exists());
-    let app = app.lock().await;
-    let prompt = app.recap_prompt().unwrap();
-    assert_eq!((prompt.year, prompt.listens), (Some(2026), 321));
-  }
-
-  #[tokio::test]
-  async fn an_empty_year_recap_is_not_offered_and_stays_due() {
-    let dir = tempfile::tempdir().unwrap();
-    let year_stamp = dir.path().join("last-year-recap");
-    let app = Arc::new(Mutex::new(App::default()));
-
-    perform_auto_recap_check_with(
-      &app,
-      AutoRecap {
-        stamp_path: dir.path().join("last-recap"),
-        year: Some((2026, year_stamp.clone())),
-        output_path: dir.path().join("recap.html"),
-        now: Utc::now(),
-      },
-      |_, _, _| Ok(0),
-    )
-    .await;
-
-    assert!(!year_stamp.exists());
-    assert!(app.lock().await.recap_prompt().is_none());
-  }
-
-  #[test]
-  fn auto_recap_due_on_missing_invalid_or_old_timestamp() {
-    let now = 1_800_000_000_i64;
-    assert!(auto_recap_is_due(None, now));
-    assert!(auto_recap_is_due(Some("not a number"), now));
-    assert!(auto_recap_is_due(
-      Some(&(now - 31 * 24 * 3600).to_string()),
-      now
-    ));
-    assert!(!auto_recap_is_due(
-      Some(&(now - 24 * 3600).to_string()),
-      now
-    ));
   }
 
   #[test]
