@@ -19,15 +19,21 @@ use anyhow::Result;
 use tokio::sync::Mutex;
 
 use super::dispatch::build_source;
-use super::music::{MusicSearch, MusicTrack};
+#[cfg(test)]
+use super::music::MusicTrack;
 use super::site::Site;
+use super::site_client::{first_confident_match, SiteClient, SiteHandle};
+#[cfg(test)]
 use super::site_search::SiteHit;
+#[cfg(test)]
 use super::uri_for_video_id;
 use crate::core::app::{entry_queue_item, App};
+#[cfg(test)]
+use crate::core::cross_playlists::is_confident_match;
 use crate::core::cross_playlists::resolver;
 use crate::core::cross_playlists::store;
 use crate::core::cross_playlists::{
-  candidate_site_for_uri, is_confident_match, Candidate, CandidateSite, CrossEntry, CrossFile,
+  candidate_site_for_uri, Candidate, CandidateSite, CrossEntry, CrossFile,
 };
 use crate::core::engine::QueueItem;
 use crate::core::plugin_api::TrackInfo;
@@ -69,6 +75,7 @@ fn entry_track(entry: &CrossEntry, uri: &str) -> TrackInfo {
 
 /// The first YouTube Music hit that is the same recording as the given
 /// artist, title and duration (see [`is_confident_match`]).
+#[cfg(test)]
 pub(crate) fn confident_youtube_hit<'a>(
   artist: &str,
   title: &str,
@@ -90,6 +97,7 @@ pub(crate) fn confident_youtube_hit<'a>(
 
 /// Whether a YouTube Music hit list has a confident match for `entry`.
 /// Returns the `youtube:` URI of the first such hit.
+#[cfg(test)]
 pub(crate) fn youtube_match(entry: &CrossEntry, hits: &[MusicTrack]) -> Option<String> {
   confident_youtube_hit(&entry.artist, &entry.title, entry.duration_ms, hits)
     .map(|hit| uri_for_video_id(&hit.video_id))
@@ -97,42 +105,15 @@ pub(crate) fn youtube_match(entry: &CrossEntry, hits: &[MusicTrack]) -> Option<S
 
 /// Whether a SoundCloud search has a confident match for `entry`. Returns the
 /// `soundcloud:` URI of the first such hit.
+#[cfg(test)]
 pub(crate) fn soundcloud_match(entry: &CrossEntry, hits: &[SiteHit]) -> Option<String> {
   confident_soundcloud_hit(&entry.artist, &entry.title, entry.duration_ms, hits)
     .and_then(|hit| Site::SoundCloud.page_uri(&hit.page_url).ok())
 }
 
-/// The first Bandcamp hit that is the same recording as the entry (see [`is_confident_match`]).
-pub(crate) fn confident_bandcamp_hit<'a>(
-  artist: &str,
-  title: &str,
-  duration_ms: Option<u64>,
-  hits: &'a [SiteHit],
-) -> Option<&'a SiteHit> {
-  hits
-    .iter()
-    .filter(|hit| hit.site == Site::Bandcamp)
-    .find(|hit| {
-      is_confident_match(
-        artist,
-        title,
-        duration_ms,
-        &hit.artist,
-        &hit.title,
-        (hit.duration_ms > 0).then_some(hit.duration_ms),
-      )
-    })
-}
-
-/// Whether a Bandcamp search has a confident match for `entry`. Returns the `bandcamp:` URI of
-/// the first such hit.
-pub(crate) fn bandcamp_match(entry: &CrossEntry, hits: &[SiteHit]) -> Option<String> {
-  confident_bandcamp_hit(&entry.artist, &entry.title, entry.duration_ms, hits)
-    .and_then(|hit| Site::Bandcamp.page_uri(&hit.page_url).ok())
-}
-
 /// The first SoundCloud hit that is the same recording as the given artist,
 /// title and duration (see [`is_confident_match`]).
+#[cfg(test)]
 pub(crate) fn confident_soundcloud_hit<'a>(
   artist: &str,
   title: &str,
@@ -207,45 +188,22 @@ pub(crate) async fn complete_entry_reporting(
   let mut failures: Vec<String> = Vec::new();
   if entry.candidates.bandcamp.is_none() {
     attempts += 1;
-    match build_source(app).await.search_bandcamp(&query).await {
-      Ok(hits) => {
-        if let Some(uri) = bandcamp_match(entry, &hits) {
-          found.push((
-            CandidateSite::Bandcamp,
-            Candidate {
-              uri,
-              verified: true,
-              streamable: None,
-            },
-          ));
-        }
-      }
-      Err(error) => failures.push(format!("{error:#}")),
-    }
+    let source = build_source(app).await;
+    let client = SiteHandle::new(&source, CandidateSite::Bandcamp);
+    lookup_copy(&client, entry, &query, true, &mut found, &mut failures).await;
   }
   if entry.candidates.youtube.is_none() {
     attempts += 1;
-    match MusicSearch::shared().search_songs(&query).await {
-      Ok(hits) => {
-        if let Some(uri) = youtube_match(entry, &hits) {
-          found.push((CandidateSite::YouTube, unverified(uri)));
-        }
-      }
-      Err(error) => failures.push(format!("{error:#}")),
-    }
+    let source = build_source(app).await;
+    let client = SiteHandle::new(&source, CandidateSite::YouTube);
+    lookup_copy(&client, entry, &query, false, &mut found, &mut failures).await;
   }
   let youtube_known = entry.candidates.youtube.is_some() || !found.is_empty();
   if !youtube_known && entry.candidates.soundcloud.is_none() {
     attempts += 1;
     let source = build_source(app).await;
-    match source.search_soundcloud(&query).await {
-      Ok(hits) => {
-        if let Some(uri) = soundcloud_match(entry, &hits) {
-          found.push((CandidateSite::SoundCloud, unverified(uri)));
-        }
-      }
-      Err(error) => failures.push(format!("{error:#}")),
-    }
+    let client = SiteHandle::new(&source, CandidateSite::SoundCloud);
+    lookup_copy(&client, entry, &query, false, &mut found, &mut failures).await;
   }
   for (site, candidate) in &found {
     entry.candidates.set(*site, candidate.clone());
@@ -256,6 +214,38 @@ pub(crate) async fn complete_entry_reporting(
     None
   };
   (found, failure)
+}
+
+/// Searches one site through [`SiteClient`] and records the first confident match.
+async fn lookup_copy<S: SiteClient>(
+  client: &S,
+  entry: &CrossEntry,
+  query: &str,
+  verified: bool,
+  found: &mut Vec<(CandidateSite, Candidate)>,
+  failures: &mut Vec<String>,
+) {
+  match client.search(query, 0).await {
+    Ok(hits) => {
+      if let Some(matched) =
+        first_confident_match(&entry.artist, &entry.title, entry.duration_ms, &hits)
+      {
+        found.push((
+          client.id(),
+          if verified {
+            Candidate {
+              uri: matched.uri.clone(),
+              verified: true,
+              streamable: None,
+            }
+          } else {
+            unverified(matched.uri.clone())
+          },
+        ));
+      }
+    }
+    Err(error) => failures.push(format!("{error:#}")),
+  }
 }
 
 /// Copies found for one entry, keyed by the site they belong to.
