@@ -39,9 +39,13 @@ pub mod input;
 pub mod limits;
 pub mod migrations;
 pub mod mix;
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod not_interested;
 pub mod now_status;
 pub mod onboarding;
 pub mod pagination;
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod palette;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod pane;
 pub mod paths;
@@ -53,9 +57,13 @@ pub mod queue;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod requirement;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod sleep_timer;
 pub mod source;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
 pub mod state;
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod synced_lyrics;
 #[cfg(test)]
 pub mod test_helpers;
 #[cfg_attr(not(feature = "tui"), allow(dead_code))]
