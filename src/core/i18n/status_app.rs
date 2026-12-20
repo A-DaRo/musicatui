@@ -1,6 +1,5 @@
 //! Localized application messages.
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct AppStatusStrings {
   pub music_error: &'static str,
   pub audio_backend_failed: &'static str,
@@ -556,22 +555,7 @@ pub const ZH_HANT: AppStatusStrings = AppStatusStrings {
 
 // Each helper's callers sit behind an optional source or frontend, so only the
 // build with all of them (CI's all-sources leg) checks that none is dead.
-#[cfg_attr(
-  not(all(
-    feature = "tui",
-    feature = "streaming",
-    feature = "discord-rpc",
-    feature = "scripting",
-    feature = "mcp-server",
-    feature = "ai-dj",
-    feature = "local-files",
-    feature = "subsonic",
-    feature = "internet-radio",
-    feature = "youtube",
-    feature = "qobuz"
-  )),
-  allow(dead_code)
-)]
+#[allow(dead_code)]
 impl AppStatusStrings {
   pub fn music_error(&self, error: &str) -> String {
     super::format_template(self.music_error, &[("error", error)])
@@ -676,7 +660,7 @@ impl AppStatusStrings {
   pub fn paused_details(&self, details: &str) -> String {
     crate::core::i18n::format_template(self.paused_details, &[("details", details)])
   }
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub fn visualizer_config(&self, problem: &str) -> String {
     crate::core::i18n::format_template(self.visualizer_config, &[("problem", problem)])
   }

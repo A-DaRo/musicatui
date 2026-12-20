@@ -269,48 +269,6 @@ fn episode_table_item(episode: &EpisodeInfo, columns: &[ResolvedColumn], app: &A
   }
 }
 
-/// Render the Local Files folder browser: a selectable list of folders (one per
-/// subdirectory of the configured music directory), each with its track count.
-pub fn draw_local_browser(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
-  let current_route = app.get_current_route();
-  let highlight_state = (
-    current_route.active_block == ActiveBlock::LocalBrowser,
-    current_route.hovered_block == ActiveBlock::LocalBrowser,
-  );
-
-  let items: Vec<String> = app
-    .local_playlists()
-    .iter()
-    .map(|folder| {
-      if folder.track_count > 0 {
-        app
-          .strings()
-          .screens
-          .folder_tracks(folder.display_name(app.strings()), folder.track_count)
-      } else {
-        folder.display_name(app.strings()).to_string()
-      }
-    })
-    .collect();
-
-  let title = if app.local_playlists().is_empty() {
-    app.strings().screens.local_files_empty
-  } else {
-    app.strings().screens.local_files
-  };
-
-  super::util::draw_selectable_list(
-    f,
-    app,
-    layout_chunk,
-    title,
-    &items,
-    highlight_state,
-    Some(app.view.local_playlists_index),
-    &app.view.local_files_scroll_offset,
-  );
-}
-
 pub fn draw_artist_table(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
   let header = TableHeader {
     id: TableId::Artist,
@@ -839,37 +797,7 @@ pub fn table_scroll_offset(selected_index: usize, visible_rows: usize) -> usize 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::core::plugin_api::PlaylistInfo;
   use ratatui::{backend::TestBackend, Terminal};
-
-  fn rendered(app: &App, area: Rect) -> String {
-    rendered_with(app, area, draw_local_browser)
-  }
-
-  fn rendered_with(app: &App, area: Rect, draw: fn(&mut Frame<'_>, &App, Rect)) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
-    terminal.draw(|f| draw(f, app, area)).unwrap();
-    let buffer = terminal.backend().buffer();
-    (0..area.height)
-      .flat_map(|y| (0..area.width).map(move |x| (x, y)))
-      .filter_map(|(x, y)| buffer.cell((x, y)).map(|c| c.symbol().to_string()))
-      .collect()
-  }
-
-  fn folder(name: &str, track_count: u32) -> PlaylistInfo {
-    PlaylistInfo {
-      generated_name: None,
-      uri: format!("file:///music/{name}"),
-      name: name.to_string(),
-      owner: "local".to_string(),
-      track_count,
-      id: None,
-      owner_id: None,
-      collaborative: false,
-      public: None,
-      image_url: None,
-    }
-  }
 
   fn track(i: u32) -> TrackInfo {
     TrackInfo {
@@ -1023,38 +951,6 @@ mod tests {
     );
   }
 
-  #[test]
-  fn local_browser_lists_folders_with_track_counts() {
-    let mut app = App::default();
-    *app.local_playlists_mut() = vec![folder("MyAlbum", 3)];
-    let content = rendered(&app, Rect::new(0, 0, 60, 6));
-    assert!(
-      content.contains("MyAlbum (3 tracks)"),
-      "folder name and track count should render: {content}"
-    );
-  }
-
-  #[test]
-  fn local_browser_says_track_for_a_one_track_folder() {
-    let mut app = App::default();
-    *app.local_playlists_mut() = vec![folder("Single", 1)];
-    let content = rendered(&app, Rect::new(0, 0, 60, 6));
-    assert!(
-      content.contains("Single (1 track)"),
-      "a one-track folder should use the singular: {content}"
-    );
-  }
-
-  #[test]
-  fn local_browser_empty_shows_config_hint() {
-    let app = App::default();
-    let content = rendered(&app, Rect::new(0, 0, 80, 6));
-    assert!(
-      content.contains("local_music_path"),
-      "empty browser should hint at the config key: {content}"
-    );
-  }
-
   fn assert_empty_titled_table(draw: fn(&mut Frame<'_>, &App, Rect), title: &str) {
     let app = App::default();
     let content = rendered_with(&app, Rect::new(0, 0, 80, 8), draw);
@@ -1110,6 +1006,16 @@ mod tests {
   }
 
   /// The modifier of the first cell of `text` on row `y` once `draw` renders `app`.
+  fn rendered_with(app: &App, area: Rect, draw: fn(&mut Frame<'_>, &App, Rect)) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    terminal.draw(|f| draw(f, app, area)).unwrap();
+    let buffer = terminal.backend().buffer();
+    (0..area.height)
+      .flat_map(|y| (0..area.width).map(move |x| (x, y)))
+      .filter_map(|(x, y)| buffer.cell((x, y)).map(|c| c.symbol().to_string()))
+      .collect()
+  }
+
   fn modifier_at(app: &App, draw: fn(&mut Frame<'_>, &App, Rect), y: u16, text: &str) -> Modifier {
     let area = Rect::new(0, 0, 60, 8);
     let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
@@ -1144,15 +1050,5 @@ mod tests {
     let modifier = modifier_at(&song_table(true), draw_song_table, 2, "Track 0");
     assert!(modifier.contains(Modifier::REVERSED), "{modifier:?}");
     assert!(modifier.contains(Modifier::BOLD), "{modifier:?}");
-  }
-
-  #[test]
-  fn selected_list_row_is_not_bold_when_text_emphasis_is_off() {
-    let mut app = App::default();
-    app.user_config.behavior.enable_text_emphasis = false;
-    *app.local_playlists_mut() = vec![folder("MyAlbum", 3)];
-    let modifier = modifier_at(&app, draw_local_browser, 1, "MyAlbum");
-    assert!(modifier.contains(Modifier::REVERSED), "{modifier:?}");
-    assert!(!modifier.contains(Modifier::BOLD), "{modifier:?}");
   }
 }

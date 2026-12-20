@@ -10,103 +10,8 @@ impl App {
     self.display_revisions.bump(DisplayDomain::Devices);
   }
 
-  /// Pause native streaming playback with the full bookkeeping the pause
-  /// branch of [`toggle_playback`](Self::toggle_playback) does: clear any
-  /// parked StartPlayback and the load watchdog (either would resume or force
-  /// recovery against a backend we just gave up on), mark the playback intent
-  /// as paused (so a recovery snapshot doesn't resume into that backend
-  /// either), pause the player, and flip the UI playing state.
-  #[cfg(feature = "streaming")]
-  pub fn pause_native_playback(&mut self) {
-    self.pending_start_playback = None;
-    self.native_load_watchdog = None;
-    self.set_native_playback_intent(false);
-    if let Some(player) = &self.streaming_player {
-      player.pause();
-    }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = &self.soloist_link {
-      link.pause();
-    }
-    if let Some(ctx) = &mut self.current_playback_context {
-      ctx.is_playing = false;
-    }
-    self.native_is_playing = Some(false);
-  }
-
-  /// Resume native streaming playback with the bookkeeping the resume branch
-  /// of [`toggle_playback`](Self::toggle_playback) does: refuse while the
-  /// unavailable-track guard holds playback, arm the play intent, resume the
-  /// player, and flip the UI playing state without waiting for librespot's
-  /// Playing event.
-  #[cfg(feature = "streaming")]
-  pub fn resume_native_playback(&mut self) {
-    if self.refuse_resume_after_unavailable_halt() {
-      return;
-    }
-    // librespot has nothing to resume, so ask Spotify for the last playback,
-    // like the TUI's play/pause.
-    if self.native_has_nothing_loaded() {
-      self.dispatch(IoEvent::StartPlayback(None, None, None));
-      return;
-    }
-    self.arm_native_play_intent();
-    if let Some(player) = &self.streaming_player {
-      player.play();
-    }
-    if let Some(ctx) = &mut self.current_playback_context {
-      ctx.is_playing = true;
-    }
-    self.native_is_playing = Some(true);
-  }
-
-  /// No track is loaded for the native player, e.g. right after startup.
-  #[cfg(feature = "streaming")]
-  fn native_has_nothing_loaded(&self) -> bool {
-    self
-      .current_playback_context
-      .as_ref()
-      .and_then(|ctx| ctx.item.as_ref())
-      .is_none()
-  }
-
-  /// Hand the sink to a decoded source: park librespot when it owned the
-  /// sink, else only pause it.
-  #[cfg(feature = "streaming")]
-  pub(crate) fn release_native_for_decoded(&mut self) {
-    // Before the pause: the device check falls back on the play state.
-    let owned_sink = self.queue_now_is_spotify()
-      || self.is_native_streaming_active_for_playback()
-      || self
-        .streaming_player
-        .as_ref()
-        .is_some_and(|player| !player.is_available());
-    self.pause_native_playback();
-    if !owned_sink {
-      return;
-    }
-    // A bare resume after the park restores from the snapshot.
-    if self.native_playback_recovery.is_none() {
-      let position_ms = u32::try_from(self.song_progress_ms).unwrap_or(u32::MAX);
-      self.prepare_native_playback_recovery(position_ms, false);
-    }
-    self.clear_native_shuffle_session();
-    self.native_track_info = None;
-    self.last_track_id = None;
-    self.native_playback_origin = None;
-    self.native_activation_pending = false;
-    self.last_device_activation = None;
-    self.seek_ms = None;
-    self.park_native_backend();
-  }
-
   pub fn toggle_playback(&mut self) {
-    self.invalidate_radio_restore();
     if self.relay_party_toggle() {
-      return;
-    }
-    if self.apple_music_owns_playback() {
-      self.toggle_apple_music();
       return;
     }
     // The native queue slot owns the sink: toggle its player directly (covers the
@@ -127,10 +32,6 @@ impl App {
     // the stale pre-router value and dispatching the same action twice.
     if self.queue_now_is_spotify() {
       let is_playing = self.native_is_playing.unwrap_or(false);
-      #[cfg(feature = "streaming")]
-      if !is_playing && self.refuse_resume_after_unavailable_halt() {
-        return;
-      }
       self.native_is_playing = Some(!is_playing);
       if is_playing {
         self.dispatch(IoEvent::PausePlayback);
@@ -142,37 +43,10 @@ impl App {
 
     // Local-file playback owns the session: toggle the local sink directly. The
     // playbar reads pause state live from the player, so nothing else to update.
-    #[cfg(feature = "local-files")]
-    if let Some(local) = &self.local_playback {
-      if local.player.is_paused() {
-        local.player.resume();
-      } else {
-        local.player.pause();
-      }
-      return;
-    }
 
     // Subsonic playback owns the session the same way: toggle its sink directly.
-    #[cfg(feature = "subsonic")]
-    if let Some(subsonic) = &self.subsonic_playback {
-      if subsonic.player.is_paused() {
-        subsonic.player.resume();
-      } else {
-        subsonic.player.pause();
-      }
-      return;
-    }
 
     // Qobuz playback owns the session the same way: toggle its sink directly.
-    #[cfg(feature = "qobuz")]
-    if let Some(qobuz) = &self.qobuz_playback {
-      if qobuz.player.is_paused() {
-        qobuz.player.resume();
-      } else {
-        qobuz.player.pause();
-      }
-      return;
-    }
 
     // YouTube playback owns the session the same way. A press during a track
     // change also decides how the new track starts.
@@ -187,15 +61,6 @@ impl App {
     // directly. Without this branch radio falls through to the streaming path,
     // which only ever emits a bare resume — so Play/Pause could resume radio but
     // never pause it.
-    #[cfg(feature = "internet-radio")]
-    if let Some(radio) = &self.radio_playback {
-      if radio.player.is_paused() {
-        radio.player.resume();
-      } else {
-        radio.player.pause();
-      }
-      return;
-    }
 
     // A decoded start in flight, or a source that lost its sink: nothing to
     // toggle, and the paused librespot underneath is not the player the user
@@ -206,37 +71,8 @@ impl App {
     }
 
     // A pulled-back playback plays before Spotify confirms this device (#693).
-    #[cfg(feature = "streaming")]
-    if self.native_handed_off() && self.native_is_playing == Some(true) {
-      self.pause_native_playback();
-      return;
-    }
 
     // Use native streaming player for instant control (bypasses event channel latency)
-    #[cfg(feature = "streaming")]
-    if self.is_native_streaming_active_for_playback() {
-      if self.native_has_nothing_loaded() {
-        self.dispatch(IoEvent::StartPlayback(None, None, None));
-        return;
-      }
-
-      if self.streaming_player.is_some() {
-        let is_playing = self
-          .native_is_playing
-          .or_else(|| self.current_playback_context.as_ref().map(|c| c.is_playing))
-          .unwrap_or(false);
-        info!(
-          "toggling playback: {}",
-          if is_playing { "paused" } else { "playing" }
-        );
-        if is_playing {
-          self.pause_native_playback();
-        } else {
-          self.resume_native_playback();
-        }
-        return;
-      }
-    }
 
     // Fallback to API-based playback control for external devices. A parked
     // backend plays nothing, whatever a stale poll says.
@@ -282,26 +118,9 @@ impl App {
     if self.relay_party_transport(PlaybackAction::PrevTrack) {
       return;
     }
-    if self.apple_music_owns_playback() {
-      if self.apple_music_refuses_while_switching() {
-        return;
-      }
-      // Past the first 3s Music's own previous restarts the track, which
-      // works; earlier, step back in the list the track was started from.
-      let restart = self.apple_music_position_ms() > 3_000 && !self.apple_music_just_stepped();
-      if restart || !self.step_apple_music(false) {
-        self.dispatch(IoEvent::PreviousTrack);
-      }
-      return;
-    }
     info!("playing previous track or restarting current track");
     // A skip drops a waiting start, except one that waits for the rebuild of
     // a parked backend: the skip is refused there.
-    #[cfg(feature = "streaming")]
-    if !self.native_parked_here() {
-      self.pending_start_playback = None;
-      self.native_load_watchdog = None;
-    }
     // The native queue owns playback: a forward-only queue has no "previous",
     // so restart the current queued track. The queue router intercepts the
     // dispatched event for both decoded and Spotify queue slots.
@@ -324,34 +143,11 @@ impl App {
     }
     if self.song_progress_ms >= 3_000 {
       // If more than 3 seconds into the song, restart from beginning
-      #[cfg(feature = "streaming")]
-      if self.is_native_streaming_active_for_playback() {
-        if let Some(player) = self.streaming_player.clone() {
-          player.seek(0);
-          self.song_progress_ms = 0;
-          self.seek_ms = None;
-          self.record_native_seek(0);
-          return;
-        }
-      }
 
       // Fallback for external devices
       self.dispatch_spotify_fallback(IoEvent::Seek(0));
     } else {
       // If less than 3 seconds in, go to previous track
-      #[cfg(feature = "streaming")]
-      if self.is_native_streaming_active_for_playback() {
-        // A manual Previous advances the shuffle session even under repeat-one.
-        self.mark_native_shuffle_manual_skip(false);
-        if let Some(ref player) = self.streaming_player {
-          player.activate();
-          player.prev();
-          // Reset progress immediately for UI feedback
-          self.song_progress_ms = 0;
-          player.resume_after_skip(false);
-          return;
-        }
-      }
 
       // Fallback for external devices
       self.dispatch_spotify_fallback(IoEvent::PreviousTrack);
@@ -362,23 +158,9 @@ impl App {
     if self.relay_party_transport(PlaybackAction::ForcePrevTrack) {
       return;
     }
-    if self.apple_music_owns_playback() {
-      if self.apple_music_refuses_while_switching() {
-        return;
-      }
-      if !self.step_apple_music(false) {
-        self.dispatch(IoEvent::ForcePreviousTrack);
-      }
-      return;
-    }
     info!("force skipping to previous track");
     // A skip drops a waiting start, except one that waits for the rebuild of
     // a parked backend: the skip is refused there.
-    #[cfg(feature = "streaming")]
-    if !self.native_parked_here() {
-      self.pending_start_playback = None;
-      self.native_load_watchdog = None;
-    }
     // The native queue owns playback: restart the current queued track (the
     // queue router intercepts the event for both slot kinds).
     if self.queue_owns_playback() {
@@ -393,21 +175,6 @@ impl App {
       self.dispatch(IoEvent::ForcePreviousTrack);
       return;
     }
-    #[cfg(feature = "streaming")]
-    if self.is_native_streaming_active_for_playback() {
-      // A manual Previous advances the shuffle session even under repeat-one.
-      self.mark_native_shuffle_manual_skip(false);
-      if let Some(ref player) = self.streaming_player {
-        player.activate();
-        // First prev() restarts the current track (if past Spotify's ~3s threshold).
-        // After a short delay the second prev() actually skips to the previous track,
-        // since the position is now back at 0.
-        player.prev();
-        self.song_progress_ms = 0;
-        player.resume_after_skip(true);
-        return;
-      }
-    }
 
     self.song_progress_ms = 0;
     self.dispatch_spotify_fallback(IoEvent::ForcePreviousTrack);
@@ -417,26 +184,10 @@ impl App {
     if self.relay_party_transport(PlaybackAction::NextTrack) {
       return;
     }
-    if self.apple_music_owns_playback() {
-      if self.apple_music_refuses_while_switching() {
-        return;
-      }
-      // A track started by itself has no queue in Music, so its own next
-      // does nothing: start the next track of the list spotatui kept.
-      if !self.step_apple_music(true) {
-        self.dispatch(IoEvent::NextTrack);
-      }
-      return;
-    }
     info!("skipping to next track");
     // A skip drops a waiting start, except one that waits for the rebuild of
     // a parked backend: the skip is refused there, unless queued items take
     // the sink (their hand-over drops the start).
-    #[cfg(feature = "streaming")]
-    if !self.native_parked_here() {
-      self.pending_start_playback = None;
-      self.native_load_watchdog = None;
-    }
     // The play queue owns playback (a combined-search pick is playing): Next
     // moves to its next item. An empty queue falls through to the source's own next.
     if self.play_queue_owns_playback() {
@@ -480,30 +231,7 @@ impl App {
     // queue: suspend it (skip semantics) and hand the sink to the queue instead
     // of Spirc-advancing the context. (`queue_owns_playback` is already handled
     // above, so here the context, not a queued track, is playing.)
-    #[cfg(feature = "streaming")]
-    if (self.is_native_streaming_active_for_playback() || self.native_parked_here())
-      && !self.native_queue.is_empty()
-    {
-      self.suspend_native_spotify_context_for_queue(crate::infra::queue::SuspendCause::ManualSkip);
-      self.pause_native_playback();
-      self.song_progress_ms = 0;
-      self.dispatch(IoEvent::AdvanceNativeQueue);
-      return;
-    }
     // Use native streaming player for instant control (bypasses event channel latency)
-    #[cfg(feature = "streaming")]
-    if self.is_native_streaming_active_for_playback() {
-      // A manual Next advances the shuffle session even under repeat-one.
-      self.mark_native_shuffle_manual_skip(true);
-      if let Some(ref player) = self.streaming_player {
-        player.activate();
-        player.next();
-        // Reset progress immediately for UI feedback
-        self.song_progress_ms = 0;
-        player.resume_after_skip(false);
-        return;
-      }
-    }
 
     // Fallback for external devices
     self.dispatch_spotify_fallback(IoEvent::NextTrack);
@@ -517,15 +245,6 @@ impl App {
   pub(crate) fn start_playback_uris(&mut self, uris: Vec<String>, offset: Option<usize>) {
     // No URIs: nothing to start, and an empty start would only tear the current player down.
     if uris.is_empty() {
-      return;
-    }
-    // One Music track at a time: there is no cross-source queue for Apple Music.
-    if uris.iter().all(|uri| uri.starts_with("applemusic:")) {
-      let offset = offset.unwrap_or(0);
-      if let Some(uri) = uris.get(offset) {
-        let occurrence = uris[..offset].iter().filter(|u| *u == uri).count();
-        self.play_apple_music_track_at(uri.clone(), occurrence);
-      }
       return;
     }
     self.dispatch(IoEvent::StartPlayback(None, Some(uris), offset));
@@ -554,7 +273,7 @@ impl App {
   /// Transfer Spotify playback to a Connect device, refused while another
   /// source owns the sink.
   pub(crate) fn transfer_playback_to_device(&mut self, device_id: String, persist: bool) {
-    if self.apple_music_owns_playback() || self.active_decoded_source() {
+    if self.active_decoded_source() {
       self.set_status_message(self.strings().status.app.another_source_playing, 4);
       return;
     }
@@ -683,322 +402,6 @@ impl App {
         _ => {}
       }
     }
-  }
-}
-
-#[cfg(all(test, feature = "streaming"))]
-mod tests {
-  use super::*;
-  use crate::core::app::test_support::*;
-
-  #[cfg(all(feature = "soloist", feature = "audio-decode"))]
-  #[test]
-  fn decoded_start_after_a_soloist_handoff_sends_no_pause() {
-    use crate::infra::soloist::protocol::{Event, Status};
-    use crate::infra::soloist::SoloistLink;
-
-    let mut app = make_app_simple();
-    let (link, mut rx) = SoloistLink::test_pair("soloist-device");
-    app.install_soloist_link(link.clone());
-    app.apply_soloist_event(&link, &Event::Device { is_active: true });
-    app.apply_soloist_event(&link, &Event::Playback(Status::Playing));
-    app.apply_soloist_event(&link, &Event::Device { is_active: false });
-
-    app.claim_decoded_sink(crate::core::source::Source::Local);
-    app.release_native_for_decoded();
-
-    assert!(matches!(
-      rx.try_recv(),
-      Err(tokio::sync::mpsc::error::TryRecvError::Empty)
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn space_pauses_a_pulled_back_playback_before_spotify_confirms_the_device() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.mark_native_handed_off();
-    app.native_is_playing = Some(true);
-
-    app.toggle_playback();
-
-    assert_eq!(app.native_is_playing, Some(false));
-    assert!(rx.try_recv().is_err());
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn space_after_a_handoff_still_starts_when_nothing_plays_here() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.mark_native_handed_off();
-    app.native_is_playing = Some(false);
-
-    app.toggle_playback();
-
-    assert!(matches!(
-      rx.try_recv(),
-      Ok(IoEvent::StartPlayback(None, None, None))
-    ));
-  }
-
-  /// The media-key fallback for another device (#797) leans on this: the idle
-  /// local player says "not playing", but the toggle reads the other device and
-  /// pauses it instead of starting it.
-  #[test]
-  fn toggle_pauses_another_device_that_plays_while_the_local_player_is_idle() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.spotify_connected = true;
-    app.native_is_playing = Some(false);
-    app.current_playback_context = Some(make_external_context());
-    assert_eq!(app.playback_owner(), PlaybackOwner::Spotify);
-
-    app.toggle_playback();
-
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::PausePlayback)));
-  }
-
-  /// When the native queue slot owns playback, `next_track` advances the queue
-  /// instead of driving the streaming player's own `next`.
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn next_track_advances_native_queue_when_queue_owns_playback() {
-    use crate::infra::queue::QueueNowPlaying;
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.queue_now = Some(QueueNowPlaying::Spotify {
-      track: queue_track(Some("spotify:track:queued"), "Queued"),
-    });
-
-    app.next_track();
-
-    // The first dispatched event is the queue advance, not a Spotify NextTrack.
-    assert!(
-      matches!(rx.recv().unwrap(), IoEvent::AdvanceNativeQueue),
-      "expected AdvanceNativeQueue to be dispatched first"
-    );
-  }
-
-  /// A session another client moved to spotatui has no snapshot: the release
-  /// makes one, so a bare resume after the park has something to restore.
-  #[test]
-  fn releasing_the_native_sink_keeps_a_snapshot_for_the_resume() {
-    use crate::infra::queue::QueueNowPlaying;
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    let (recovery_tx, mut recovery_rx) = tokio::sync::mpsc::unbounded_channel();
-    app.streaming_recovery_tx = Some(recovery_tx);
-    // A Spotify slot makes librespot own the sink with no player to construct.
-    app.queue_now = Some(QueueNowPlaying::Spotify {
-      track: queue_track(Some("spotify:track:queued"), "Queued"),
-    });
-    app.current_playback_context = Some(playing_track_context(full_track(
-      "0000000000000000000001",
-      "T",
-    )));
-    app.song_progress_ms = 42_000;
-    app.native_track_info = Some(NativeTrackInfo::default());
-    let generation = app.native_shuffle_generation;
-
-    app.release_native_for_decoded();
-
-    assert!(app
-      .native_playback_recovery
-      .as_ref()
-      .is_some_and(|snapshot| snapshot.current_track_uri.as_deref()
-        == Some("spotify:track:0000000000000000000001")
-        && snapshot.position_ms == 42_000
-        && !snapshot.desired_playing));
-    assert!(app.native_track_info.is_none());
-    assert_ne!(app.native_shuffle_generation, generation);
-    assert!(recovery_rx.try_recv().is_err());
-    assert!(rx.try_recv().is_err());
-  }
-
-  #[test]
-  fn next_on_the_parked_device_sends_nothing_to_the_web_api() {
-    let (mut app, rx, _recovery_rx) = parked_native_app();
-
-    app.next_track();
-
-    assert!(rx.try_recv().is_err());
-    assert_eq!(app.status_message(), Some("Press play to resume Spotify"));
-  }
-
-  #[test]
-  fn next_on_the_parked_device_hands_the_waiting_queue_the_sink() {
-    use crate::core::queue::SuspendedContext;
-    let (mut app, rx, _recovery_rx) = parked_native_app();
-    if let Some(snapshot) = app.native_playback_recovery.as_mut() {
-      snapshot.current_track_uri = Some("spotify:track:0000000000000000000001".to_string());
-    }
-    app
-      .native_queue
-      .push(queue_track(Some("spotify:track:queued"), "Queued"));
-
-    app.next_track();
-
-    assert!(matches!(rx.try_recv(), Ok(IoEvent::AdvanceNativeQueue)));
-    // No mirror queue while parked: the interrupted track is the resume target.
-    assert!(matches!(
-      app.queue_suspended,
-      Some(SuspendedContext::Spotify {
-        context_uri: Some(ref uri),
-        resume_track_uri: Some(ref track),
-      }) if uri == "spotify:playlist:parked"
-        && track == "spotify:track:0000000000000000000001"
-    ));
-  }
-
-  #[test]
-  fn a_refused_skip_keeps_the_start_waiting_for_the_parked_rebuild() {
-    let (mut app, rx, _recovery_rx) = parked_native_app();
-    app.native_backend_pending = true;
-    app.park_start_playback(Some("spotify:playlist:new".to_string()), None, None, None);
-
-    app.next_track();
-
-    assert!(app.pending_start_playback.is_some());
-    assert!(rx.try_recv().is_err());
-    assert_eq!(app.status_message(), Some("Reconnecting native streaming…"));
-  }
-
-  #[test]
-  fn a_stale_playing_answer_for_the_parked_device_still_resumes_on_play() {
-    let (mut app, rx, mut recovery_rx) = parked_native_app();
-    let mut context = playing_track_context(full_track("0000000000000000000001", "Parked"));
-    context.device.id = Some("spotatui".to_string());
-    app.current_playback_context = Some(context);
-    app.is_streaming_active = false;
-
-    app.toggle_playback();
-
-    assert!(rx.try_recv().is_err());
-    assert!(recovery_rx.try_recv().is_ok());
-  }
-
-  #[test]
-  fn a_release_with_no_native_backend_only_pauses() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.native_track_info = Some(NativeTrackInfo::default());
-    app.park_start_playback(Some("spotify:playlist:p".to_string()), None, None, None);
-
-    app.release_native_for_decoded();
-
-    assert!(!app.native_backend_parked());
-    assert!(app.native_track_info.is_some());
-    assert!(app.pending_start_playback.is_none());
-    assert!(rx.try_recv().is_err());
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn toggle_playback_with_spotify_queue_slot_does_not_panic() {
-    use crate::infra::queue::QueueNowPlaying;
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.queue_now = Some(QueueNowPlaying::Spotify {
-      track: queue_track(Some("spotify:track:queued"), "Queued"),
-    });
-    app.native_is_playing = Some(true);
-
-    app.toggle_playback();
-
-    assert!(app.queue_now_is_spotify());
-    assert!(matches!(rx.recv().unwrap(), IoEvent::PausePlayback));
-    assert_eq!(app.native_is_playing, Some(false));
-
-    // A second toggle before the router echoes back the new state must read
-    // the optimistically flipped value and dispatch the opposite action.
-    app.toggle_playback();
-
-    assert!(matches!(
-      rx.recv().unwrap(),
-      IoEvent::StartPlayback(None, None, None)
-    ));
-    assert_eq!(app.native_is_playing, Some(true));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn previous_track_restarts_native_queue_when_queue_owns_playback() {
-    use crate::infra::queue::QueueNowPlaying;
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.queue_now = Some(QueueNowPlaying::Spotify {
-      track: queue_track(Some("spotify:track:queued"), "Queued"),
-    });
-
-    app.previous_track();
-
-    assert!(
-      matches!(rx.recv().unwrap(), IoEvent::PreviousTrack),
-      "expected PreviousTrack to be dispatched for the queue router"
-    );
-  }
-
-  #[cfg(feature = "youtube")]
-  #[test]
-  fn toggle_under_a_claim_with_no_session_dispatches_nothing() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.claim_decoded_sink(Source::YouTube);
-
-    app.toggle_playback();
-
-    assert!(rx.try_recv().is_err());
-    assert_eq!(app.status_message.as_deref(), Some(NOTHING_PLAYING_STATUS));
-  }
-
-  /// MPRIS Pause/Play call these directly (#985): the playbar and the MPRIS
-  /// status must follow at once, not wait for a librespot event.
-  #[test]
-  fn pause_and_resume_flip_the_play_state_without_a_player_event() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.current_playback_context = Some(playing_track_context(full_track(
-      "0000000000000000000001",
-      "T",
-    )));
-    app.native_is_playing = Some(true);
-
-    app.pause_native_playback();
-    assert_eq!(app.native_is_playing, Some(false));
-
-    app.resume_native_playback();
-    assert_eq!(app.native_is_playing, Some(true));
-    assert!(rx.try_recv().is_err());
-  }
-
-  /// MPRIS Play right after startup: librespot has no track, so the resume
-  /// asks Spotify for the last playback instead of showing Playing in silence.
-  #[test]
-  fn resume_with_nothing_loaded_asks_spotify_for_the_last_playback() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-
-    app.resume_native_playback();
-
-    assert!(matches!(
-      rx.try_recv(),
-      Ok(IoEvent::StartPlayback(None, None, None))
-    ));
-    assert_ne!(app.native_is_playing, Some(true));
-  }
-
-  #[test]
-  fn resume_is_refused_while_the_unavailable_track_guard_holds() {
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    app.halt_native_after_unavailable();
-
-    app.resume_native_playback();
-
-    assert_eq!(app.native_is_playing, Some(false));
-    assert!(app.status_message.is_some());
   }
 }
 

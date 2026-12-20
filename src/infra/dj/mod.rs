@@ -14,37 +14,23 @@
 //! `crate::infra::network::mod` (`runs_on_service_lane`).
 
 // `dj-core` is an implementation feature with no consumer of its own — it exists
-// to be pulled in by `mcp-server` and `ai-dj`, exactly as `audio-decode` is
-// pulled in by the media sources. Enabled on its own, everything here is
+// to be pulled in by `mcp-server`. Enabled on its own, everything here is
 // legitimately unreachable, so scope the allow to that case rather than blanket
 // it (cf. `#[cfg_attr(not(feature = "scripting"), allow(dead_code))]` in
 // `infra::network`).
-#![cfg_attr(not(any(feature = "mcp-server", feature = "ai-dj")), allow(dead_code))]
+#![cfg_attr(not(feature = "mcp-server"), allow(dead_code))]
 
-/// The in-TUI DJ's turn loop: brain, tools, repeat.
-#[cfg(feature = "ai-dj")]
-pub mod agent;
-/// The in-TUI DJ's model backends.
-#[cfg(feature = "ai-dj")]
-pub mod brain;
 pub mod brief;
 /// How a tool call reaches the live player. Shared by both front doors, and
 /// gated on having one: it constructs `IoEvent::DjToolCall`, which bare
 /// `dj-core` does not compile.
-#[cfg(any(feature = "mcp-server", feature = "ai-dj"))]
+#[cfg(feature = "mcp-server")]
 pub mod exec;
 /// The avoid-library filter's two lookups. Shared: the in-TUI DJ filters with it
 /// by default, and the MCP front door uses it to mark `search_tracks` results as
 /// owned and to honour `queue_tracks(exclude_owned)`.
 pub mod library;
 pub mod resolve;
-/// Turn assembly for the in-TUI DJ.
-#[cfg(feature = "ai-dj")]
-pub mod session;
-/// What AI the listener has, and which of its models: the data behind the DJ's
-/// setup picker.
-#[cfg(feature = "ai-dj")]
-pub mod setup;
 /// The tool surface, shared by both front doors: the MCP server publishes it
 /// verbatim, and the in-TUI DJ's agent loop drives the same table.
 pub mod tools;
@@ -126,7 +112,7 @@ impl DjSuggestion {
 }
 
 /// Who said a line in the DJ transcript.
-#[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DjSpeaker {
   User,
@@ -136,14 +122,14 @@ pub enum DjSpeaker {
   System,
 }
 
-#[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DjLine {
   pub speaker: DjSpeaker,
   pub text: String,
 }
 
-#[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+#[allow(dead_code)]
 impl DjLine {
   pub fn user(text: impl Into<String>) -> Self {
     Self {
@@ -172,7 +158,7 @@ impl DjLine {
 /// (`App::add_track_to_native_queue`); a deep queue cannot respond to a vibe
 /// shift; and one model invocation per batch (rather than per track) is what
 /// keeps latency and subscription usage sane.
-#[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+#[allow(dead_code)]
 pub const DEFAULT_BATCH: usize = 6;
 pub const MAX_BATCH: usize = 8;
 
@@ -180,18 +166,15 @@ pub const MAX_BATCH: usize = 8;
 /// 6–8 minutes of runway, comfortably more than the worst case for a refill:
 /// `agent::MAX_STEPS_MUST_ACT` brain calls at `behavior.dj_agent_timeout_secs`
 /// each. That bound is why a refill gets fewer steps than a conversation.
-#[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+#[allow(dead_code)]
 pub const QUEUE_LOW_WATER: usize = 2;
-
-#[cfg(feature = "ai-dj")]
-pub const REFILL_FAILURE_LIMIT: u8 = 5;
 
 /// Why a turn was started, which decides who may abandon it.
 ///
 /// A refill runs with nobody watching, so the auto-queue toggle is free to drop
 /// one. A question the listener typed is theirs, and dropping it would look like
 /// the DJ ignoring them.
-#[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TurnKind {
   /// The listener asked for something, or shifted the vibe.
@@ -205,10 +188,6 @@ pub enum TurnKind {
 pub enum RefillProgress {
   #[default]
   Waiting,
-  #[cfg(feature = "ai-dj")]
-  Reset,
-  #[cfg(feature = "ai-dj")]
-  PlaybackRequested,
   Queued,
 }
 
@@ -230,7 +209,7 @@ impl DjTurn {
 }
 
 /// Everything the DJ keeps on `App`.
-#[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+#[allow(dead_code)]
 #[derive(Clone, Debug, Default)]
 pub struct DjState {
   /// Whether the DJ keeps the queue topped up as tracks finish.
@@ -238,9 +217,6 @@ pub struct DjState {
   /// Consecutive failed refills and the earliest time to try another refill.
   pub refill_failures: u8,
   pub refill_retry_at: Option<std::time::Instant>,
-  /// The stop notice that can be dismissed by re-enabling auto-queue.
-  #[cfg(feature = "ai-dj")]
-  pub refill_stop_status: Option<String>,
   /// Only the current refill may report its additions or start a new delay.
   pub refill_progress: RefillProgress,
   /// Bumped whenever in-flight DJ work becomes irrelevant: DJ switched off, a
@@ -302,18 +278,6 @@ pub struct DjState {
   /// What the turn holding [`Self::thinking`] is, so the auto-queue toggle can
   /// abandon a refill without abandoning a question the listener asked.
   pub turn_kind: TurnKind,
-  /// The backend/model picker, when it is open. `None` = closed.
-  ///
-  /// DJ-local rather than `app.view.dialog`: a `DialogContext::DjSetup` variant would
-  /// force `#[cfg(feature = "ai-dj")]` arms into `draw_dialog`'s exhaustive match,
-  /// `handle_escape` and `mouse.rs`, and `app.view.dialog` is an `Option<String>` that
-  /// could not carry a two-step cursor anyway.
-  ///
-  /// Gated one level finer than the struct around it (`dj-core`), which is safe
-  /// because neither `App` initializer names the field and `Default` is derived.
-  /// That is what lets the picker's types live in an `ai-dj`-only module.
-  #[cfg(feature = "ai-dj")]
-  pub setup: Option<setup::DjSetup>,
 }
 
 impl DjState {
@@ -334,7 +298,7 @@ impl DjState {
   ///
   /// Every path that starts a turn goes through here, so the returned value is
   /// the one thing allowed to clear `thinking` again.
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   pub fn begin_turn(&mut self, kind: TurnKind) -> u64 {
     self.refill_progress = RefillProgress::Waiting;
     self.thinking = true;
@@ -344,41 +308,18 @@ impl DjState {
     self.turn_seq
   }
 
-  #[cfg(feature = "ai-dj")]
-  pub fn reset_refill_backoff(&mut self) {
-    self.refill_failures = 0;
-    self.refill_retry_at = None;
-    self.refill_progress = RefillProgress::Reset;
-  }
-
-  /// Returns true once auto-queue has stopped. The tick never retries before
-  /// the deadline: 5, 10, 20, then at most 30 seconds between empty refills.
-  #[cfg(feature = "ai-dj")]
-  pub fn failed_refill(&mut self, now: std::time::Instant) -> bool {
-    self.refill_failures = self.refill_failures.saturating_add(1);
-    if self.refill_failures >= REFILL_FAILURE_LIMIT {
-      self.auto_queue = false;
-      self.refill_retry_at = None;
-      self.bump_revision();
-      return true;
-    }
-    let seconds = (5u64 << (self.refill_failures - 1)).min(30);
-    self.refill_retry_at = Some(now + std::time::Duration::from_secs(seconds));
-    false
-  }
-
   /// Whether the turn holding the progress flag is one the listener is waiting on.
   ///
   /// The auto-queue toggle abandons work in flight, and it may only abandon its
   /// own: a listener who asked a question and then flipped the toggle is still
   /// owed the answer.
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   pub fn asked_turn_in_flight(&self) -> bool {
     self.thinking && self.turn_kind == TurnKind::Ask
   }
 
   /// Clear the progress flag, but only if `seq` still owns it.
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   pub fn finish_turn(&mut self, seq: u64) {
     if self.turn_seq == seq && self.thinking {
       self.thinking = false;
@@ -387,7 +328,7 @@ impl DjState {
     }
   }
 
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   pub fn push_line(&mut self, line: DjLine) {
     self.transcript.push(line);
     self.bump_revision();
@@ -400,16 +341,7 @@ impl DjState {
     }
   }
 
-  /// Close the picker, resetting every part of it together.
-  ///
-  /// One named dismissal path, so a step and a cursor can never be left
-  /// half-finished for the next open to render.
-  #[cfg(feature = "ai-dj")]
-  pub fn close_setup(&mut self) {
-    self.setup = None;
-  }
-
-  #[cfg_attr(not(feature = "ai-dj"), allow(dead_code))]
+  #[allow(dead_code)]
   pub fn clear_input(&mut self) {
     self.input.clear();
     self.input_idx = 0;
@@ -417,65 +349,9 @@ impl DjState {
   }
 }
 
-/// Payload for `IoEvent::AskDj`.
-#[cfg(feature = "ai-dj")]
-pub struct AskDjRequest {
-  /// A one-shot steer for the brain that is **not** in the transcript.
-  ///
-  /// The caller owns the transcript: whatever the listener typed is pushed by the
-  /// handler before this event is dispatched, and reaches the brain through the
-  /// conversation history that `session::turn_context` builds from it. Pushing it
-  /// here as well is what produced the doubled `you` line. Use this field only for
-  /// an instruction the listener never typed, such as the vibe shift's "change
-  /// direction" — those are deliberately transient and do not persist into later
-  /// turns' history.
-  pub extra_instruction: Option<String>,
-  /// Generation this turn was dispatched for. Re-checked before anything is
-  /// queued so a turn the user has since abandoned is dropped.
-  pub generation: u64,
-  /// Whether this turn must end in music rather than words.
-  ///
-  /// Set for an auto-queue refill and a vibe shift. Both run with nobody watching
-  /// the screen, where a clarifying question is indistinguishable from a hang.
-  pub must_act: bool,
-  /// Which turn this is, from [`DjState::begin_turn`]. Only this turn may clear
-  /// the progress flag when it ends.
-  pub turn_seq: u64,
-  /// What to store as the standing auto-queue direction, but only if the turn
-  /// actually queues something.
-  ///
-  /// Conditional because the DJ can now hold a conversation: setting it
-  /// unconditionally made "what have I been listening to?" the vibe every later
-  /// refill followed.
-  pub vibe_on_success: Option<String>,
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
-
-  #[cfg(feature = "ai-dj")]
-  #[test]
-  fn dj_empty_refills_back_off_exponentially_then_stop_at_the_failure_limit() {
-    use std::time::{Duration, Instant};
-    let now = Instant::now();
-    let mut dj = DjState {
-      auto_queue: true,
-      ..DjState::default()
-    };
-    for seconds in [5, 10, 20, 30] {
-      assert!(!dj.failed_refill(now));
-      assert_eq!(dj.refill_retry_at, Some(now + Duration::from_secs(seconds)));
-      assert!(dj.auto_queue);
-    }
-    assert!(dj.failed_refill(now));
-    assert!(!dj.auto_queue);
-    assert_eq!(dj.refill_failures, REFILL_FAILURE_LIMIT);
-    assert_eq!(dj.refill_retry_at, None);
-    dj.reset_refill_backoff();
-    assert_eq!(dj.refill_failures, 0);
-    assert_eq!(dj.refill_retry_at, None);
-  }
 
   #[test]
   fn generation_bump_invalidates() {

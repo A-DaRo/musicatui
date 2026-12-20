@@ -326,11 +326,11 @@ fn truncate_for_log(body: &str) -> String {
 /// reused; building one per request (the previous behavior) discarded keep-alive
 /// connections and forced a fresh TLS handshake on every call. The client is
 /// internally reference-counted, so the returned `&'static` reference is shared
-/// cheaply across all request paths (Spotify API, friends relay, telemetry,
+/// cheaply across all request paths (Spotify API, friends relay,
 /// lyrics).
 pub fn shared_http_client() -> &'static reqwest::Client {
   SHARED_HTTP_CLIENT.get_or_init(|| {
-    // Spotify API (and the friends relay / lyrics / telemetry paths that share
+    // Spotify API (and the friends relay / lyrics paths that share
     // this client) all return bounded, non-streaming responses, so a blanket
     // request timeout is safe here. Without one, a post-connect read stall
     // (captive portal, half-open TCP, an edge that accepts then sends nothing)
@@ -466,9 +466,6 @@ async fn answer(
   if let Some(base_url) = fake::base_url() {
     return fake::request(&base_url, method, path, query, body).await;
   }
-  #[cfg(feature = "spotify-session")]
-  return crate::infra::spotify::route(method, path, query, body).await;
-  #[cfg(not(feature = "spotify-session"))]
   {
     let _ = (method, path, query, body);
     Err(anyhow!("This build of spotatui has no Spotify support"))
@@ -1440,25 +1437,6 @@ mod tests {
     server.await.unwrap();
 
     assert_eq!(value, Value::Null);
-  }
-
-  #[cfg(feature = "spotify-session")]
-  #[tokio::test]
-  async fn without_a_login_a_call_is_unauthorized() {
-    let error = request_with(
-      &RateLimitGate::default(),
-      SPOTIFY_REQUEST_DEADLINE,
-      Method::GET,
-      "me",
-      &[],
-      None,
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(
-      error.downcast_ref::<SpotifyApiError>().map(|e| e.status),
-      Some(StatusCode::UNAUTHORIZED)
-    );
   }
 
   #[test]

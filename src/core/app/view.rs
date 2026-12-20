@@ -7,9 +7,8 @@ use super::*;
 /// lives on `App` today so the existing handlers and draw functions keep one
 /// argument, but nothing outside the TUI should depend on it. Producers that
 /// replace a list (the network layer, a source dispatcher, a script effect)
-/// still reset or clamp a few of these cursors directly; the
-/// `view_writes_outside_tui` ratchet in `src/gates.rs` counts those writes and
-/// exists to burn them down to zero. The table cursors (`track_table_index`, the
+/// still reset or clamp a few of these cursors directly; those
+/// writes should become `App` methods. The table cursors (`track_table_index`, the
 /// `search_*` fields, `recently_played_index`, `library_selected`) are reset
 /// through `App` methods such as `set_track_table` and `set_search_results`,
 /// so a producer never writes them.
@@ -26,9 +25,6 @@ pub struct ViewState {
   /// Whether the user asked for the now playing panel beside the main content.
   /// The layout still leaves it out on the search screen and when it would not fit.
   pub now_playing_panel: bool,
-  /// The visualizer screen shows MilkDrop instead of the visualizer style.
-  #[cfg(feature = "milkdrop")]
-  pub milkdrop: bool,
   /// The pre-order index of the split border the mouse drags, from Down until Up.
   pub dragged_pane_split: Option<usize>,
   /// What the terminal can report about key presses, probed at startup and
@@ -68,7 +64,6 @@ pub struct ViewState {
   /// The play queue screen's row under the highlight: user rows first, then the algo buffer.
   pub play_queue_cursor: usize,
   pub selected_playlist_index: Option<usize>,
-  pub active_playlist_index: Option<usize>,
   pub saved_album_tracks_index: usize,
   pub album_list_index: usize,
   pub artists_list_index: usize,
@@ -76,7 +71,6 @@ pub struct ViewState {
   pub episode_list_index: usize,
   pub queue_selected_index: usize,
   /// Cursor in the Local Files folder list.
-  pub local_playlists_index: usize,
   /// Hold the last sidebar block the user was on.
   /// Defaults to [`SidebarBlock::Library`]
   pub last_sidebar_block: SidebarBlock,
@@ -245,7 +239,6 @@ pub struct ViewState {
   pub search_shows_scroll_offset: Cell<usize>,
   pub library_scroll_offset: Cell<usize>,
   pub playlist_scroll_offset: Cell<usize>,
-  pub local_files_scroll_offset: Cell<usize>,
   pub artist_top_tracks_scroll_offset: Cell<usize>,
   pub artist_albums_scroll_offset: Cell<usize>,
   pub artist_related_artists_scroll_offset: Cell<usize>,

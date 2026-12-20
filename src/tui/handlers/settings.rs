@@ -6,19 +6,7 @@ use crate::tui::handlers::common_key_events::{
   down_event, left_event, on_down_press_handler, on_up_press_handler, right_event, up_event,
 };
 use crate::tui::handlers::filter_input::{self, FilterEdit};
-pub(super) use crate::tui::ui::settings::BUTTON_KEY;
 use crate::tui::ui::settings::{filtered_setting_indices, selected_setting_position};
-
-fn selected_row_id(app: &App) -> Option<&str> {
-  app
-    .settings_items
-    .get(app.view.settings_selected_index)
-    .map(|setting| setting.id.as_str())
-}
-
-pub(super) fn selected_row_has_button(app: &App) -> bool {
-  selected_row_id(app).is_some_and(|id| app.setting_button_label(id).is_some())
-}
 
 pub fn handler(key: Key, app: &mut App) {
   if app.view.settings_unsaved_prompt_visible {
@@ -51,12 +39,6 @@ fn handle_navigation(key: Key, app: &mut App) {
 
     // Enter edit mode
     Key::Enter => enter_edit_mode(app),
-
-    BUTTON_KEY => {
-      if let Some(id) = selected_row_id(app).map(str::to_string) {
-        app.apply(Action::PressSettingButton { id });
-      }
-    }
 
     // Save settings
     key if key == app.effective_save_settings_key() => {
@@ -282,25 +264,6 @@ fn handle_string_edit(key: Key, app: &mut App) {
       // Apply the edited string
       if let Some(setting) = app.settings_items.get_mut(app.view.settings_selected_index) {
         let new_value = app.view.settings_edit_buffer.clone();
-
-        #[cfg(feature = "self-update")]
-        if let Some(error) = (setting.id == "behavior.auto_update_delay")
-          .then(|| crate::core::user_config::parse_update_delay_secs(&new_value))
-          .and_then(Result::err)
-        {
-          let detail = match new_value.trim().chars().last() {
-            Some('d') => strings.delay_days,
-            Some('h') => strings.delay_hours,
-            Some('m') => strings.delay_minutes,
-            Some('s') => strings.delay_seconds,
-            _ => strings.delay_number,
-          };
-          app.handle_error_with_message(
-            anyhow::anyhow!("Invalid delay format: {}", error),
-            strings.invalid_delay(detail),
-          );
-          return;
-        }
 
         if let Some(error) = (setting.id == "behavior.streaming_audio_cache_limit")
           .then(|| crate::core::user_config::parse_audio_cache_limit(&new_value))
@@ -667,61 +630,6 @@ mod tests {
       .iter()
       .position(|setting| setting.id == id)
       .unwrap_or_else(|| panic!("expected a {id} setting"))
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn audio_cache_limit_edit_rejects_invalid_sizes_and_keeps_the_previous_value() {
-    let mut app = App::default_connected();
-    open_settings(&mut app);
-    let index = setting_index(&app, "behavior.streaming_audio_cache_limit");
-    app.view.settings_selected_index = index;
-
-    handler(Key::Enter, &mut app);
-    app.view.settings_edit_buffer = "1G".to_string();
-    handler(Key::Enter, &mut app);
-    assert_eq!(
-      app.settings_items[index].value,
-      SettingValue::String("1G".to_string())
-    );
-    app.apply_settings_changes();
-    assert_eq!(app.user_config.behavior.streaming_audio_cache_limit, "1G");
-
-    handler(Key::Enter, &mut app);
-    app.view.settings_edit_buffer = "abc".to_string();
-    handler(Key::Enter, &mut app);
-
-    assert_eq!(app.get_current_route().id, RouteId::Error);
-    assert_eq!(
-      app.api_error(),
-      app.strings().settings.invalid_audio_cache_limit
-    );
-    assert_eq!(
-      app.settings_items[index].value,
-      SettingValue::String("1G".to_string())
-    );
-    assert_eq!(app.user_config.behavior.streaming_audio_cache_limit, "1G");
-    assert!(app.view.settings_edit_mode);
-    assert_eq!(app.view.settings_edit_buffer, "abc");
-  }
-
-  #[cfg(feature = "soloist")]
-  #[test]
-  fn o_presses_the_selected_row_button_past_the_global_jump_key() {
-    let mut app = App::default();
-    assert_eq!(app.user_config.keys.jump_to_context, BUTTON_KEY);
-    open_settings(&mut app);
-    app.view.settings_selected_index = setting_index(&app, "behavior.soloist_path");
-
-    handle_app(BUTTON_KEY, &mut app);
-
-    assert_eq!(
-      app
-        .setting_button_label("behavior.soloist_path")
-        .map(|(_, busy)| busy),
-      Some(true)
-    );
-    assert_eq!(app.get_current_route().id, RouteId::Settings);
   }
 
   fn first_bool_setting_index(app: &App) -> usize {

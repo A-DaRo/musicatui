@@ -2,7 +2,6 @@ use super::*;
 
 /// One shelf of Spotify's Made For You page, such as "Your Daily Mixes".
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct DiscoverShelf {
   pub title: String,
   pub playlists: Vec<DiscoverPlaylist>,
@@ -10,7 +9,6 @@ pub struct DiscoverShelf {
 
 /// A playlist Spotify made for the user; most are not in the library.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct DiscoverPlaylist {
   pub uri: String,
   pub name: String,
@@ -143,12 +141,6 @@ impl App {
       shelves: self.discover_shelves.clone(),
     };
     self.display_revisions.bump(DisplayDomain::Discover);
-  }
-
-  /// The Discover view the Discover revision counted.
-  #[cfg(feature = "gui")]
-  pub(crate) fn discover_view(&self) -> &DiscoverView {
-    &self.discover_view
   }
 
   /// Open the shared track table on `tracks` with the cursor on the top row.

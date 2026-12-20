@@ -1,9 +1,6 @@
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-#[cfg_attr(feature = "gui", derive(serde::Serialize))]
-#[cfg_attr(feature = "gui", serde(rename_all = "snake_case"))]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub enum AnnouncementLevel {
   Info,
   Warning,
@@ -97,25 +94,6 @@ impl App {
     if !had_active && self.active_announcement.is_some() {
       self.push_navigation_stack(RouteId::AnnouncementPrompt, ActiveBlock::AnnouncementPrompt);
     }
-  }
-
-  /// The active announcement's place in its batch and the batch size, both from 1.
-  #[cfg(feature = "gui")]
-  pub(crate) fn announcement_position(&self) -> Option<(usize, usize)> {
-    self.active_announcement.as_ref().map(|_| {
-      let position = self.announcement_batch_dismissed + 1;
-      (position, position + self.pending_announcements.len())
-    })
-  }
-
-  /// The seen announcements still in the feed, in feed order.
-  #[cfg(feature = "gui")]
-  pub(crate) fn announcement_history(&self) -> impl Iterator<Item = &Announcement> {
-    let seen = &self.runtime_state.seen_announcement_ids;
-    self
-      .announcement_feed
-      .iter()
-      .filter(move |announcement| seen.contains(&announcement.id))
   }
 
   pub fn dismiss_active_announcement(&mut self) -> Option<String> {

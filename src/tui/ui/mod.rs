@@ -1,5 +1,3 @@
-#[cfg(feature = "ai-dj")]
-pub mod ai_dj;
 pub mod artist;
 pub mod audio_analysis;
 pub mod click_regions;
@@ -13,8 +11,6 @@ pub mod home;
 pub mod library;
 pub mod link_overlay;
 pub mod lyrics;
-#[cfg(feature = "milkdrop")]
-pub mod milkdrop;
 pub mod now_playing;
 pub mod panes;
 pub mod play_queue;
@@ -56,12 +52,12 @@ pub use self::plugin_screen::draw_plugin_screen;
 pub use self::popups::{
   draw_announcement_prompt, draw_community_pin_prompt, draw_dialog, draw_error_screen,
   draw_exit_prompt, draw_help_menu, draw_party, draw_plugin_popup, draw_queue, draw_recap_prompt,
-  draw_soloist_offer, draw_soloist_pairing, draw_sort_menu, ensure_help_menu_model,
+  draw_sort_menu, ensure_help_menu_model,
 };
 pub use self::search::draw_search_results;
 pub use self::stats::draw_stats;
 pub use self::tables::{
-  draw_album_list, draw_album_table, draw_artist_table, draw_local_browser, draw_podcast_table,
+  draw_album_list, draw_album_table, draw_artist_table, draw_podcast_table,
   draw_recently_played_table, draw_recommendations_table, draw_show_episodes, draw_song_table,
 };
 pub fn draw_main_layout(f: &mut Frame<'_>, app: &App) {
@@ -142,10 +138,6 @@ fn draw_route_content(f: &mut Frame<'_>, app: &App, content_area: Rect) {
     RouteId::Friends => {
       draw_friends(f, app, content_area);
     }
-    #[cfg(feature = "ai-dj")]
-    RouteId::AiDj => {
-      ai_dj::draw_ai_dj(f, app, content_area);
-    }
     RouteId::Stats => {
       draw_stats(f, app, content_area);
     }
@@ -154,9 +146,6 @@ fn draw_route_content(f: &mut Frame<'_>, app: &App, content_area: Rect) {
     }
     RouteId::Artists => {
       draw_artist_table(f, app, content_area);
-    }
-    RouteId::LocalBrowser => {
-      draw_local_browser(f, app, content_area);
     }
     RouteId::Podcasts => {
       draw_podcast_table(f, app, content_area);
@@ -192,7 +181,6 @@ mod tests {
   use crate::core::pane::Pane;
   use ratatui::{backend::TestBackend, buffer::Buffer, Terminal};
   /// Every text cell of a rendered frame, one row per line.
-  #[cfg(not(feature = "spotify-session"))]
   fn frame_text(buffer: &Buffer) -> String {
     let area = buffer.area;
     (0..area.height)
@@ -203,7 +191,6 @@ mod tests {
 
   /// A build without Spotify opens on the Home screen at 120x40, with no
   /// Spotify, Welcome or DJ text anywhere on the screen.
-  #[cfg(not(feature = "spotify-session"))]
   #[test]
   fn a_build_without_spotify_opens_on_home_without_removed_screens() {
     let (width, height) = (120, 40);

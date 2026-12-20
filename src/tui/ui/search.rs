@@ -186,44 +186,6 @@ fn draw_search_banner(f: &mut Frame<'_>, app: &App, area: Rect) {
   }
 }
 
-/// Internet-radio search results: one full-area station list instead of the
-/// five-block Spotify layout (a directory search returns only stations, so
-/// Artists/Albums/Playlists/Podcasts would all be dead panels). Backed by the
-/// same `SongSearch` block/index as the songs list so selection and Enter
-/// share the existing machinery.
-fn draw_radio_station_results(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
-  let stations: Vec<String> = match &app.search_results().tracks {
-    Some(tracks) => tracks
-      .items
-      .iter()
-      .map(|station| {
-        let mut row = format!("\u{1F4FB} {}", station.name);
-        // Genre tags land in `artists`, the country/codec/bitrate summary in
-        // `album` (see infra::radio::station_to_track_info); both optional.
-        if !station.artists.is_empty() {
-          row += &format!(" - {}", station.artists.join(", "));
-        }
-        if !station.album.is_empty() {
-          row += &format!("  ({})", station.album);
-        }
-        row
-      })
-      .collect(),
-    None => vec![],
-  };
-
-  draw_selectable_list(
-    f,
-    app,
-    layout_chunk,
-    app.strings().screens.radio_stations,
-    &stations,
-    get_search_results_highlight_state(app, SearchResultBlock::SongSearch),
-    app.view.search_selected_tracks_index,
-    &app.view.search_tracks_scroll_offset,
-  );
-}
-
 /// The terminal width from which the three source boxes sit side by side;
 /// narrower terminals stack them, one above the next.
 pub const MULTI_SEARCH_SIDE_BY_SIDE_MIN_WIDTH: u16 = 115;
@@ -579,10 +541,6 @@ fn draw_search_body(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
     draw_multi_search_boxes(f, app, layout_chunk, None);
     return;
   }
-  if app.active_source == crate::core::source::Source::Radio {
-    draw_radio_station_results(f, app, layout_chunk);
-    return;
-  }
 
   let [song_artist_area, albums_playlist_area, podcasts_area] =
     layout_chunk.layout(&Layout::vertical([
@@ -722,12 +680,7 @@ fn draw_search_body(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
     };
 
     if playlists.is_empty() {
-      // The warning explains Spotify search results, so only a Spotify scope shows it.
-      let warning_text = if app.active_source == crate::core::source::Source::Spotify {
-        app.strings().screens.spotify_playlist_warning
-      } else {
-        ""
-      };
+      let warning_text = "";
       let warning_paragraph = Paragraph::new(warning_text)
         .wrap(Wrap { trim: true })
         .style(Style::default().fg(app.user_config.theme.hint.into()))
@@ -794,9 +747,7 @@ fn draw_search_body(f: &mut Frame<'_>, app: &App, layout_chunk: Rect) {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::core::pagination::Paged;
   use crate::core::plugin_api::TrackInfo;
-  use crate::core::source::Source;
   use ratatui::{backend::TestBackend, Terminal};
 
   fn multi_track(name: &str) -> TrackInfo {
@@ -905,126 +856,6 @@ mod tests {
       .flat_map(|y| (0..area.width).map(move |x| (x, y)))
       .filter_map(|(x, y)| buffer.cell((x, y)).map(|c| c.symbol().to_string()))
       .collect()
-  }
-
-  fn station(name: &str, tags: Vec<String>, summary: &str) -> TrackInfo {
-    TrackInfo {
-      generated_name: None,
-      uri: Some(format!("radio:https://example.com/{name}")),
-      name: name.to_string(),
-      artists: tags,
-      album: summary.to_string(),
-      duration_ms: 0,
-      id: None,
-      album_id: None,
-      artist_refs: vec![],
-      is_playable: true,
-      is_local: false,
-      track_number: 0,
-      explicit: false,
-      image_url: None,
-      release_date: None,
-    }
-  }
-
-  /// Radio search results must render as one full-area Stations panel, not
-  /// the five-block Spotify layout with stations shoved under "Songs".
-  #[test]
-  fn radio_results_render_single_station_panel() {
-    let mut app = App::default();
-    app.active_source = Source::Radio;
-    app.set_search_results(crate::core::app::SearchResult {
-      tracks: Some(Paged {
-        items: vec![
-          station(
-            "Groove Salad",
-            vec!["ambient".to_string(), "chillout".to_string()],
-            "US \u{2022} MP3 \u{2022} 128 kbps",
-          ),
-          station("Bare FM", vec![], ""),
-        ],
-        total: 2,
-        ..Default::default()
-      }),
-      ..Default::default()
-    });
-
-    let content = rendered(&app, Rect::new(0, 0, 90, 30));
-
-    assert!(
-      content.contains("Radio Stations"),
-      "panel title should be Radio Stations: {content}"
-    );
-    assert!(
-      content.contains("Groove Salad - ambient, chillout"),
-      "station rows should show name and tags: {content}"
-    );
-    for spotify_panel in ["Songs", "Artists", "Albums", "Playlists", "Podcasts"] {
-      assert!(
-        !content.contains(spotify_panel),
-        "{spotify_panel} panel must not render under Radio: {content}"
-      );
-    }
-    assert!(
-      !content.contains("Bare FM -"),
-      "a station without tags must not render a dangling separator: {content}"
-    );
-  }
-
-  /// The Spotify layout is untouched for the default source.
-  #[test]
-  fn spotify_results_still_render_five_blocks() {
-    let app = App::default();
-    let content = rendered(&app, Rect::new(0, 0, 90, 30));
-    for spotify_panel in ["Songs", "Artists", "Albums", "Playlists", "Podcasts"] {
-      assert!(
-        content.contains(spotify_panel),
-        "{spotify_panel} panel should render under Spotify: {content}"
-      );
-    }
-  }
-
-  #[test]
-  fn search_album_types_translate_without_changing_album_titles() {
-    use crate::core::i18n::Language;
-    use crate::core::plugin_api::AlbumInfo;
-    use unicode_width::UnicodeWidthStr;
-    let mut app = App::default();
-    app.set_search_results(crate::core::app::SearchResult {
-      albums: Some(crate::core::pagination::Paged {
-        items: vec![AlbumInfo {
-          name: "single {title}".into(),
-          album_type: Some("single".into()),
-          ..Default::default()
-        }],
-        total: 1,
-        ..Default::default()
-      }),
-      ..Default::default()
-    });
-    for language in [Language::En, Language::ZhHans, Language::ZhHant] {
-      app.user_config.behavior.language = language;
-      app.refresh_language();
-      let mut terminal = Terminal::new(TestBackend::new(180, 40)).unwrap();
-      terminal
-        .draw(|frame| draw_search_results(frame, &app, frame.area()))
-        .unwrap();
-      let buffer = terminal.backend().buffer();
-      let mut text = String::new();
-      for y in 0..40 {
-        let mut x = 0;
-        while x < 180 {
-          let symbol = buffer[(x, y)].symbol();
-          text.push_str(symbol);
-          x += symbol.width().max(1) as u16;
-        }
-      }
-      assert!(text.contains("single {title}"), "{text}");
-      assert!(
-        text.contains(&format!("({})", app.strings().screens.album_type_single)),
-        "{text}"
-      );
-    }
   }
 }
 

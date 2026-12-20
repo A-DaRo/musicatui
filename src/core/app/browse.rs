@@ -2,7 +2,6 @@ use super::*;
 
 /// One tile of Spotify's "Browse all" page: a genre, a mood or another page of shelves.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct BrowseCategory {
   /// `spotify:page:<id>`.
   pub uri: String,
@@ -14,7 +13,6 @@ pub struct BrowseCategory {
 
 /// One card of a browse page: a playlist, an album, or a page below this one.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct BrowseItem {
   /// `spotify:playlist:<id>`, `spotify:album:<id>` or `spotify:page:<id>`.
   pub uri: String,
@@ -26,7 +24,6 @@ pub struct BrowseItem {
 
 /// One titled row of a browse page.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct BrowseShelf {
   pub title: String,
   pub items: Vec<BrowseItem>,
@@ -34,7 +31,6 @@ pub struct BrowseShelf {
 
 /// An opened browse page.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct BrowsePage {
   /// `spotify:page:<id>`.
   pub uri: String,
@@ -122,7 +118,7 @@ impl App {
   }
 
   /// The Browse view the Browse revision counted.
-  #[cfg(any(test, feature = "gui"))]
+  #[cfg(test)]
   pub(crate) fn browse_view(&self) -> &BrowseView {
     &self.browse_view
   }

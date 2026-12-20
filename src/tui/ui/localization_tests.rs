@@ -56,43 +56,6 @@ fn buffer_text(buffer: &Buffer) -> String {
 }
 
 #[test]
-#[cfg(feature = "local-files")]
-fn chinese_sidebar_empty_sources_name_the_rebound_key_and_keep_products() {
-  for language in [Language::ZhHans, Language::ZhHant] {
-    let mut app = localized_app(language, false);
-    app.user_config.keys.manage_devices = Key::Char('Z');
-    for source in [
-      Source::Local,
-      Source::AppleMusic,
-      Source::Subsonic,
-      Source::Qobuz,
-    ] {
-      app.active_source = source;
-      let text = buffer_text(&render_area(&app, 80, 6, library::draw_playlist_block));
-      assert!(text.contains("`Z`"), "{language:?}/{source:?}: {text}");
-      assert!(
-        !text.contains("press `"),
-        "untranslated empty state: {text}"
-      );
-      assert!(
-        text.contains(app.strings().sidebar.source_label(source)),
-        "{text}"
-      );
-    }
-    app.active_source = Source::Radio;
-    let text = buffer_text(&render_area(&app, 40, 6, library::draw_playlist_block));
-    assert!(text.contains(app.strings().sidebar.empty_radio), "{text}");
-    app.active_source = Source::YouTube;
-    let text = buffer_text(&render_area(&app, 40, 6, library::draw_playlist_block));
-    assert!(
-      text.contains(app.strings().sidebar.youtube_playlists),
-      "{text}"
-    );
-    assert!(text.contains(app.strings().sidebar.new_playlist), "{text}");
-  }
-}
-
-#[test]
 fn chinese_help_filter_keeps_shortcuts_aligned_on_narrow_terminals() {
   for language in [Language::ZhHans, Language::ZhHant] {
     for width in [24, 40] {
@@ -119,18 +82,15 @@ fn chinese_help_filter_keeps_shortcuts_aligned_on_narrow_terminals() {
 #[test]
 fn chinese_help_availability_hints_follow_the_source_and_keep_fixed_keys_hidden() {
   for (language, missing, unavailable) in [
-    (Language::ZhHans, "需要 Spotify", "本地文件 不支持"),
-    (Language::ZhHant, "需要 Spotify", "本機檔案 不支援"),
+    (Language::ZhHans, "需要 Spotify", "Bandcamp 不支持"),
+    (Language::ZhHant, "需要 Spotify", "Bandcamp 不支援"),
   ] {
     let mut app = localized_app(language, false);
     let rows = crate::tui::keymap::help_rows(&app);
     assert!(rows.iter().any(|row| row[0].contains(missing)));
-    app.active_source = Source::Local;
+    app.active_source = Source::Bandcamp;
     let rows = crate::tui::keymap::help_rows(&app);
     assert!(rows.iter().any(|row| row[0].contains(unavailable)));
-    assert!(!rows
-      .iter()
-      .any(|row| row[0] == app.strings().help.search_submit));
     assert!(!rows
       .iter()
       .any(|row| row[0].contains("not for Local Files")));
@@ -245,7 +205,6 @@ fn chinese_main_routes_render_in_tiny_and_practical_viewports() {
     (RouteId::Friends, ActiveBlock::Friends),
     (RouteId::Discover, ActiveBlock::Discover),
     (RouteId::Search, ActiveBlock::SearchResultBlock),
-    (RouteId::LocalBrowser, ActiveBlock::LocalBrowser),
   ];
   for language in [Language::ZhHans, Language::ZhHant] {
     for width in [1, 2, 24, 40] {
@@ -312,57 +271,5 @@ fn chinese_empty_main_tables_show_translated_titles_at_narrow_widths() {
         );
       }
     }
-  }
-}
-
-#[test]
-#[cfg(feature = "local-files")]
-fn cached_generated_names_change_in_both_terminal_library_views() {
-  use crate::core::app::{PlaylistFolder, PlaylistFolderItem};
-  use crate::core::plugin_api::GeneratedPlaylistName;
-  let mut app = localized_app(Language::En, false);
-  app.active_source = Source::Local;
-  let mut root = playlist_info("root", "(root)", "local", false);
-  root.generated_name = Some(GeneratedPlaylistName::LocalRoot);
-  *app.local_playlists_mut() = vec![root, playlist_info("literal", "(root)", "local", false)];
-  for language in [Language::En, Language::ZhHans, Language::ZhHant] {
-    app.user_config.behavior.language = language;
-    app.refresh_language();
-    for draw in [
-      library::draw_playlist_block as AreaRenderer,
-      super::tables::draw_local_browser,
-    ] {
-      let text = buffer_text(&render_area(&app, 60, 15, draw));
-      assert!(
-        text.contains(app.strings().status.infra.local_root_folder),
-        "{text}"
-      );
-      assert!(text.contains("(root)"), "{text}");
-    }
-  }
-  app.active_source = Source::Spotify;
-  *app.playlist_folder_items_mut() = vec![
-    PlaylistFolderItem::Folder(PlaylistFolder {
-      name: "Unnamed Folder".into(),
-      generated_name: true,
-      current_id: 0,
-      target_id: 1,
-    }),
-    PlaylistFolderItem::Folder(PlaylistFolder {
-      name: "Unnamed Folder".into(),
-      generated_name: false,
-      current_id: 0,
-      target_id: 2,
-    }),
-  ];
-  for language in [Language::En, Language::ZhHans, Language::ZhHant] {
-    app.user_config.behavior.language = language;
-    app.refresh_language();
-    let text = buffer_text(&render_area(&app, 60, 15, library::draw_playlist_block));
-    assert!(
-      text.contains(app.strings().status.infra.unnamed_folder),
-      "{text}"
-    );
-    assert!(text.contains("Unnamed Folder"), "{text}");
   }
 }

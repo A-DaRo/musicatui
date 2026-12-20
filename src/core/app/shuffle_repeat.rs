@@ -15,31 +15,9 @@ impl App {
     // now would make that target identify a different track. Defer the reorder —
     // [`reconcile_decoded_shuffle`](Self::reconcile_decoded_shuffle), driven by
     // the runner tick, applies it once the advance commits.
-    #[cfg(feature = "local-files")]
-    #[allow(clippy::needless_return)]
-    if let Some(s) = self.local_playback.as_mut() {
-      if !s.advancing {
-        s.set_shuffle(on);
-      }
-      return;
-    }
-    #[cfg(feature = "subsonic")]
-    #[allow(clippy::needless_return)]
-    if let Some(s) = self.subsonic_playback.as_mut() {
-      if !s.advancing {
-        s.set_shuffle(on);
-      }
-      return;
-    }
     #[cfg(feature = "youtube")]
     #[allow(clippy::needless_return)]
     if let Some(s) = self.youtube_playback.as_mut() {
-      if !s.advancing {
-        s.set_shuffle(on);
-      }
-    }
-    #[cfg(feature = "qobuz")]
-    if let Some(s) = self.qobuz_playback.as_mut() {
       if !s.advancing {
         s.set_shuffle(on);
       }
@@ -59,31 +37,9 @@ impl App {
       return;
     }
     let on = self.decoded_shuffle;
-    #[cfg(feature = "local-files")]
-    #[allow(clippy::needless_return)]
-    if let Some(s) = self.local_playback.as_mut() {
-      if !s.advancing && s.shuffle_backup.is_some() != on {
-        s.set_shuffle(on);
-      }
-      return;
-    }
-    #[cfg(feature = "subsonic")]
-    #[allow(clippy::needless_return)]
-    if let Some(s) = self.subsonic_playback.as_mut() {
-      if !s.advancing && s.shuffle_backup.is_some() != on {
-        s.set_shuffle(on);
-      }
-      return;
-    }
     #[cfg(feature = "youtube")]
     #[allow(clippy::needless_return)]
     if let Some(s) = self.youtube_playback.as_mut() {
-      if !s.advancing && s.shuffle_backup.is_some() != on {
-        s.set_shuffle(on);
-      }
-    }
-    #[cfg(feature = "qobuz")]
-    if let Some(s) = self.qobuz_playback.as_mut() {
       if !s.advancing && s.shuffle_backup.is_some() != on {
         s.set_shuffle(on);
       }
@@ -126,7 +82,7 @@ impl App {
   /// client's property instead, because reaching this method at all means a
   /// decoded source (radio, or the queue slot) owns playback and the Spotify
   /// context is not what the user is listening to.
-  #[cfg(all(feature = "mpris", target_os = "linux", feature = "audio-decode",))]
+  #[cfg(all(feature = "mpris", target_os = "linux", feature = "audio-decode"))]
   pub fn set_decoded_shuffle(&mut self, on: bool) -> bool {
     if !self.active_queueable_decoded_source() {
       return false;
@@ -173,10 +129,7 @@ impl App {
     // shuffle on the user's real Spotify device for a source they are not
     // listening to, invisibly: the playbar on screen is the decoded one, so
     // nothing would reflect the change.
-    if self.apple_music_owns_playback()
-      || self.active_decoded_source()
-      || self.queue_owns_playback()
-    {
+    if self.active_decoded_source() || self.queue_owns_playback() {
       self.set_status_message(self.strings().status.app.shuffle_unsupported, 2);
       return;
     }
@@ -192,27 +145,6 @@ impl App {
       // Native streaming: the network handler reorders the client-side shuffle
       // session and reloads it (building one mid-playback when it can); it
       // falls back to Spirc shuffle for contexts the session doesn't cover.
-      #[cfg(feature = "streaming")]
-      if self.is_native_streaming_active_for_playback() && self.streaming_player.is_some() {
-        // Remember the desired state for a seamless-recovery replay, then let
-        // the network handler reorder/reload the client-side session.
-        self.set_native_recovery_shuffle(new_shuffle_state);
-        self.dispatch(IoEvent::ToggleNativeShuffleSession(new_shuffle_state));
-
-        // Update UI state immediately
-        if let Some(ctx) = &mut self.current_playback_context {
-          ctx.shuffle_state = new_shuffle_state;
-        }
-        self.runtime_state.shuffle_enabled = new_shuffle_state;
-        self.schedule_state_save(PersistedRuntimeState::shuffle_enabled(new_shuffle_state));
-
-        // Notify MPRIS clients of the change
-        #[cfg(all(feature = "mpris", target_os = "linux"))]
-        if let Some(ref mpris) = self.mpris_manager {
-          mpris.set_shuffle(new_shuffle_state);
-        }
-        return;
-      }
 
       // Fallback to API-based shuffle for external devices
       self.dispatch_spotify_fallback(IoEvent::Shuffle(new_shuffle_state));
@@ -237,10 +169,7 @@ impl App {
     // See `shuffle`: radio and the queue slot have no repeat of their own, and
     // falling through would cycle repeat on the user's real Spotify device with
     // nothing on screen to show for it.
-    if self.apple_music_owns_playback()
-      || self.active_decoded_source()
-      || self.queue_owns_playback()
-    {
+    if self.active_decoded_source() || self.queue_owns_playback() {
       self.set_status_message(self.strings().status.app.repeat_unsupported, 2);
       return;
     }
@@ -259,32 +188,6 @@ impl App {
       };
 
       // Use native streaming player for instant control (bypasses event channel latency)
-      #[cfg(feature = "streaming")]
-      if self.is_native_streaming_active_for_playback() {
-        if let Some(player) = self.streaming_player.clone() {
-          // Try to set repeat on the native player (pass current state, not next)
-          let _ = player.set_repeat(current_repeat_state);
-          self.set_native_recovery_repeat(next_repeat_state);
-
-          // Update UI state immediately
-          if let Some(ctx) = &mut self.current_playback_context {
-            ctx.repeat_state = next_repeat_state;
-          }
-
-          // Notify MPRIS clients of the change
-          #[cfg(all(feature = "mpris", target_os = "linux"))]
-          if let Some(ref mpris) = self.mpris_manager {
-            use crate::infra::mpris::LoopStatusEvent;
-            let loop_status = match next_repeat_state {
-              RepeatState::Off => LoopStatusEvent::None,
-              RepeatState::Context => LoopStatusEvent::Playlist,
-              RepeatState::Track => LoopStatusEvent::Track,
-            };
-            mpris.set_loop_status(loop_status);
-          }
-          return;
-        }
-      }
 
       // Fallback to API-based repeat for external devices
       self.dispatch_spotify_fallback(IoEvent::Repeat(next_repeat_state));

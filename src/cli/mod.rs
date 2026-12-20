@@ -11,8 +11,6 @@ mod plugin;
 #[cfg(feature = "mcp-server")]
 mod status;
 mod sync;
-#[cfg(feature = "self-update")]
-mod update;
 mod util;
 
 pub use self::clap::{list_subcommand, play_subcommand, playback_subcommand, search_subcommand};
@@ -28,5 +26,3 @@ pub use self::status::{run_status, status_subcommand};
 pub use self::sync::{sync_args, sync_subcommand};
 use cli_app::CliApp;
 pub use handle::handle_matches;
-#[cfg(feature = "self-update")]
-pub use update::{check_for_update, install_update_silent, UpdateOutcome};

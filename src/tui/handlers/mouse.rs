@@ -1200,32 +1200,6 @@ mod tests {
   }
 
   #[test]
-  fn scroll_over_playlists_changes_selection() {
-    let mut app = App::default();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    with_playlist_items(&mut app);
-    app.view.selected_playlist_index = Some(0);
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let x = areas.playlists.x + 1;
-    let y = areas.playlists.y + 1;
-
-    handler(mouse_event(MouseEventKind::ScrollDown, x, y), &mut app);
-    assert_eq!(app.view.selected_playlist_index, Some(1));
-
-    handler(mouse_event(MouseEventKind::ScrollUp, x, y), &mut app);
-    assert_eq!(app.view.selected_playlist_index, Some(0));
-
-    let current_route = app.get_current_route();
-    assert_eq!(current_route.active_block, ActiveBlock::MyPlaylists);
-    assert_eq!(current_route.hovered_block, ActiveBlock::MyPlaylists);
-  }
-
-  #[test]
   fn leaving_the_playbar_from_a_sidebar_uses_the_adjacent_panel() {
     for (position, origin, away, expected) in [
       (
@@ -1696,56 +1670,6 @@ mod tests {
   }
 
   #[test]
-  fn click_in_playlist_selects_row() {
-    let mut app = App::default();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    with_playlist_items(&mut app);
-    app.view.selected_playlist_index = Some(0);
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let x = areas.playlists.x + 1;
-    let y = areas.playlists.y + 2;
-
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), x, y),
-      &mut app,
-    );
-
-    assert_eq!(app.view.selected_playlist_index, Some(1));
-    let current_route = app.get_current_route();
-    assert_eq!(current_route.active_block, ActiveBlock::MyPlaylists);
-  }
-
-  #[test]
-  fn click_reaches_last_playlist_row() {
-    // Rows: [+ Add Playlist, P0, P1, P2]. The last playlist (row 3) is only
-    // reachable because the click count includes every rendered row.
-    let mut app = App::default();
-    app.view.size = Viewport {
-      width: 160,
-      height: 50,
-    };
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-    with_playlist_items(&mut app);
-    app.view.selected_playlist_index = Some(0);
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let x = areas.playlists.x + 1;
-    let y = areas.playlists.y + 4; // title border + row index 3
-
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), x, y),
-      &mut app,
-    );
-
-    assert_eq!(app.view.selected_playlist_index, Some(3));
-  }
-
-  #[test]
   fn double_click_add_row_opens_create_form() {
     // Row 0 is "+ Add Playlist"; clicking an already-selected row opens it.
     let mut app = App::default();
@@ -2098,79 +2022,6 @@ mod tests {
 
     assert_eq!(first, Some(9));
     assert_eq!(second, Some(10));
-  }
-
-  #[test]
-  #[cfg(feature = "local-files")]
-  fn click_after_scrolling_back_up_resolves_correct_row() {
-    use crate::core::source::Source;
-    use crate::tui::ui::draw_user_block;
-    use ratatui::{backend::TestBackend, Terminal};
-
-    let mut app = App::default_connected();
-    app.set_active_source(Source::Local);
-    app.view.size = Viewport {
-      width: 80,
-      height: 20,
-    };
-    app.push_navigation_stack(RouteId::Home, ActiveBlock::Home);
-
-    // Populate with 50 folders
-    *app.local_playlists_mut() = (0..50)
-      .map(|i| crate::core::plugin_api::PlaylistInfo {
-        uri: format!("file:///music/folder_{i}"),
-        name: format!("Folder {i}"),
-        owner: "local".to_string(),
-        track_count: 0,
-        id: None,
-        owner_id: None,
-        collaborative: false,
-        public: None,
-        image_url: None,
-        generated_name: None,
-      })
-      .collect();
-
-    let areas = main_layout_areas(&app).expect("layout areas");
-    let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
-
-    // Move selection down deep so the list scrolls down
-    app.view.selected_playlist_index = Some(35);
-    terminal
-      .draw(|f| draw_user_block(f, &app, areas.sidebar))
-      .unwrap();
-    let scrolled_offset = app.view.playlist_scroll_offset.get();
-    assert!(
-      scrolled_offset > 0,
-      "list must have scrolled down (got offset {scrolled_offset})"
-    );
-
-    // Move selection back UP (sticky scrolling retains the offset)
-    app.view.selected_playlist_index = Some(scrolled_offset + 1);
-    terminal
-      .draw(|f| draw_user_block(f, &app, areas.sidebar))
-      .unwrap();
-    assert_eq!(
-      app.view.playlist_scroll_offset.get(),
-      scrolled_offset,
-      "viewport offset must remain sticky when moving selection up"
-    );
-
-    // Click the first visible inner row in the playlists panel
-    let click_x = areas.playlists.x + 1;
-    let click_y = areas.playlists.y + 1;
-    handler(
-      mouse_event(MouseEventKind::Down(MouseButton::Left), click_x, click_y),
-      &mut app,
-    );
-
-    // The clicked row must resolve to the visible item at `scrolled_offset`,
-    // NOT an offset re-derived from the selection!
-    assert_eq!(
-      app.view.selected_playlist_index,
-      Some(scrolled_offset),
-      "click must resolve to the visible row anchored by scroll offset"
-    );
   }
 
   fn pane_rect(app: &App, pane: Pane) -> Rect {

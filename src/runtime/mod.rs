@@ -6,13 +6,10 @@
 //! terminal UI. The IoEvent pump every frontend drives lives in `pump`, and
 //! the native-streaming startup every frontend shares lives in `streaming`.
 
-#[cfg(any(feature = "tui", feature = "gui"))]
 #[cfg(all(feature = "tui", target_os = "linux"))]
 pub(crate) mod attach;
 mod bootstrap;
 mod cli;
-#[cfg(feature = "gui")]
-mod gui;
 /// Without a pseudo-terminal server the UI always runs in the foreground.
 #[cfg(all(feature = "tui", not(target_os = "linux")))]
 pub(crate) mod attach {
@@ -31,19 +28,12 @@ pub(crate) mod attach {
   pub(crate) fn detach_client() {}
   pub(crate) fn set_keyboard_enhancement(_enabled: bool) {}
 }
+#[cfg(feature = "tui")]
 pub(crate) mod instance;
 mod logging;
 mod pump;
-#[cfg(any(feature = "tui", feature = "gui"))]
+#[cfg(feature = "tui")]
 mod startup;
-#[cfg(any(feature = "streaming", test))]
-mod streaming;
-
-#[cfg(feature = "gui")]
-pub use gui::{
-  run_gui, run_gui_hosted, GuiHost, MediaCommand, MediaLink, MediaState, SetWindow, UpdateLink,
-  WindowMode,
-};
 
 use crate::core::migrations::apply_legacy_state_file_migrations;
 use anyhow::{anyhow, Result};
@@ -67,12 +57,6 @@ impl crate::core::onboarding::Onboarding for HeadlessOnboarding {
     println!("{text}");
   }
 
-  fn progress(&self, text: &str) {
-    use std::io::Write;
-    print!("{text}");
-    let _ = io::stdout().flush();
-  }
-
   fn prompt_line(&self, prompt: &str) -> Result<String> {
     use std::io::Write;
     print!("{prompt}");
@@ -80,39 +64,6 @@ impl crate::core::onboarding::Onboarding for HeadlessOnboarding {
     let mut input = String::new();
     io::stdin().read_line(&mut input)?;
     Ok(input)
-  }
-
-  fn is_interactive(&self) -> bool {
-    use std::io::IsTerminal;
-    io::stdin().is_terminal() && io::stdout().is_terminal()
-  }
-
-  fn ask(
-    &self,
-    prompt: &crate::core::onboarding::OnboardingPrompt,
-  ) -> Result<crate::core::onboarding::OnboardingAnswer> {
-    use crate::core::onboarding::{confirm_answer, confirm_console_text, OnboardingPrompt};
-    // Both bootstrap prompts are UI-launch-only and headless builds bail out
-    // before boot there; keep a plain console fallback if this is reached.
-    let OnboardingPrompt::Confirm {
-      title,
-      body,
-      question,
-    } = prompt;
-    println!("{}", confirm_console_text(title, body, question));
-    let mut input = String::new();
-    io::stdin().read_line(&mut input)?;
-    Ok(confirm_answer(&input))
-  }
-
-  fn pick_sources(
-    &self,
-    _options: &[crate::core::source::Source],
-  ) -> Result<Option<Vec<crate::core::source::Source>>> {
-    // Only a UI launch runs the first-run picker, and headless builds return
-    // before boot in that case; fall through to the Spotify wizard if this is
-    // ever reached anyway.
-    Ok(None)
   }
 }
 
@@ -187,11 +138,6 @@ async fn run_cli_inner() -> Result<()> {
     return Ok(());
   }
 
-  // Handle self-update command (doesn't need Spotify auth)
-  if cli::handle_self_update_command(&matches).await? {
-    return Ok(());
-  }
-
   // A UI launch attaches to the player running in the background, or starts it: the UI then runs
   // on the player's own pseudo-terminal, so closing this terminal does not stop the music.
   #[cfg(all(feature = "tui", target_os = "linux"))]
@@ -204,14 +150,17 @@ async fn run_cli_inner() -> Result<()> {
     }
   }
 
-  let mut instance_lock = None;
+  // Held until the process exits.
   #[cfg(feature = "tui")]
-  if instance::takes_lock(matches.subcommand_name()) {
-    instance_lock = instance::acquire(matches.get_flag("replace"))?;
-    if instance_lock.is_some() {
+  let _instance_lock = if instance::takes_lock(matches.subcommand_name()) {
+    let lock = instance::acquire(matches.get_flag("replace"))?;
+    if lock.is_some() {
       crate::infra::audio::reap_stale_players();
     }
-  }
+    lock
+  } else {
+    None
+  };
 
   if let Err(e) = apply_legacy_state_file_migrations() {
     log::warn!("[state] failed to migrate legacy app data files: {e}");
@@ -291,7 +240,7 @@ async fn run_cli_inner() -> Result<()> {
   #[cfg(not(feature = "tui"))]
   let onboarding: Arc<dyn crate::core::onboarding::Onboarding> = Arc::new(HeadlessOnboarding);
 
-  let boot = bootstrap::boot(cli::boot_options(&matches), onboarding, &mut instance_lock).await?;
+  let boot = bootstrap::boot(cli::boot_options(&matches), onboarding).await?;
 
   // Work with the cli (not really async)
   if let Some(cmd) = matches.subcommand_name() {

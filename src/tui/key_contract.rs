@@ -194,6 +194,7 @@ fn search_capital_i_adds_the_track_to_the_inbox() {
   );
 }
 
+#[cfg(feature = "youtube")]
 #[test]
 fn search_v_asks_for_the_sample() {
   let dir = tempfile::tempdir().unwrap();
@@ -203,6 +204,7 @@ fn search_v_asks_for_the_sample() {
   assert_eq!(status(&app), app.strings().screens.player_sample_needs_mpv);
 }
 
+#[cfg(feature = "youtube")]
 #[test]
 fn search_o_opens_the_web_page() {
   let dir = tempfile::tempdir().unwrap();
@@ -573,6 +575,7 @@ fn queue_keys_reach_the_queue() {
 
 // ---- Player -------------------------------------------------------------------------------
 
+#[cfg(feature = "youtube")]
 #[test]
 fn player_preview_keys_reach_the_preview() {
   let dir = tempfile::tempdir().unwrap();

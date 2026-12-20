@@ -4,11 +4,6 @@
 use crate::core::app::App;
 use crate::core::app::{DiscoverPlaylist, DiscoverShelf, UserInfo};
 use crate::core::plugin_api::PlaylistInfo;
-#[cfg(any(
-  feature = "streaming",
-  all(feature = "local-files", feature = "internet-radio")
-))]
-use crate::core::plugin_api::TrackInfo;
 use chrono::Duration;
 use rspotify::model::{
   idtypes::{PlaylistId, UserId},
@@ -55,31 +50,6 @@ pub fn in_isolated_process(test_name: &str, config_home: &str) -> bool {
     String::from_utf8_lossy(&output.stderr)
   );
   false
-}
-
-/// A queue-slot [`TrackInfo`] with only its `uri` and `name` set.
-#[cfg(any(
-  feature = "streaming",
-  all(feature = "local-files", feature = "internet-radio")
-))]
-pub fn queued_track(uri: &str, name: &str) -> TrackInfo {
-  TrackInfo {
-    generated_name: None,
-    uri: Some(uri.to_string()),
-    name: name.to_string(),
-    artists: vec!["Artist".to_string()],
-    album: "Album".to_string(),
-    duration_ms: 180_000,
-    id: None,
-    album_id: None,
-    artist_refs: Vec::new(),
-    is_playable: true,
-    is_local: false,
-    track_number: 1,
-    explicit: false,
-    image_url: None,
-    release_date: None,
-  }
 }
 
 /// Domain [`UserInfo`] for tests. `display_name` mirrors `private_user`.
@@ -281,11 +251,9 @@ pub fn playing_with_art(id: &str, image_url: &str) -> rspotify::model::CurrentPl
 pub struct ScriptedOnboarding {
   answers: std::sync::Mutex<std::collections::VecDeque<String>>,
   pub shown: std::sync::Mutex<Vec<String>>,
-  pub asked: std::sync::Mutex<Vec<crate::core::onboarding::OnboardingPrompt>>,
   /// Prompts read through `prompt_masked`, in order.
-  #[cfg_attr(not(feature = "subsonic"), allow(dead_code))]
+  #[allow(dead_code)]
   pub masked_prompts: std::sync::Mutex<Vec<String>>,
-  interactive: bool,
 }
 
 impl ScriptedOnboarding {
@@ -293,18 +261,8 @@ impl ScriptedOnboarding {
     Self {
       answers: std::sync::Mutex::new(answers.iter().map(|answer| format!("{answer}\n")).collect()),
       shown: std::sync::Mutex::new(Vec::new()),
-      asked: std::sync::Mutex::new(Vec::new()),
       masked_prompts: std::sync::Mutex::new(Vec::new()),
-      interactive: true,
     }
-  }
-
-  /// A double for the non-interactive path (`is_interactive` reports false),
-  /// matching what a windowed or piped frontend would see.
-  pub fn non_interactive(answers: &[&str]) -> Self {
-    let mut onboarding = Self::with_answers(answers);
-    onboarding.interactive = false;
-    onboarding
   }
 
   pub fn saw(&self, text: &str) -> bool {
@@ -314,10 +272,6 @@ impl ScriptedOnboarding {
 
 impl crate::core::onboarding::Onboarding for ScriptedOnboarding {
   fn info(&self, text: &str) {
-    self.shown.lock().unwrap().push(text.to_string());
-  }
-
-  fn progress(&self, text: &str) {
     self.shown.lock().unwrap().push(text.to_string());
   }
 
@@ -334,43 +288,5 @@ impl crate::core::onboarding::Onboarding for ScriptedOnboarding {
       .unwrap()
       .pop_front()
       .ok_or_else(|| anyhow::anyhow!("script ran out of answers for prompt {prompt:?}"))
-  }
-
-  fn pick_sources(
-    &self,
-    _options: &[crate::core::source::Source],
-  ) -> anyhow::Result<Option<Vec<crate::core::source::Source>>> {
-    Ok(None)
-  }
-
-  fn is_interactive(&self) -> bool {
-    self.interactive
-  }
-
-  fn ask(
-    &self,
-    prompt: &crate::core::onboarding::OnboardingPrompt,
-  ) -> anyhow::Result<crate::core::onboarding::OnboardingAnswer> {
-    use crate::core::onboarding::{confirm_answer, OnboardingPrompt};
-    self.asked.lock().unwrap().push(prompt.clone());
-    // Record what the terminal impl would render, so `saw` can pin the text.
-    let OnboardingPrompt::Confirm {
-      title,
-      body,
-      question,
-    } = prompt;
-    {
-      let mut shown = self.shown.lock().unwrap();
-      shown.push(title.clone());
-      shown.push(body.clone());
-      shown.push(question.clone());
-    }
-    let answer = self
-      .answers
-      .lock()
-      .unwrap()
-      .pop_front()
-      .ok_or_else(|| anyhow::anyhow!("script ran out of answers for prompt {prompt:?}"))?;
-    Ok(confirm_answer(&answer))
   }
 }

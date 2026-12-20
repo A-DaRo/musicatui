@@ -1,16 +1,10 @@
 use super::requests::{is_not_found_error, is_transient_network_error};
 use super::{IoEvent, Network};
 use crate::core::app::PlaybackOwner;
-#[cfg(feature = "streaming")]
-use crate::core::app::{App, NativePlaybackOrigin, NativePlaybackRecoverySnapshot};
-#[cfg(feature = "streaming")]
-use crate::infra::player::{select_native, PlaybackBackend};
 use anyhow::anyhow;
 use chrono::TimeDelta;
 use log::{info, warn};
 use reqwest::Method;
-#[cfg(feature = "streaming")]
-use rspotify::model::device::DevicePayload;
 use rspotify::model::{
   context::CurrentUserQueue,
   enums::RepeatState,
@@ -19,14 +13,8 @@ use rspotify::model::{
 };
 use rspotify::prelude::*;
 use serde_json::{json, Value};
-#[cfg(feature = "streaming")]
-use std::time::Duration;
 use std::time::Instant;
 
-#[cfg(feature = "streaming")]
-use librespot_connect::{
-  LoadContextOptions, LoadRequest, LoadRequestOptions, Options as LoadOptions, PlayingTrack,
-};
 use std::sync::Arc;
 
 const MAX_API_PLAYBACK_URIS: usize = 100;
@@ -37,18 +25,6 @@ const MAX_API_PLAYBACK_URIS: usize = 100;
 /// of issue #395 (users were pressing Esc and finding playback untouched).
 const MAX_CONSECUTIVE_PLAYBACK_AUTH_FAILURES: u8 = 4;
 
-#[cfg(feature = "streaming")]
-const MAX_NATIVE_IDLE_RECOVERY_ATTEMPTS: u8 = 2;
-
-#[cfg(feature = "streaming")]
-const NATIVE_IDLE_RECOVERY_RETRY_INTERVAL: Duration = Duration::from_secs(5);
-
-/// What a replay carries: the request with its press time, credited rebuild
-/// time and retry budget. A placeholder in builds without streaming, where no
-/// replay exists but the trait must still name the type.
-#[cfg(feature = "streaming")]
-pub type StartPlaybackCarry = crate::core::app::StartPlaybackRequest;
-#[cfg(not(feature = "streaming"))]
 pub type StartPlaybackCarry = ();
 
 pub trait PlaybackNetwork {
@@ -62,8 +38,6 @@ pub trait PlaybackNetwork {
     offset: Option<usize>,
     carried: Option<StartPlaybackCarry>,
   );
-  #[cfg(feature = "streaming")]
-  async fn restore_native_playback(&mut self, generation: u64, yield_to_external_playback: bool);
   async fn pause_playback(&mut self);
   async fn next_track(&mut self);
   async fn previous_track(&mut self);
@@ -73,13 +47,6 @@ pub trait PlaybackNetwork {
   async fn repeat(&mut self, repeat_state: RepeatState);
   async fn change_volume(&mut self, volume: u8);
   async fn transfert_playback_to_device(&mut self, device_id: String, persist_device_id: bool);
-  #[cfg(feature = "streaming")]
-  async fn auto_select_streaming_device(
-    &mut self,
-    device_name: String,
-    persist_device_id: bool,
-    yield_to_external_playback: bool,
-  );
   async fn ensure_playback_continues(&mut self, previous_track_id: String);
   /// Resume a native-Spotify context suspended under the native queue, targeting
   /// the resume track via an offset URI. Falls back to playing just the track
@@ -182,279 +149,6 @@ fn spotify_item_identity(value: &str) -> &str {
   value.rsplit(':').next().unwrap_or(value)
 }
 
-#[cfg(feature = "streaming")]
-#[derive(Debug, PartialEq, Eq)]
-enum NativePlaybackRoute {
-  ContextApi { device_id: String },
-  NativeLoad,
-}
-
-#[cfg(feature = "streaming")]
-#[derive(Clone, Copy, Debug, Default)]
-struct NativeActivationContext {
-  player_connected: bool,
-  current_device_id_present: bool,
-  current_device_is_confirmed_native: bool,
-  current_device_name_matches_native: bool,
-  native_has_fresh_activity: bool,
-  saved_device_matches_native: bool,
-  saved_external_confirmed_available: bool,
-}
-
-#[cfg(feature = "streaming")]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum NativeDevicePreferenceUpdate {
-  Persist,
-  KeepExistingPreference,
-}
-
-#[cfg(feature = "streaming")]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-enum NativeIdleRecoveryPhase {
-  #[default]
-  Armed,
-  Idle {
-    attempts: u8,
-    last_attempt: Instant,
-  },
-}
-
-#[cfg(feature = "streaming")]
-#[derive(Debug, Default)]
-pub(super) struct NativeIdleRecoveryState {
-  player_instance: Option<usize>,
-  phase: NativeIdleRecoveryPhase,
-}
-
-#[cfg(feature = "streaming")]
-impl NativeIdleRecoveryState {
-  fn observe_player_instance(&mut self, player_instance: Option<usize>) {
-    if self.player_instance != player_instance {
-      self.player_instance = player_instance;
-      self.phase = NativeIdleRecoveryPhase::Armed;
-    }
-  }
-
-  fn should_attempt_idle_recovery(&mut self, now: Instant) -> bool {
-    match self.phase {
-      NativeIdleRecoveryPhase::Armed => {
-        self.phase = NativeIdleRecoveryPhase::Idle {
-          attempts: 1,
-          last_attempt: now,
-        };
-        true
-      }
-      NativeIdleRecoveryPhase::Idle {
-        attempts,
-        last_attempt,
-      } if attempts < MAX_NATIVE_IDLE_RECOVERY_ATTEMPTS
-        && now.duration_since(last_attempt) >= NATIVE_IDLE_RECOVERY_RETRY_INTERVAL =>
-      {
-        self.phase = NativeIdleRecoveryPhase::Idle {
-          attempts: attempts + 1,
-          last_attempt: now,
-        };
-        true
-      }
-      NativeIdleRecoveryPhase::Idle { .. } => false,
-    }
-  }
-
-  fn settle_current_episode(&mut self, now: Instant) {
-    self.phase = NativeIdleRecoveryPhase::Idle {
-      attempts: MAX_NATIVE_IDLE_RECOVERY_ATTEMPTS,
-      last_attempt: now,
-    };
-  }
-}
-
-#[cfg(feature = "streaming")]
-fn should_activate_native_for_playback(context: NativeActivationContext) -> bool {
-  if !context.player_connected {
-    return false;
-  }
-
-  let current_device_is_stale_native_name =
-    context.current_device_name_matches_native && !context.native_has_fresh_activity;
-  let current_device_is_usable_external = context.current_device_id_present
-    && !context.current_device_is_confirmed_native
-    && !current_device_is_stale_native_name;
-
-  if current_device_is_usable_external {
-    return false;
-  }
-
-  if context.saved_device_matches_native {
-    return true;
-  }
-
-  !context.saved_external_confirmed_available
-}
-
-#[cfg(feature = "streaming")]
-fn should_yield_native_recovery(
-  yield_to_external_playback: bool,
-  current_is_playing: bool,
-  current_device_id: Option<&str>,
-  native_device_id: &str,
-) -> bool {
-  yield_to_external_playback && current_is_playing && current_device_id != Some(native_device_id)
-}
-
-#[cfg(feature = "streaming")]
-fn clear_native_recovery_intent_for_external_playback(app: &mut App) {
-  app.is_streaming_active = false;
-  app.native_activation_pending = false;
-  app.last_device_activation = None;
-  app.clear_native_playback_recovery();
-  if app.queue_now_is_spotify() {
-    app.queue_now = None;
-    app.spotify_queue_guard_reloads = 0;
-  }
-}
-
-#[cfg(feature = "streaming")]
-fn native_device_preference_update(
-  saved_device_id: Option<&str>,
-  explicit_persist: bool,
-  saved_device_matches_native: bool,
-) -> NativeDevicePreferenceUpdate {
-  if explicit_persist || saved_device_id.is_none() || saved_device_matches_native {
-    NativeDevicePreferenceUpdate::Persist
-  } else {
-    NativeDevicePreferenceUpdate::KeepExistingPreference
-  }
-}
-
-#[cfg(feature = "streaming")]
-fn native_idle_device_preference_update(
-  saved_device_id: Option<&str>,
-  saved_device_matches_native: bool,
-) -> Option<NativeDevicePreferenceUpdate> {
-  let update = native_device_preference_update(saved_device_id, false, saved_device_matches_native);
-  (update != NativeDevicePreferenceUpdate::KeepExistingPreference).then_some(update)
-}
-
-#[cfg(feature = "streaming")]
-fn saved_device_matches_native_player(
-  saved_device_id: Option<&str>,
-  native_device_id: Option<&str>,
-  devices: Option<&DevicePayload>,
-  native_device_name: &str,
-) -> bool {
-  saved_device_id.is_some_and(|saved| {
-    native_device_id == Some(saved)
-      || devices.is_some_and(|payload| {
-        payload.devices.iter().any(|device| {
-          device.id.as_deref() == Some(saved)
-            && device.name.eq_ignore_ascii_case(native_device_name)
-        })
-      })
-  })
-}
-
-#[cfg(feature = "streaming")]
-fn persist_native_device_id_if_needed(
-  app: &mut App,
-  native_device_id: &str,
-  update: NativeDevicePreferenceUpdate,
-) {
-  if update == NativeDevicePreferenceUpdate::KeepExistingPreference {
-    return;
-  }
-
-  if app.saved_spotify_device_id().as_deref() == Some(native_device_id) {
-    return;
-  }
-
-  app.remember_spotify_device(native_device_id);
-}
-
-#[cfg(feature = "streaming")]
-#[derive(Debug, PartialEq, Eq)]
-enum IdlePollAction {
-  /// Another device took playback over: leave the app state alone (#693).
-  LeaveHandedOff,
-  Register,
-  Reclaim,
-}
-
-#[cfg(feature = "streaming")]
-fn idle_poll_action(
-  handed_off: bool,
-  recovery: &mut NativeIdleRecoveryState,
-  now: Instant,
-) -> IdlePollAction {
-  if handed_off {
-    IdlePollAction::LeaveHandedOff
-  } else if recovery.should_attempt_idle_recovery(now) {
-    IdlePollAction::Reclaim
-  } else {
-    IdlePollAction::Register
-  }
-}
-
-/// A paused external device keeps the resume, like Enter does (#693).
-#[cfg(feature = "streaming")]
-fn handoff_resume_may_pull_back(cached_device_id: Option<&str>, native_device_id: &str) -> bool {
-  cached_device_id.is_none_or(|id| id.is_empty() || id == native_device_id)
-}
-
-#[cfg(feature = "streaming")]
-fn reconcile_native_idle_device_if_preferred(
-  app: &mut App,
-  player: &crate::infra::player::StreamingPlayer,
-  recovery: &mut NativeIdleRecoveryState,
-) {
-  if !player.is_connected() || !app.native_should_drive() {
-    return;
-  }
-
-  let native_device_id = player.device_id();
-  let saved_device_id = app.saved_spotify_device_id();
-  let saved_device_matches_native = saved_device_matches_native_player(
-    saved_device_id.as_deref(),
-    Some(&native_device_id),
-    app.devices(),
-    player.device_name(),
-  );
-  let Some(native_preference_update) =
-    native_idle_device_preference_update(saved_device_id.as_deref(), saved_device_matches_native)
-  else {
-    return;
-  };
-
-  let now = Instant::now();
-  match idle_poll_action(app.native_handed_off(), recovery, now) {
-    IdlePollAction::LeaveHandedOff => {
-      log::debug!("idle playback poll: native device was handed off; not reclaiming playback");
-      return;
-    }
-    IdlePollAction::Reclaim => {
-      info!("idle playback poll: transferring playback to the native device");
-      let _ = player.transfer(None);
-      player.activate();
-      app.last_device_activation = Some(now);
-    }
-    IdlePollAction::Register => {}
-  }
-
-  app.mark_native_streaming_device_available(
-    native_device_id.clone(),
-    player.device_name().to_string(),
-    player.get_volume(),
-  );
-  persist_native_device_id_if_needed(app, &native_device_id, native_preference_update);
-}
-
-#[cfg(feature = "streaming")]
-fn spotify_payload_confirms_native_device(payload: &DevicePayload, native_device_id: &str) -> bool {
-  payload
-    .devices
-    .iter()
-    .any(|device| device.id.as_deref() == Some(native_device_id))
-}
-
 fn is_no_active_device_error(e: &anyhow::Error) -> bool {
   let text = e.to_string().to_ascii_lowercase();
   text.contains("no_active_device") || text.contains("no active device")
@@ -476,30 +170,10 @@ async fn decoded_source_owns_playback(network: &Network) -> bool {
 /// or a backend/activation still materializing (the `suppressed_*` handlers
 /// classify on the original error).
 async fn native_can_claim_player_command(network: &Network) -> bool {
-  #[cfg(feature = "streaming")]
-  {
-    let app = network.app.lock().await;
-    app
-      .streaming_player
-      .as_ref()
-      .is_some_and(|p| p.is_available())
-      || app.native_backend_pending
-      || app.native_activation_pending
-      // Soloist is the device: a retry on the saved device must never pick another one.
-      || app.soloist_engine_installed()
-  }
-  #[cfg(not(feature = "streaming"))]
   {
     let _ = network;
     false
   }
-}
-
-/// The Soloist link, when a Spotify command goes to Soloist over its WebSocket.
-#[cfg(feature = "soloist")]
-async fn soloist_target(network: &Network) -> Option<Arc<crate::infra::soloist::SoloistLink>> {
-  let app = network.app.lock().await;
-  app.soloist_link().filter(|_| app.soloist_is_target())
 }
 
 /// The saved device to retry a player command on, or `None` to surface the
@@ -565,70 +239,6 @@ async fn player_command_with_saved_device_retry(
   }
 }
 
-/// While a native backend is expected to materialize (recovery in flight, or
-/// the deferred startup init still running), a transport command that 404s
-/// with NO_ACTIVE_DEVICE is expected noise — surface a status message instead
-/// of routing to the full-screen Error. Returns true when the error was
-/// handled that way.
-#[cfg(feature = "streaming")]
-async fn suppressed_no_device_error_while_pending(network: &Network, e: &anyhow::Error) -> bool {
-  if !is_no_active_device_error(e) {
-    return false;
-  }
-  let mut app = network.app.lock().await;
-  if !app.native_backend_pending {
-    return false;
-  }
-  let strings = app.strings();
-  app.set_status_message(strings.status.infra.native_reconnecting, 5);
-  true
-}
-
-#[cfg(feature = "streaming")]
-fn is_restriction_violated_error(e: &anyhow::Error) -> bool {
-  let text = e.to_string().to_ascii_lowercase();
-  text.contains("403") && text.contains("restriction violated")
-}
-
-/// De-escalate a `403 Restriction violated` to a status message while the
-/// native session is still settling; a steady-state restriction stays fatal.
-#[cfg(feature = "streaming")]
-async fn suppressed_restriction_violation_while_pending(
-  network: &Network,
-  e: &anyhow::Error,
-) -> bool {
-  if !is_restriction_violated_error(e) {
-    return false;
-  }
-  {
-    let app = network.app.lock().await;
-    if !(app.native_backend_pending || app.native_activation_pending) {
-      return false;
-    }
-  }
-  network
-    .show_status_message(
-      network
-        .strings()
-        .await
-        .status
-        .infra
-        .native_settling
-        .to_string(),
-      5,
-    )
-    .await;
-  true
-}
-
-/// Transient native-session errors (`NO_ACTIVE_DEVICE` 404 or `Restriction
-/// violated` 403) a command can hit while the native backend is coming up.
-#[cfg(feature = "streaming")]
-async fn suppressed_transient_native_command_error(network: &Network, e: &anyhow::Error) -> bool {
-  suppressed_no_device_error_while_pending(network, e).await
-    || suppressed_restriction_violation_while_pending(network, e).await
-}
-
 fn api_confirms_native_info_is_current(
   native_name: &str,
   item: &PlayableItem,
@@ -641,458 +251,6 @@ fn api_confirms_native_info_is_current(
   playable_item_id(item)
     .as_deref()
     .is_some_and(|api_id| Some(api_id) == last_track_id)
-}
-
-#[cfg(feature = "streaming")]
-#[derive(Clone, Copy, Debug)]
-struct StaleApiItemContext {
-  native_info_present: bool,
-  api_item_present: bool,
-  api_confirms_native_info: bool,
-  native_track_id_present: bool,
-  api_item_matches_native_track: bool,
-  native_streaming_was_active: bool,
-  native_activation_pending: bool,
-  api_device_is_native: bool,
-}
-
-#[cfg(feature = "streaming")]
-fn stale_api_item_should_preserve_native_context(context: StaleApiItemContext) -> bool {
-  context.api_item_present
-    && !context.api_confirms_native_info
-    && (context.native_info_present
-      || (context.native_track_id_present && !context.api_item_matches_native_track))
-    && (context.native_streaming_was_active
-      || context.native_activation_pending
-      || context.api_device_is_native)
-}
-
-/// Get the currently active streaming player, if any.
-/// Note: This logic is duplicated in `main.rs` as `active_streaming_player()`.
-/// Both are identical; the difference is input type (Network vs. App Arc).
-/// A future refactor could consolidate to a shared location like `src/core/app.rs`.
-#[cfg(feature = "streaming")]
-async fn current_streaming_player(
-  network: &Network,
-) -> Option<Arc<crate::infra::player::StreamingPlayer>> {
-  let app = network.app.lock().await;
-  app.streaming_player.clone()
-}
-
-#[cfg(feature = "streaming")]
-async fn is_native_streaming_active_for_playback(network: &Network) -> bool {
-  let app = network.app.lock().await;
-  let streaming_player = app.streaming_player.clone();
-  let player_connected = streaming_player.as_ref().is_some_and(|p| p.is_available());
-
-  if !player_connected {
-    return false;
-  }
-
-  let native_device_name = streaming_player
-    .as_ref()
-    .map(|p| p.device_name().to_lowercase());
-
-  // If no context yet (e.g., at startup), use the app state flag which is
-  // set when the native streaming device is activated/selected.
-  let Some(ref ctx) = app.current_playback_context else {
-    return app.is_streaming_active;
-  };
-
-  // First, check if the current playback device matches the native streaming device ID
-  if let (Some(current_id), Some(native_id)) =
-    (ctx.device.id.as_ref(), app.native_device_id.as_ref())
-  {
-    if current_id == native_id {
-      return true;
-    }
-  }
-
-  // Fallback: strict name match (case-insensitive), but only while we have
-  // fresh native activity or a recent explicit activation. After a recovery,
-  // Spotify can keep returning the old "spotatui" device while the new native
-  // player is connected but stopped/not active.
-  if let Some(native_name) = native_device_name.as_ref() {
-    let current_device_name = ctx.device.name.to_lowercase();
-    if current_device_name == native_name.as_str() && app.has_fresh_native_activity() {
-      return true;
-    }
-  }
-
-  // The user explicitly selected the native device very recently; honor that
-  // intent even when the API context hasn't caught up yet (the brief pre-poll
-  // window). `is_streaming_active` is re-derived from real Spotify state on the
-  // next poll, so this cannot reintroduce the #254 device hijack. (#282)
-  if app.is_streaming_active
-    && app
-      .last_device_activation
-      .is_some_and(|instant| instant.elapsed() < Duration::from_secs(5))
-  {
-    return true;
-  }
-
-  // No match - not the active device
-  false
-}
-
-/// Resolve the transport backend for a *symmetric* playback operation
-/// (pause/next/previous/seek/shuffle/repeat/volume).
-///
-/// Native streaming is chosen only when it is the active device *and* a player
-/// handle is present; otherwise the operation falls through to the Spotify Web
-/// API. This wraps the existing selection logic without changing it: the two
-/// awaited lookups happen in the same order as the original inline
-/// `if is_native_streaming_active_for_playback(..).await { if let Some(player) =
-/// current_streaming_player(..).await { .. } }` guard, so behaviour is identical.
-#[cfg(feature = "streaming")]
-async fn symmetric_playback_backend(network: &Network) -> PlaybackBackend {
-  let is_native_active = is_native_streaming_active_for_playback(network).await;
-  // Only look up the player when native is active, mirroring the original
-  // short-circuit (`if is_native { if let Some(player) ... }`) so the Connect
-  // path does not take the app lock the inline code never acquired.
-  let player = if is_native_active {
-    current_streaming_player(network).await
-  } else {
-    None
-  };
-  if select_native(is_native_active, player.is_some()) {
-    // `select_native` guarantees `player` is `Some` here.
-    PlaybackBackend::Native(player.expect("player present when native selected"))
-  } else {
-    PlaybackBackend::Connect
-  }
-}
-
-/// Resolve the transport backend for `start_playback`.
-///
-/// Unlike the symmetric operations, native streaming is selected when it is
-/// already active *or* when the activation heuristics say it should be
-/// activated for this playback. The `||` short-circuit and "fetch the player
-/// only when native applies" ordering are preserved exactly; a true predicate
-/// with a missing player still falls through to the Web API.
-#[cfg(feature = "streaming")]
-async fn start_playback_backend(network: &Network) -> PlaybackBackend {
-  let is_native_active = is_native_streaming_active_for_playback(network).await
-    || should_activate_native_streaming_for_playback(network).await;
-  let player = if is_native_active {
-    current_streaming_player(network).await
-  } else {
-    None
-  };
-  if select_native(is_native_active, player.is_some()) {
-    PlaybackBackend::Native(player.expect("player present when native selected"))
-  } else {
-    PlaybackBackend::Connect
-  }
-}
-
-/// Resolve the transport backend for `transfert_playback_to_device`.
-///
-/// The native player is selected only when the *transfer target* `device_id`
-/// refers to the native streaming device, identified either by matching a
-/// cached device whose name equals the native device name, or by matching the
-/// recorded `native_device_id`. This mirrors the previous inline
-/// `is_native_transfer` computation exactly; an unrelated target falls through
-/// to the Web API transfer.
-#[cfg(feature = "streaming")]
-async fn transfer_playback_backend(network: &Network, device_id: &str) -> PlaybackBackend {
-  let player = current_streaming_player(network).await;
-  let is_native_transfer = if let Some(ref player) = player {
-    let native_name = player.device_name().to_lowercase();
-    let app = network.app.lock().await;
-    let matches_cached_device = app.devices().is_some_and(|payload| {
-      payload
-        .devices
-        .iter()
-        .any(|d| d.id.as_deref() == Some(device_id) && d.name.to_lowercase() == native_name)
-    });
-    matches_cached_device || app.native_device_id.as_deref() == Some(device_id)
-  } else {
-    false
-  };
-
-  if select_native(is_native_transfer, player.is_some()) {
-    PlaybackBackend::Native(player.expect("player present when native selected"))
-  } else {
-    PlaybackBackend::Connect
-  }
-}
-
-#[cfg(feature = "streaming")]
-async fn should_activate_native_streaming_for_playback(network: &Network) -> bool {
-  let app = network.app.lock().await;
-  let saved_device_id = app.saved_spotify_device_id();
-  let saved_device_id = saved_device_id.as_deref();
-  let Some(player) = app.streaming_player.as_ref() else {
-    return false;
-  };
-
-  if !player.is_available() {
-    return false;
-  }
-
-  let native_name = player.device_name();
-  let native_device_id = app.native_device_id.as_deref();
-  let current_device = app.current_playback_context.as_ref().map(|ctx| &ctx.device);
-  let current_device_id = current_device.and_then(|device| device.id.as_deref());
-  let current_device_name_matches_native =
-    current_device.is_some_and(|device| device.name.eq_ignore_ascii_case(native_name));
-  let native_has_fresh_activity = app.has_fresh_native_activity();
-
-  let saved_device_matches_native = saved_device_matches_native_player(
-    saved_device_id,
-    native_device_id,
-    app.devices(),
-    native_name,
-  );
-
-  let saved_external_confirmed_available = saved_device_id.is_some_and(|saved| {
-    app.devices().is_some_and(|payload| {
-      payload.devices.iter().any(|device| {
-        device.id.as_deref() == Some(saved) && !device.name.eq_ignore_ascii_case(native_name)
-      })
-    })
-  });
-
-  should_activate_native_for_playback(NativeActivationContext {
-    player_connected: true,
-    current_device_id_present: current_device_id.is_some(),
-    current_device_is_confirmed_native: native_device_id
-      .is_some_and(|id| current_device_id == Some(id)),
-    current_device_name_matches_native,
-    native_has_fresh_activity,
-    saved_device_matches_native,
-    saved_external_confirmed_available,
-  })
-}
-
-#[cfg(feature = "streaming")]
-async fn requested_native_playback_origin(
-  network: &Network,
-  context_id: &Option<PlayContextId<'static>>,
-  uris: &Option<Vec<PlayableId<'static>>>,
-) -> NativePlaybackOrigin {
-  if context_id.is_some() {
-    return NativePlaybackOrigin::Context;
-  }
-
-  if uris.is_some() {
-    return NativePlaybackOrigin::RawList;
-  }
-
-  let app = network.app.lock().await;
-  if let Some(origin) = app.native_playback_origin {
-    return origin;
-  }
-
-  if app
-    .current_playback_context
-    .as_ref()
-    .and_then(|ctx| ctx.context.as_ref())
-    .is_some()
-  {
-    NativePlaybackOrigin::Context
-  } else {
-    NativePlaybackOrigin::RawList
-  }
-}
-
-#[cfg(feature = "streaming")]
-async fn resolve_native_playback_route(
-  network: &Network,
-  context_id: &Option<PlayContextId<'static>>,
-) -> NativePlaybackRoute {
-  if context_id.is_none() {
-    return NativePlaybackRoute::NativeLoad;
-  }
-
-  let app = network.app.lock().await;
-  match app.native_device_id.clone() {
-    Some(device_id) => NativePlaybackRoute::ContextApi { device_id },
-    None => NativePlaybackRoute::NativeLoad,
-  }
-}
-
-/// Start a context on the native device through the Web API (`me/player/play`
-/// with `device_id`), mirroring shuffle state. The direct spirc load is the
-/// primary route (#386); this covers a load the player rejected outright and
-/// the watchdog-recovery replay of a load that was accepted but silently
-/// failed to resolve its context.
-#[cfg(feature = "streaming")]
-async fn start_native_context_via_api(
-  network: &mut Network,
-  device_id: String,
-  context: PlayContextId<'static>,
-  uris: Option<&[PlayableId<'static>]>,
-  offset: Option<usize>,
-  desired_shuffle_state: bool,
-  carried: Option<&crate::core::app::StartPlaybackRequest>,
-) {
-  // The API round trips can outlive the press's window; a replay must not
-  // re-park itself with a renewed deadline or a reset retry budget.
-  if let Some(request) = carried {
-    let mut app = network.app.lock().await;
-    if app.retire_expired_replay(request) {
-      return;
-    }
-  }
-  let body = api_playback_body(Some(&context), uris, offset);
-  match network
-    .spotify_api_request_json(
-      Method::PUT,
-      "me/player/play",
-      &[("device_id", device_id.clone())],
-      body,
-    )
-    .await
-  {
-    Ok(_) => {
-      // Playback started; a rejected shuffle toggle is non-fatal and must not
-      // be recorded as applied (native polling won't self-correct it).
-      let shuffle_applied = match network
-        .spotify_api_request_json(
-          Method::PUT,
-          "me/player/shuffle",
-          &[
-            ("state", desired_shuffle_state.to_string()),
-            ("device_id", device_id),
-          ],
-          None,
-        )
-        .await
-      {
-        Ok(_) => true,
-        Err(e) => {
-          warn!("native start succeeded but shuffle toggle was rejected: {e}");
-          network
-            .show_status_message(
-              network
-                .strings()
-                .await
-                .status
-                .infra
-                .shuffle_not_applied
-                .to_string(),
-              6,
-            )
-            .await;
-          false
-        }
-      };
-
-      let mut app = network.app.lock().await;
-      app.instant_since_last_current_playback_poll = Instant::now() - Duration::from_secs(6);
-      if let Some(ctx) = &mut app.current_playback_context {
-        ctx.is_playing = true;
-        if shuffle_applied {
-          ctx.shuffle_state = desired_shuffle_state;
-        }
-      }
-      if shuffle_applied {
-        app.runtime_state.shuffle_enabled = desired_shuffle_state;
-        app.schedule_state_save(crate::core::state::PersistedRuntimeState::shuffle_enabled(
-          desired_shuffle_state,
-        ));
-      }
-      // Keep the recovery chain alive: if the API accepted the start but the
-      // native device never emits a player event, the watchdog fires again and
-      // the bounded attempt counter eventually drops the request with a
-      // message instead of leaving it parked forever.
-      app.park_start_playback(
-        Some(context.uri()),
-        uris.map(|list| list.iter().map(|u| u.uri()).collect()),
-        offset,
-        carried,
-      );
-      app.native_load_watchdog = Some(Instant::now());
-      app.dispatch(IoEvent::GetCurrentPlayback);
-    }
-    Err(e) => {
-      if suppressed_restriction_violation_while_pending(network, &e).await {
-        return;
-      }
-      let mut app = network.app.lock().await;
-      // Both routes failed for this request; drop the parked copy so an
-      // unrelated later recovery can't replay it.
-      app.pending_start_playback = None;
-      {
-        let strings = app.strings();
-        app.handle_error_with_message(
-          anyhow!("Failed to start native playback: {}", e),
-          strings.status.infra.native_start_failed(&e.to_string()),
-        )
-      };
-    }
-  }
-}
-
-#[cfg(feature = "streaming")]
-fn native_load_request(
-  context_id: Option<PlayContextId<'static>>,
-  uris: Option<Vec<PlayableId<'static>>>,
-  offset: Option<usize>,
-) -> Option<LoadRequest> {
-  let mut options = LoadRequestOptions {
-    start_playing: true,
-    seek_to: 0,
-    context_options: None,
-    playing_track: None,
-  };
-
-  match (context_id, uris) {
-    (Some(context), Some(track_uris)) => {
-      if let Some(first_uri) = track_uris.first() {
-        options.playing_track = Some(PlayingTrack::Uri(first_uri.uri()));
-      } else if let Some(i) = offset.and_then(|i| u32::try_from(i).ok()) {
-        options.playing_track = Some(PlayingTrack::Index(i));
-      }
-      Some(LoadRequest::from_context_uri(context.uri(), options))
-    }
-    (Some(context), None) => {
-      if let Some(i) = offset.and_then(|i| u32::try_from(i).ok()) {
-        options.playing_track = Some(PlayingTrack::Index(i));
-      }
-      Some(LoadRequest::from_context_uri(context.uri(), options))
-    }
-    (None, Some(track_uris)) => {
-      if let Some(i) = offset.and_then(|i| u32::try_from(i).ok()) {
-        options.playing_track = Some(PlayingTrack::Index(i));
-      }
-      let uris = track_uris.into_iter().map(|u| u.uri()).collect::<Vec<_>>();
-      Some(LoadRequest::from_tracks(uris, options))
-    }
-    (None, None) => None,
-  }
-}
-
-#[cfg(feature = "streaming")]
-fn native_restore_load_request(snapshot: &NativePlaybackRecoverySnapshot) -> Option<LoadRequest> {
-  let mut options = LoadRequestOptions {
-    start_playing: snapshot.desired_playing,
-    seek_to: snapshot.restore_position_ms(),
-    context_options: Some(LoadContextOptions::Options(LoadOptions {
-      shuffle: snapshot.shuffle,
-      repeat: matches!(snapshot.repeat, RepeatState::Context | RepeatState::Track),
-      repeat_track: snapshot.repeat == RepeatState::Track,
-    })),
-    playing_track: snapshot
-      .expected_track_uri()
-      .map(|uri| PlayingTrack::Uri(uri.to_string())),
-  };
-
-  if options.playing_track.is_none() {
-    options.playing_track = snapshot
-      .offset
-      .and_then(|i| u32::try_from(i).ok())
-      .map(PlayingTrack::Index);
-  }
-
-  if let Some(context_uri) = snapshot.context_uri.clone() {
-    Some(LoadRequest::from_context_uri(context_uri, options))
-  } else {
-    let uris = snapshot.uris.clone()?;
-    (!uris.is_empty()).then(|| LoadRequest::from_tracks(uris, options))
-  }
 }
 
 /// Whether `get_current_playback`'s poll failure is a dropped connection that
@@ -1117,35 +275,6 @@ impl PlaybackNetwork for Network {
     // When using native streaming, the Spotify API returns stale server-side state
     // that doesn't reflect recent local changes (volume, shuffle, repeat, play/pause).
     // We need to preserve these local states and restore them after getting the API response.
-    #[cfg(feature = "streaming")]
-    let streaming_player = current_streaming_player(self).await;
-    #[cfg(feature = "streaming")]
-    self.native_idle_recovery.observe_player_instance(
-      streaming_player
-        .as_ref()
-        .filter(|player| player.is_available())
-        .map(|player| Arc::as_ptr(player) as usize),
-    );
-    #[cfg(feature = "streaming")]
-    // Check if native streaming is active by examining the pre-fetched player
-    // (avoids redundant lock call from is_native_streaming_active)
-    let local_state: Option<(Option<u8>, bool, rspotify::model::RepeatState, Option<bool>)> =
-      if streaming_player.as_ref().is_some_and(|p| p.is_available()) {
-        let app = self.app.lock().await;
-        if let Some(ref ctx) = app.current_playback_context {
-          let volume = streaming_player.as_ref().map(|p| p.get_volume());
-          Some((
-            volume,
-            ctx.shuffle_state,
-            ctx.repeat_state,
-            app.native_is_playing,
-          ))
-        } else {
-          None
-        }
-      } else {
-        None
-      };
 
     // Read the context's name before the typed parse: rspotify's Context has no name.
     let response = self
@@ -1177,39 +306,8 @@ impl PlaybackNetwork for Network {
         self.consecutive_playback_auth_failures = 0;
 
         // Detect whether the native spotatui streaming device is the active Spotify device.
-        #[cfg(feature = "streaming")]
-        let is_native_device = streaming_player.as_ref().is_some_and(|p| {
-          if let (Some(current_id), Some(native_id)) =
-            (c.device.id.as_ref(), app.native_device_id.as_ref())
-          {
-            return current_id == native_id;
-          }
 
-          let native_name = p.device_name().to_lowercase();
-          c.device.name.to_lowercase() == native_name && app.has_fresh_native_activity()
-        });
-
-        #[cfg(feature = "streaming")]
-        if is_native_device && app.native_device_id.is_none() {
-          if let Some(id) = c.device.id.clone() {
-            app.native_device_id = Some(id);
-          }
-        }
-
-        #[cfg(feature = "streaming")]
-        let native_streaming_was_active = app.is_streaming_active;
-        #[cfg(feature = "streaming")]
-        let native_activation_was_pending = app.native_activation_pending;
         let native_track_id_before_api = app.last_track_id.clone();
-        #[cfg(feature = "streaming")]
-        let native_track_id_present = native_track_id_before_api.is_some();
-        #[cfg(feature = "streaming")]
-        let api_item_matches_native_track = c
-          .item
-          .as_ref()
-          .and_then(playable_item_id)
-          .as_deref()
-          .is_some_and(|api_id| Some(api_id) == native_track_id_before_api.as_deref());
         let api_item_confirms_native_info = app
           .native_track_info
           .as_ref()
@@ -1221,19 +319,6 @@ impl PlaybackNetwork for Network {
               native_track_id_before_api.as_deref(),
             )
           });
-        #[cfg(feature = "streaming")]
-        let stale_api_item_for_native =
-          stale_api_item_should_preserve_native_context(StaleApiItemContext {
-            native_info_present: app.native_track_info.is_some(),
-            api_item_present: c.item.is_some(),
-            api_confirms_native_info: api_item_confirms_native_info,
-            native_track_id_present,
-            api_item_matches_native_track,
-            native_streaming_was_active,
-            native_activation_pending: native_activation_was_pending,
-            api_device_is_native: is_native_device,
-          });
-        #[cfg(not(feature = "streaming"))]
         let stale_api_item_for_native =
           app.native_track_info.is_some() && c.item.is_some() && !api_item_confirms_native_info;
 
@@ -1267,20 +352,6 @@ impl PlaybackNetwork for Network {
         }
 
         // Preserve local streaming states (API returns stale server-side state)
-        #[cfg(feature = "streaming")]
-        if is_native_device {
-          if let Some((volume, shuffle, repeat, native_is_playing)) = local_state {
-            if let Some(vol) = volume {
-              c.device.volume_percent = Some(vol.into());
-            }
-            c.shuffle_state = shuffle;
-            c.repeat_state = repeat;
-            // Preserve play/pause state from native player events when available.
-            if let Some(is_playing) = native_is_playing {
-              c.is_playing = is_playing;
-            }
-          }
-        }
 
         // Check if Spotify finally caught up to the user's volume change.
         // If the API now returns what the user asked for, we can clear pending_volume
@@ -1300,71 +371,25 @@ impl PlaybackNetwork for Network {
 
         // On first load with native streaming AND native device is active,
         // override API shuffle with saved preference.
-        #[cfg(feature = "streaming")]
-        if local_state.is_none() && is_native_device {
-          c.shuffle_state = app.runtime_state.shuffle_enabled;
-          // Proactively set native shuffle on first load to keep backend in sync
-          if let Some(ref player) = streaming_player {
-            let _ = player.set_shuffle(app.runtime_state.shuffle_enabled);
-          }
-        }
 
         // A parked backend plays nothing, whatever Spotify still reports for
         // its device.
-        #[cfg(feature = "streaming")]
-        if app.native_backend_parked()
-          && c.device.id.is_some()
-          && c.device.id == app.native_device_id
-        {
-          c.is_playing = false;
-        }
         if !stale_api_item_for_native {
           // Cover art (Spotify album/episode image) is fetched by the shared
           // track-change detector in `core/driver/`, from the snapshot's image URL.
           app.current_playback_context = Some(c);
           app.set_spotify_context_name(context_name);
           // Soloist's WebSocket is newer than the cluster the poll read.
-          #[cfg(feature = "soloist")]
-          app.overlay_soloist_snapshot(true);
         }
 
         // Update is_streaming_active based on whether the current device matches native streaming
-        #[cfg(feature = "streaming")]
-        {
-          if stale_api_item_for_native {
-            app.is_streaming_active = true;
-            app.native_activation_pending = false;
-          } else {
-            app.is_streaming_active = is_native_device;
-          }
-
-          if is_native_device {
-            app.native_activation_pending = false;
-            app.clear_native_handoff();
-          }
-        }
 
         // Keep native metadata authoritative while the native player is active.
         // Spotify's playback endpoint can lag behind librespot by several seconds
         // and report a different item; TrackChanged/Stopped events own this field.
-        #[cfg(feature = "streaming")]
-        if app.native_track_info.is_some()
-          && !stale_api_item_for_native
-          && (!is_native_device || api_item_confirms_native_info)
-        {
-          app.native_track_info = None;
-        }
       }
       Ok(None) => {
         app.clear_idle_spotify_playback();
-        #[cfg(feature = "streaming")]
-        if let Some(player) = streaming_player.as_ref() {
-          reconcile_native_idle_device_if_preferred(
-            &mut app,
-            player,
-            &mut self.native_idle_recovery,
-          );
-        }
         app.instant_since_last_current_playback_poll = Instant::now();
         // Idle is still a poll the API answered: the session is fine.
         self.consecutive_playback_auth_failures = 0;
@@ -1443,14 +468,6 @@ impl PlaybackNetwork for Network {
           app.current_playback_context = None;
           // The API answered, so the token is good.
           self.consecutive_playback_auth_failures = 0;
-          #[cfg(feature = "streaming")]
-          if let Some(player) = streaming_player.as_ref() {
-            reconcile_native_idle_device_if_preferred(
-              &mut app,
-              player,
-              &mut self.native_idle_recovery,
-            );
-          }
           app.instant_since_last_current_playback_poll = Instant::now();
           app.is_fetching_current_playback = false;
           return Ok(());
@@ -1493,18 +510,6 @@ impl PlaybackNetwork for Network {
 
     let result = match request {
       CoverArtRequest::Url(url) => fetch_and_decode(&url).await,
-      #[cfg(feature = "local-files")]
-      CoverArtRequest::LocalFile { path, .. } => {
-        // Tag read + image decode are blocking; keep them off the async runtime.
-        match tokio::task::spawn_blocking(move || {
-          crate::infra::local::extract_embedded_cover(&path)
-        })
-        .await
-        {
-          Ok(inner) => inner,
-          Err(join_err) => Err(anyhow!(join_err)),
-        }
-      }
     };
 
     // Dominant-color extraction for the adaptive theme: one pass over a 64x64
@@ -1541,21 +546,9 @@ impl PlaybackNetwork for Network {
     carried: Option<StartPlaybackCarry>,
   ) {
     // Only the streaming park reads the carried request.
-    #[cfg(not(feature = "streaming"))]
     let _ = carried;
     // A rate-limit window can hold a replay past its press's window; check
     // the age before any playback effect.
-    #[cfg(feature = "streaming")]
-    let carried = match carried {
-      Some(request) => {
-        let mut app = self.app.lock().await;
-        if app.retire_expired_replay(&request) {
-          return;
-        }
-        Some(request)
-      }
-      None => None,
-    };
     // An explicit Spotify start that reached this handler passed every source
     // router and the pump's prelude: Spotify takes the sink, so the decoded
     // claim ends here. A bare resume never releases it.
@@ -1566,46 +559,9 @@ impl PlaybackNetwork for Network {
     if decoded_source_owns_playback(self).await {
       return;
     }
-    #[cfg(feature = "soloist")]
-    let soloist = soloist_target(self).await;
     // A restored Soloist is paused and inactive: activate it, then play.
-    #[cfg(feature = "soloist")]
-    if let (Some(link), None, None, None) = (&soloist, &context_id, &uris, offset) {
-      use crate::infra::soloist::protocol::Command;
-      if !link.snapshot().is_active {
-        link.send(Command::Activate);
-      }
-      link.send(Command::Play);
-      return;
-    }
     // A handed-off device holds no track: a bare resume pulls the last playback
     // over first, Spirc ignores a transfer once activated (#693).
-    #[cfg(feature = "streaming")]
-    if context_id.is_none() && uris.is_none() {
-      if let Some(player) = current_streaming_player(self).await {
-        let pull_back = {
-          let app = self.app.lock().await;
-          // The handoff teardown cleared `native_device_id`; the player still knows its id.
-          handoff_resume_may_pull_back(app.cached_playback_device_id(), &player.device_id())
-            && app.native_handoff_resume_pending()
-        };
-        // An unsent transfer keeps the resume for the next press.
-        if pull_back && player.transfer_and_play() {
-          info!("resume after handoff: transferring the last playback here");
-          // No idle reclaim later; the poll marks the device active once the transfer lands.
-          self
-            .native_idle_recovery
-            .settle_current_episode(Instant::now());
-          let mut app = self.app.lock().await;
-          app.mark_native_handoff_resume_sent();
-          app.native_device_id = Some(player.device_id());
-          let strings = app.strings();
-          app.set_status_message(strings.status.infra.native_resuming, 4);
-          app.dispatch(IoEvent::GetCurrentPlayback);
-          return;
-        }
-      }
-    }
     let (uris, offset) = if context_id.is_none() {
       match uris {
         Some(track_uris) => {
@@ -1630,295 +586,12 @@ impl PlaybackNetwork for Network {
     // Any explicit new playback target invalidates the app-owned shuffle
     // session; the interception below re-creates one when it applies. A bare
     // resume (no context, no uris) keeps the session.
-    #[cfg(feature = "streaming")]
-    if context_id.is_some() || uris.is_some() {
-      self.app.lock().await.clear_native_shuffle_session();
-    }
 
     // Wait for a rebuilt backend when needed, parking the press under the same
     // lock as the check: cancellation cleanup must not land between them.
-    #[cfg(feature = "streaming")]
-    {
-      let mut app = self.app.lock().await;
-      let need_parking = app.park_start_if_recovery_needed(
-        context_id.is_some() || uris.is_some(),
-        context_id.as_ref().map(|c| c.uri()),
-        uris
-          .as_ref()
-          .map(|list| list.iter().map(|u| u.uri()).collect()),
-        offset,
-        carried.as_ref(),
-      );
-      if need_parking {
-        return;
-      }
-    }
-
-    #[cfg(feature = "streaming")]
-    if let PlaybackBackend::Native(player) = start_playback_backend(self).await {
-      let requested_origin = requested_native_playback_origin(self, &context_id, &uris).await;
-      let activation_time = Instant::now();
-      let native_device_id = player.device_id();
-      let (should_transfer, native_preference_update) = {
-        let app = self.app.lock().await;
-        let saved_device_matches_native = saved_device_matches_native_player(
-          app.saved_spotify_device_id().as_deref(),
-          Some(&native_device_id),
-          app.devices(),
-          player.device_name(),
-        );
-        let activation_pending = app.native_activation_pending;
-        let recent_activation = app
-          .last_device_activation
-          .is_some_and(|instant| instant.elapsed() < Duration::from_secs(5));
-        let should_transfer = if activation_pending {
-          !recent_activation
-        } else {
-          !app.is_streaming_active && !recent_activation
-        };
-
-        (
-          should_transfer,
-          native_device_preference_update(
-            app.saved_spotify_device_id().as_deref(),
-            false,
-            saved_device_matches_native,
-          ),
-        )
-      };
-
-      if should_transfer {
-        // A failed transfer on a zombie session used to vanish silently; the
-        // load watchdog below is the recovery net, but keep the evidence.
-        if let Err(e) = player.transfer(None) {
-          warn!("native transfer failed: {e}");
-        }
-      }
-
-      player.activate();
-      self
-        .native_idle_recovery
-        .settle_current_episode(activation_time);
-      {
-        let mut app = self.app.lock().await;
-        // Playing here ends the handoff; a later Space must not transfer again.
-        app.clear_native_handoff();
-        app.is_streaming_active = true;
-        app.last_device_activation = Some(activation_time);
-        app.native_activation_pending = false;
-        app.native_playback_origin = Some(requested_origin);
-        app.native_device_id = Some(native_device_id.clone());
-        persist_native_device_id_if_needed(&mut app, &native_device_id, native_preference_update);
-        if context_id.is_none() && uris.is_none() {
-          app.set_native_playback_intent(true);
-        } else {
-          let repeat = app
-            .current_playback_context
-            .as_ref()
-            .map_or(RepeatState::Off, |ctx| ctx.repeat_state);
-          app.record_native_playback_request(
-            context_id.as_ref().map(|context| context.uri()),
-            uris
-              .as_ref()
-              .map(|items| items.iter().map(|item| item.uri()).collect()),
-            offset,
-            true,
-            desired_shuffle_state,
-            repeat,
-          );
-        }
-      }
-      // Client-side shuffle: when shuffle is on and the target is a playlist,
-      // album, or Liked Songs, the app owns the play order (a pre-shuffled
-      // flat list loaded via `from_tracks`) instead of delegating shuffle to
-      // Spirc/Spotify — see `native_shuffle`.
-      if desired_shuffle_state
-        && self
-          .try_start_native_shuffled_playback(&player, &context_id, &uris, offset, carried.as_ref())
-          .await
-      {
-        return;
-      }
-
-      let native_route = resolve_native_playback_route(self, &context_id).await;
-
-      // For resume playback (no context, no uris)
-      if context_id.is_none() && uris.is_none() {
-        let can_resume_direct_native = {
-          let app = self.app.lock().await;
-          app.native_track_info.is_some() || app.last_track_id.is_some()
-        };
-
-        if can_resume_direct_native {
-          info!("starting native resume playback via direct player route");
-          player.play();
-          let mut app = self.app.lock().await;
-          if let Some(ctx) = &mut app.current_playback_context {
-            ctx.is_playing = true;
-          }
-        } else {
-          info!(
-            "starting native resume playback via Spotify API on device {}",
-            native_device_id
-          );
-          match self
-            .spotify_api_request_json(
-              Method::PUT,
-              "me/player/play",
-              &[("device_id", native_device_id.clone())],
-              None,
-            )
-            .await
-          {
-            Ok(_) => {
-              let mut app = self.app.lock().await;
-              app.native_device_id = Some(native_device_id);
-              if let Some(ctx) = &mut app.current_playback_context {
-                ctx.is_playing = true;
-              }
-              app.dispatch(IoEvent::GetCurrentPlayback);
-            }
-            Err(e) => {
-              let mut app = self.app.lock().await;
-              let strings = app.strings();
-              app.set_status_message(
-                strings
-                  .status
-                  .infra
-                  .native_nothing_to_resume(player.device_name()),
-                4,
-              );
-              info!("native resume via Spotify API failed: {}", e);
-            }
-          }
-        }
-        return;
-      }
-
-      // Keep the string form for the load watchdog: if the session turns out
-      // to be a zombie (load accepted, no player event follows), recovery
-      // replays this exact request.
-      let parked_context = context_id.as_ref().map(|c| c.uri());
-      let parked_uris = uris
-        .as_ref()
-        .map(|list| list.iter().map(|u| u.uri()).collect::<Vec<_>>());
-
-      // Native context starts take the direct spirc load first
-      // (`from_context_uri`): context resolution happens inside librespot's
-      // connect task, so a slow or degraded Spotify session cannot stall the
-      // serial IoEvent pump the way a `me/player/play` round trip can (one
-      // stalled call blocks every queued playback command for the full
-      // timeout-and-retry cycle, #386). The watchdog covers silent failures;
-      // the Web API context route remains as fallback for a load the player
-      // rejects outright.
-      let api_fallback = match (&native_route, &context_id) {
-        (NativePlaybackRoute::ContextApi { device_id }, Some(context)) => {
-          Some((device_id.clone(), context.clone()))
-        }
-        _ => None,
-      };
-
-      // A watchdog-recovery replay means a direct load of this same request
-      // was already accepted once and failed silently (the context never
-      // resolved); take the Web API context route this time instead of
-      // looping through the same silent failure until the request is dropped.
-      let retry_via_api = match carried.as_ref() {
-        Some(request) => {
-          request.recovery_attempts > 0
-            && request.same_target(parked_context.as_deref(), parked_uris.as_deref(), offset)
-        }
-        None => {
-          let app = self.app.lock().await;
-          app.pending_start_playback.as_ref().is_some_and(|pending| {
-            pending.recovery_attempts > 0
-              && pending.context_uri == parked_context
-              && pending.uris == parked_uris
-              && pending.offset == offset
-          })
-        }
-      };
-      if retry_via_api {
-        if let Some((device_id, context)) = api_fallback.clone() {
-          info!(
-            "recovery replay: starting native playback via Spotify context route on device {device_id}"
-          );
-          start_native_context_via_api(
-            self,
-            device_id,
-            context,
-            uris.as_deref(),
-            offset,
-            desired_shuffle_state,
-            carried.as_ref(),
-          )
-          .await;
-          return;
-        }
-      }
-
-      let Some(request) = native_load_request(context_id, uris.clone(), offset) else {
-        return;
-      };
-
-      info!("starting native playback via direct load route");
-      match player.load(request) {
-        Ok(()) => {
-          let _ = player.set_shuffle(desired_shuffle_state);
-          // Optimistic UI update; the watchdog corrects it if no player event
-          // ever confirms the load (zombie session).
-          let mut app = self.app.lock().await;
-          app.park_start_playback(parked_context, parked_uris, offset, carried.as_ref());
-          app.native_load_watchdog = Some(Instant::now());
-          if let Some(ctx) = &mut app.current_playback_context {
-            ctx.is_playing = true;
-            ctx.shuffle_state = desired_shuffle_state;
-          }
-          app.runtime_state.shuffle_enabled = desired_shuffle_state;
-          app.schedule_state_save(crate::core::state::PersistedRuntimeState::shuffle_enabled(
-            desired_shuffle_state,
-          ));
-        }
-        Err(load_err) => {
-          let Some((device_id, context)) = api_fallback else {
-            let mut app = self.app.lock().await;
-            {
-              let strings = app.strings();
-              app.handle_error_with_message(
-                anyhow!("Failed to start native playback: {}", load_err),
-                strings
-                  .status
-                  .infra
-                  .native_start_failed(&load_err.to_string()),
-              )
-            };
-            return;
-          };
-          info!(
-            "direct native load failed ({load_err}); falling back to Spotify context route on device {device_id}"
-          );
-          start_native_context_via_api(
-            self,
-            device_id,
-            context,
-            uris.as_deref(),
-            offset,
-            desired_shuffle_state,
-            carried.as_ref(),
-          )
-          .await;
-        }
-      }
-      return;
-    }
 
     let body = api_playback_body(context_id.as_ref(), uris.as_deref(), offset);
     // WS `play` takes no offset, so Soloist starts go over connect-state, aimed at its id.
-    #[cfg(feature = "soloist")]
-    let query: Vec<(&str, String)> = soloist
-      .iter()
-      .map(|link| ("device_id", link.device_id().to_string()))
-      .collect();
-    #[cfg(not(feature = "soloist"))]
     let query: Vec<(&str, String)> = Vec::new();
     let result =
       player_command_with_saved_device_retry(self, Method::PUT, "me/player/play", &query, body)
@@ -1969,265 +642,11 @@ impl PlaybackNetwork for Network {
         }
       }
       Err(e) => {
-        #[cfg(feature = "streaming")]
-        if is_no_active_device_error(&e) {
-          if let Some(player) = current_streaming_player(self).await {
-            if player.is_available() {
-              let requested_origin =
-                requested_native_playback_origin(self, &context_id, &uris).await;
-              let activation_time = Instant::now();
-              let native_device_id = player.device_id();
-              player.activate();
-              self
-                .native_idle_recovery
-                .settle_current_episode(activation_time);
-              {
-                let mut app = self.app.lock().await;
-                let saved_device_matches_native = saved_device_matches_native_player(
-                  app.saved_spotify_device_id().as_deref(),
-                  Some(&native_device_id),
-                  app.devices(),
-                  player.device_name(),
-                );
-                let native_preference_update = native_device_preference_update(
-                  app.saved_spotify_device_id().as_deref(),
-                  false,
-                  saved_device_matches_native,
-                );
-                app.is_streaming_active = true;
-                app.native_activation_pending = false;
-                app.native_playback_origin = Some(requested_origin);
-                app.native_device_id = Some(native_device_id.clone());
-                app.last_device_activation = Some(activation_time);
-                app.instant_since_last_current_playback_poll =
-                  activation_time - Duration::from_secs(6);
-                persist_native_device_id_if_needed(
-                  &mut app,
-                  &native_device_id,
-                  native_preference_update,
-                );
-              }
-
-              let parked_context = context_id.as_ref().map(|c| c.uri());
-              let parked_uris = uris
-                .as_ref()
-                .map(|list| list.iter().map(|u| u.uri()).collect::<Vec<_>>());
-              if let Some(request) = native_load_request(context_id, uris, offset) {
-                info!("default Spotify playback had no active device; falling back to native load");
-                if let Err(load_err) = player.load(request) {
-                  let mut app = self.app.lock().await;
-                  {
-                    let strings = app.strings();
-                    app.handle_error_with_message(
-                      anyhow!("Failed to start native playback: {}", load_err),
-                      strings
-                        .status
-                        .infra
-                        .native_start_failed(&load_err.to_string()),
-                    )
-                  };
-                } else {
-                  let _ = player.set_shuffle(desired_shuffle_state);
-                  let mut app = self.app.lock().await;
-                  let repeat = app
-                    .current_playback_context
-                    .as_ref()
-                    .map_or(RepeatState::Off, |ctx| ctx.repeat_state);
-                  app.record_native_playback_request(
-                    parked_context.clone(),
-                    parked_uris.clone(),
-                    offset,
-                    true,
-                    desired_shuffle_state,
-                    repeat,
-                  );
-                  // Same zombie-session net as the direct load route.
-                  app.park_start_playback(parked_context, parked_uris, offset, carried.as_ref());
-                  app.native_load_watchdog = Some(Instant::now());
-                  if let Some(ctx) = &mut app.current_playback_context {
-                    ctx.is_playing = true;
-                    ctx.shuffle_state = desired_shuffle_state;
-                  }
-                  app.runtime_state.shuffle_enabled = desired_shuffle_state;
-                  app.schedule_state_save(
-                    crate::core::state::PersistedRuntimeState::shuffle_enabled(
-                      desired_shuffle_state,
-                    ),
-                  );
-                }
-                return;
-              }
-
-              info!(
-                "default Spotify resume had no active device; retrying on native device {}",
-                native_device_id
-              );
-              match self
-                .spotify_api_request_json(
-                  Method::PUT,
-                  "me/player/play",
-                  &[("device_id", native_device_id.clone())],
-                  None,
-                )
-                .await
-              {
-                Ok(_) => {
-                  let mut app = self.app.lock().await;
-                  if let Some(ctx) = &mut app.current_playback_context {
-                    ctx.is_playing = true;
-                  }
-                  app.dispatch(IoEvent::GetCurrentPlayback);
-                }
-                Err(resume_err) => {
-                  let mut app = self.app.lock().await;
-                  let strings = app.strings();
-                  app.set_status_message(
-                    strings
-                      .status
-                      .infra
-                      .native_nothing_to_resume(player.device_name()),
-                    4,
-                  );
-                  info!("native resume fallback failed: {}", resume_err);
-                }
-              }
-              return;
-            }
-          }
-
-          // No usable backend right now, but one may materialize shortly
-          // (recovery in flight, or deferred startup init still running):
-          // park the request for replay instead of routing to the
-          // full-screen error, which is what made every press during the
-          // recovery window cost a paced round trip ending on Error.
-          let mut app = self.app.lock().await;
-          if app.native_backend_pending {
-            app.park_start_playback(
-              context_id.as_ref().map(|c| c.uri()),
-              uris
-                .as_ref()
-                .map(|list| list.iter().map(|u| u.uri()).collect()),
-              offset,
-              carried.as_ref(),
-            );
-            let strings = app.strings();
-            app.set_status_message(strings.status.infra.native_reconnect_resume, 6);
-            return;
-          }
-          drop(app);
-        }
-
         // De-escalate a native-settling restriction violation; don't park it
         // (no replay-owner guarantee). External plays succeed rather than 403.
-        #[cfg(feature = "streaming")]
-        if suppressed_restriction_violation_while_pending(self, &e).await {
-          return;
-        }
 
         let mut app = self.app.lock().await;
         super::report_request_error(&mut app, e);
-      }
-    }
-  }
-
-  #[cfg(feature = "streaming")]
-  async fn restore_native_playback(&mut self, generation: u64, yield_to_external_playback: bool) {
-    let (player, snapshot) = {
-      let mut app = self.app.lock().await;
-      if !app.native_context_should_drive() {
-        warn!("native restore {generation} skipped: another player owns the sink");
-        return;
-      }
-      if app.pending_start_playback.is_some() {
-        warn!("native restore {generation} skipped: a parked StartPlayback owns the replay");
-        return;
-      }
-      // A stale RestoreNativePlayback (e.g. queued before a handoff cleared
-      // the snapshot) must not escalate into a reselecting recovery (#437).
-      if app.native_playback_restore_generation() != Some(generation) {
-        warn!(
-          "native restore {generation} skipped: snapshot generation is now {:?}",
-          app.native_playback_restore_generation()
-        );
-        return;
-      }
-      // Rechecked on arrival: a poll may have landed since this was queued.
-      if yield_to_external_playback && app.spotify_playing_elsewhere() {
-        warn!(
-          "native restore {generation} skipped: another device started playing \
-           since the reacquire was queued"
-        );
-        let strings = app.strings();
-        app.set_status_message(strings.status.infra.spotify_playing_elsewhere, 8);
-        return;
-      }
-      let Some(player) = app
-        .streaming_player
-        .as_ref()
-        .filter(|player| player.is_connected())
-        .cloned()
-      else {
-        warn!("native restore {generation} skipped: no connected player; forcing recovery");
-        app.force_native_streaming_recovery(true);
-        return;
-      };
-      let Some(snapshot) = app.begin_native_playback_restore(generation) else {
-        warn!("native restore {generation} skipped: the snapshot moved on mid-restore");
-        return;
-      };
-      app.native_load_watchdog = Some(Instant::now());
-      let strings = app.strings();
-      app.set_status_message(strings.status.infra.native_connection_restored, 6);
-      (player, snapshot)
-    };
-
-    let Some(request) = native_restore_load_request(&snapshot) else {
-      warn!(
-        "native restore {generation} skipped: the snapshot carries no loadable context or uris"
-      );
-      let mut app = self.app.lock().await;
-      if app.native_playback_restore_generation() == Some(generation) {
-        app.native_restore_pending = None;
-        app.native_load_watchdog = None;
-        let strings = app.strings();
-        app.set_status_message(strings.status.infra.native_no_state, 8);
-      }
-      return;
-    };
-
-    info!(
-      "restoring native playback generation {} track {:?} position {} playing {}",
-      generation,
-      snapshot.expected_track_uri(),
-      snapshot.restore_position_ms(),
-      snapshot.desired_playing
-    );
-    player.activate();
-    if let Err(e) = player.load(request) {
-      warn!(
-        "failed to issue native playback restore generation {}: {}",
-        generation, e
-      );
-      let mut app = self.app.lock().await;
-      if app.native_playback_restore_generation() == Some(generation) {
-        app.native_restore_pending = None;
-        app.native_load_watchdog = None;
-        let strings = app.strings();
-        app.set_status_message(strings.status.infra.native_restore_retry, 8);
-        app.force_native_streaming_recovery(true);
-      }
-      return;
-    }
-
-    let mut app = self.app.lock().await;
-    if app.native_playback_restore_generation() == Some(generation) {
-      app.is_streaming_active = true;
-      app.native_is_playing = Some(snapshot.desired_playing);
-      app.song_progress_ms = snapshot.restore_position_ms() as u128;
-      if let Some(ctx) = &mut app.current_playback_context {
-        ctx.is_playing = snapshot.desired_playing;
-        ctx.shuffle_state = snapshot.shuffle;
-        ctx.repeat_state = snapshot.repeat;
       }
     }
   }
@@ -2236,37 +655,8 @@ impl PlaybackNetwork for Network {
     if decoded_source_owns_playback(self).await {
       return;
     }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = soloist_target(self).await {
-      self.app.lock().await.pending_start_playback = None;
-      link.pause();
-      return;
-    }
-    #[cfg(feature = "streaming")]
-    {
-      let mut app = self.app.lock().await;
-      app.pending_start_playback = None;
-      app.native_load_watchdog = None;
-      app.set_native_playback_intent(false);
-    }
     // A pause on the Connect route must not leave a deferred play armed (#693).
-    #[cfg(feature = "streaming")]
-    if let Some(player) = current_streaming_player(self).await {
-      player.cancel_play_after_transfer();
-    }
     // Check if using native streaming
-    #[cfg(feature = "streaming")]
-    if let PlaybackBackend::Native(player) = symmetric_playback_backend(self).await {
-      player.pause();
-      // Update UI state immediately
-      let mut app = self.app.lock().await;
-      app.set_native_playback_intent(false);
-      app.native_is_playing = Some(false);
-      if let Some(ctx) = &mut app.current_playback_context {
-        ctx.is_playing = false;
-      }
-      return;
-    }
 
     match player_command_with_saved_device_retry(self, Method::PUT, "me/player/pause", &[], None)
       .await
@@ -2278,10 +668,6 @@ impl PlaybackNetwork for Network {
         }
       }
       Err(e) => {
-        #[cfg(feature = "streaming")]
-        if suppressed_transient_native_command_error(self, &e).await {
-          return;
-        }
         // With no active device nothing plays anywhere, so the pause already holds.
         if is_no_active_device_error(&e) {
           info!("pause: no active device, nothing to pause");
@@ -2297,30 +683,10 @@ impl PlaybackNetwork for Network {
     if decoded_source_owns_playback(self).await {
       return;
     }
-    #[cfg(feature = "streaming")]
-    {
-      let mut app = self.app.lock().await;
-      app.pending_start_playback = None;
-      app.native_load_watchdog = None;
-    }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = soloist_target(self).await {
-      link.send(crate::infra::soloist::protocol::Command::SkipNext);
-      return;
-    }
-    #[cfg(feature = "streaming")]
-    if let PlaybackBackend::Native(player) = symmetric_playback_backend(self).await {
-      player.next();
-      return;
-    }
 
     if let Err(e) =
       player_command_with_saved_device_retry(self, Method::POST, "me/player/next", &[], None).await
     {
-      #[cfg(feature = "streaming")]
-      if suppressed_transient_native_command_error(self, &e).await {
-        return;
-      }
       let mut app = self.app.lock().await;
       super::report_request_error(&mut app, anyhow!(e));
     }
@@ -2330,31 +696,11 @@ impl PlaybackNetwork for Network {
     if decoded_source_owns_playback(self).await {
       return;
     }
-    #[cfg(feature = "streaming")]
-    {
-      let mut app = self.app.lock().await;
-      app.pending_start_playback = None;
-      app.native_load_watchdog = None;
-    }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = soloist_target(self).await {
-      link.send(crate::infra::soloist::protocol::Command::SkipPrev);
-      return;
-    }
-    #[cfg(feature = "streaming")]
-    if let PlaybackBackend::Native(player) = symmetric_playback_backend(self).await {
-      player.prev();
-      return;
-    }
 
     if let Err(e) =
       player_command_with_saved_device_retry(self, Method::POST, "me/player/previous", &[], None)
         .await
     {
-      #[cfg(feature = "streaming")]
-      if suppressed_transient_native_command_error(self, &e).await {
-        return;
-      }
       let mut app = self.app.lock().await;
       super::report_request_error(&mut app, anyhow!(e));
     }
@@ -2362,45 +708,6 @@ impl PlaybackNetwork for Network {
 
   async fn force_previous_track(&mut self) {
     if decoded_source_owns_playback(self).await {
-      return;
-    }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = soloist_target(self).await {
-      use crate::infra::soloist::protocol::Command;
-      link.send(Command::SkipPrev);
-      // The second skip_prev moves back once the position reset to 0, off the pump.
-      let app = Arc::clone(&self.app);
-      tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        let app = app.lock().await;
-        if app.soloist_is_target() && app.is_current_soloist(&link) {
-          link.send(Command::SkipPrev);
-        }
-      });
-      return;
-    }
-    #[cfg(feature = "streaming")]
-    if let PlaybackBackend::Native(player) = symmetric_playback_backend(self).await {
-      player.prev();
-      // The second prev (which actually skips back once the position has reset
-      // to 0) runs on a detached task so the intentional 500ms gap doesn't
-      // block every other IoEvent on the serial pump. It re-checks that the
-      // same librespot still owns the sink after the gap.
-      let app = Arc::clone(&self.app);
-      tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        let still_owns = {
-          let app = app.lock().await;
-          app.playback_owner() == PlaybackOwner::NativeSpotify
-            && app
-              .streaming_player
-              .as_ref()
-              .is_some_and(|current| Arc::ptr_eq(current, &player))
-        };
-        if still_owns {
-          player.prev();
-        }
-      });
       return;
     }
 
@@ -2411,10 +718,6 @@ impl PlaybackNetwork for Network {
       player_command_with_saved_device_retry(self, Method::POST, "me/player/previous", &[], None)
         .await
     {
-      #[cfg(feature = "streaming")]
-      if suppressed_transient_native_command_error(self, &e).await {
-        return;
-      }
       let mut app = self.app.lock().await;
       super::report_request_error(&mut app, anyhow!(e));
       return;
@@ -2442,19 +745,6 @@ impl PlaybackNetwork for Network {
     if decoded_source_owns_playback(self).await {
       return;
     }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = soloist_target(self).await {
-      link.send(crate::infra::soloist::protocol::Command::Seek(
-        position_ms.into(),
-      ));
-      return;
-    }
-    #[cfg(feature = "streaming")]
-    if let PlaybackBackend::Native(player) = symmetric_playback_backend(self).await {
-      player.seek(position_ms);
-      self.app.lock().await.record_native_seek(position_ms);
-      return;
-    }
 
     if let Err(e) = player_command_with_saved_device_retry(
       self,
@@ -2465,10 +755,6 @@ impl PlaybackNetwork for Network {
     )
     .await
     {
-      #[cfg(feature = "streaming")]
-      if suppressed_transient_native_command_error(self, &e).await {
-        return;
-      }
       let mut app = self.app.lock().await;
       super::report_request_error(&mut app, anyhow!(e));
     }
@@ -2476,32 +762,6 @@ impl PlaybackNetwork for Network {
 
   async fn shuffle(&mut self, shuffle_state: bool) {
     if decoded_source_owns_playback(self).await {
-      return;
-    }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = soloist_target(self).await {
-      link.send(crate::infra::soloist::protocol::Command::SetShuffle(
-        shuffle_state,
-      ));
-      let mut app = self.app.lock().await;
-      app.runtime_state.shuffle_enabled = shuffle_state;
-      app.schedule_state_save(crate::core::state::PersistedRuntimeState::shuffle_enabled(
-        shuffle_state,
-      ));
-      return;
-    }
-    #[cfg(feature = "streaming")]
-    if let PlaybackBackend::Native(player) = symmetric_playback_backend(self).await {
-      let _ = player.set_shuffle(shuffle_state);
-      let mut app = self.app.lock().await;
-      app.set_native_recovery_shuffle(shuffle_state);
-      if let Some(ctx) = &mut app.current_playback_context {
-        ctx.shuffle_state = shuffle_state;
-      }
-      app.runtime_state.shuffle_enabled = shuffle_state;
-      app.schedule_state_save(crate::core::state::PersistedRuntimeState::shuffle_enabled(
-        shuffle_state,
-      ));
       return;
     }
 
@@ -2525,10 +785,6 @@ impl PlaybackNetwork for Network {
         ));
       }
       Err(e) => {
-        #[cfg(feature = "streaming")]
-        if suppressed_transient_native_command_error(self, &e).await {
-          return;
-        }
         let mut app = self.app.lock().await;
         super::report_request_error(&mut app, anyhow!(e));
       }
@@ -2537,23 +793,6 @@ impl PlaybackNetwork for Network {
 
   async fn repeat(&mut self, repeat_state: RepeatState) {
     if decoded_source_owns_playback(self).await {
-      return;
-    }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = soloist_target(self).await {
-      for command in crate::infra::soloist::protocol::repeat_commands(repeat_state) {
-        link.send(command);
-      }
-      return;
-    }
-    #[cfg(feature = "streaming")]
-    if let PlaybackBackend::Native(player) = symmetric_playback_backend(self).await {
-      let _ = player.set_repeat_mode(repeat_state);
-      let mut app = self.app.lock().await;
-      app.set_native_recovery_repeat(repeat_state);
-      if let Some(ctx) = &mut app.current_playback_context {
-        ctx.repeat_state = repeat_state;
-      }
       return;
     }
 
@@ -2574,10 +813,6 @@ impl PlaybackNetwork for Network {
         }
       }
       Err(e) => {
-        #[cfg(feature = "streaming")]
-        if suppressed_transient_native_command_error(self, &e).await {
-          return;
-        }
         let mut app = self.app.lock().await;
         super::report_request_error(&mut app, anyhow!(e));
       }
@@ -2595,30 +830,6 @@ impl PlaybackNetwork for Network {
   /// the API last reported.
   async fn change_volume(&mut self, volume: u8) {
     if decoded_source_owns_playback(self).await {
-      return;
-    }
-    #[cfg(feature = "soloist")]
-    if let Some(link) = soloist_target(self).await {
-      link.set_volume(volume.min(100));
-      let mut app = self.app.lock().await;
-      app.is_volume_change_in_flight = false;
-      app.last_dispatched_volume = Some(volume);
-      return;
-    }
-    #[cfg(feature = "streaming")]
-    if let PlaybackBackend::Native(player) = symmetric_playback_backend(self).await {
-      player.set_volume(volume);
-      let mut app = self.app.lock().await;
-      if let Some(ctx) = &mut app.current_playback_context {
-        ctx.device.volume_percent = Some(volume.into());
-      }
-      app.runtime_state.volume_percent = volume.min(100);
-      app.schedule_state_save(crate::core::state::PersistedRuntimeState::volume_percent(
-        volume.min(100),
-      ));
-      app.is_volume_change_in_flight = false;
-      app.last_dispatched_volume = Some(volume);
-      // Keep pending_volume set — cleared when API confirms the value matches
       return;
     }
 
@@ -2646,10 +857,6 @@ impl PlaybackNetwork for Network {
       }
       Err(e) => {
         self.app.lock().await.cancel_volume_change();
-        #[cfg(feature = "streaming")]
-        if suppressed_transient_native_command_error(self, &e).await {
-          return;
-        }
         let mut app = self.app.lock().await;
         super::report_request_error(&mut app, anyhow!(e));
       }
@@ -2675,64 +882,8 @@ impl PlaybackNetwork for Network {
       return;
     }
     // Enter on the parked spotatui row is the explicit rebuild.
-    #[cfg(feature = "streaming")]
-    {
-      let mut app = self.app.lock().await;
-      if app.native_device_id.as_deref() == Some(device_id.as_str())
-        && app.reacquire_parked_device()
-      {
-        if persist_device_id {
-          persist_native_device_id_if_needed(
-            &mut app,
-            &device_id,
-            NativeDevicePreferenceUpdate::Persist,
-          );
-        }
-        return;
-      }
-    }
-    #[cfg(feature = "streaming")]
-    let backend = transfer_playback_backend(self, &device_id).await;
     // A device change moves playback off the session's `from_tracks` load;
     // the app-owned shuffle order no longer describes what plays.
-    #[cfg(feature = "streaming")]
-    self.app.lock().await.clear_native_shuffle_session();
-    #[cfg(feature = "streaming")]
-    if let PlaybackBackend::Native(player) = backend {
-      let activation_time = Instant::now();
-      let native_device_id = player.device_id();
-      let _ = player.transfer(None);
-      player.activate();
-      self
-        .native_idle_recovery
-        .settle_current_episode(activation_time);
-      let mut app = self.app.lock().await;
-      let saved_device_matches_native = saved_device_matches_native_player(
-        app.saved_spotify_device_id().as_deref(),
-        Some(&native_device_id),
-        app.devices(),
-        player.device_name(),
-      );
-      let native_preference_update = native_device_preference_update(
-        app.saved_spotify_device_id().as_deref(),
-        persist_device_id,
-        saved_device_matches_native,
-      );
-      app.is_streaming_active = true;
-      app.native_activation_pending = true;
-      app.clear_native_handoff();
-      app.native_playback_origin = None;
-      app.native_device_id = Some(native_device_id.clone());
-      // Drop the stale previous-device context so playback routing follows the
-      // native intent (is_streaming_active) until the next poll repopulates it
-      // — mirrors the non-native transfer branch below. Without this, the first
-      // play can leak to the official Spotify client / 404 (#282).
-      app.current_playback_context = None;
-      app.last_device_activation = Some(activation_time);
-      app.instant_since_last_current_playback_poll = activation_time - Duration::from_secs(6);
-      persist_native_device_id_if_needed(&mut app, &native_device_id, native_preference_update);
-      return;
-    }
 
     if let Err(e) = self
       .spotify_api_request_json(
@@ -2755,131 +906,6 @@ impl PlaybackNetwork for Network {
       }
       app.current_playback_context = None;
       app.poll_playback_soon();
-
-      #[cfg(feature = "streaming")]
-      {
-        // If transferring away from native, update flag
-        app.is_streaming_active = false;
-        app.native_playback_origin = None;
-        app.clear_native_playback_recovery();
-      }
-    }
-  }
-
-  #[cfg(feature = "streaming")]
-  async fn auto_select_streaming_device(
-    &mut self,
-    device_name: String,
-    persist_device_id: bool,
-    yield_to_external_playback: bool,
-  ) {
-    if let Some(player) = current_streaming_player(self).await {
-      let activation_time = Instant::now();
-      let native_device_id = player.device_id();
-      let (should_transfer, external_playback_active, native_preference_update) = {
-        let app = self.app.lock().await;
-        let saved_device_matches_native = saved_device_matches_native_player(
-          app.saved_spotify_device_id().as_deref(),
-          Some(&native_device_id),
-          app.devices(),
-          player.device_name(),
-        );
-        let recent_activation = app
-          .last_device_activation
-          .is_some_and(|instant| instant.elapsed() < Duration::from_secs(5));
-        // Recovery re-registration only (startup passes false): if the
-        // refreshed context shows another device actively playing, register
-        // idle instead of transferring playback off it.
-        let external_playback_active = app.current_playback_context.as_ref().is_some_and(|ctx| {
-          should_yield_native_recovery(
-            yield_to_external_playback,
-            ctx.is_playing,
-            ctx.device.id.as_deref(),
-            &native_device_id,
-          )
-        });
-        (
-          !app.native_activation_pending
-            && !app.is_streaming_active
-            && !recent_activation
-            && !external_playback_active,
-          external_playback_active,
-          native_device_preference_update(
-            app.saved_spotify_device_id().as_deref(),
-            persist_device_id,
-            saved_device_matches_native,
-          ),
-        )
-      };
-
-      {
-        let mut app = self.app.lock().await;
-        if external_playback_active {
-          clear_native_recovery_intent_for_external_playback(&mut app);
-          let strings = app.strings();
-          app.set_status_message(strings.status.infra.spotify_playing_elsewhere, 8);
-        } else {
-          app.is_streaming_active = true;
-          app.native_activation_pending = true;
-          app.last_device_activation = Some(activation_time);
-          app.instant_since_last_current_playback_poll = activation_time - Duration::from_secs(6);
-        }
-      }
-
-      if !external_playback_active {
-        if should_transfer {
-          let _ = player.transfer(None);
-        }
-        player.activate();
-      }
-      self
-        .native_idle_recovery
-        .settle_current_episode(activation_time);
-
-      {
-        let mut app = self.app.lock().await;
-        app.is_streaming_active = !external_playback_active;
-        app.native_activation_pending = false;
-        app.native_device_id = Some(native_device_id.clone());
-        if external_playback_active {
-          app.last_device_activation = None;
-        } else {
-          app.last_device_activation = Some(activation_time);
-          app.instant_since_last_current_playback_poll = activation_time - Duration::from_secs(6);
-        }
-        persist_native_device_id_if_needed(&mut app, &native_device_id, native_preference_update);
-      }
-
-      for _ in 0..2 {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-
-        match self
-          .spotify_get_typed::<DevicePayload>("me/player/devices", &[])
-          .await
-        {
-          Ok(payload) => {
-            let native_confirmed =
-              spotify_payload_confirms_native_device(&payload, &native_device_id);
-            let name_seen = payload
-              .devices
-              .iter()
-              .any(|device| device.name.eq_ignore_ascii_case(&device_name));
-
-            if native_confirmed || name_seen {
-              let mut app = self.app.lock().await;
-              app.set_devices(payload);
-              app
-                .plugin_data_generations
-                .bump(crate::core::app::PluginDataKind::Devices);
-            }
-
-            if native_confirmed {
-              return;
-            }
-          }
-          Err(_) => continue,
-        }
-      }
     }
   }
 
@@ -2887,43 +913,6 @@ impl PlaybackNetwork for Network {
     if !self.app.lock().await.native_context_should_drive() {
       info!("continuation for {previous_track_id}: skipped, another player owns the sink");
       return;
-    }
-    #[cfg(feature = "streaming")]
-    let native_active = is_native_streaming_active_for_playback(self).await;
-    #[cfg(feature = "streaming")]
-    info!("continuation for {previous_track_id}: handling, native_active={native_active}");
-    #[cfg(feature = "streaming")]
-    if native_active {
-      let (transition_advanced, raw_next, raw_list_exhausted) = {
-        let app = self.app.lock().await;
-        (
-          app.native_transition_has_advanced(&previous_track_id),
-          app.native_raw_list_next_request(&previous_track_id),
-          app.native_raw_list_playback_exhausted(&previous_track_id),
-        )
-      };
-      if transition_advanced {
-        info!("continuation for {previous_track_id}: playback already advanced");
-        return;
-      }
-      if let Some(next) = raw_next {
-        info!("continuation for {previous_track_id}: starting next raw-list track");
-        let uris = next
-          .uris
-          .map(|items| crate::infra::network::ids::playable_ids(&items));
-        self.start_playback(None, uris, next.offset, None).await;
-        return;
-      }
-      if raw_list_exhausted {
-        // A raw URI list with repeat off has no track after the one that just
-        // ended, so stopping is the correct outcome. Record stopped intent so
-        // the progress watchdog does not read the silence as a stall and
-        // rebuild the backend, and so a later recovery cannot replay the
-        // final track.
-        info!("continuation for {previous_track_id}: raw uri list exhausted; staying stopped");
-        self.app.lock().await.set_native_playback_intent(false);
-        return;
-      }
     }
 
     // Check if we are paused/stopped
@@ -2950,28 +939,6 @@ impl PlaybackNetwork for Network {
           log::info!(
             "continuation for {previous_track_id}: still on finished track, skipping ahead"
           );
-          #[cfg(feature = "streaming")]
-          if native_active {
-            let native_device_id = self.app.lock().await.native_device_id.clone();
-            let Some(native_device_id) = native_device_id else {
-              let mut app = self.app.lock().await;
-              app.force_native_streaming_recovery(true);
-              return;
-            };
-            if let Err(e) = self
-              .spotify_api_request_json(
-                Method::POST,
-                "me/player/next",
-                &[("device_id", native_device_id)],
-                None,
-              )
-              .await
-            {
-              warn!("failed to advance stalled native playback via Web API: {e}");
-              self.app.lock().await.force_native_streaming_recovery(true);
-            }
-            return;
-          }
 
           self.next_track().await;
         } else if current_id.is_some() {
@@ -3051,10 +1018,6 @@ impl PlaybackNetwork for Network {
         app.request_up_next();
       }
       Err(e) => {
-        #[cfg(feature = "streaming")]
-        if suppressed_transient_native_command_error(self, &e).await {
-          return;
-        }
         let mut app = self.app.lock().await;
         super::report_request_error(&mut app, anyhow!(e));
       }
@@ -3104,8 +1067,6 @@ mod tests {
   use rspotify::model::{
     artist::SimplifiedArtist, idtypes::TrackId, track::FullTrack, SimplifiedAlbum,
   };
-  #[cfg(feature = "streaming")]
-  use rspotify::model::{device::Device, DeviceType};
   use rspotify::prelude::Id;
   use std::collections::HashMap;
 
@@ -3335,261 +1296,6 @@ mod tests {
     .expect("pause test timed out");
   }
 
-  #[cfg(feature = "streaming")]
-  async fn no_active_device_server<const N: usize>(
-    commands: [&'static str; N],
-  ) -> (String, tokio::task::JoinHandle<()>) {
-    use crate::infra::network::metadata::tests::read_http_request;
-    use tokio::io::AsyncWriteExt;
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base_url = format!("http://{}/v1/", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move {
-      let body = r#"{"error":{"status":404,"reason":"NO_ACTIVE_DEVICE"}}"#;
-      let response = format!(
-        "HTTP/1.1 404 Not Found\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        body.len()
-      );
-      for command in commands {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let request = read_http_request(&mut stream).await;
-        assert!(
-          request.starts_with(&format!("PUT /v1/me/player/{command} ")),
-          "{request}"
-        );
-        stream.write_all(response.as_bytes()).await.unwrap();
-      }
-    });
-    (base_url, server)
-  }
-
-  /// Answers `200` for each `me/player/*` command, so the Web API context
-  /// route reaches its success arm.
-  #[cfg(feature = "streaming")]
-  async fn ok_server<const N: usize>(
-    commands: [&'static str; N],
-  ) -> (String, tokio::task::JoinHandle<()>) {
-    use crate::infra::network::metadata::tests::read_http_request;
-    use tokio::io::AsyncWriteExt;
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base_url = format!("http://{}/v1/", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move {
-      let body = "{}";
-      let response = format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        body.len()
-      );
-      for command in commands {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let request = read_http_request(&mut stream).await;
-        assert!(
-          request.starts_with(&format!("PUT /v1/me/player/{command}?")),
-          "{request}"
-        );
-        stream.write_all(response.as_bytes()).await.unwrap();
-      }
-    });
-    (base_url, server)
-  }
-
-  #[cfg(feature = "streaming")]
-  #[tokio::test]
-  async fn a_bare_resume_keeps_the_playlist_parked_by_no_active_device() {
-    use crate::core::user_config::UserConfig;
-    use crate::infra::network::metadata::tests::fake_spotify_login;
-    use tokio::sync::Mutex;
-
-    const PLAYLIST: &str = "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M";
-    tokio::time::timeout(Duration::from_secs(30), async {
-      let (base_url, server) = no_active_device_server(["play", "play"]).await;
-
-      let (tx, rx) = std::sync::mpsc::channel();
-      let mut app = App::new(tx, UserConfig::new(), Some(std::time::SystemTime::now()));
-      app.native_backend_pending = true;
-      app.last_track_id = Some("spotify:track:0000000000000000000001".to_string());
-      assert!(app
-        .prepare_native_playback_recovery(42_000, false)
-        .is_some());
-      let app = Arc::new(Mutex::new(app));
-      let (spotify, _fake) = fake_spotify_login(base_url);
-      let mut network = Network::new(Some(spotify), &app);
-      network
-        .start_playback(
-          crate::infra::network::ids::play_context_id(PLAYLIST),
-          None,
-          Some(3),
-          None,
-        )
-        .await;
-      network.start_playback(None, None, None, None).await;
-      server.await.unwrap();
-
-      let mut app = app.lock().await;
-      assert!(app.api_error().is_empty());
-      assert!(app
-        .native_playback_recovery
-        .as_ref()
-        .is_some_and(|s| !s.desired_playing));
-      app.replay_pending_start_playback();
-      assert!(matches!(
-        rx.try_recv(),
-        Ok(IoEvent::ReplayStartPlayback(ref request))
-          if request.context_uri.as_deref() == Some(PLAYLIST) && request.offset == Some(3)
-      ));
-    })
-    .await
-    .expect("playback test timed out");
-  }
-
-  /// The API round trip can outlive the press's window; the re-park after it
-  /// must keep the request the replay carried, not mint a fresh deadline or
-  /// reset the retry budget.
-  #[cfg(feature = "streaming")]
-  #[tokio::test]
-  async fn an_api_fallback_repark_keeps_the_replay_deadline_and_retries() {
-    use crate::core::user_config::UserConfig;
-    use crate::infra::network::ids;
-    use crate::infra::network::metadata::tests::fake_spotify_login;
-    use tokio::sync::Mutex;
-
-    const PLAYLIST: &str = "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M";
-    tokio::time::timeout(Duration::from_secs(30), async {
-      let (base_url, server) = ok_server(["play", "shuffle"]).await;
-
-      let (tx, _rx) = std::sync::mpsc::channel();
-      let mut app = App::new(tx, UserConfig::new(), Some(std::time::SystemTime::now()));
-      let mut request =
-        crate::core::app::StartPlaybackRequest::pressed(Some(PLAYLIST.to_string()), None, Some(3));
-      request.pressed_at = Instant::now() - Duration::from_secs(2);
-      request.recovery_attempts = 2;
-      app.park_start_playback(Some(PLAYLIST.to_string()), None, Some(3), Some(&request));
-      let app = Arc::new(Mutex::new(app));
-      let (spotify, _fake) = fake_spotify_login(base_url);
-      let mut network = Network::new(Some(spotify), &app);
-
-      start_native_context_via_api(
-        &mut network,
-        "device-1".to_string(),
-        ids::play_context_id(PLAYLIST).unwrap(),
-        None,
-        Some(3),
-        false,
-        Some(&request),
-      )
-      .await;
-      server.await.unwrap();
-
-      let app = app.lock().await;
-      let pending = app.pending_start_playback.as_ref().unwrap();
-      assert_eq!(
-        pending.pressed_at, request.pressed_at,
-        "the press time survives the round trip"
-      );
-      assert_eq!(
-        pending.recovery_attempts, 2,
-        "the retry budget survives the round trip"
-      );
-      assert!(app.native_load_watchdog.is_some());
-      assert!(app.api_error().is_empty());
-    })
-    .await
-    .expect("playback test timed out");
-  }
-
-  /// An expired replay arriving at the fallback is retired before any HTTP
-  /// goes out: no re-park, no request on the wire.
-  #[cfg(feature = "streaming")]
-  #[tokio::test]
-  async fn an_expired_replay_at_the_api_fallback_is_retired_before_the_request() {
-    use crate::core::user_config::UserConfig;
-    use crate::infra::network::ids;
-    use crate::infra::network::metadata::tests::fake_spotify_login;
-    use tokio::sync::Mutex;
-
-    const PLAYLIST: &str = "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M";
-    tokio::time::timeout(Duration::from_secs(30), async {
-      let (tx, _rx) = std::sync::mpsc::channel();
-      let mut app = App::new(tx, UserConfig::new(), Some(std::time::SystemTime::now()));
-      let mut request =
-        crate::core::app::StartPlaybackRequest::pressed(Some(PLAYLIST.to_string()), None, Some(3));
-      request.pressed_at =
-        Instant::now() - crate::core::app::max_parked_start_age() - Duration::from_secs(5);
-      request.recovery_attempts = 2;
-      app.park_start_playback(Some(PLAYLIST.to_string()), None, Some(3), Some(&request));
-      let app = Arc::new(Mutex::new(app));
-      // A closed port: if the retirement ever skips, the HTTP call fails
-      // loudly into api_error instead of the assertions below passing.
-      let (spotify, _fake) = fake_spotify_login("http://127.0.0.1:1/v1/".to_string());
-      let mut network = Network::new(Some(spotify), &app);
-
-      start_native_context_via_api(
-        &mut network,
-        "device-1".to_string(),
-        ids::play_context_id(PLAYLIST).unwrap(),
-        None,
-        Some(3),
-        false,
-        Some(&request),
-      )
-      .await;
-
-      let app = app.lock().await;
-      assert!(app.pending_start_playback.is_none());
-      assert!(app.native_load_watchdog.is_none(), "no re-park happened");
-      assert!(app.api_error().is_empty(), "retirement precedes any HTTP");
-      assert_eq!(
-        app.status_message(),
-        Some(crate::core::i18n::EN.status.app.native_request_expired)
-      );
-    })
-    .await
-    .expect("playback test timed out");
-  }
-
-  #[cfg(feature = "streaming")]
-  #[tokio::test]
-  async fn a_pause_during_rebuild_disarms_a_parked_resume() {
-    use crate::infra::network::metadata::tests::fake_spotify_login;
-    use tokio::sync::Mutex;
-
-    tokio::time::timeout(Duration::from_secs(30), async {
-      let (base_url, server) = no_active_device_server(["play", "pause"]).await;
-      let mut app = App::default();
-      app.native_backend_pending = true;
-      app.last_track_id = Some("spotify:track:0000000000000000000001".to_string());
-      app.prepare_native_playback_recovery(42_000, false).unwrap();
-      let app = Arc::new(Mutex::new(app));
-      let (spotify, _fake) = fake_spotify_login(base_url);
-      let mut network = Network::new(Some(spotify), &app);
-
-      network.start_playback(None, None, None, None).await;
-      assert!(
-        app
-          .lock()
-          .await
-          .native_playback_recovery
-          .as_ref()
-          .unwrap()
-          .desired_playing
-      );
-      network.pause_playback().await;
-      server.await.unwrap();
-
-      let app = app.lock().await;
-      assert!(app.pending_start_playback.is_none());
-      assert!(
-        !app
-          .native_playback_recovery
-          .as_ref()
-          .unwrap()
-          .desired_playing
-      );
-    })
-    .await
-    .expect("playback test timed out");
-  }
-
   #[tokio::test]
   async fn only_a_successful_command_polls_sooner() {
     use crate::core::app::App;
@@ -3647,67 +1353,6 @@ mod tests {
     .unwrap();
   }
 
-  #[cfg(feature = "streaming")]
-  #[tokio::test]
-  async fn an_empty_poll_after_a_handoff_forgets_the_phone_so_space_can_pull_back() {
-    use crate::core::app::App;
-    use crate::infra::network::metadata::tests::{fake_spotify_login, read_http_request};
-    use tokio::io::AsyncWriteExt;
-    use tokio::sync::Mutex;
-
-    // Generous: every HTTP test shares the API pacing limiter.
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-      let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-      let base_url = format!("http://{}/v1/", listener.local_addr().unwrap());
-      let server = tokio::spawn(async move {
-        let phone = r#"{"device":{"id":"phone","is_active":true,"is_private_session":false,"is_restricted":false,"name":"iPhone","type":"Smartphone","volume_percent":50},"repeat_state":"off","shuffle_state":false,"context":null,"timestamp":1700000000000,"progress_ms":0,"is_playing":false,"item":null,"currently_playing_type":"track","actions":{"disallows":{}}}"#;
-        for response in [
-          format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{phone}",
-            phone.len()
-          ),
-          "HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n".to_string(),
-        ] {
-          let (mut stream, _) = listener.accept().await.unwrap();
-          let request = read_http_request(&mut stream).await;
-          assert!(request.starts_with("GET /v1/me/player"), "{request}");
-          stream.write_all(response.as_bytes()).await.unwrap();
-        }
-      });
-
-      let (tx, _rx) = std::sync::mpsc::channel();
-      let app = Arc::new(Mutex::new(App::new(
-        tx,
-        crate::core::user_config::UserConfig::new(),
-        Some(std::time::SystemTime::now()),
-      )));
-      app.lock().await.mark_native_handed_off();
-      let (spotify, _fake) = fake_spotify_login(base_url);
-      let mut network = Network::new(Some(spotify), &app);
-
-      // The paused phone still holds the playback: Space must leave it there.
-      network.get_current_playback().await.unwrap();
-      {
-        let app = app.lock().await;
-        assert!(!handoff_resume_may_pull_back(
-          app.cached_playback_device_id(),
-          "native"
-        ));
-      }
-
-      // The phone left: Spotify reports no playback, so Space may pull back.
-      network.get_current_playback().await.unwrap();
-      server.await.unwrap();
-      let app = app.lock().await;
-      assert!(handoff_resume_may_pull_back(
-        app.cached_playback_device_id(),
-        "native"
-      ));
-    })
-    .await
-    .expect("handoff poll test timed out");
-  }
-
   #[allow(deprecated)]
   fn full_track(id: &str, name: &str) -> PlayableItem {
     PlayableItem::Track(FullTrack {
@@ -3737,25 +1382,6 @@ mod tests {
       track_number: 1,
       r#type: rspotify::model::Type::Track,
     })
-  }
-
-  #[cfg(feature = "streaming")]
-  #[allow(deprecated)]
-  fn playback_device(id: &str, name: &str) -> Device {
-    Device {
-      id: Some(id.to_string()),
-      is_active: false,
-      is_private_session: false,
-      is_restricted: false,
-      name: name.to_string(),
-      _type: DeviceType::Computer,
-      volume_percent: Some(50),
-    }
-  }
-
-  #[cfg(feature = "streaming")]
-  fn queued_track(uri: &str) -> crate::core::plugin_api::TrackInfo {
-    crate::core::test_helpers::queued_track(uri, "Queued")
   }
 
   #[test]
@@ -3795,62 +1421,6 @@ mod tests {
     assert_eq!(trimmed.len(), MAX_API_PLAYBACK_URIS);
     assert_eq!(offset, Some(99));
     assert_eq!(trimmed[offset.unwrap()].uri(), uris[149].uri());
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn native_restore_request_preserves_paused_position_and_options() {
-    let snapshot = NativePlaybackRecoverySnapshot {
-      generation: 7,
-      context_uri: Some("spotify:playlist:context".to_string()),
-      uris: None,
-      offset: Some(3),
-      current_track_uri: Some("spotify:track:current".to_string()),
-      loading_track_uri: None,
-      track_duration_ms: Some(60_000),
-      position_ms: 42_000,
-      desired_playing: false,
-      shuffle: true,
-      repeat: RepeatState::Track,
-      recovery_attempts: 1,
-    };
-
-    let request = native_restore_load_request(&snapshot).unwrap();
-
-    assert!(!request.start_playing);
-    assert_eq!(request.seek_to, 42_000);
-    assert!(matches!(
-      request.playing_track.as_ref(),
-      Some(PlayingTrack::Uri(uri)) if uri == "spotify:track:current"
-    ));
-    assert!(matches!(
-      request.context_options.as_ref(),
-      Some(LoadContextOptions::Options(options))
-        if options.shuffle && options.repeat && options.repeat_track
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn native_restore_request_clamps_position_to_track_duration() {
-    let snapshot = NativePlaybackRecoverySnapshot {
-      generation: 8,
-      context_uri: None,
-      uris: Some(vec!["spotify:track:finished".to_string()]),
-      offset: Some(0),
-      current_track_uri: Some("spotify:track:finished".to_string()),
-      loading_track_uri: None,
-      track_duration_ms: Some(389_094),
-      position_ms: 395_562,
-      desired_playing: true,
-      shuffle: false,
-      repeat: RepeatState::Off,
-      recovery_attempts: 1,
-    };
-
-    let request = native_restore_load_request(&snapshot).unwrap();
-
-    assert_eq!(request.seek_to, 389_093);
   }
 
   #[test]
@@ -3915,593 +1485,6 @@ mod tests {
     ));
   }
 
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn no_active_device_error_matches_spotify_no_device_signals() {
-    assert!(is_no_active_device_error(&anyhow!(
-      "{}",
-      r#"Spotify API 404 Not Found failed: {"error":{"reason":"NO_ACTIVE_DEVICE"}}"#
-    )));
-    assert!(is_no_active_device_error(&anyhow!(
-      "Spotify API 404 Not Found failed: No active device found"
-    )));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn no_active_device_error_does_not_match_generic_not_found() {
-    assert!(!is_no_active_device_error(&anyhow!(
-      "Spotify API 404 Not Found failed: playlist not found"
-    )));
-    assert!(!is_no_active_device_error(&anyhow!(
-      "Spotify API 404 failed for https://example.test/404"
-    )));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn restriction_violated_error_matches_player_command_signal() {
-    assert!(is_restriction_violated_error(&anyhow!(
-      "{}",
-      r#"Spotify API 403 Forbidden failed: {"error":{"status":403,"message":"Player command failed: Restriction violated","reason":"UNKNOWN"}}"#
-    )));
-  }
-
-  /// Same acceptance check for the 403 classifier: a real value, the real
-  /// `Display`.
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn the_real_error_text_still_reads_as_a_restriction_violation() {
-    let error: anyhow::Error = crate::infra::network::requests::SpotifyApiError {
-      localized_body: None,
-      status: reqwest::StatusCode::FORBIDDEN,
-      body: r#"{"error":{"status":403,"message":"Player command failed: Restriction violated","reason":"UNKNOWN"}}"#
-        .to_string(),
-      detail: None,
-      endpoint: Some("POST /v1/me/player/next?device_id=1a2b3c".to_string()),
-    }
-    .into();
-
-    assert!(is_restriction_violated_error(&error), "{error}");
-    assert!(!is_no_active_device_error(&error), "{error}");
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn restriction_violated_error_does_not_match_other_forbidden() {
-    assert!(!is_restriction_violated_error(&anyhow!(
-      "Spotify API 403 Forbidden failed: Premium required"
-    )));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn restriction_violated_error_requires_403_status() {
-    // The phrase alone must not classify a non-403 error as a player-command
-    // restriction violation.
-    assert!(!is_restriction_violated_error(&anyhow!(
-      "Some unrelated failure: restriction violated on resource"
-    )));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn native_device_preference_update_persists_when_no_saved_device() {
-    assert_eq!(
-      native_device_preference_update(None, false, false),
-      NativeDevicePreferenceUpdate::Persist
-    );
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn native_device_preference_update_persists_when_explicitly_requested() {
-    assert_eq!(
-      native_device_preference_update(Some("phone-device"), true, false),
-      NativeDevicePreferenceUpdate::Persist
-    );
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn native_device_preference_update_keeps_existing_saved_device_for_fallback() {
-    assert_eq!(
-      native_device_preference_update(Some("phone-device"), false, false),
-      NativeDevicePreferenceUpdate::KeepExistingPreference
-    );
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn native_device_preference_update_refreshes_saved_native_device() {
-    assert_eq!(
-      native_device_preference_update(Some("old-native-device"), false, true),
-      NativeDevicePreferenceUpdate::Persist
-    );
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn idle_poll_exposes_native_device_when_it_is_preferred() {
-    assert_eq!(
-      native_idle_device_preference_update(None, false),
-      Some(NativeDevicePreferenceUpdate::Persist)
-    );
-    assert_eq!(
-      native_idle_device_preference_update(Some("old-native-device"), true),
-      Some(NativeDevicePreferenceUpdate::Persist)
-    );
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn idle_poll_preserves_saved_external_device() {
-    assert_eq!(
-      native_idle_device_preference_update(Some("phone-device"), false),
-      None
-    );
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn idle_poll_leaves_a_handed_off_device_alone() {
-    let mut recovery = NativeIdleRecoveryState::default();
-    let started_at = Instant::now();
-
-    // Each rebuild is a new instance and re-arms the attempts.
-    for instance in 1..=4 {
-      recovery.observe_player_instance(Some(instance));
-      let at = started_at + NATIVE_IDLE_RECOVERY_RETRY_INTERVAL * instance as u32;
-      assert_eq!(
-        idle_poll_action(true, &mut recovery, at),
-        IdlePollAction::LeaveHandedOff
-      );
-    }
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn idle_poll_reclaims_again_once_the_handoff_is_cleared() {
-    let mut recovery = NativeIdleRecoveryState::default();
-    recovery.observe_player_instance(Some(1));
-    let started_at = Instant::now();
-
-    assert_eq!(
-      idle_poll_action(true, &mut recovery, started_at),
-      IdlePollAction::LeaveHandedOff
-    );
-    assert_eq!(
-      idle_poll_action(false, &mut recovery, started_at),
-      IdlePollAction::Reclaim
-    );
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn idle_poll_only_registers_once_the_reclaim_attempts_are_spent() {
-    let mut recovery = NativeIdleRecoveryState::default();
-    recovery.observe_player_instance(Some(1));
-    let started_at = Instant::now();
-
-    assert_eq!(
-      idle_poll_action(false, &mut recovery, started_at),
-      IdlePollAction::Reclaim
-    );
-    assert_eq!(
-      idle_poll_action(false, &mut recovery, started_at + Duration::from_millis(1)),
-      IdlePollAction::Register
-    );
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn a_resume_after_handoff_leaves_a_paused_phone_its_playback() {
-    assert!(!handoff_resume_may_pull_back(Some("phone"), "native"));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn a_resume_after_handoff_pulls_back_when_no_other_device_holds_playback() {
-    assert!(handoff_resume_may_pull_back(None, "native"));
-    assert!(handoff_resume_may_pull_back(Some(""), "native"));
-    assert!(handoff_resume_may_pull_back(Some("native"), "native"));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn idle_recovery_is_limited_to_two_spaced_attempts() {
-    let mut recovery = NativeIdleRecoveryState::default();
-    recovery.observe_player_instance(Some(1));
-    let started_at = Instant::now();
-
-    assert!(recovery.should_attempt_idle_recovery(started_at));
-    assert!(!recovery.should_attempt_idle_recovery(
-      started_at + NATIVE_IDLE_RECOVERY_RETRY_INTERVAL - Duration::from_millis(1)
-    ));
-    assert!(recovery.should_attempt_idle_recovery(started_at + NATIVE_IDLE_RECOVERY_RETRY_INTERVAL));
-    assert!(!recovery.should_attempt_idle_recovery(
-      started_at + NATIVE_IDLE_RECOVERY_RETRY_INTERVAL + NATIVE_IDLE_RECOVERY_RETRY_INTERVAL
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn stale_api_playback_does_not_rearm_idle_recovery() {
-    let mut recovery = NativeIdleRecoveryState::default();
-    recovery.observe_player_instance(Some(1));
-    let started_at = Instant::now();
-
-    assert!(recovery.should_attempt_idle_recovery(started_at));
-    assert!(recovery.should_attempt_idle_recovery(started_at + NATIVE_IDLE_RECOVERY_RETRY_INTERVAL));
-    recovery.observe_player_instance(Some(1));
-    assert!(
-      !recovery.should_attempt_idle_recovery(started_at + NATIVE_IDLE_RECOVERY_RETRY_INTERVAL * 2)
-    );
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn replacement_player_rearms_idle_recovery() {
-    let mut recovery = NativeIdleRecoveryState::default();
-    recovery.observe_player_instance(Some(1));
-    let started_at = Instant::now();
-    recovery.settle_current_episode(started_at);
-
-    recovery.observe_player_instance(Some(2));
-
-    assert!(recovery.should_attempt_idle_recovery(started_at + Duration::from_millis(1)));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn explicit_activation_settles_current_idle_episode() {
-    let mut recovery = NativeIdleRecoveryState::default();
-    recovery.observe_player_instance(Some(1));
-    let started_at = Instant::now();
-
-    recovery.settle_current_episode(started_at);
-
-    assert!(
-      !recovery.should_attempt_idle_recovery(started_at + NATIVE_IDLE_RECOVERY_RETRY_INTERVAL)
-    );
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn spotify_payload_confirms_native_device_by_id() {
-    let payload = DevicePayload {
-      devices: vec![playback_device("native-device", "spotatui")],
-    };
-
-    assert!(spotify_payload_confirms_native_device(
-      &payload,
-      "native-device"
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn spotify_payload_does_not_confirm_stale_native_name_with_different_id() {
-    let payload = DevicePayload {
-      devices: vec![playback_device("stale-device", "spotatui")],
-    };
-
-    assert!(!spotify_payload_confirms_native_device(
-      &payload,
-      "native-device"
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn native_activation_uses_native_when_no_current_device_or_saved_device() {
-    assert!(should_activate_native_for_playback(
-      NativeActivationContext {
-        player_connected: true,
-        ..Default::default()
-      },
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn native_activation_uses_native_when_saved_device_is_unavailable() {
-    assert!(should_activate_native_for_playback(
-      NativeActivationContext {
-        player_connected: true,
-        saved_external_confirmed_available: false,
-        ..Default::default()
-      },
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn native_activation_keeps_confirmed_external_device() {
-    assert!(!should_activate_native_for_playback(
-      NativeActivationContext {
-        player_connected: true,
-        current_device_id_present: true,
-        ..Default::default()
-      },
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn native_activation_keeps_confirmed_saved_external_device() {
-    assert!(!should_activate_native_for_playback(
-      NativeActivationContext {
-        player_connected: true,
-        saved_external_confirmed_available: true,
-        ..Default::default()
-      },
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn native_activation_uses_native_for_saved_native_device() {
-    assert!(should_activate_native_for_playback(
-      NativeActivationContext {
-        player_connected: true,
-        saved_device_matches_native: true,
-        saved_external_confirmed_available: true,
-        ..Default::default()
-      },
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn native_activation_uses_native_for_stale_native_name_match() {
-    assert!(should_activate_native_for_playback(
-      NativeActivationContext {
-        player_connected: true,
-        current_device_id_present: true,
-        current_device_name_matches_native: true,
-        native_has_fresh_activity: false,
-        ..Default::default()
-      },
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn native_activation_ignores_disconnected_player() {
-    assert!(!should_activate_native_for_playback(
-      NativeActivationContext {
-        player_connected: false,
-        saved_device_matches_native: true,
-        ..Default::default()
-      },
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn recovery_yields_to_an_active_external_device() {
-    assert!(should_yield_native_recovery(
-      true,
-      true,
-      Some("phone-device"),
-      "native-device"
-    ));
-    assert!(!should_yield_native_recovery(
-      true,
-      true,
-      Some("native-device"),
-      "native-device"
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn startup_and_paused_external_playback_do_not_trigger_recovery_yield() {
-    assert!(!should_yield_native_recovery(
-      false,
-      true,
-      Some("phone-device"),
-      "native-device"
-    ));
-    assert!(!should_yield_native_recovery(
-      true,
-      false,
-      Some("phone-device"),
-      "native-device"
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn a_waiting_start_parks_and_queues_a_rebuild_when_pending_was_cleared() {
-    use crate::core::user_config::UserConfig;
-    use std::sync::mpsc::channel;
-    use std::time::SystemTime;
-
-    let (tx, _rx) = channel();
-    let mut app = App::new(tx, UserConfig::new(), Some(SystemTime::now()));
-    let (recovery_tx, mut recovery_rx) = tokio::sync::mpsc::unbounded_channel();
-    app.streaming_recovery_tx = Some(recovery_tx);
-    app.park_cancelled_native_recovery();
-    assert!(app.native_backend_parked());
-    // Cleanup ran before the check, so no rebuild is in flight.
-    app.native_backend_pending = false;
-
-    assert!(app.park_start_if_recovery_needed(
-      true,
-      Some("spotify:playlist:parked".to_string()),
-      None,
-      None,
-      None,
-    ));
-    assert!(app.pending_start_playback.is_some());
-    assert!(
-      recovery_rx
-        .try_recv()
-        .expect("a rebuild is queued")
-        .reacquire
-    );
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn yielding_clears_stale_native_intent_but_keeps_explicit_playback() {
-    use crate::infra::queue::QueueNowPlaying;
-
-    let mut app = App::default();
-    app.record_native_playback_request(
-      None,
-      Some(vec!["spotify:track:recover".to_string()]),
-      Some(0),
-      true,
-      false,
-      RepeatState::Off,
-    );
-    app.park_start_playback(
-      Some("spotify:playlist:explicit".to_string()),
-      None,
-      None,
-      None,
-    );
-    app.queue_now = Some(QueueNowPlaying::Spotify {
-      track: queued_track("spotify:track:queued"),
-    });
-    app.spotify_queue_guard_reloads = 2;
-    app.is_streaming_active = true;
-    app.native_activation_pending = true;
-    app.last_device_activation = Some(Instant::now());
-
-    clear_native_recovery_intent_for_external_playback(&mut app);
-
-    assert!(!app.is_streaming_active);
-    assert!(!app.native_activation_pending);
-    assert!(app.last_device_activation.is_none());
-    assert!(app.native_playback_recovery.is_none());
-    assert!(app.queue_now.is_none());
-    assert_eq!(app.spotify_queue_guard_reloads, 0);
-    assert!(app.pending_start_playback.is_some());
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn stale_api_item_keeps_native_metadata_when_native_was_active() {
-    assert!(stale_api_item_should_preserve_native_context(
-      StaleApiItemContext {
-        native_info_present: true,
-        api_item_present: true,
-        api_confirms_native_info: false,
-        native_track_id_present: true,
-        api_item_matches_native_track: false,
-        native_streaming_was_active: true,
-        native_activation_pending: false,
-        api_device_is_native: false,
-      },
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn stale_api_item_keeps_native_metadata_during_activation() {
-    assert!(stale_api_item_should_preserve_native_context(
-      StaleApiItemContext {
-        native_info_present: true,
-        api_item_present: true,
-        api_confirms_native_info: false,
-        native_track_id_present: true,
-        api_item_matches_native_track: false,
-        native_streaming_was_active: false,
-        native_activation_pending: true,
-        api_device_is_native: false,
-      },
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn stale_api_item_keeps_native_context_before_native_metadata_arrives() {
-    assert!(stale_api_item_should_preserve_native_context(
-      StaleApiItemContext {
-        native_info_present: false,
-        api_item_present: true,
-        api_confirms_native_info: false,
-        native_track_id_present: true,
-        api_item_matches_native_track: false,
-        native_streaming_was_active: true,
-        native_activation_pending: false,
-        api_device_is_native: false,
-      },
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn stale_native_metadata_clears_after_playback_leaves_native_device() {
-    assert!(!stale_api_item_should_preserve_native_context(
-      StaleApiItemContext {
-        native_info_present: true,
-        api_item_present: true,
-        api_confirms_native_info: false,
-        native_track_id_present: true,
-        api_item_matches_native_track: false,
-        native_streaming_was_active: false,
-        native_activation_pending: false,
-        api_device_is_native: false,
-      },
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn confirmed_api_item_no_longer_keeps_native_metadata() {
-    assert!(!stale_api_item_should_preserve_native_context(
-      StaleApiItemContext {
-        native_info_present: true,
-        api_item_present: true,
-        api_confirms_native_info: true,
-        native_track_id_present: true,
-        api_item_matches_native_track: true,
-        native_streaming_was_active: true,
-        native_activation_pending: false,
-        api_device_is_native: true,
-      },
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn matching_api_item_without_native_metadata_can_update_context() {
-    assert!(!stale_api_item_should_preserve_native_context(
-      StaleApiItemContext {
-        native_info_present: false,
-        api_item_present: true,
-        api_confirms_native_info: false,
-        native_track_id_present: true,
-        api_item_matches_native_track: true,
-        native_streaming_was_active: true,
-        native_activation_pending: false,
-        api_device_is_native: false,
-      },
-    ));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn api_item_without_native_track_id_can_update_context() {
-    assert!(!stale_api_item_should_preserve_native_context(
-      StaleApiItemContext {
-        native_info_present: false,
-        api_item_present: true,
-        api_confirms_native_info: false,
-        native_track_id_present: false,
-        api_item_matches_native_track: false,
-        native_streaming_was_active: true,
-        native_activation_pending: false,
-        api_device_is_native: false,
-      },
-    ));
-  }
-
   /// With neither a context uri nor a resume track, resuming has nothing to do:
   /// it reports the queue as finished rather than issuing a playback request.
   #[tokio::test]
@@ -4526,110 +1509,6 @@ mod tests {
     assert_eq!(guard.status_message(), Some("Queue finished"));
   }
 
-  #[cfg(feature = "streaming")]
-  #[tokio::test]
-  async fn a_spotify_queue_slot_blocks_a_cached_context_restore() {
-    use crate::core::app::App;
-    use crate::core::user_config::UserConfig;
-    use crate::infra::queue::QueueNowPlaying;
-    use std::sync::mpsc::channel;
-    use std::time::SystemTime;
-
-    let (io_tx, rx) = channel();
-    let mut app_state = App::new(io_tx, UserConfig::new(), Some(SystemTime::now()));
-    app_state.queue_now = Some(QueueNowPlaying::Spotify {
-      track: queued_track("spotify:track:0000000000000000000001"),
-    });
-    let generation = app_state.record_native_playback_request(
-      Some("spotify:playlist:ctx".to_string()),
-      None,
-      None,
-      true,
-      false,
-      rspotify::model::enums::RepeatState::Off,
-    );
-    let app = std::sync::Arc::new(tokio::sync::Mutex::new(app_state));
-    let mut network = Network::new(None, &app);
-
-    network.restore_native_playback(generation, false).await;
-
-    assert!(rx.try_recv().is_err());
-    assert!(app.lock().await.status_message().is_none());
-  }
-
-  #[cfg(feature = "streaming")]
-  #[tokio::test]
-  async fn a_reacquire_restore_is_skipped_when_another_device_started_playing_meanwhile() {
-    use crate::core::app::App;
-    use crate::core::user_config::UserConfig;
-    use std::sync::mpsc::channel;
-    use std::time::SystemTime;
-
-    let (io_tx, rx) = channel();
-    let mut app_state = App::new(io_tx, UserConfig::new(), Some(SystemTime::now()));
-    let generation = app_state.record_native_playback_request(
-      Some("spotify:playlist:ctx".to_string()),
-      None,
-      None,
-      true,
-      false,
-      rspotify::model::enums::RepeatState::Off,
-    );
-    app_state.current_playback_context =
-      Some(crate::core::test_helpers::playing_with_art("a", "u"));
-    let app = std::sync::Arc::new(tokio::sync::Mutex::new(app_state));
-    let mut network = Network::new(None, &app);
-
-    network.restore_native_playback(generation, true).await;
-
-    assert!(
-      rx.try_recv().is_err(),
-      "no recovery was forced over the phone"
-    );
-    let app = app.lock().await;
-    assert_eq!(
-      app.status_message(),
-      Some(crate::core::i18n::EN.status.infra.spotify_playing_elsewhere)
-    );
-    assert_eq!(
-      app.native_playback_restore_generation(),
-      Some(generation),
-      "the snapshot is retained for a later explicit start"
-    );
-  }
-
-  #[cfg(feature = "streaming")]
-  #[tokio::test]
-  async fn a_reacquire_restore_with_no_other_device_playing_is_not_skipped() {
-    use crate::core::app::App;
-    use crate::core::user_config::UserConfig;
-    use std::sync::mpsc::channel;
-    use std::time::SystemTime;
-
-    let (io_tx, _rx) = channel();
-    let mut app_state = App::new(io_tx, UserConfig::new(), Some(SystemTime::now()));
-    let generation = app_state.record_native_playback_request(
-      Some("spotify:playlist:ctx".to_string()),
-      None,
-      None,
-      true,
-      false,
-      rspotify::model::enums::RepeatState::Off,
-    );
-    let app = std::sync::Arc::new(tokio::sync::Mutex::new(app_state));
-    let mut network = Network::new(None, &app);
-
-    network.restore_native_playback(generation, true).await;
-
-    let app = app.lock().await;
-    assert_eq!(
-      app.status_message(),
-      Some("Native streaming disconnected; attempting recovery."),
-      "the restore reached the no-player check instead of yielding"
-    );
-    assert_eq!(app.native_playback_restore_generation(), Some(generation));
-  }
-
   #[tokio::test]
   async fn a_decoded_owner_refuses_the_end_of_track_continuation() {
     use crate::core::app::App;
@@ -4650,76 +1529,6 @@ mod tests {
       .await;
 
     assert!(rx.try_recv().is_err());
-  }
-
-  #[cfg(feature = "streaming")]
-  #[tokio::test]
-  async fn an_explicit_start_waits_for_a_parked_backend_instead_of_the_web_api() {
-    use crate::core::app::App;
-    use crate::core::user_config::UserConfig;
-    use std::sync::mpsc::channel;
-    use std::time::SystemTime;
-
-    const PLAYLIST: &str = "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M";
-    let (io_tx, rx) = channel();
-    let mut seeded = App::new(io_tx, UserConfig::new(), Some(SystemTime::now()));
-    let (recovery_tx, mut recovery_rx) = tokio::sync::mpsc::unbounded_channel();
-    seeded.streaming_recovery_tx = Some(recovery_tx);
-    seeded.seed_native_parked();
-    let app = std::sync::Arc::new(tokio::sync::Mutex::new(seeded));
-    // No Spotify client: reaching the Connect arm's `me/player` PUT panics in `spotify()`.
-    let mut network = Network::new(None, &app);
-
-    network
-      .start_playback(
-        crate::infra::network::ids::play_context_id(PLAYLIST),
-        None,
-        None,
-        None,
-      )
-      .await;
-
-    let guard = app.lock().await;
-    assert_eq!(
-      guard
-        .pending_start_playback
-        .as_ref()
-        .and_then(|pending| pending.context_uri.as_deref()),
-      Some(PLAYLIST)
-    );
-    assert!(recovery_rx
-      .try_recv()
-      .is_ok_and(|request| request.reacquire));
-    assert!(rx.try_recv().is_err());
-  }
-
-  #[cfg(feature = "streaming")]
-  #[tokio::test]
-  async fn a_transfer_to_the_parked_native_device_requests_the_rebuild() {
-    use crate::core::app::App;
-    use crate::core::user_config::UserConfig;
-    use std::sync::mpsc::channel;
-    use std::time::SystemTime;
-
-    let (io_tx, _rx) = channel();
-    let mut seeded = App::new(io_tx, UserConfig::new(), Some(SystemTime::now()));
-    let (recovery_tx, mut recovery_rx) = tokio::sync::mpsc::unbounded_channel();
-    seeded.streaming_recovery_tx = Some(recovery_tx);
-    seeded.seed_native_parked();
-    seeded.native_device_id = Some("native-device".to_string());
-    let app = std::sync::Arc::new(tokio::sync::Mutex::new(seeded));
-    // No Spotify client: reaching the `me/player` PUT panics in `spotify()`.
-    let mut network = Network::new(None, &app);
-
-    network
-      .transfert_playback_to_device("native-device".to_string(), false)
-      .await;
-
-    assert!(recovery_rx.try_recv().is_ok());
-    assert_eq!(
-      app.lock().await.status_message(),
-      Some("Reconnecting native streaming…")
-    );
   }
 
   #[tokio::test]

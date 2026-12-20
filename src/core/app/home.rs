@@ -1104,6 +1104,7 @@ mod tests {
     assert!(total_mix_items(&HomeMixes::default(), 0).is_empty());
   }
 
+  #[test]
   fn a_mix_pane_that_is_still_loading_shows_a_placeholder() {
     let rows = home_mix_rows(&HomeMixes::default());
     assert_eq!(rows.len(), 4);

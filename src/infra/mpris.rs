@@ -49,7 +49,7 @@ pub enum MprisCommand {
   PlaybackStatus(bool), // true = playing, false = paused
   Position(u64),        // position in milliseconds (silent update)
   Seeked(u64),          // position in milliseconds (emits Seeked signal to notify clients)
-  #[cfg_attr(not(feature = "streaming"), allow(dead_code))]
+  #[allow(dead_code)]
   Volume(u8), // 0-100
   Shuffle(bool),        // shuffle state
   LoopStatus(LoopStatusEvent), // loop/repeat state
@@ -355,7 +355,7 @@ impl MprisManager {
   }
 
   /// Update volume (0-100)
-  #[cfg_attr(not(feature = "streaming"), allow(dead_code))]
+  #[allow(dead_code)]
   pub fn set_volume(&self, volume_percent: u8) {
     let _ = self.command_tx.send(MprisCommand::Volume(volume_percent));
   }

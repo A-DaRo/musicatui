@@ -236,32 +236,11 @@ fn remove_legacy_path_after_migration(legacy_path: &Path, state_path: &Path) {
   }
 }
 
-/// Seed legacy in-app radio favorites from `config.yml` into `state.yml` when
-/// the state field does not exist yet.
-///
-/// Remove this migration after one release cycle where users could have started
-/// the app and converted pre-existing `behavior.radio_stations`.
-pub(crate) fn apply_legacy_config_radio_station_migration(
-  runtime_state: &mut RuntimeState,
-  persisted_state: &PersistedRuntimeState,
-  behavior: &BehaviorConfig,
-) -> PersistedRuntimeState {
-  if persisted_state.radio_stations.is_some() || behavior.radio_stations.is_empty() {
-    return PersistedRuntimeState::default();
-  }
-
-  runtime_state.radio_stations = behavior.radio_stations.clone();
-  PersistedRuntimeState {
-    radio_stations: Some(runtime_state.radio_stations.clone()),
-    ..Default::default()
-  }
-}
-
 /// Seed runtime-state fields that used to live under `behavior` in `config.yml`.
 ///
 /// This reads the raw YAML rather than `BehaviorConfigString` because those
-/// fields were removed from the typed config. Remove this with the radio shim
-/// after the legacy upgrade path no longer needs to be supported.
+/// fields were removed from the typed config. Remove this after the
+/// legacy upgrade path no longer needs to be supported.
 pub(crate) fn apply_legacy_config_runtime_state_migration(
   path: &Path,
   runtime_state: &mut RuntimeState,
@@ -488,7 +467,6 @@ fn string_sequence(value: &Value) -> Option<Vec<String>> {
 mod tests {
   use super::*;
   use crate::core::source::Source;
-  use crate::core::state::RadioStationConfig;
   use crate::core::user_config::{UserConfig, UserConfigPaths};
 
   #[test]
@@ -621,63 +599,6 @@ mod tests {
   }
 
   #[test]
-  fn legacy_config_radio_stations_seed_missing_persisted_runtime_field() {
-    let mut config = UserConfig::new();
-    config.behavior.radio_stations = vec![RadioStationConfig {
-      name: "Groove Salad".to_string(),
-      url: "https://ice1.somafm.com/groovesalad-128-mp3".to_string(),
-    }];
-    let persisted = PersistedRuntimeState {
-      volume_percent: Some(42),
-      ..Default::default()
-    };
-    let mut runtime = RuntimeState::default();
-    runtime.apply_persisted(&persisted);
-
-    let patch =
-      apply_legacy_config_radio_station_migration(&mut runtime, &persisted, &config.behavior);
-
-    assert_eq!(
-      runtime.radio_stations,
-      vec![RadioStationConfig {
-        name: "Groove Salad".to_string(),
-        url: "https://ice1.somafm.com/groovesalad-128-mp3".to_string(),
-      }]
-    );
-    assert_eq!(patch.radio_stations, Some(runtime.radio_stations.clone()));
-  }
-
-  #[test]
-  fn legacy_config_radio_stations_do_not_override_existing_runtime_field() {
-    let mut config = UserConfig::new();
-    config.behavior.radio_stations = vec![RadioStationConfig {
-      name: "Configured Groove".to_string(),
-      url: "https://ice1.somafm.com/groovesalad-128-mp3".to_string(),
-    }];
-    let persisted = PersistedRuntimeState {
-      radio_stations: Some(vec![RadioStationConfig {
-        name: "Secret Agent".to_string(),
-        url: "https://ice1.somafm.com/secretagent-128-mp3".to_string(),
-      }]),
-      ..Default::default()
-    };
-    let mut runtime = RuntimeState::default();
-    runtime.apply_persisted(&persisted);
-
-    let patch =
-      apply_legacy_config_radio_station_migration(&mut runtime, &persisted, &config.behavior);
-
-    assert_eq!(
-      runtime.radio_stations,
-      vec![RadioStationConfig {
-        name: "Secret Agent".to_string(),
-        url: "https://ice1.somafm.com/secretagent-128-mp3".to_string(),
-      }]
-    );
-    assert_eq!(patch, PersistedRuntimeState::default());
-  }
-
-  #[test]
   fn legacy_runtime_state_fields_seed_missing_persisted_fields_from_raw_config() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.yml");
@@ -685,7 +606,7 @@ mod tests {
       &path,
       r#"
 behavior:
-  active_source: Radio
+  active_source: SoundCloud
   shuffle_enabled: true
   seen_announcement_ids:
     - " seen "
@@ -705,14 +626,14 @@ behavior:
     let patch =
       apply_legacy_config_runtime_state_migration(&path, &mut runtime, &persisted).unwrap();
 
-    assert_eq!(runtime.active_source, Source::Radio);
+    assert_eq!(runtime.active_source, Source::SoundCloud);
     assert!(runtime.shuffle_enabled);
     assert_eq!(runtime.seen_announcement_ids, vec!["seen"]);
     assert_eq!(runtime.dismissed_announcements, vec!["old"]);
     assert_eq!(
       patch,
       PersistedRuntimeState {
-        active_source: Some(Source::Radio),
+        active_source: Some(Source::SoundCloud),
         shuffle_enabled: Some(true),
         seen_announcement_ids: Some(vec!["seen".to_string()]),
         dismissed_announcements: Some(vec!["old".to_string()]),
@@ -722,7 +643,7 @@ behavior:
   }
 
   #[test]
-  fn legacy_runtime_state_migration_preserves_free_source_startup() {
+  fn legacy_runtime_state_naming_a_removed_source_reads_as_the_default() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.yml");
     std::fs::write(
@@ -739,11 +660,11 @@ behavior:
     let patch =
       apply_legacy_config_runtime_state_migration(&path, &mut runtime, &persisted).unwrap();
 
-    assert_eq!(runtime.active_source, Source::Local);
+    assert_eq!(runtime.active_source, Source::default());
     assert_eq!(
       patch,
       PersistedRuntimeState {
-        active_source: Some(Source::Local),
+        active_source: Some(Source::default()),
         ..Default::default()
       }
     );
@@ -757,7 +678,7 @@ behavior:
       &path,
       r#"
 behavior:
-  active_source: Radio
+  active_source: SoundCloud
   shuffle_enabled: true
   seen_announcement_ids:
     - new
@@ -767,7 +688,7 @@ behavior:
     )
     .unwrap();
     let persisted = PersistedRuntimeState {
-      active_source: Some(Source::Local),
+      active_source: Some(Source::YouTube),
       shuffle_enabled: Some(false),
       seen_announcement_ids: Some(vec!["existing".to_string()]),
       dismissed_announcements: Some(vec!["existing-dismissed".to_string()]),
@@ -779,7 +700,7 @@ behavior:
     let patch =
       apply_legacy_config_runtime_state_migration(&path, &mut runtime, &persisted).unwrap();
 
-    assert_eq!(runtime.active_source, Source::Local);
+    assert_eq!(runtime.active_source, Source::YouTube);
     assert!(!runtime.shuffle_enabled);
     assert_eq!(runtime.seen_announcement_ids, vec!["existing"]);
     assert_eq!(runtime.dismissed_announcements, vec!["existing-dismissed"]);
@@ -841,7 +762,7 @@ behavior:
 
   #[test]
   fn changed_streaming_settings_move_from_client_yml_to_the_config() {
-    let default_streaming = cfg!(feature = "streaming");
+    let default_streaming = false;
     let (dir, result, behavior, _) = client_migration(
       &format!(
         "client_id: abc\nstreaming_device_name: 'Desk: #1'\nstreaming_bitrate: 160\nstreaming_audio_cache: true\nenable_streaming: {default_streaming}\n"
@@ -870,7 +791,6 @@ behavior:
       "a default value is not written"
     );
     assert_eq!(behavior["streaming_audio_cache"].as_bool(), Some(true));
-    assert!(!behavior.contains_key(yaml_key("enable_global_song_count")));
     assert_eq!(config["theme"]["active"].as_str(), Some("#ffffff"));
     assert_eq!(config["plugin_commands"]["example"].as_str(), Some("x"));
   }

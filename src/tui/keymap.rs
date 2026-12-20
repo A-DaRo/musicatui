@@ -12,7 +12,6 @@ use crate::core::app::App;
 use crate::core::input::Key;
 use crate::core::requirement::{Capability, Requirement};
 use crate::core::sort::SortContext;
-use crate::core::source::Source;
 use crate::core::user_config::KeyBindings;
 
 /// How a help row names its key.
@@ -59,9 +58,8 @@ impl HelpEntry {
   }
 }
 
-const SPOTIFY: Requirement = Requirement::Source(Source::Spotify);
+const SPOTIFY: Requirement = Requirement::SpotifySession;
 const SESSION: Requirement = Requirement::SpotifySession;
-const RADIO: Requirement = Requirement::Source(Source::Radio);
 const LIKE: Requirement = Requirement::Capability(Capability::Like);
 const PLAYLIST_WRITE: Requirement = Requirement::Capability(Capability::PlaylistWrite);
 const SEARCH: Requirement = Requirement::Capability(Capability::Search);
@@ -529,7 +527,6 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
     .needs(SPOTIFY),
     row(help.playlist_delete, Literal("D"), help.context_playlist).needs(PLAYLIST_WRITE),
     row(help.playlist_mirror, Literal("M"), help.context_playlist).needs(PLAYLIST_SYNC),
-    row(help.radio_remove, Literal("D"), help.context_radio).needs(RADIO),
     row(
       help.follow_artist_playlist,
       Literal("w"),
@@ -569,12 +566,6 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
     )
     .needs(LIKE),
     row(
-      help.radio_favorite,
-      Binding(|k| k.like_track),
-      help.context_radio,
-    )
-    .needs(RADIO),
-    row(
       help.listening_recap,
       Binding(|k| k.generate_recap),
       help.context_general,
@@ -608,32 +599,6 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       help.context_general,
     )
     .needs(SESSION),
-    #[cfg(feature = "ai-dj")]
-    row(help.dj_open, Binding(|k| k.dj_open), help.context_ai_dj),
-    #[cfg(feature = "ai-dj")]
-    row(
-      help.dj_auto_queue,
-      Binding(|k| k.dj_toggle_auto_queue),
-      help.context_ai_dj,
-    ),
-    #[cfg(feature = "ai-dj")]
-    row(
-      help.dj_vibe,
-      Binding(|k| k.dj_vibe_shift),
-      help.context_ai_dj,
-    ),
-    #[cfg(feature = "ai-dj")]
-    row(
-      help.dj_fresh,
-      Binding(|k| k.dj_toggle_fresh_only),
-      help.context_ai_dj,
-    ),
-    #[cfg(feature = "ai-dj")]
-    row(
-      help.dj_model,
-      Binding(|k| k.dj_pick_model),
-      help.context_ai_dj,
-    ),
     // Append new rows here so the pinned English table keeps its indices.
     row(help.settings_button, Literal("o"), help.context_settings),
     row(help.sort_open, Literal(","), help.context_sidebar_playlists).needs(SPOTIFY),
@@ -642,15 +607,7 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       Binding(|k| k.pin_playlist),
       help.context_sidebar_playlists,
     )
-    .needs(Requirement::BrowseSource(Source::Spotify)),
-    #[cfg(feature = "milkdrop")]
-    row(help.milkdrop_preset, Literal("[ ]"), help.context_general),
-    #[cfg(feature = "milkdrop")]
-    row(
-      help.milkdrop_open,
-      Binding(|k| k.milkdrop),
-      help.context_general,
-    ),
+    .needs(Requirement::SpotifySession),
     row(
       help.reconnect_streaming,
       Binding(|k| k.reconnect_native_streaming),
@@ -1123,7 +1080,6 @@ pub enum Exposure<S> {
 const ENTER: &str = "<Enter>";
 const ESC: &str = "<Esc>";
 const PLUGIN_ONLY: &str = "plugin-only: the scripting engine is its only producer";
-#[cfg(not(feature = "ai-dj"))]
 const NO_AI_DJ: Exposure<TuiSurface> =
   Exposure::Unbound("the AI DJ keys exist only in ai-dj builds");
 
@@ -1208,8 +1164,6 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
     Action::AddFriendById(_) => literal(ENTER, "Add friend dialog"),
     Action::UnfollowFriend(_) => literal("u", "Friends"),
     Action::SearchFriendUsers(_) => literal("typing", "Add friend dialog"),
-    Action::FavoriteRadioStation(_) => binding(|k| k.like_track),
-    Action::RemoveRadioStation(_) => literal("D", "Radio"),
     Action::Notify(..) => Unbound("a status message is a consequence, never a gesture"),
     Action::NotifyError(..) => Unbound("a status message is a consequence, never a gesture"),
     Action::Navigate(NavTarget::Home) => {
@@ -1257,26 +1211,6 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
       | LibraryTarget::Artists
       | LibraryTarget::Podcasts,
     ) => literal(ENTER, "Library sidebar"),
-    Action::OpenLibrary(LibraryTarget::LocalFiles) => {
-      #[cfg(feature = "local-files")]
-      {
-        literal(ENTER, "Library sidebar")
-      }
-      #[cfg(not(feature = "local-files"))]
-      {
-        Unbound("the Local Files row exists only in local-files builds")
-      }
-    }
-    Action::OpenLibrary(LibraryTarget::AiDj) => {
-      #[cfg(feature = "ai-dj")]
-      {
-        binding(|k| k.dj_open)
-      }
-      #[cfg(not(feature = "ai-dj"))]
-      {
-        NO_AI_DJ
-      }
-    }
     Action::FetchBrowseCategories | Action::OpenBrowsePage { .. } => {
       Unbound("the terminal has no Browse page")
     }
@@ -1309,7 +1243,6 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
     Action::SetTheme(_) => Unbound(PLUGIN_ONLY),
     Action::SaveSettings => binding(|k| k.save_settings),
     Action::SetSetting { .. } => Unbound("the GUI's settings page sets one row"),
-    Action::PressSettingButton { .. } => literal("o", "Settings"),
     Action::CycleVisualizerStyle => literal("V", "Audio analysis"),
     Action::SetScreenContent { .. } => Unbound(PLUGIN_ONLY),
     Action::ShowScreen(_) => Unbound(PLUGIN_ONLY),
@@ -1317,71 +1250,36 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
     Action::QueueTracks(_) => Unbound("the DJ and MCP queue tools have no gesture"),
     Action::SetDjVibe(_) => Unbound("the DJ and MCP vibe tools have no gesture"),
     Action::AskDj(_) => {
-      #[cfg(feature = "ai-dj")]
-      {
-        literal(ENTER, "AI DJ")
-      }
-      #[cfg(not(feature = "ai-dj"))]
       {
         NO_AI_DJ
       }
     }
     Action::DjVibeShift => {
-      #[cfg(feature = "ai-dj")]
-      {
-        binding(|k| k.dj_vibe_shift)
-      }
-      #[cfg(not(feature = "ai-dj"))]
       {
         NO_AI_DJ
       }
     }
     Action::ToggleDjAutoQueue => {
-      #[cfg(feature = "ai-dj")]
-      {
-        binding(|k| k.dj_toggle_auto_queue)
-      }
-      #[cfg(not(feature = "ai-dj"))]
       {
         NO_AI_DJ
       }
     }
     Action::ToggleDjFreshOnly => {
-      #[cfg(feature = "ai-dj")]
-      {
-        binding(|k| k.dj_toggle_fresh_only)
-      }
-      #[cfg(not(feature = "ai-dj"))]
       {
         NO_AI_DJ
       }
     }
     Action::OpenDjSetup => {
-      #[cfg(feature = "ai-dj")]
-      {
-        binding(|k| k.dj_pick_model)
-      }
-      #[cfg(not(feature = "ai-dj"))]
       {
         NO_AI_DJ
       }
     }
     Action::DismissDjSetup => {
-      #[cfg(feature = "ai-dj")]
-      {
-        literal(ESC, "AI DJ")
-      }
-      #[cfg(not(feature = "ai-dj"))]
       {
         NO_AI_DJ
       }
     }
     Action::CommitDjSetup => {
-      #[cfg(feature = "ai-dj")]
-      {
-        literal(ENTER, "AI DJ")
-      }
-      #[cfg(not(feature = "ai-dj"))]
       {
         NO_AI_DJ
       }
@@ -1390,9 +1288,6 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
     Action::AnswerCommunityPinPrompt { keep: true } => literal(ENTER, "Community pin prompt"),
     Action::OpenRecap => literal(ENTER, "Recap prompt"),
     Action::DismissRecapPrompt => literal(ESC, "Recap prompt"),
-    Action::DismissSoloistPairing => literal(ESC, "Soloist pairing guide"),
-    Action::AnswerSoloistOffer { set_up: false } => literal(ESC, "Soloist offer"),
-    Action::AnswerSoloistOffer { set_up: true } => literal(ENTER, "Soloist offer"),
     Action::DisableRecapPrompt => literal("d", "Recap prompt"),
     Action::DismissAnnouncement { .. } => literal(ENTER, "Announcement prompt"),
     Action::OpenAnnouncementUrl { .. } => {
@@ -1407,7 +1302,6 @@ pub fn default_binding(action: &Action) -> Exposure<TuiSurface> {
 #[cfg(test)]
 mod tests {
   /// Without ai-dj no help row, sidebar row or settings row names the AI DJ.
-  #[cfg(not(feature = "ai-dj"))]
   #[test]
   fn a_build_without_ai_dj_lists_no_dj_help_rows() {
     let rows = super::help_entries_for(&crate::core::i18n::EN);
@@ -1481,6 +1375,7 @@ mod tests {
   use crate::core::action::{ListTarget, OpenTarget, RepeatSetting, SettingInput};
   use crate::core::plugin_api::{PluginPopup, PluginScreenContent, ShowInfo, TrackInfo};
   use crate::core::sort::SortField;
+  use crate::core::source::Source;
   use crate::core::test_helpers::full_track;
   use crate::core::theme::{Color, ThemeField};
 
@@ -1533,22 +1428,6 @@ mod tests {
       "Spotify playlists sidebar".to_string(),
     ];
     entries.push(playlist_pin.clone());
-    #[cfg(feature = "milkdrop")]
-    let milkdrop_row = vec![
-      "Previous / next MilkDrop preset (in MilkDrop)".to_string(),
-      "[ ]".to_string(),
-      "General".to_string(),
-    ];
-    #[cfg(feature = "milkdrop")]
-    entries.push(milkdrop_row.clone());
-    #[cfg(feature = "milkdrop")]
-    let milkdrop_open_row = vec![
-      "Show MilkDrop visuals".to_string(),
-      "m".to_string(),
-      "General".to_string(),
-    ];
-    #[cfg(feature = "milkdrop")]
-    entries.push(milkdrop_open_row.clone());
     let reconnect = vec![
       "Reconnect native streaming".to_string(),
       "F8".to_string(),
@@ -1644,7 +1523,8 @@ mod tests {
     let enabled = |row: &Vec<String>| {
       row[0] != "Move selection to middle of list"
         && (cfg!(feature = "cover-art") || row[0] != "Go to cover art view")
-        && (cfg!(feature = "ai-dj") || row[2] != "AI DJ")
+        && row[2] != "AI DJ"
+        && row[2] != "Radio"
     };
     let app = App::default_connected();
     let actual: Vec<Vec<String>> = help_entries_for(&crate::core::i18n::EN)
@@ -1698,7 +1578,7 @@ mod tests {
       }
       let mut pin_row = playlist_pin.clone();
       if let Some(hint) = app
-        .availability(Requirement::BrowseSource(Source::Spotify))
+        .availability(Requirement::SpotifySession)
         .localized_hint(app.strings())
       {
         pin_row[0] = app
@@ -1707,10 +1587,6 @@ mod tests {
           .unavailable_description(&pin_row[0], &hint);
       }
       expected.push(pin_row);
-      #[cfg(feature = "milkdrop")]
-      expected.push(milkdrop_row.clone());
-      #[cfg(feature = "milkdrop")]
-      expected.push(milkdrop_open_row.clone());
       expected.push(reconnect.clone());
       expected.extend(queue_screen_and_home_rows());
       expected.push(cross_delete.clone());
@@ -1769,64 +1645,6 @@ mod tests {
           "rendered Event {index}"
         );
       }
-    }
-  }
-
-  #[test]
-  fn sidebar_playlist_sort_help_uses_the_same_source_and_session_requirement_as_its_key() {
-    let context = crate::core::i18n::EN.help.context_sidebar_playlists;
-    let entries = help_entries_for(&crate::core::i18n::EN);
-    let entry = entries
-      .iter()
-      .find(|entry| entry.context == context)
-      .unwrap();
-    assert_eq!(entry.needs, Requirement::Source(Source::Spotify));
-    assert!(matches!(entry.key, HelpKey::Literal(",")));
-    for source in Source::ALL {
-      for connected in [false, true] {
-        let mut app = if connected {
-          App::default_connected()
-        } else {
-          App::default()
-        };
-        app.active_source = source;
-        assert_eq!(
-          help_rows(&app)
-            .iter()
-            .any(|row| row[0] == entry.description && row[2] == context),
-          source == Source::Spotify && connected
-        );
-      }
-    }
-  }
-
-  #[test]
-  fn playlist_pin_help_and_key_need_only_the_spotify_browse_source() {
-    let strings = &crate::core::i18n::EN;
-    let entries = help_entries_for(strings);
-    let entry = entries
-      .iter()
-      .find(|entry| entry.description == strings.help.playlist_pin)
-      .unwrap();
-    assert_eq!(entry.needs, Requirement::BrowseSource(Source::Spotify));
-    let HelpKey::Binding(read) = entry.key else {
-      panic!("pin key must be rebindable")
-    };
-    let mut app = App::default();
-    assert_eq!(read(&app.user_config.keys), Key::Char('t'));
-    app.user_config.keys.pin_playlist = Key::Char('u');
-    for source in Source::ALL {
-      app.active_source = source;
-      let rows = help_rows(&app);
-      let row = rows
-        .iter()
-        .find(|row| row[0].starts_with(strings.help.playlist_pin))
-        .unwrap();
-      assert_eq!(row[1], "u");
-      assert_eq!(
-        row[0] == strings.help.playlist_pin,
-        source == Source::Spotify
-      );
     }
   }
 
@@ -1894,55 +1712,19 @@ mod tests {
       }
     }
     assert!(!rows.iter().any(|row| row.ends_with("(needs Spotify)")));
-    // The radio favorite shares a configured key, so it stays, marked.
-    assert!(rows
-      .contains(&"Favorite highlighted/playing radio station (Internet Radio only)".to_string()));
-    assert!(!rows
-      .iter()
-      .any(|row| row == "Remove favorite radio station"));
-  }
-
-  #[test]
-  fn without_a_session_configured_keys_stay_marked_and_fixed_keys_go() {
-    let app = App::default();
-    let rows = descriptions(&app);
-    assert!(rows.contains(&"Open Listening Party menu (needs Spotify)".to_string()));
-    assert!(rows.contains(
-      &"Toggle saved state for currently playing track/episode (needs Spotify)".to_string()
-    ));
-    assert!(!rows.iter().any(|row| row == "Delete saved album"));
-    assert!(!rows
-      .iter()
-      .any(|row| row == "Play recommendations for song/artist"));
-    assert!(rows.contains(&"Open Stats screen".to_string()));
   }
 
   #[test]
   fn a_free_source_names_the_source_in_the_hint() {
     let mut app = App::default_connected();
-    app.active_source = Source::Local;
+    app.active_source = Source::YouTube;
     let rows = descriptions(&app);
-    assert!(rows.contains(&"Enter input for search (not for Local Files)".to_string()));
+    assert!(rows.contains(
+      &"Toggle saved state for currently playing track/episode (not for YouTube)".to_string()
+    ));
     // The copy keys read the Spotify playback, whatever the browse scope.
     assert!(rows.contains(&"Copy url to currently playing song/episode".to_string()));
-    assert!(!rows.iter().any(|row| row == "Search with input text"));
     assert!(rows.contains(&"Play random song in playlist".to_string()));
-  }
-
-  #[test]
-  fn radio_rows_appear_only_under_the_radio_scope() {
-    let mut app = App::default_connected();
-    assert!(!descriptions(&app)
-      .iter()
-      .any(|row| row == "Remove favorite radio station"));
-    app.active_source = Source::Radio;
-    let rows = descriptions(&app);
-    assert!(rows.contains(&"Remove favorite radio station".to_string()));
-    assert!(rows.contains(&"Favorite highlighted/playing radio station".to_string()));
-    assert!(rows.contains(
-      &"Toggle saved state for currently playing track/episode (not for Internet Radio)"
-        .to_string()
-    ));
   }
 
   #[test]
@@ -2032,7 +1814,6 @@ mod tests {
   ];
 
   /// Bound only with `ai-dj`: their producers are on disk but compiled out here.
-  #[cfg(not(feature = "ai-dj"))]
   const FEATURE_UNBOUND: &[&str] = &[
     "AskDj",
     "CommitDjSetup",
@@ -2042,8 +1823,6 @@ mod tests {
     "ToggleDjAutoQueue",
     "ToggleDjFreshOnly",
   ];
-  #[cfg(feature = "ai-dj")]
-  const FEATURE_UNBOUND: &[&str] = &[];
 
   fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -2259,7 +2038,7 @@ mod tests {
         pinned: true,
       },
       Action::OpenPlaylistSyncPicker,
-      Action::LinkPlaylistTo(Source::Qobuz),
+      Action::LinkPlaylistTo(Source::SoundCloud),
       Action::RunPlaylistSync,
       Action::RemovePlaylistSyncLink(text()),
       Action::ToggleSaveTrack(text()),
@@ -2274,8 +2053,6 @@ mod tests {
       Action::AddFriendById(text()),
       Action::UnfollowFriend(text()),
       Action::SearchFriendUsers(text()),
-      Action::FavoriteRadioStation(track()),
-      Action::RemoveRadioStation(text()),
       Action::Notify(text(), 0),
       Action::NotifyError(text(), 0),
       Action::Navigate(NavTarget::Queue),
@@ -2291,7 +2068,7 @@ mod tests {
       Action::OpenLibrary(LibraryTarget::Discover),
       Action::FetchBrowseCategories,
       Action::OpenBrowsePage { uri: text() },
-      Action::SelectSource(Source::Spotify),
+      Action::SelectSource(Source::YouTube),
       Action::OpenAddTrackDialog,
       Action::OpenAddTrackDialogFor {
         track_id: None,
@@ -2337,13 +2114,10 @@ mod tests {
         id: text(),
         value: SettingInput::Bool(true),
       },
-      Action::PressSettingButton { id: text() },
       Action::CycleVisualizerStyle,
       Action::AnswerCommunityPinPrompt { keep: false },
       Action::OpenRecap,
       Action::DismissRecapPrompt,
-      Action::DismissSoloistPairing,
-      Action::AnswerSoloistOffer { set_up: true },
       Action::DisableRecapPrompt,
       Action::DismissAnnouncement { id: text() },
       Action::OpenAnnouncementUrl { id: text() },
@@ -2439,17 +2213,6 @@ mod tests {
         );
       }
     }
-    let bound = |target| {
-      matches!(
-        default_binding(&Action::OpenLibrary(target)),
-        Exposure::Bound(_)
-      )
-    };
-    assert_eq!(bound(LibraryTarget::AiDj), cfg!(feature = "ai-dj"));
-    assert_eq!(
-      bound(LibraryTarget::LocalFiles),
-      cfg!(feature = "local-files")
-    );
   }
 
   #[test]

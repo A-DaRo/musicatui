@@ -1,7 +1,6 @@
 //! Popup and dialog copy. User names, titles, paths, codes and URLs are inserted literally.
 
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct PopupStrings {
   pub resume_template: &'static str,
   pub now_playing: &'static str,
@@ -598,12 +597,8 @@ pub const ZH_HANT: PopupStrings = PopupStrings {
   ..EN
 };
 
-#[cfg(any(feature = "tui", feature = "gui", test))]
+#[cfg(any(feature = "tui", test))]
 impl PopupStrings {
-  pub fn soloist_pair_pick(&self, name: &str) -> String {
-    super::format_template(self.soloist_pair_pick_template, &[("name", name)])
-  }
-
   pub fn recap_listens(&self, count: usize) -> String {
     super::format_template(
       self.recap_listens_template,
@@ -645,7 +640,7 @@ impl PopupStrings {
 
 #[cfg(any(feature = "tui", test))]
 impl PopupStrings {
-  #[cfg(any(feature = "internet-radio", test))]
+  #[cfg(test)]
   pub fn resume(&self, station: &str) -> String {
     super::format_template(self.resume_template, &[("station", station)])
   }

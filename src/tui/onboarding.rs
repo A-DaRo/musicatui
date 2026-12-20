@@ -1,15 +1,10 @@
 //! Console implementation of the first-launch surface.
 //!
 //! Reproduces the pre-trait stdout byte for byte: `info` is a `println!`,
-//! `progress` a flushed `print!`, `prompt_line` shows the prompt verbatim and
-//! reads one raw line, and `pick_sources` is the terminal source picker in
-//! `tui/first_run.rs`.
+//! `prompt_line` shows the prompt verbatim and reads one raw line.
 
 use crate::core::i18n::{Language, Strings, EN};
-use crate::core::onboarding::{
-  confirm_answer, confirm_console_text, Onboarding, OnboardingAnswer, OnboardingPrompt,
-};
-use crate::core::source::Source;
+use crate::core::onboarding::Onboarding;
 use anyhow::Result;
 use std::io::{stdin, stdout, Write};
 use std::sync::Mutex;
@@ -41,33 +36,8 @@ impl Onboarding for ConsoleOnboarding {
       .unwrap_or_else(|error| error.into_inner()) = language.strings();
   }
 
-  fn is_interactive(&self) -> bool {
-    use std::io::IsTerminal;
-    stdin().is_terminal() && stdout().is_terminal()
-  }
-
-  fn ask(&self, prompt: &OnboardingPrompt) -> Result<OnboardingAnswer> {
-    let (title, body, question) = match prompt {
-      OnboardingPrompt::Confirm {
-        title,
-        body,
-        question,
-      } => (title, body, question),
-    };
-    println!("{}", confirm_console_text(title, body, question));
-    let _ = stdout().flush();
-    let mut input = String::new();
-    stdin().read_line(&mut input)?;
-    Ok(confirm_answer(&input))
-  }
-
   fn info(&self, text: &str) {
     println!("{text}");
-  }
-
-  fn progress(&self, text: &str) {
-    print!("{text}");
-    let _ = stdout().flush();
   }
 
   fn prompt_line(&self, prompt: &str) -> Result<String> {
@@ -76,10 +46,6 @@ impl Onboarding for ConsoleOnboarding {
     let mut input = String::new();
     stdin().read_line(&mut input)?;
     Ok(input)
-  }
-
-  fn pick_sources(&self, options: &[Source]) -> Result<Option<Vec<Source>>> {
-    super::first_run::pick_sources_with(options, self.strings())
   }
 }
 

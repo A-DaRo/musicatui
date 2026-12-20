@@ -1,7 +1,6 @@
 //! Labels for the exported listening recap and its share card.
 
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-#[cfg_attr(all(test, feature = "gui"), derive(ts_rs::TS))]
 pub struct RecapStrings {
   pub language: &'static str,
   pub page_title: &'static str,

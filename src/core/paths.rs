@@ -9,10 +9,10 @@ use std::{
 
 const APP_DIR: &str = "spotatui";
 const FALLBACK_CONFIG_DIR: [&str; 1] = [".config"];
-#[cfg(any(feature = "spotify-session", test))]
+#[cfg(test)]
 const FALLBACK_CACHE_DIR: [&str; 1] = [".cache"];
 const FALLBACK_STATE_DIR: [&str; 2] = [".local", "state"];
-#[cfg(any(feature = "spotify-session", test))]
+#[cfg(test)]
 const XDG_CACHE_HOME_ENV: &str = "XDG_CACHE_HOME";
 const XDG_CONFIG_HOME_ENV: &str = "XDG_CONFIG_HOME";
 const XDG_STATE_HOME_ENV: &str = "XDG_STATE_HOME";
@@ -68,7 +68,7 @@ pub(crate) fn app_config_dir() -> Option<PathBuf> {
 /// Uses `$XDG_CACHE_HOME/spotatui` when XDG_CACHE_HOME is set to an absolute
 /// path, otherwise falls back to `$HOME/.cache/spotatui`.
 /// Unit tests always use a process-private temporary directory instead.
-#[cfg(any(feature = "spotify-session", test))]
+#[cfg(test)]
 pub(crate) fn app_cache_dir() -> Option<PathBuf> {
   app_dir(XDG_CACHE_HOME_ENV, &FALLBACK_CACHE_DIR)
 }
@@ -202,51 +202,9 @@ pub(crate) fn legacy_client_config_path() -> Option<PathBuf> {
   app_config_dir().map(|dir| dir.join("client.yml"))
 }
 
-/// The Qobuz credentials file: `<config dir>/qobuz_credentials.yml`.
-#[cfg(feature = "qobuz")]
-pub(crate) fn qobuz_credentials_path() -> Option<PathBuf> {
-  app_config_dir().map(|dir| dir.join("qobuz_credentials.yml"))
-}
-
-/// The Soloist API key: `<config dir>/soloist_credentials.yml`.
-#[cfg(feature = "soloist")]
-pub(crate) fn soloist_credentials_path() -> Option<PathBuf> {
-  app_config_dir().map(|dir| dir.join("soloist_credentials.yml"))
-}
-
-/// Soloist's own data dir (device id, paired session, prefs): `<state dir>/soloist`.
-#[cfg(feature = "soloist")]
-pub(crate) fn soloist_data_dir() -> Option<PathBuf> {
-  app_state_dir().map(|dir| dir.join("soloist"))
-}
-
-/// The Soloist builds spotatui downloaded from Spotify: `<state dir>/soloist-bin`.
-#[cfg(feature = "soloist")]
-pub(crate) fn soloist_bin_dir() -> Option<PathBuf> {
-  app_state_dir().map(|dir| dir.join("soloist-bin"))
-}
-
-/// Soloist's playback cache: `<cache dir>/soloist`.
-#[cfg(feature = "soloist")]
-pub(crate) fn soloist_cache_dir() -> Option<PathBuf> {
-  app_cache_dir().map(|dir| dir.join("soloist"))
-}
-
-/// The user's own MilkDrop presets, scanned at start: `<config dir>/milkdrop`.
-#[cfg(feature = "milkdrop")]
-pub(crate) fn milkdrop_presets_dir() -> Option<PathBuf> {
-  app_config_dir().map(|dir| dir.join("milkdrop"))
-}
-
 /// The waiting match of the Player's find key, while a copy is picked in a web app.
 pub(crate) fn pending_match_path() -> Option<PathBuf> {
   app_state_dir().map(|dir| dir.join("pending_match.json"))
-}
-
-/// The player-bar visualizer's look: `<config dir>/visualizer.yml`, never written by the app.
-#[cfg(feature = "gui")]
-pub(crate) fn visualizer_config_path() -> Option<PathBuf> {
-  app_config_dir().map(|dir| dir.join("visualizer.yml"))
 }
 
 /// Directory holding this run's log file.

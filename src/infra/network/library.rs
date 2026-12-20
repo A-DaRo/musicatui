@@ -12,7 +12,6 @@ use crate::core::app::{
 use crate::core::pagination::Paged;
 use crate::core::plugin_api::{PlayableInfo, PlaylistInfo, ShowInfo, TrackInfo};
 use crate::core::sort::Sorter;
-use crate::core::source::Source;
 use anyhow::anyhow;
 use reqwest::Method;
 use rspotify::model::{
@@ -23,21 +22,10 @@ use rspotify::model::{
 };
 use rspotify::prelude::*;
 use serde_json::json;
-#[cfg(feature = "streaming")]
-use std::collections::HashMap;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
-
-#[cfg(feature = "streaming")]
-use librespot_core::SpotifyUri;
-#[cfg(feature = "streaming")]
-use librespot_metadata::{
-  Episode as LibrespotEpisode, Metadata, Playlist as LibrespotPlaylist, Track as LibrespotTrack,
-};
-#[cfg(feature = "streaming")]
-use percent_encoding::percent_decode_str;
 
 // Spotify's `me/library` endpoints (contains, save, remove) accept at most 40
 // uris per request; anything larger fails with a 400 "Too many uris".
@@ -55,17 +43,6 @@ const EXTERNAL_PLAYLIST_UNAVAILABLE_STATUS: &str = concat!(
 /// cache: each entry holds one classification plus (streaming builds) one
 /// playlist's item URIs, so an unbounded map would grow with every pasted URI.
 const EXTERNAL_PLAYLIST_FALLBACK_CAP: usize = 32;
-
-/// Parallel librespot metadata requests when resolving rootlist-only
-/// playlists; bounded so a large library does not burst the session.
-#[cfg(feature = "streaming")]
-const ROOTLIST_RESOLVE_CONCURRENCY: usize = 8;
-
-/// Overall time limit for resolving rootlist-only playlists. Folders and the
-/// resolved rows publish together, so a hung request must not hold the whole
-/// sidebar back. Playlists that miss it show up on the next refresh.
-#[cfg(feature = "streaming")]
-const ROOTLIST_RESOLVE_BUDGET: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PlaylistAccess {
@@ -126,44 +103,8 @@ pub(crate) struct ExternalPlaylistFallbackCacheInner {
   /// Playlist ids confirmed `External` via metadata after a 403, so later
   /// pages skip the `GET playlists/{id}` classification request.
   external_ids: HashSet<String>,
-  /// Resolved librespot contents per external playlist id, so later page
-  /// slices reuse the downloaded proto instead of refetching it.
-  #[cfg(feature = "streaming")]
-  contents: HashMap<String, CachedExternalPlaylistContents>,
   /// Insertion order for the bounded eviction in `retain_newest`.
   order: VecDeque<String>,
-}
-
-/// Resolved librespot playlist contents: the item URIs in playlist order plus
-/// the base offset and total from the downloaded proto. Absolute positions are
-/// `base_offset + index`, so page slices stay aligned with the raw playlist.
-#[cfg(feature = "streaming")]
-#[derive(Debug, Clone)]
-struct CachedExternalPlaylistContents {
-  uris: Vec<librespot_core::SpotifyUri>,
-  base_offset: u32,
-  total: u32,
-}
-
-#[cfg(feature = "streaming")]
-impl CachedExternalPlaylistContents {
-  /// Absolute `(position, item-index)` pairs for the requested raw window:
-  /// `offset=0, limit=50` selects `[0..50]` of the cached contents, `50/50`
-  /// selects `[50..100]`, and so on.
-  fn slice_positions(&self, offset: u32, limit: u32) -> Vec<(u32, usize)> {
-    let end = offset.saturating_add(limit.max(1));
-    self
-      .uris
-      .iter()
-      .enumerate()
-      .map(|(index, _)| (self.base_offset.saturating_add(index as u32), index))
-      .filter(|(position, _)| *position >= offset && *position < end)
-      .collect()
-  }
-
-  fn has_next(&self, offset: u32, limit: u32) -> bool {
-    offset.saturating_add(limit.max(1)) < self.total
-  }
 }
 
 impl ExternalPlaylistFallbackCacheInner {
@@ -178,34 +119,12 @@ impl ExternalPlaylistFallbackCacheInner {
     self.retain_newest();
   }
 
-  #[cfg(feature = "streaming")]
-  fn contents_for(&self, playlist_id: &str) -> Option<CachedExternalPlaylistContents> {
-    self.contents.get(playlist_id).cloned()
-  }
-
-  #[cfg(feature = "streaming")]
-  fn store_contents(&mut self, playlist_id: &str, contents: CachedExternalPlaylistContents) {
-    self.contents.insert(playlist_id.to_string(), contents);
-    self.mark_external(playlist_id);
-  }
-
-  /// Drop a playlist's resolved contents (e.g. on a fresh open at offset 0)
-  /// so the next visit re-downloads instead of showing the first snapshot
-  /// all session. The External classification is kept: the relationship
-  /// rarely changes, and re-proving it would cost a metadata request again.
-  #[cfg(feature = "streaming")]
-  fn clear_contents(&mut self, playlist_id: &str) {
-    self.contents.remove(playlist_id);
-  }
-
   /// Drop the oldest ids once over capacity. Classification and contents for
   /// an id are evicted together; the next visit simply re-resolves them.
   fn retain_newest(&mut self) {
     while self.order.len() > EXTERNAL_PLAYLIST_FALLBACK_CAP {
       if let Some(oldest) = self.order.pop_front() {
         self.external_ids.remove(&oldest);
-        #[cfg(feature = "streaming")]
-        self.contents.remove(&oldest);
       } else {
         break;
       }
@@ -228,16 +147,12 @@ struct PlaylistOwnerMetadata {
 /// expose rspotify's `PlaylistItem` model.
 enum PlaylistTracksPage {
   Api(Page<PlaylistItem>),
-  #[cfg(feature = "streaming")]
-  Librespot(Paged<(u32, PlayableInfo)>),
 }
 
 impl PlaylistTracksPage {
   fn into_domain(self) -> Paged<(u32, PlayableInfo)> {
     match self {
       Self::Api(page) => playlist_items_page(&page),
-      #[cfg(feature = "streaming")]
-      Self::Librespot(page) => page,
     }
   }
 }
@@ -387,18 +302,6 @@ async fn fetch_playlist_tracks_page(
   // here — e.g. the streaming session went away — falls through to the
   // normal Web API attempt instead of failing the page. The lookup is bound
   // before the `if let` so no MutexGuard is held across the awaits below.
-  #[cfg(feature = "streaming")]
-  {
-    let cached = fallbacks.lock().await.contents_for(playlist_id.id());
-
-    if let Some(cached) = cached {
-      if let Ok(session) = streaming_session(app).await {
-        if let Ok(page) = resolve_cached_playlist_slice(&session, &cached, offset, limit).await {
-          return Ok(PlaylistTracksPage::Librespot(page));
-        }
-      }
-    }
-  }
 
   let path = format!("playlists/{}/items", playlist_id.id());
   let query = vec![("limit", limit.to_string()), ("offset", offset.to_string())];
@@ -427,18 +330,6 @@ async fn fetch_playlist_tracks_page(
       };
 
       if should_attempt_external_fallback(access, forbidden || hidden_spotify_owned) {
-        #[cfg(feature = "streaming")]
-        match fetch_librespot_playlist_tracks_page(app, fallbacks, playlist_id, offset, limit).await
-        {
-          Ok(page) => return Ok(PlaylistTracksPage::Librespot(page)),
-          Err(fallback_error) => {
-            log::warn!(
-              "librespot playlist fallback failed for {}: {}",
-              playlist_id.id(),
-              fallback_error
-            );
-          }
-        }
         return Err(PlaylistPageError::UnsupportedExternal);
       }
 
@@ -528,201 +419,6 @@ impl Network {
     }
     fetch().await
   }
-}
-
-/// The native player's session, else the shared one, so a build or engine without librespot playback still reads folders.
-#[cfg(feature = "streaming")]
-async fn streaming_session(app: &Arc<Mutex<App>>) -> anyhow::Result<librespot_core::Session> {
-  let player = {
-    let app_guard = app.lock().await;
-    app_guard.streaming_player.clone()
-  };
-  if let Some(player) = player {
-    return Ok(player.session());
-  }
-  crate::infra::spotify::session::current()
-    .await
-    .map(|session| session.session().clone())
-    .map_err(|_| anyhow!("native streaming session is unavailable"))
-}
-
-#[cfg(feature = "streaming")]
-async fn fetch_librespot_playlist_tracks_page(
-  app: &Arc<Mutex<App>>,
-  fallbacks: &ExternalPlaylistFallbackCache,
-  playlist_id: &PlaylistId<'_>,
-  offset: u32,
-  limit: u32,
-) -> anyhow::Result<Paged<(u32, PlayableInfo)>> {
-  let session = streaming_session(app).await?;
-
-  // Reuse the proto a previous page already downloaded: later slices resolve
-  // only their own window of track metadata. The lookup is bound before the
-  // `if let` so no MutexGuard is held across the resolve await.
-  let cached = fallbacks.lock().await.contents_for(playlist_id.id());
-
-  if let Some(cached) = cached {
-    return resolve_cached_playlist_slice(&session, &cached, offset, limit).await;
-  }
-
-  let id = librespot_core::SpotifyId::from_base62(playlist_id.id())
-    .map_err(|error| anyhow!("invalid playlist id for librespot: {error}"))?;
-  let uri = SpotifyUri::Playlist { user: None, id };
-  let playlist = LibrespotPlaylist::get(&session, &uri)
-    .await
-    .map_err(|error| anyhow!("librespot playlist request failed: {error}"))?;
-
-  if playlist.contents.is_truncated {
-    return Err(anyhow!("librespot returned truncated playlist contents"));
-  }
-
-  let cached = CachedExternalPlaylistContents {
-    total: playlist.length.max(0) as u32,
-    base_offset: playlist.contents.position.max(0) as u32,
-    uris: playlist
-      .contents
-      .items
-      .iter()
-      .map(|item| item.id.clone())
-      .collect(),
-  };
-  fallbacks
-    .lock()
-    .await
-    .store_contents(playlist_id.id(), cached.clone());
-  resolve_cached_playlist_slice(&session, &cached, offset, limit).await
-}
-
-#[cfg(feature = "streaming")]
-async fn resolve_cached_playlist_slice(
-  session: &librespot_core::Session,
-  cached: &CachedExternalPlaylistContents,
-  offset: u32,
-  limit: u32,
-) -> anyhow::Result<Paged<(u32, PlayableInfo)>> {
-  let limit = limit.max(1);
-  let selected = cached
-    .slice_positions(offset, limit)
-    .into_iter()
-    .map(|(position, index)| (position, cached.uris[index].clone()))
-    .collect::<Vec<_>>();
-
-  let resolved = resolve_playlist_slice(session, selected).await;
-
-  Ok(Paged {
-    items: resolved,
-    offset,
-    limit,
-    total: cached.total,
-    next: cached
-      .has_next(offset, limit)
-      .then(|| "librespot:playlist:next".to_string()),
-    previous: None,
-  })
-}
-
-#[cfg(feature = "streaming")]
-async fn resolve_playlist_slice(
-  session: &librespot_core::Session,
-  selected: Vec<(u32, librespot_core::SpotifyUri)>,
-) -> Vec<(u32, PlayableInfo)> {
-  futures::future::join_all(selected.into_iter().map(|(position, uri)| {
-    let session = session.clone();
-    async move {
-      let item = match &uri {
-        SpotifyUri::Track { .. } => match LibrespotTrack::get(&session, &uri).await {
-          Ok(track) => librespot_track_info(&track).map(PlayableInfo::Track),
-          Err(error) => {
-            log::debug!("librespot track metadata failed for {}: {}", uri, error);
-            None
-          }
-        },
-        SpotifyUri::Episode { .. } => match LibrespotEpisode::get(&session, &uri).await {
-          Ok(episode) => librespot_episode_info(&episode).map(PlayableInfo::Episode),
-          Err(error) => {
-            log::debug!("librespot episode metadata failed for {}: {}", uri, error);
-            None
-          }
-        },
-        _ => {
-          log::debug!("librespot playlist item is not playable: {}", uri);
-          None
-        }
-      };
-      (position, item)
-    }
-  }))
-  .await
-  .into_iter()
-  .filter_map(|(position, item)| item.map(|item| (position, item)))
-  .collect()
-}
-
-/// Default playability for fallback items. Librespot's `restrictions` is the
-/// raw per-catalogue list, so `restrictions.is_empty()` marks nearly every
-/// fallback item unplayable for Lua/MCP readers. No clearly correct supported
-/// signal is exposed, so fallback items default to playable.
-#[cfg(feature = "streaming")]
-fn external_fallback_track_is_playable() -> bool {
-  true
-}
-
-#[cfg(feature = "streaming")]
-fn librespot_track_info(track: &LibrespotTrack) -> Option<TrackInfo> {
-  let id = track.id.to_id();
-  let uri = Some(track.id.to_uri());
-  let album_id = Some(track.album.id.to_id());
-  let artist_refs = track
-    .artists
-    .iter()
-    .map(|artist| crate::core::plugin_api::ArtistRef {
-      id: Some(artist.id.to_id()),
-      name: artist.name.clone(),
-    })
-    .collect::<Vec<_>>();
-  // librespot reads an absent date as year 0; keep only the year, since a
-  // missing month or day reads as January or the 1st.
-  let year = track.album.date.year();
-  let release_date = (year > 0).then(|| format!("{year:04}"));
-
-  Some(TrackInfo {
-    generated_name: None,
-    uri,
-    name: track.name.clone(),
-    artists: artist_refs
-      .iter()
-      .map(|artist| artist.name.clone())
-      .collect(),
-    album: track.album.name.clone(),
-    duration_ms: track.duration.max(0) as u64,
-    id: Some(id),
-    album_id,
-    artist_refs,
-    is_playable: external_fallback_track_is_playable(),
-    is_local: false,
-    track_number: track.number.max(0) as u32,
-    explicit: track.is_explicit,
-    image_url: None,
-    release_date,
-  })
-}
-
-#[cfg(feature = "streaming")]
-fn librespot_episode_info(
-  episode: &LibrespotEpisode,
-) -> Option<crate::core::plugin_api::EpisodeInfo> {
-  Some(crate::core::plugin_api::EpisodeInfo {
-    id: Some(episode.id.to_id()),
-    uri: Some(episode.id.to_uri()),
-    name: episode.name.clone(),
-    duration_ms: episode.duration.max(0) as u64,
-    show_name: episode.show_name.clone(),
-    description: episode.description.clone(),
-    release_date: String::new(),
-    is_playable: external_fallback_track_is_playable(),
-    resume_point: None,
-    image_url: None,
-  })
 }
 
 fn uri_batches(uris: &[String]) -> impl Iterator<Item = &[String]> {
@@ -1420,37 +1116,6 @@ async fn finish_playlists_fetch(
     return;
   }
 
-  #[cfg(feature = "streaming")]
-  let (folder_nodes, rootlist_complete, rootlist_account) = {
-    let session = streaming_session(&app).await.ok();
-    let (nodes, complete) = fetch_rootlist_folders(session.as_ref())
-      .await
-      .map(|(nodes, complete)| (Some(nodes), complete))
-      .unwrap_or((None, false));
-    // Spotify-owned playlists (Release Radar, daylist, the Mixes, editorial
-    // lists) sit in the rootlist, but the Development Mode Web API leaves
-    // them out of `me/playlists`. Resolve those rootlist-only ids through the
-    // librespot session so they show up in the sidebar. Their owner is
-    // Spotify, so opening one takes the external-playlist librespot fallback.
-    if let (Some(nodes), Some(session)) = (nodes.as_ref(), session.as_ref()) {
-      let missing = rootlist_only_playlist_ids(nodes, &all_playlists);
-      if !missing.is_empty() {
-        let resolved = resolve_rootlist_only_playlists(session, &missing).await;
-        log::debug!(
-          "rootlist-only playlists: {} missing from the Web API, {} resolved via librespot",
-          missing.len(),
-          resolved.len()
-        );
-        all_playlists.extend(resolved);
-      }
-    }
-    (
-      nodes,
-      complete,
-      session.as_ref().map(|session| session.username()),
-    )
-  };
-  #[cfg(not(feature = "streaming"))]
   let (folder_nodes, rootlist_complete, rootlist_account): (
     Option<Vec<PlaylistFolderNode>>,
     bool,
@@ -1526,8 +1191,7 @@ fn publish_playlists_refresh(
 /// pin to explain); if they later unfollow, the pin appears for the first time
 /// and this can fire then — intended, not a bug.
 fn maybe_prompt_community_pin(app: &mut App) {
-  if app.active_source == Source::Spotify
-    && !app.runtime_state.community_pin_prompt_shown
+  if !app.runtime_state.community_pin_prompt_shown
     && app.user_config.behavior.pin_community_playlist
     && !app.follows_community_playlist()
     && app.get_current_route().id != RouteId::CommunityPinPrompt
@@ -1654,14 +1318,6 @@ impl LibraryNetwork for Network {
   async fn get_playlist_tracks(&mut self, playlist_id: PlaylistId<'static>, playlist_offset: u32) {
     // A fresh open re-downloads the fallback contents instead of showing the
     // first snapshot all session. The External classification is kept.
-    #[cfg(feature = "streaming")]
-    if playlist_offset == 0 {
-      self
-        .external_playlist_fallbacks
-        .lock()
-        .await
-        .clear_contents(playlist_id.id());
-    }
 
     let generation = {
       let app = self.app.lock().await;
@@ -2214,68 +1870,6 @@ mod tests {
   use chrono::{Duration as ChronoDuration, Utc};
   use rspotify::model::{artist::SimplifiedArtist, track::FullTrack};
   use std::collections::{HashMap, HashSet};
-
-  #[cfg(feature = "spotify-session")]
-  async fn follow_filtered_library_pages<T>(
-    mut event: IoEvent,
-    target: crate::core::action::ListTarget,
-    current_page: fn(&App) -> Option<&Paged<T>>,
-    final_name: &str,
-    item_name: fn(&T) -> &str,
-  ) {
-    use crate::core::action::Action;
-    use crate::infra::spotify::paging_tests::{app_with_network, with_filtered_pages, PAGE_SIZE};
-
-    let (app, mut network, rx) = app_with_network();
-    with_filtered_pages(async {
-      for offset in [0, PAGE_SIZE, 2 * PAGE_SIZE] {
-        network.handle_network_event(event).await;
-        let mut app = app.lock().await;
-        let page = current_page(&app).unwrap();
-        assert_eq!(page.offset, offset, "the visible page must advance");
-        if offset == 2 * PAGE_SIZE {
-          assert!(!page.has_next());
-          assert_eq!(
-            page.items.iter().map(item_name).collect::<Vec<_>>(),
-            [final_name]
-          );
-          app.apply(Action::LoadMore(target));
-          assert!(rx.try_recv().is_err(), "the last page needs no fetch");
-          return;
-        }
-        assert!(page.items.is_empty() && page.has_next());
-        app.apply(Action::LoadMore(target));
-        event = rx.try_recv().expect("request for the next library window");
-      }
-    })
-    .await;
-  }
-
-  #[cfg(feature = "spotify-session")]
-  #[tokio::test]
-  async fn saved_albums_cross_empty_library_windows_and_stop_at_the_last() {
-    follow_filtered_library_pages(
-      IoEvent::GetCurrentUserSavedAlbums(None),
-      crate::core::action::ListTarget::SavedAlbums,
-      |app| app.library().saved_albums.get_results(None),
-      crate::infra::spotify::paging_tests::ALBUM_NAME,
-      |saved| &saved.album.name,
-    )
-    .await;
-  }
-
-  #[cfg(feature = "spotify-session")]
-  #[tokio::test]
-  async fn saved_shows_cross_empty_library_windows_and_stop_at_the_last() {
-    follow_filtered_library_pages(
-      IoEvent::GetCurrentUserSavedShows(None),
-      crate::core::action::ListTarget::SavedShows,
-      |app| app.library().saved_shows.get_results(None),
-      crate::infra::spotify::paging_tests::SHOW_NAME,
-      |show| &show.name,
-    )
-    .await;
-  }
 
   #[test]
   fn publishing_a_refresh_keeps_followed_pins_missing_from_the_rootlist() {
@@ -2969,24 +2563,6 @@ mod tests {
     ));
   }
 
-  #[test]
-  fn community_pin_prompt_marks_shown_at_push_time() {
-    let dir = tempfile::tempdir().unwrap();
-    // Trigger conditions: Spotify source, flag false, toggle on, not following.
-    let mut app = App::default();
-    app.state_path = Some(dir.path().join("state.yml"));
-    assert!(app.active_source == Source::Spotify);
-    assert!(app.user_config.behavior.pin_community_playlist);
-    assert!(!app.follows_community_playlist());
-    assert!(!app.runtime_state.community_pin_prompt_shown);
-
-    maybe_prompt_community_pin(&mut app);
-
-    // Shown is marked at push time so a non-handler dismissal can't reappear it.
-    assert!(app.runtime_state.community_pin_prompt_shown);
-    assert_eq!(app.get_current_route().id, RouteId::CommunityPinPrompt);
-  }
-
   #[tokio::test]
   async fn saved_tracks_prefetch_continues_past_an_empty_page_with_a_next_link() {
     use crate::infra::network::requests::fake::use_in_memory_spotify;
@@ -3381,311 +2957,6 @@ mod tests {
   fn external_unavailable_status_names_development_mode() {
     assert!(EXTERNAL_PLAYLIST_UNAVAILABLE_STATUS.contains("Development Mode"));
   }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn fallback_track_defaults_to_playable() {
-    // Librespot's `restrictions` is the raw per-catalogue list, so the
-    // fallback must not derive playability from it.
-    assert!(external_fallback_track_is_playable());
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn cached_contents_slice_windows_match_raw_positions() {
-    use librespot_core::SpotifyUri;
-
-    let uris = (1..=4)
-      .map(|index| {
-        SpotifyUri::from_uri(&format!("spotify:track:000000000000000000{index:04}")).unwrap()
-      })
-      .collect::<Vec<_>>();
-    let cached = CachedExternalPlaylistContents {
-      uris,
-      base_offset: 0,
-      total: 4,
-    };
-
-    // Slices reuse the same cached contents window by window.
-    assert_eq!(
-      cached
-        .slice_positions(0, 2)
-        .into_iter()
-        .map(|(position, _)| position)
-        .collect::<Vec<_>>(),
-      vec![0, 1]
-    );
-    assert_eq!(
-      cached
-        .slice_positions(2, 2)
-        .into_iter()
-        .map(|(position, _)| position)
-        .collect::<Vec<_>>(),
-      vec![2, 3]
-    );
-    assert!(cached.has_next(0, 2));
-    assert!(!cached.has_next(2, 2));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn fallback_cache_clear_refreshes_contents_but_keeps_classification() {
-    use librespot_core::SpotifyUri;
-
-    let mut cache = ExternalPlaylistFallbackCacheInner::default();
-    let uris = vec![SpotifyUri::from_uri("spotify:track:0000000000000000000001").unwrap()];
-    cache.store_contents(
-      "external",
-      CachedExternalPlaylistContents {
-        uris,
-        base_offset: 0,
-        total: 1,
-      },
-    );
-    assert!(cache.contents_for("external").is_some());
-
-    // A fresh open drops the snapshot so the next visit re-downloads, while
-    // the confirmed-External classification survives (no metadata re-request).
-    cache.clear_contents("external");
-    assert!(cache.contents_for("external").is_none());
-    assert!(cache.is_external("external"));
-  }
-
-  #[cfg(feature = "streaming")]
-  #[test]
-  fn fallback_cache_reuses_stored_contents_across_slices() {
-    use librespot_core::SpotifyUri;
-
-    let mut cache = ExternalPlaylistFallbackCacheInner::default();
-    let uris = (1..=3)
-      .map(|index| {
-        SpotifyUri::from_uri(&format!("spotify:track:000000000000000000{index:04}")).unwrap()
-      })
-      .collect::<Vec<_>>();
-    cache.store_contents(
-      "external",
-      CachedExternalPlaylistContents {
-        uris,
-        base_offset: 0,
-        total: 3,
-      },
-    );
-
-    // Storing contents confirms the id, so classification is reused too.
-    assert!(cache.is_external("external"));
-    let cached = cache.contents_for("external").expect("stored contents");
-    assert_eq!(cached.total, 3);
-    assert_eq!(cached.slice_positions(0, 50).len(), 3);
-    assert_eq!(cached.slice_positions(50, 50).len(), 0);
-    assert!(!cached.has_next(0, 50));
-  }
-}
-
-#[cfg(feature = "streaming")]
-async fn fetch_rootlist_folders(
-  session: Option<&librespot_core::Session>,
-) -> Option<(Vec<PlaylistFolderNode>, bool)> {
-  let session = session?;
-
-  let bytes = match session.spclient().get_rootlist(0, Some(100_000)).await {
-    Ok(bytes) => bytes,
-    Err(_) => return None,
-  };
-
-  use protobuf::Message;
-  let selected: librespot_protocol::playlist4_external::SelectedListContent =
-    Message::parse_from_bytes(&bytes).ok()?;
-
-  let contents = selected.contents.as_ref()?;
-  Some((
-    parse_rootlist_items(&contents.items),
-    rootlist_response_is_complete(&selected),
-  ))
-}
-
-#[cfg(feature = "streaming")]
-fn rootlist_response_is_complete(
-  selected: &librespot_protocol::playlist4_external::SelectedListContent,
-) -> bool {
-  selected.contents.as_ref().is_some_and(|contents| {
-    contents.pos() == 0
-      && !contents.truncated()
-      && selected.length.is_some_and(|length| {
-        usize::try_from(length).is_ok_and(|length| length <= contents.items.len())
-      })
-  })
-}
-
-#[cfg(all(test, feature = "streaming"))]
-mod rootlist_pin_tests {
-  use super::*;
-  use librespot_protocol::playlist4_external::{Item, ListItems, SelectedListContent};
-
-  #[test]
-  fn only_a_complete_rootlist_can_prune_pins() {
-    let mut response = SelectedListContent::new();
-    assert!(!rootlist_response_is_complete(&response));
-    response.contents = protobuf::MessageField::some(ListItems::new());
-    assert!(!rootlist_response_is_complete(&response));
-    response.set_length(0);
-    assert!(rootlist_response_is_complete(&response));
-    response.contents.as_mut().unwrap().set_truncated(true);
-    assert!(!rootlist_response_is_complete(&response));
-    response.contents.as_mut().unwrap().set_truncated(false);
-    response.contents.as_mut().unwrap().set_pos(1);
-    assert!(!rootlist_response_is_complete(&response));
-    response.contents.as_mut().unwrap().set_pos(0);
-    response.set_length(1);
-    assert!(!rootlist_response_is_complete(&response));
-    response.contents.as_mut().unwrap().items.push(Item::new());
-    assert!(rootlist_response_is_complete(&response));
-  }
-}
-
-/// Playlist ids that appear in the librespot rootlist but not in the Web API
-/// playlist list, in rootlist order, without duplicates. Folders are walked
-/// recursively; non-playlist URIs are ignored.
-#[cfg(feature = "streaming")]
-fn rootlist_only_playlist_ids(
-  nodes: &[PlaylistFolderNode],
-  playlists: &[PlaylistInfo],
-) -> Vec<String> {
-  fn walk(
-    nodes: &[PlaylistFolderNode],
-    known: &HashSet<&str>,
-    seen: &mut HashSet<String>,
-    out: &mut Vec<String>,
-  ) {
-    for node in nodes {
-      match node.node_type {
-        PlaylistFolderNodeType::Folder => walk(&node.children, known, seen, out),
-        PlaylistFolderNodeType::Playlist => {
-          let Some(id) = node.uri.strip_prefix("spotify:playlist:") else {
-            continue;
-          };
-          if !known.contains(id) && seen.insert(id.to_string()) {
-            out.push(id.to_string());
-          }
-        }
-      }
-    }
-  }
-
-  let known: HashSet<&str> = playlists
-    .iter()
-    .filter_map(|playlist| playlist.id.as_deref())
-    .collect();
-  let mut seen = HashSet::new();
-  let mut out = Vec::new();
-  walk(nodes, &known, &mut seen, &mut out);
-  out
-}
-
-/// Sidebar entry for a playlist resolved through librespot. The owner id is
-/// the Spotify username (`spotify` for generated and editorial playlists),
-/// which is what `playlist_access_from_owner` compares against.
-#[cfg(feature = "streaming")]
-fn rootlist_playlist_info(
-  id: &str,
-  name: &str,
-  owner_username: &str,
-  track_count: u32,
-  collaborative: bool,
-) -> PlaylistInfo {
-  let owner = if owner_username == SPOTIFY_OWNER_ID {
-    "Spotify".to_string()
-  } else {
-    owner_username.to_string()
-  };
-  PlaylistInfo {
-    generated_name: None,
-    uri: format!("spotify:playlist:{id}"),
-    name: name.to_string(),
-    owner,
-    track_count,
-    id: Some(id.to_string()),
-    owner_id: Some(owner_username.to_string()),
-    collaborative,
-    public: None,
-    image_url: None,
-  }
-}
-
-/// Resolve rootlist-only playlist ids to sidebar entries via librespot,
-/// preserving input order. Ids that fail to resolve (deleted or region-locked
-/// playlists answer 404) are skipped, and so are ids still pending when
-/// `ROOTLIST_RESOLVE_BUDGET` runs out.
-#[cfg(feature = "streaming")]
-async fn resolve_rootlist_only_playlists(
-  session: &librespot_core::Session,
-  ids: &[String],
-) -> Vec<PlaylistInfo> {
-  use protobuf::Message;
-
-  let lookups = ids.iter().cloned().map(|id| async move {
-    let spotify_id = librespot_core::SpotifyId::from_base62(&id).ok()?;
-    let bytes = match session.spclient().get_playlist(&spotify_id).await {
-      Ok(bytes) => bytes,
-      Err(error) => {
-        log::debug!("rootlist playlist {id} unavailable via librespot: {error}");
-        return None;
-      }
-    };
-    let selected: librespot_protocol::playlist4_external::SelectedListContent =
-      Message::parse_from_bytes(&bytes).ok()?;
-    let attributes = selected.attributes.as_ref();
-    let name = attributes.map(|a| a.name()).unwrap_or_default();
-    if name.is_empty() {
-      return None;
-    }
-    Some(rootlist_playlist_info(
-      &id,
-      name,
-      selected.owner_username(),
-      selected.length().max(0) as u32,
-      attributes.is_some_and(|a| a.collaborative()),
-    ))
-  });
-
-  resolve_within_budget(
-    lookups,
-    ROOTLIST_RESOLVE_CONCURRENCY,
-    ROOTLIST_RESOLVE_BUDGET,
-  )
-  .await
-}
-
-/// Run `lookups` with at most `concurrency` in flight and keep the `Some`
-/// results, in input order. Every lookup shares one deadline `budget` from
-/// now; one still pending when it passes counts as `None`. Lookups complete
-/// out of order, so a slow one never holds a slot the others are waiting on.
-#[cfg(feature = "streaming")]
-async fn resolve_within_budget<T, F>(
-  lookups: impl IntoIterator<Item = F>,
-  concurrency: usize,
-  budget: Duration,
-) -> Vec<T>
-where
-  F: std::future::Future<Output = Option<T>>,
-{
-  use futures::stream::{self, StreamExt};
-
-  let deadline = tokio::time::Instant::now() + budget;
-  let lookups: Vec<F> = lookups.into_iter().collect();
-  let mut resolved: Vec<(usize, T)> = stream::iter(lookups.into_iter().enumerate())
-    .map(|(position, lookup)| async move {
-      let item = tokio::time::timeout_at(deadline, lookup)
-        .await
-        .ok()
-        .flatten()?;
-      Some((position, item))
-    })
-    .buffer_unordered(concurrency.max(1))
-    .filter_map(|item| async move { item })
-    .collect()
-    .await;
-  resolved.sort_unstable_by_key(|(position, _)| *position);
-  resolved.into_iter().map(|(_, item)| item).collect()
 }
 
 fn build_flat_playlist_items(playlists: &[PlaylistInfo]) -> Vec<PlaylistFolderItem> {
@@ -3794,65 +3065,6 @@ fn reconcile_playlist_selection(
   }
 
   app.view.selected_playlist_index = Some(preferred_selected_index.unwrap_or(0).min(visible_count));
-}
-
-#[cfg(feature = "streaming")]
-fn parse_rootlist_items(
-  items: &[librespot_protocol::playlist4_external::Item],
-) -> Vec<PlaylistFolderNode> {
-  let mut root: Vec<PlaylistFolderNode> = Vec::new();
-  let mut stack: Vec<Vec<PlaylistFolderNode>> = Vec::new();
-  let mut name_stack: Vec<(String, String)> = Vec::new();
-
-  for item in items {
-    let uri = item.uri();
-
-    if let Some(rest) = uri.strip_prefix("spotify:start-group:") {
-      let (group_id, name) = match rest.find(':') {
-        Some(pos) => (
-          rest[..pos].to_string(),
-          percent_decode_str(&rest[pos + 1..].replace('+', " "))
-            .decode_utf8_lossy()
-            .into_owned(),
-        ),
-        None => (rest.to_string(), String::new()),
-      };
-      name_stack.push((group_id, name));
-      stack.push(std::mem::take(&mut root));
-      root = Vec::new();
-    } else if uri.starts_with("spotify:end-group:") {
-      if let Some((group_id, name)) = name_stack.pop() {
-        let children = std::mem::take(&mut root);
-        root = stack.pop().unwrap_or_default();
-        root.push(PlaylistFolderNode {
-          name: Some(name),
-          node_type: PlaylistFolderNodeType::Folder,
-          uri: format!("spotify:folder:{}", group_id),
-          children,
-        });
-      }
-    } else {
-      root.push(PlaylistFolderNode {
-        name: None,
-        node_type: PlaylistFolderNodeType::Playlist,
-        uri: uri.to_string(),
-        children: Vec::new(),
-      });
-    }
-  }
-
-  while let Some((group_id, name)) = name_stack.pop() {
-    let children = std::mem::take(&mut root);
-    root = stack.pop().unwrap_or_default();
-    root.push(PlaylistFolderNode {
-      name: Some(name),
-      node_type: PlaylistFolderNodeType::Folder,
-      uri: format!("spotify:folder:{}", group_id),
-      children,
-    });
-  }
-
-  root
 }
 
 fn structurize_playlist_folders(
@@ -4001,206 +3213,5 @@ mod folder_label_tests {
         ]
       );
     }
-  }
-}
-
-#[cfg(all(test, feature = "streaming"))]
-mod rootlist_only_tests {
-  use super::*;
-  use crate::core::test_helpers::playlist_info;
-  use librespot_protocol::playlist4_external::Item;
-
-  fn playlist_node(id: &str) -> PlaylistFolderNode {
-    PlaylistFolderNode {
-      name: None,
-      node_type: PlaylistFolderNodeType::Playlist,
-      uri: format!("spotify:playlist:{id}"),
-      children: Vec::new(),
-    }
-  }
-
-  fn folder_node(id: &str, children: Vec<PlaylistFolderNode>) -> PlaylistFolderNode {
-    PlaylistFolderNode {
-      name: Some(format!("folder {id}")),
-      node_type: PlaylistFolderNodeType::Folder,
-      uri: format!("spotify:folder:{id}"),
-      children,
-    }
-  }
-
-  fn rootlist_item(uri: &str) -> Item {
-    let mut item = Item::new();
-    item.set_uri(uri.to_string());
-    item
-  }
-
-  /// Parses one empty folder group and returns its node.
-  fn parse_folder(start_uri: &str) -> PlaylistFolderNode {
-    let mut nodes = parse_rootlist_items(&[
-      rootlist_item(start_uri),
-      rootlist_item("spotify:end-group:g1"),
-    ]);
-    assert_eq!(nodes.len(), 1, "expected exactly one folder node");
-    nodes.remove(0)
-  }
-
-  #[test]
-  fn rootlist_ids_missing_from_the_web_api_are_returned_in_rootlist_order() {
-    let nodes = vec![
-      playlist_node("37i9dQZEVXbe5af5Lkta9S"),
-      playlist_node("00000000000000000000p1"),
-      folder_node("f1", vec![playlist_node("37i9dQZF1EP6YuccBxUcC1")]),
-    ];
-    let known = vec![playlist_info("00000000000000000000p1", "Mine", "me", false)];
-
-    assert_eq!(
-      rootlist_only_playlist_ids(&nodes, &known),
-      vec!["37i9dQZEVXbe5af5Lkta9S", "37i9dQZF1EP6YuccBxUcC1"]
-    );
-  }
-
-  #[test]
-  fn rootlist_ids_already_listed_by_the_web_api_are_not_duplicated() {
-    let nodes = vec![
-      playlist_node("00000000000000000000p1"),
-      playlist_node("00000000000000000000p2"),
-    ];
-    let known = vec![
-      playlist_info("00000000000000000000p1", "One", "me", false),
-      playlist_info("00000000000000000000p2", "Two", "friend", false),
-    ];
-
-    assert!(rootlist_only_playlist_ids(&nodes, &known).is_empty());
-  }
-
-  #[test]
-  fn a_rootlist_id_repeated_across_folders_is_resolved_once() {
-    let nodes = vec![
-      playlist_node("37i9dQZEVXbe5af5Lkta9S"),
-      folder_node("f1", vec![playlist_node("37i9dQZEVXbe5af5Lkta9S")]),
-      PlaylistFolderNode {
-        name: None,
-        node_type: PlaylistFolderNodeType::Playlist,
-        uri: "spotify:collection".to_string(),
-        children: Vec::new(),
-      },
-    ];
-
-    assert_eq!(
-      rootlist_only_playlist_ids(&nodes, &[]),
-      vec!["37i9dQZEVXbe5af5Lkta9S"]
-    );
-  }
-
-  #[test]
-  fn a_spotify_owned_rootlist_playlist_is_classified_external() {
-    let info = rootlist_playlist_info(
-      "37i9dQZEVXbe5af5Lkta9S",
-      "Release Radar",
-      "spotify",
-      29,
-      false,
-    );
-
-    assert_eq!(info.owner, "Spotify");
-    assert_eq!(info.owner_id.as_deref(), Some("spotify"));
-    assert_eq!(info.uri, "spotify:playlist:37i9dQZEVXbe5af5Lkta9S");
-    assert_eq!(info.track_count, 29);
-    assert_eq!(
-      playlist_access_from_owner(Some("me"), info.owner_id.as_deref()),
-      PlaylistAccess::External
-    );
-  }
-
-  #[tokio::test]
-  async fn lookups_past_the_budget_are_dropped_and_the_rest_keep_their_order() {
-    // 0 and 3 finish, 1 hangs past the budget, 2 fails.
-    let lookups = [(20u64, true), (10_000, true), (0, false), (0, true)]
-      .into_iter()
-      .enumerate()
-      .map(|(index, (delay, ok))| async move {
-        tokio::time::sleep(Duration::from_millis(delay)).await;
-        ok.then_some(index)
-      });
-
-    let started = std::time::Instant::now();
-    let resolved = resolve_within_budget(lookups, 8, Duration::from_millis(200)).await;
-
-    assert_eq!(resolved, vec![0, 3]);
-    assert!(started.elapsed() < Duration::from_secs(5));
-  }
-
-  #[tokio::test]
-  async fn a_hung_lookup_does_not_stop_the_ones_queued_behind_it() {
-    // Only 2 run at a time and the first never finishes in time.
-    let lookups = (0..6).map(|index| async move {
-      let delay = if index == 0 { 10_000 } else { 10 };
-      tokio::time::sleep(Duration::from_millis(delay)).await;
-      Some(index)
-    });
-
-    let resolved = resolve_within_budget(lookups, 2, Duration::from_millis(500)).await;
-
-    assert_eq!(resolved, vec![1, 2, 3, 4, 5]);
-  }
-
-  #[test]
-  fn resolved_rootlist_playlists_take_their_rootlist_position_in_the_sidebar() {
-    let nodes = vec![
-      playlist_node("37i9dQZEVXbe5af5Lkta9S"),
-      playlist_node("00000000000000000000p1"),
-    ];
-    let mut playlists = vec![playlist_info("00000000000000000000p1", "Mine", "me", false)];
-    playlists.push(rootlist_playlist_info(
-      "37i9dQZEVXbe5af5Lkta9S",
-      "Release Radar",
-      "spotify",
-      29,
-      false,
-    ));
-
-    let items = structurize_playlist_folders(&nodes, &playlists);
-    let order: Vec<&str> = items
-      .iter()
-      .filter_map(|item| match item {
-        PlaylistFolderItem::Playlist { index, .. } => Some(playlists[*index].name.as_str()),
-        _ => None,
-      })
-      .collect();
-    assert_eq!(order, vec!["Release Radar", "Mine"]);
-  }
-
-  #[test]
-  fn folder_name_suffix_is_percent_decoded() {
-    let folder = parse_folder("spotify:start-group:g1:Road%20Trip%20%26%20Chill");
-
-    assert_eq!(folder.name.as_deref(), Some("Road Trip & Chill"));
-    // Only the name is decoded; the group id still builds the folder uri.
-    assert_eq!(folder.uri, "spotify:folder:g1");
-  }
-
-  #[test]
-  fn encoded_colon_in_the_name_does_not_split_the_group_id() {
-    let folder = parse_folder("spotify:start-group:g1:Mix%3A+Chill");
-
-    assert_eq!(folder.name.as_deref(), Some("Mix: Chill"));
-    assert_eq!(folder.uri, "spotify:folder:g1");
-  }
-
-  #[test]
-  fn double_encoded_colon_is_decoded_only_once() {
-    // `%253A` is an encoded `%3A`; a single decode leaves the literal `%3A`.
-    // Decoding twice would turn it into `:` and change the displayed name.
-    let folder = parse_folder("spotify:start-group:g1:100%253A+Hits");
-
-    assert_eq!(folder.name.as_deref(), Some("100%3A Hits"));
-  }
-
-  #[test]
-  fn encoded_plus_stays_a_plus() {
-    // `+` means space, but `%2B` is a literal plus and must survive.
-    let folder = parse_folder("spotify:start-group:g1:C%2B%2B+Hits");
-
-    assert_eq!(folder.name.as_deref(), Some("C++ Hits"));
   }
 }

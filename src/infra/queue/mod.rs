@@ -59,7 +59,7 @@ pub fn is_placeholder(track: &TrackInfo) -> bool {
 /// knows to look its metadata up. YouTube needs no lookup: its download
 /// prints the metadata.
 #[cfg(feature = "queue-download")]
-#[cfg_attr(not(any(feature = "qobuz", feature = "subsonic")), allow(dead_code))]
+#[allow(dead_code)]
 pub fn placeholder_uri(tracks: &[TrackInfo], index: usize) -> Option<String> {
   tracks
     .get(index)
@@ -566,12 +566,6 @@ pub struct DecodedQueuePlayback {
 pub enum QueueNowPlaying {
   #[cfg(feature = "audio-decode-queue")]
   Decoded(DecodedQueuePlayback),
-  /// A Spotify track playing via native streaming (`player.load`, no Spirc
-  /// context).
-  #[cfg(feature = "streaming")]
-  Spotify {
-    track: crate::core::plugin_api::TrackInfo,
-  },
 }
 
 #[cfg(test)]

@@ -43,8 +43,8 @@ const REPLAY_MIN_LISTENED_MS: u64 = 10_000;
 pub enum HistoryPlaybackSource {
   NativeContext,
   NativeRawList,
+  #[serde(alias = "apple_music")]
   ExternalDevice,
-  AppleMusic,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -265,7 +265,7 @@ impl RecapPeriod {
   }
 
   /// The inverse of [`parse_recap_period`].
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub fn key(self) -> &'static str {
     match self {
       RecapPeriod::SevenDays => "7d",
@@ -294,22 +294,22 @@ pub struct StatsData {
   pub top_albums: Vec<RankedEntry>,
   pub days: Vec<RankedEntry>,
   /// Qualified plays in each of [`RecapPeriod::ALL_PERIODS`], whatever the selected period.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub period_plays: Vec<(RecapPeriod, usize)>,
   /// The top five tracks of the last 7 days, whatever the selected period.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub week_tracks: Vec<RankedEntry>,
   /// One per `top_artists` entry, in the same order.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub artist_ranks: Vec<ArtistRank>,
   /// Empty for [`RecapPeriod::All`].
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub movements: Vec<ArtistMovement>,
 }
 
 /// An artist's rank over all time next to the selected period.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+#[allow(dead_code)]
 pub struct ArtistRank {
   /// 1-based, by listened time.
   pub all_time: Option<u32>,
@@ -318,7 +318,7 @@ pub struct ArtistRank {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+#[allow(dead_code)]
 pub enum MovementKind {
   Climb,
   Fall,
@@ -327,7 +327,7 @@ pub enum MovementKind {
 
 /// One artist whose rank in the period differs from its all-time rank.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+#[allow(dead_code)]
 pub struct ArtistMovement {
   pub name: String,
   pub kind: MovementKind,
@@ -1283,7 +1283,6 @@ fn history_source_from_snapshot(snapshot: &PlaybackSnapshot) -> HistoryPlaybackS
     PlaybackSource::NativeContext => HistoryPlaybackSource::NativeContext,
     PlaybackSource::NativeRawList => HistoryPlaybackSource::NativeRawList,
     PlaybackSource::ExternalDevice => HistoryPlaybackSource::ExternalDevice,
-    PlaybackSource::AppleMusic => HistoryPlaybackSource::AppleMusic,
   }
 }
 
@@ -1429,15 +1428,9 @@ fn card_badge(
 fn listen_source(record: &ListenRecord) -> Option<Source> {
   let (scheme, _) = record.item_uri.as_deref()?.split_once(':')?;
   Some(match scheme {
-    "spotify" => Source::Spotify,
-    "file" => Source::Local,
-    "subsonic" => Source::Subsonic,
-    "radio" => Source::Radio,
     "youtube" => Source::YouTube,
     "bandcamp" => Source::Bandcamp,
     "soundcloud" => Source::SoundCloud,
-    "qobuz" => Source::Qobuz,
-    "applemusic" => Source::AppleMusic,
     _ => return None,
   })
 }
@@ -2536,7 +2529,7 @@ pub struct RankedEntry {
   pub value: u64,
   pub uri: Option<String>,
   /// A track's title and artists apart; `None` for other entries.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub parts: Option<(String, String)>,
 }
 
@@ -3136,12 +3129,8 @@ async fn sync_history_to_cloud_with_client(
 
 /// `record` without a `file:` URI, which is an absolute path with the user name in it.
 fn without_local_paths(mut record: ListenRecord) -> ListenRecord {
-  use crate::core::queue::{queue_item_source, QueueItemSource};
-  let local = |uri: &Option<String>| {
-    uri
-      .as_deref()
-      .is_some_and(|uri| queue_item_source(uri) == QueueItemSource::LocalFile)
-  };
+  // Listens recorded by older releases can still carry a path.
+  let local = |uri: &Option<String>| uri.as_deref().is_some_and(|uri| uri.starts_with("file:"));
   if local(&record.item_uri) {
     record.item_uri = None;
   }
@@ -3589,9 +3578,9 @@ mod tests {
     }
   }
 
-  /// A paused snapshot of a Subsonic `uri`: paused, so the collector never
+  /// A paused snapshot of `uri`: paused, so the collector never
   /// counts listening time and never appends to the real listens file.
-  fn subsonic_snapshot(uri: &str, title: &str, artists: &[&str]) -> PlaybackSnapshot {
+  fn paused_snapshot(uri: &str, title: &str, artists: &[&str]) -> PlaybackSnapshot {
     let mut snap = snapshot(title, false);
     snap.metadata.artists = artists.iter().map(|a| a.to_string()).collect();
     snap.item_uri = Some(uri.to_string());
@@ -3800,15 +3789,15 @@ mod tests {
 
   #[test]
   fn a_placeholder_title_resolved_mid_track_keeps_the_same_listen() {
-    let uri = "subsonic:track:42";
+    let uri = "youtube:track42";
     let mut collector = HistoryCollector::default();
     assert!(collector
-      .observe(Some(subsonic_snapshot(uri, uri, &[])))
+      .observe(Some(paused_snapshot(uri, uri, &[])))
       .unwrap()
       .is_none());
     let started_at = collector.current.as_ref().unwrap().started_at;
 
-    let resolved = subsonic_snapshot(uri, "Real Title", &["Real Artist"]);
+    let resolved = paused_snapshot(uri, "Real Title", &["Real Artist"]);
     assert!(collector.observe(Some(resolved)).unwrap().is_none());
 
     let current = collector.current.as_ref().unwrap();
@@ -3819,17 +3808,17 @@ mod tests {
 
   #[test]
   fn a_new_track_sampled_at_the_old_end_position_is_not_a_replay() {
-    let uri = "subsonic:track:42";
+    let uri = "youtube:track42";
     let mut collector = HistoryCollector::default();
     for _ in 0..3 {
-      let mut stale = subsonic_snapshot(uri, "Next", &["Artist"]);
+      let mut stale = paused_snapshot(uri, "Next", &["Artist"]);
       stale.progress_ms = 200_000;
       collector.observe(Some(stale)).unwrap();
     }
     let started_at = Utc.with_ymd_and_hms(2026, 5, 1, 12, 0, 0).unwrap();
     collector.current.as_mut().unwrap().started_at = started_at;
 
-    let mut fresh = subsonic_snapshot(uri, "Next", &["Artist"]);
+    let mut fresh = paused_snapshot(uri, "Next", &["Artist"]);
     fresh.progress_ms = 1_000;
     collector.observe(Some(fresh)).unwrap();
 
@@ -3850,16 +3839,15 @@ mod tests {
 
   #[test]
   fn only_a_placeholder_for_the_same_item_takes_new_metadata() {
-    let uri = "subsonic:track:42";
-    let placeholder = SessionIdentity::from_snapshot(&subsonic_snapshot(uri, uri, &[]));
-    let resolved = SessionIdentity::from_snapshot(&subsonic_snapshot(uri, "Real", &["A"]));
+    let uri = "youtube:track42";
+    let placeholder = SessionIdentity::from_snapshot(&paused_snapshot(uri, uri, &[]));
+    let resolved = SessionIdentity::from_snapshot(&paused_snapshot(uri, "Real", &["A"]));
     assert!(placeholder.resolves_to(&resolved));
 
     // A real title changing is a new track, not a lookup.
     assert!(!resolved.resolves_to(&placeholder));
     // Another item behind the placeholder is a new track too.
-    let other =
-      SessionIdentity::from_snapshot(&subsonic_snapshot("subsonic:track:7", "Real", &["A"]));
+    let other = SessionIdentity::from_snapshot(&paused_snapshot("youtube:track7", "Real", &["A"]));
     assert!(!placeholder.resolves_to(&other));
   }
 
@@ -3895,18 +3883,6 @@ mod tests {
     snap.metadata.image_url = None;
     let value = serde_json::to_value(NowPlayingPayload::from_snapshot(&snap, 0)).unwrap();
     assert!(value.as_object().unwrap().get("image_url").is_none());
-  }
-
-  #[test]
-  fn now_playing_payload_maps_live_radio_snapshot() {
-    let mut snap = snapshot("SomaFM Groove Salad", true);
-    snap.is_live = true;
-    snap.metadata.duration_ms = 0;
-    snap.metadata.image_url = None;
-    let payload = NowPlayingPayload::from_snapshot(&snap, 5);
-    assert!(payload.is_live);
-    assert_eq!(payload.duration_ms, 0);
-    assert!(payload.image_url.is_none());
   }
 
   #[test]
@@ -4372,10 +4348,10 @@ mod tests {
 
   #[test]
   fn the_card_names_the_three_services_with_the_most_listens() {
-    let mut listens: Vec<ListenRecord> = (0..150)
-      .map(|_| record_from(Some("spotify:track:a")))
+    let mut listens: Vec<ListenRecord> = (0..300)
+      .map(|_| record_from(Some("bandcamp:track:a")))
       .collect();
-    listens.extend((0..48).map(|_| record_from(Some("qobuz:track:1"))));
+    listens.extend((0..96).map(|_| record_from(Some("soundcloud:track:1"))));
     listens.extend((0..2).map(|_| record_from(Some("youtube:video:x"))));
     listens.push(record_from(Some("file:///music/a.flac")));
     listens.push(record_from(Some("dlna:item:9")));
@@ -4383,7 +4359,7 @@ mod tests {
 
     assert_eq!(
       source_shares(&listens, &crate::core::i18n::EN),
-      "Spotify 74% · Qobuz 23% · YouTube <1%"
+      "Bandcamp 75% · SoundCloud 24% · YouTube <1%"
     );
   }
 
@@ -4411,11 +4387,11 @@ mod tests {
 
   #[test]
   fn the_share_card_has_the_sources_and_the_site_in_the_page_and_on_the_canvas() {
-    let listens = [record_at(3, 60_000, true)];
+    let listens = [record_from(Some("youtube:video:x"))];
     let html = render_history_recap_html(RecapPeriod::Year, &listens, RecapPeriod::All, &listens);
 
-    assert!(html.contains(r#"<span id="card-sources" class="stat-value">Spotify 100%</span>"#));
-    assert!(html.contains(r#"sources: "Spotify 100%""#));
+    assert!(html.contains(r#"<span id="card-sources" class="stat-value">YouTube 100%</span>"#));
+    assert!(html.contains(r#"sources: "YouTube 100%""#));
     assert!(html.contains("54, 'Sources', card.sources);"));
     assert!(html.contains(r#"<span id="card-period" class="period-badge">2026</span>"#));
     assert!(html.contains(r#"period: "2026", track:"#));

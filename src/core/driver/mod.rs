@@ -18,7 +18,6 @@
 //! seconds, instead of leaving a silently frozen playbar.
 
 mod plan;
-mod play_count;
 mod presence;
 #[cfg(any(feature = "audio-viz", feature = "audio-viz-cpal"))]
 mod viz_capture;
@@ -106,15 +105,6 @@ fn cover_art_request_for(
 ) -> Option<crate::core::art::CoverArtRequest> {
   use crate::core::art::CoverArtRequest;
 
-  #[cfg(feature = "local-files")]
-  if let Some(local) = app.local_playback.as_ref() {
-    let uri = local.queue.get(local.index)?;
-    let path = crate::infra::local::file_uri_to_path(uri).ok()?;
-    return Some(CoverArtRequest::LocalFile {
-      key: uri.clone(),
-      path,
-    });
-  }
   crate::infra::media_metadata::cover_fetch_url(app, snapshot).map(CoverArtRequest::Url)
 }
 
@@ -142,7 +132,7 @@ pub enum VizNeed {
   /// Only the capture: the frontend reads `Driver::recent_audio` or
   /// `Driver::spectrum` itself and closes a failed capture to try again; no
   /// status message.
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   Samples,
 }
 
@@ -174,7 +164,6 @@ pub struct Driver {
   /// The item and position the last tick saw, so "Up next" refreshes on every
   /// playback transition, a repeated track included.
   last_playback_mark: plan::PlaybackMark,
-  play_counter: play_count::PlayCounter,
   /// Cache key (URL / file URI) of the cover art last requested, so the
   /// per-tick cover-art evaluation dispatches a fetch only when the resolved
   /// art changes.
@@ -258,7 +247,6 @@ impl Driver {
       window_title: presence::WindowTitleState::default(),
       last_track_identity: None,
       last_playback_mark: plan::PlaybackMark::default(),
-      play_counter: play_count::PlayCounter::default(),
       #[cfg(feature = "art-decode")]
       last_cover_art_key: None,
       last_session_save: None,
@@ -271,14 +259,6 @@ impl Driver {
   /// run inside a Tokio runtime: session persistence goes through
   /// `tokio::task::spawn_blocking`, which panics without one.
   pub fn tick(&mut self, app: &mut App, elapsed: Duration, env: TickEnv) {
-    #[cfg(feature = "streaming")]
-    if let Some(player) = app.streaming_player.clone() {
-      if let Some(error) = player.take_audio_backend_error(app.strings()) {
-        app.pause_native_playback();
-        app.set_status_message(error, 15);
-      }
-    }
-
     #[cfg(all(feature = "mpris", target_os = "linux"))]
     {
       let current_is_streaming_active = app.is_streaming_active;
@@ -299,11 +279,8 @@ impl Driver {
     }
     app.apply_system_volume();
 
-    #[cfg(feature = "streaming")]
-    app.flush_pending_native_seek();
     app.flush_pending_api_seek();
     app.flush_pending_source_seek();
-    app.flush_apple_music_volume();
     app.flush_pending_volume();
     app.flush_state_save(false);
 
@@ -329,8 +306,6 @@ impl Driver {
     // path.
     let playing = {
       let snapshot = crate::infra::media_metadata::tracking_playback_snapshot(app);
-
-      self.play_counter.tick(app, snapshot.as_ref());
 
       // Lyrics fire once per track (identity latch): their inputs — title,
       // artist, duration — ARE the identity, so they are correct at the
@@ -543,27 +518,12 @@ impl Driver {
         }
       };
     }
-    #[cfg(feature = "local-files")]
-    decoded_device_recovery!(app, local_playback);
-    #[cfg(feature = "subsonic")]
-    decoded_device_recovery!(app, subsonic_playback);
-    #[cfg(feature = "qobuz")]
-    decoded_device_recovery!(app, qobuz_playback);
     #[cfg(feature = "youtube")]
     decoded_device_recovery!(app, youtube_playback);
 
     // Radio has no track to restage: a station is an infinite stream with no
     // position, and pausing one only stalls its ring buffer. Drop the session
     // and say so, rather than leave a dead player behind the playbar.
-    #[cfg(feature = "internet-radio")]
-    if app
-      .radio_playback
-      .as_ref()
-      .is_some_and(|s| s.player.device_lost())
-    {
-      app.radio_playback = None;
-      app.set_status_message(app.strings().status.app.radio_device_lost, 8);
-    }
 
     // The native queue slot's own sink. There is no "replay this queued item"
     // event, so recovery here reopens the device and lets the advance block
@@ -653,22 +613,6 @@ impl Driver {
     // generation goes along for the ride so a refill the user has since
     // abandoned (DJ off, vibe shift, source change) can be dropped when it
     // lands instead of queueing tracks for a session that is gone.
-    #[cfg(feature = "ai-dj")]
-    {
-      if crate::infra::network::dj::wants_top_up(
-        app.native_queue.len(),
-        &app.dj,
-        app.dj_refill_paused(),
-        crate::infra::network::requests::shared_rate_gate().rate_limit_deadline(),
-      ) {
-        let turn_seq = app.dj.begin_turn(crate::infra::dj::TurnKind::Refill);
-        let generation = app.dj.generation;
-        // Not `dispatch`: that pins the global `is_loading` spinner until the
-        // service-lane task finishes, which for a brain call is minutes. The
-        // DJ's own `thinking` flag is the progress surface here.
-        app.dispatch_without_spinner(IoEvent::DjTopUp(generation, turn_seq));
-      }
-    }
 
     // Decoded-source auto-advance, one macro invocation per source (the
     // blocks are identical except for which `*_playback` session and queue
@@ -747,12 +691,6 @@ impl Driver {
         }
       };
     }
-    #[cfg(feature = "local-files")]
-    decoded_auto_advance!(app, local_playback, queue);
-    #[cfg(feature = "subsonic")]
-    decoded_auto_advance!(app, subsonic_playback, tracks);
-    #[cfg(feature = "qobuz")]
-    decoded_auto_advance!(app, qobuz_playback, tracks);
     #[cfg(feature = "youtube")]
     decoded_auto_advance!(app, youtube_playback, tracks);
 
@@ -764,24 +702,13 @@ impl Driver {
 
     // A radio session is published after its decoder is attached. An empty
     // sink then means the stream ended, unless the pump is retuning it.
-    #[cfg(feature = "internet-radio")]
-    if !app.radio_retuning()
-      && app
-        .radio_playback
-        .as_ref()
-        .is_some_and(|radio| radio.player.is_finished())
-    {
-      app.radio_playback = None;
-      app.release_decoded_sink_claim();
-      app.set_status_message(app.strings().status.app.radio_ended, 4);
-    }
 
     // A decoded non-Spotify source owns the sink while its `*_playback` is
     // `Some`. Drive `song_progress_ms` from its live player, and do NOT let
     // the (paused) librespot position below clobber it. Music's position was
     // set by `update_on_tick`.
     #[allow(unused_mut)]
-    let mut source_owns_playback = app.apple_music_owns_playback();
+    let mut source_owns_playback = false;
     // The native queue slot owns the sink when playing a decoded track; read
     // progress from its player first (it may share the suspended context's
     // player, in which case a per-source block below reads the same value).
@@ -792,37 +719,6 @@ impl Driver {
     }
     #[allow(unused_variables)]
     let spotify_queue_slot = app.queue_now_is_spotify();
-    #[cfg(feature = "local-files")]
-    if !spotify_queue_slot {
-      if let Some(local) = app.local_playback.as_ref() {
-        source_owns_playback = true;
-        let position_ms = local.player.position().as_millis();
-        app.song_progress_ms = position_ms;
-      }
-    }
-    #[cfg(feature = "subsonic")]
-    if !spotify_queue_slot {
-      if let Some(subsonic) = app.subsonic_playback.as_ref() {
-        source_owns_playback = true;
-        let position_ms = subsonic.player.position().as_millis();
-        app.song_progress_ms = position_ms;
-      }
-    }
-    #[cfg(feature = "qobuz")]
-    if !spotify_queue_slot {
-      if let Some(qobuz) = app.qobuz_playback.as_ref() {
-        source_owns_playback = true;
-        app.song_progress_ms = qobuz.player.position().as_millis();
-      }
-    }
-    #[cfg(feature = "internet-radio")]
-    if !spotify_queue_slot {
-      if let Some(radio) = app.radio_playback.as_ref() {
-        source_owns_playback = true;
-        let position_ms = radio.player.position().as_millis();
-        app.song_progress_ms = position_ms;
-      }
-    }
     #[cfg(feature = "youtube")]
     if !spotify_queue_slot {
       if let Some(youtube) = app.youtube_playback.as_ref() {
@@ -873,14 +769,7 @@ impl Driver {
     self.session_was_present = has_session;
 
     // Only the native position below reads the flag.
-    #[cfg(not(feature = "streaming"))]
     let _ = source_owns_playback;
-    #[cfg(feature = "streaming")]
-    if !source_owns_playback && app.is_streaming_active {
-      if let Some(position_ms) = app.native_position_ms(env.now) {
-        app.song_progress_ms = position_ms as u128;
-      }
-    }
     app.note_analysis_clock(playing, env.now);
     if app.pitch_view_shows() {
       app.step_pitch_levels(env.now, elapsed);
@@ -932,7 +821,7 @@ impl Driver {
 
   /// The open capture's newest tenth of a second, for `VizNeed::Samples`.
   #[cfg(any(feature = "audio-viz", feature = "audio-viz-cpal"))]
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub fn recent_audio(&self) -> Option<audio::RecentAudio> {
     self.audio_capture.current()?.recent_audio()
   }
@@ -940,7 +829,7 @@ impl Driver {
   /// cava's next frame from the open capture at `bars` bands, for a frontend
   /// that asked for `VizNeed::Samples` and draws the terminal's styles.
   #[cfg(any(feature = "audio-viz", feature = "audio-viz-cpal"))]
-  #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+  #[allow(dead_code)]
   pub fn spectrum(&self, bars: usize) -> Option<audio::SpectrumData> {
     self.audio_capture.current()?.get_spectrum(bars)
   }
@@ -965,9 +854,6 @@ impl Driver {
     // A persisted non-Spotify active source needs its sidebar data loaded
     // too (all of these are inert no-ops when the feature is off).
     app.load_source_sidebar(app.active_source);
-    if app.user_config.behavior.enable_global_song_count {
-      app.dispatch(IoEvent::FetchGlobalSongCount);
-    }
     app.dispatch(IoEvent::FetchAnnouncements);
 
     // `--play-file`: kick off local playback now that dispatch is wired.
@@ -1030,52 +916,6 @@ mod tests {
   use crate::core::user_config::UserConfig;
   use std::sync::mpsc::{channel, Receiver};
   use std::time::SystemTime;
-
-  #[cfg(feature = "internet-radio")]
-  #[tokio::test]
-  async fn radio_that_drained_before_the_first_tick_leaves_no_playback_session() {
-    use crate::core::source::Source;
-    use crate::infra::audio::LocalPlayer;
-    use crate::infra::radio::{config_station_to_track_info, RadioPlaybackState};
-    use std::sync::{Arc, Mutex};
-
-    let mut driver = Driver::new(None, None);
-    let mut app = App::default();
-    app.user_config.behavior.keepawake_enabled = false;
-    app.claim_decoded_sink(Source::Radio);
-    // The router publishes a session only after appending its decoder. The
-    // empty sink here represents that decoder reaching EOF before the tick.
-    app.radio_playback = Some(RadioPlaybackState {
-      player: Arc::new(LocalPlayer::without_audio_device()),
-      station: config_station_to_track_info("Station", "https://station.invalid/live"),
-      now_playing: Arc::new(Mutex::new(None)),
-    });
-
-    let tick_env = || TickEnv {
-      now: Instant::now(),
-      #[cfg(any(feature = "audio-viz", feature = "audio-viz-cpal"))]
-      viz: None,
-      #[cfg(feature = "art-decode")]
-      cover_art_full_image_support: false,
-    };
-    app.set_radio_retuning(true);
-    driver.tick(&mut app, Duration::from_millis(100), tick_env());
-    assert!(app.radio_playback.is_some());
-    assert!(app.decoded_sink_claimed());
-
-    app.set_radio_retuning(false);
-    driver.tick(&mut app, Duration::from_millis(100), tick_env());
-
-    assert!(
-      app.radio_playback.is_none(),
-      "the drained station is still shown as current"
-    );
-    assert!(!app.decoded_sink_claimed());
-    assert_eq!(
-      app.status_message(),
-      Some(app.strings().status.app.radio_ended)
-    );
-  }
 
   fn app_on(route: RouteId, block: ActiveBlock, connected: bool) -> (App, Receiver<IoEvent>) {
     let (tx, rx) = channel();

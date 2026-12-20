@@ -29,43 +29,18 @@ pub fn mpv_enabled() -> bool {
 /// Without a decoded engine no mpv player was ever started, so none is left to end.
 #[cfg(not(feature = "audio-decode"))]
 pub fn reap_stale_players() {}
-#[cfg(all(test, feature = "local-files", feature = "internet-radio"))]
-pub(crate) use player::tests::write_wav;
 #[cfg(feature = "audio-decode")]
 pub use player::LocalPlayer;
-#[cfg(any(feature = "internet-radio", feature = "qobuz"))]
-pub use player::PreparedStream;
 #[cfg(feature = "audio-decode-queue")]
 pub use player::Reopen;
-
-#[cfg(any(feature = "local-files", feature = "internet-radio"))]
-pub(crate) mod handoff;
 
 #[cfg(any(feature = "audio-viz", feature = "audio-viz-cpal"))]
 mod analyzer;
 
-// The GUI player bar's spectrum.
-#[cfg(all(
-  feature = "gui",
-  any(feature = "audio-viz", feature = "audio-viz-cpal")
-))]
-mod winamp;
-#[cfg(all(
-  feature = "gui",
-  any(feature = "audio-viz", feature = "audio-viz-cpal")
-))]
-pub use winamp::{scope, WinampSpectrum};
-
 /// The gain for a volume percent: librespot's `VolumeCtrl::Log` mapping over
 /// a 60 dB range (`1000^(p/100 - 1)`), which the native player uses by default.
 /// 0% is silence, 100% is the file level, and 80% is about -12 dB.
-#[cfg(any(
-  feature = "audio-decode",
-  all(
-    feature = "gui",
-    any(feature = "audio-viz", feature = "audio-viz-cpal")
-  )
-))]
+#[cfg(feature = "audio-decode")]
 pub fn volume_gain(percent: u8) -> f32 {
   const DB_RATIO: f64 = 1000.0;
   match percent {
@@ -157,16 +132,7 @@ impl AudioCaptureManager {
   }
 }
 
-#[cfg(all(
-  test,
-  any(
-    feature = "audio-decode",
-    all(
-      feature = "gui",
-      any(feature = "audio-viz", feature = "audio-viz-cpal")
-    )
-  )
-))]
+#[cfg(all(test, feature = "audio-decode"))]
 mod tests {
   use super::*;
 
