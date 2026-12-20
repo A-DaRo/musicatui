@@ -1,4 +1,4 @@
-//! `spotatui plugin` subcommand: a thin git-based installer for Lua plugins.
+//! `musicatui plugin` subcommand: a thin git-based installer for Lua plugins.
 //!
 //! Plugins are git repositories cloned into the app config directory's
 //! `plugins/<name>/`, where the
@@ -20,7 +20,7 @@ pub fn plugin_subcommand() -> Command {
     .about("Install and manage Lua plugins")
     .long_about(
       "Manage Lua plugins installed from git repositories. Plugins are cloned into \
-the spotatui config directory's plugins/<name>/ and loaded at startup (main.lua, or init.lua). \
+the musicatui config directory's plugins/<name>/ and loaded at startup (main.lua, or init.lua). \
 Requires `git` on your PATH.",
     )
     .subcommand_required(true)
@@ -75,7 +75,7 @@ Requires `git` on your PATH.",
       Command::new("new")
         .about("Scaffold a new plugin to start from")
         .long_about(
-          "Create a new directory plugin in the spotatui config directory's plugins/<name>/ with a working \
+          "Create a new directory plugin in the musicatui config directory's plugins/<name>/ with a working \
 main.lua and a README.md to edit and publish.",
         )
         .arg(
@@ -97,7 +97,7 @@ main.lua and a README.md to edit and publish.",
 /// Entry point dispatched from `runtime/`. Resolves the config dir and runs the chosen action.
 pub fn handle_plugin_command(matches: &ArgMatches) -> Result<()> {
   let config_dir = crate::core::user_config::default_app_config_dir()
-    .context("could not determine the spotatui config directory (no home directory found)")?;
+    .context("could not determine the musicatui config directory (no home directory found)")?;
 
   match matches.subcommand() {
     Some(("add", m)) => {
@@ -164,7 +164,7 @@ fn add_plugin(config_dir: &Path, spec: &str, force: bool) -> Result<()> {
 
   println!("Installed plugin '{}' ({})", spec.name, short_rev(&rev));
   println!(
-    "Restart spotatui to load it. Bind any commands it registers via the `plugin_commands` map \
+    "Restart musicatui to load it. Bind any commands it registers via the `plugin_commands` map \
 in config.yml."
   );
   Ok(())
@@ -185,7 +185,7 @@ fn list_plugins(config_dir: &Path) -> Result<()> {
 
   if lock.plugins.is_empty() {
     println!("No plugins installed.");
-    println!("Install one with: spotatui plugin add owner/repo");
+    println!("Install one with: musicatui plugin add owner/repo");
   } else {
     println!("Installed plugins:");
     for p in &lock.plugins {
@@ -206,7 +206,7 @@ fn list_plugins(config_dir: &Path) -> Result<()> {
   let mut untracked = untracked_plugins(&plugins_dir, &tracked);
   untracked.sort();
   if !untracked.is_empty() {
-    println!("\nUntracked plugins (not managed by `spotatui plugin`):");
+    println!("\nUntracked plugins (not managed by `musicatui plugin`):");
     for name in untracked {
       println!("  {name}");
     }
@@ -272,7 +272,7 @@ fn update_plugins(config_dir: &Path, name: Option<&String>) -> Result<()> {
     let dir = plugins_dir.join(&target.name);
     if !dir.is_dir() {
       let source = reinstall_repo_arg(&target.url);
-      let reinstall = format!("reinstall with `spotatui plugin add {source}`");
+      let reinstall = format!("reinstall with `musicatui plugin add {source}`");
       if name.is_some() {
         bail!("plugin '{}' is missing on disk ({reinstall})", target.name);
       }
@@ -377,7 +377,7 @@ fn new_plugin(config_dir: &Path, name: &str, force: bool) -> Result<()> {
   println!(
     "  2. Bind its command in config.yml under `plugin_commands` (e.g. {name}_hello: \"ctrl-h\")"
   );
-  println!("  3. Restart spotatui to load it");
+  println!("  3. Restart musicatui to load it");
   println!("  4. To publish: `git init` in the directory and push to a git host");
   Ok(())
 }
@@ -385,20 +385,20 @@ fn new_plugin(config_dir: &Path, name: &str, force: bool) -> Result<()> {
 fn scaffold_main_lua(name: &str) -> String {
   let api_version = crate::core::plugin_api::API_VERSION;
   format!(
-    r#"-- {name}: a spotatui plugin.
+    r#"-- {name}: a musicatui plugin.
 -- Suggested key binding (add to config.yml under `plugin_commands`):
 --   {name}_hello: "ctrl-h"
 
-spotatui.require_api({api_version})
+musicatui.require_api({api_version})
 
-spotatui.register_command("{name}_hello", function()
-  spotatui.notify("hello from {name}", 3)
+musicatui.register_command("{name}_hello", function()
+  musicatui.notify("hello from {name}", 3)
 end)
 
 -- Uncomment to react to track changes:
--- spotatui.on("track_change", function(pb)
+-- musicatui.on("track_change", function(pb)
 --   if pb and pb.track then
---     spotatui.set_playbar(pb.track.name)
+--     musicatui.set_playbar(pb.track.name)
 --   end
 -- end)
 "#
@@ -409,7 +409,7 @@ fn scaffold_readme(name: &str) -> String {
   format!(
     r#"# {name}
 
-A spotatui plugin.
+A musicatui plugin.
 
 ## What it does
 
@@ -418,10 +418,10 @@ Registers a `{name}_hello` command that shows a notification. Edit `main.lua` to
 ## Install
 
 ```bash
-spotatui plugin add owner/{name}
+musicatui plugin add owner/{name}
 ```
 
-Or copy this directory into the spotatui config directory's `plugins/`.
+Or copy this directory into the musicatui config directory's `plugins/`.
 
 ## Key binding
 
@@ -684,7 +684,7 @@ fn git_command(dir: &Path) -> ProcessCommand {
 fn plugin_git_command(dir: &Path) -> Result<ProcessCommand> {
   let invalid = || {
     anyhow!(
-    "plugin directory {} is not its own git checkout; reinstall with `spotatui plugin add <repo> --force`",
+    "plugin directory {} is not its own git checkout; reinstall with `musicatui plugin add <repo> --force`",
     dir.display()
   )
   };
@@ -922,7 +922,7 @@ mod tests {
         dotfiles.to_str().unwrap(),
       ],
     );
-    let config = dotfiles.join("spotatui");
+    let config = dotfiles.join("musicatui");
     let (_, plugin_origin) = fixture_origin(temp.path(), "example", "main.lua");
     add_plugin(&config, &origin_url(&plugin_origin), false).unwrap();
     let plugin_dir = config.join("plugins/example");
@@ -951,7 +951,7 @@ mod tests {
 
   #[test]
   fn plugin_git_environment_child() {
-    let Some(config) = std::env::var_os("SPOTATUI_PLUGIN_TEST_CONFIG") else {
+    let Some(config) = std::env::var_os("MUSICATUI_PLUGIN_TEST_CONFIG") else {
       return;
     };
     let config = PathBuf::from(config);
@@ -968,7 +968,7 @@ mod tests {
       "{}",
       String::from_utf8_lossy(&blocked.stderr)
     );
-    if std::env::var_os("SPOTATUI_PLUGIN_TEST_TRANSPORT").is_some() {
+    if std::env::var_os("MUSICATUI_PLUGIN_TEST_TRANSPORT").is_some() {
       let command = git_command(Path::new("."));
       for key in [
         "GIT_SSL_CAINFO",
@@ -997,7 +997,7 @@ mod tests {
         );
       }
     }
-    if let Some(url) = std::env::var_os("SPOTATUI_PLUGIN_TEST_ADD") {
+    if let Some(url) = std::env::var_os("MUSICATUI_PLUGIN_TEST_ADD") {
       add_plugin(&config, url.to_str().unwrap(), false).unwrap();
     } else {
       update_plugins(&config, None).unwrap();
@@ -1016,7 +1016,7 @@ mod tests {
     let system = temp.path().join("system-gitconfig");
     std::fs::write(&system, "").unwrap();
     // This nonexistent local URL can work only if Git reads the custom global file.
-    let url = "file:///spotatui-plugin-transport-fixture/example.git";
+    let url = "file:///musicatui-plugin-transport-fixture/example.git";
     fixture_git(
       temp.path(),
       &[
@@ -1040,28 +1040,28 @@ mod tests {
           "cli::plugin::tests::plugin_git_environment_child",
           "--nocapture",
         ])
-        .env("SPOTATUI_PLUGIN_TEST_CONFIG", &config)
-        .env("SPOTATUI_PLUGIN_TEST_TRANSPORT", "1")
+        .env("MUSICATUI_PLUGIN_TEST_CONFIG", &config)
+        .env("MUSICATUI_PLUGIN_TEST_TRANSPORT", "1")
         .env("GIT_SSL_CAINFO", temp.path().join("ca.pem"))
         .env("GIT_SSL_NO_VERIFY", "0")
         .env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes")
         .env("GIT_SSH", "ssh")
         .env("GIT_SSH_VARIANT", "ssh")
-        .env("GIT_ASKPASS", "spotatui-fixture-askpass")
+        .env("GIT_ASKPASS", "musicatui-fixture-askpass")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EXEC_PATH", fixture_git(temp.path(), &["--exec-path"]))
         .env("GIT_CONFIG_GLOBAL", &global)
         .env("GIT_CONFIG_SYSTEM", &system)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_PROXY_COMMAND", "spotatui-fixture-proxy")
+        .env("GIT_PROXY_COMMAND", "musicatui-fixture-proxy")
         .env("http_proxy", "http://127.0.0.1:9")
         .env("https_proxy", "http://127.0.0.1:9")
         .env("ALL_PROXY", "http://127.0.0.1:9")
         .env("NO_PROXY", "localhost,127.0.0.1");
       if installing {
-        child.env("SPOTATUI_PLUGIN_TEST_ADD", url);
+        child.env("MUSICATUI_PLUGIN_TEST_ADD", url);
       } else {
-        child.env_remove("SPOTATUI_PLUGIN_TEST_ADD");
+        child.env_remove("MUSICATUI_PLUGIN_TEST_ADD");
       }
       let out = child.output().unwrap();
       assert!(
@@ -1092,7 +1092,7 @@ mod tests {
       let (seed, origin) = fixture_origin(temp.path(), "example", "main.lua");
       let config = temp.path().join("config");
       let plugin = config.join("plugins/example");
-      let url = "file:///spotatui-plugin-environment-fixture/example.git";
+      let url = "file:///musicatui-plugin-environment-fixture/example.git";
       if !installing {
         add_plugin(&config, &origin_url(&origin), false).unwrap();
         fixture_git(&plugin, &["remote", "set-url", "origin", url]);
@@ -1108,7 +1108,7 @@ mod tests {
           "cli::plugin::tests::plugin_git_environment_child",
           "--nocapture",
         ])
-        .env("SPOTATUI_PLUGIN_TEST_CONFIG", &config);
+        .env("MUSICATUI_PLUGIN_TEST_CONFIG", &config);
       let rewrite = format!("url.{}.insteadOf", origin_url(&origin));
       if parameters {
         child.env("GIT_CONFIG_COUNT", "0").env(
@@ -1125,9 +1125,9 @@ mod tests {
           .env("GIT_CONFIG_VALUE_1", "always");
       }
       if installing {
-        child.env("SPOTATUI_PLUGIN_TEST_ADD", url);
+        child.env("MUSICATUI_PLUGIN_TEST_ADD", url);
       } else {
-        child.env_remove("SPOTATUI_PLUGIN_TEST_ADD");
+        child.env_remove("MUSICATUI_PLUGIN_TEST_ADD");
       }
       let out = child.output().unwrap();
       assert!(
@@ -1170,7 +1170,7 @@ mod tests {
     let temp = tempfile::tempdir().unwrap();
     let (seed, origin) = fixture_origin(temp.path(), "example", "main.lua");
     let config = temp.path().join("config");
-    let url = "file:///spotatui-plugin-relative-config-fixture/example.git";
+    let url = "file:///musicatui-plugin-relative-config-fixture/example.git";
     fixture_git(
       temp.path(),
       &[
@@ -1188,8 +1188,8 @@ mod tests {
         "cli::plugin::tests::plugin_git_environment_child",
         "--nocapture",
       ])
-      .env("SPOTATUI_PLUGIN_TEST_CONFIG", &config)
-      .env("SPOTATUI_PLUGIN_TEST_ADD", url)
+      .env("MUSICATUI_PLUGIN_TEST_CONFIG", &config)
+      .env("MUSICATUI_PLUGIN_TEST_ADD", url)
       .env("GIT_CONFIG_GLOBAL", "gitconfig")
       .output()
       .unwrap();
@@ -1251,12 +1251,12 @@ mod tests {
             "cli::plugin::tests::plugin_git_environment_child",
             "--nocapture",
           ])
-          .env("SPOTATUI_PLUGIN_TEST_CONFIG", &config)
+          .env("MUSICATUI_PLUGIN_TEST_CONFIG", &config)
           .env("GIT_DIR", other.join(".git"));
         if installing {
-          child.env("SPOTATUI_PLUGIN_TEST_ADD", origin_url(&origin));
+          child.env("MUSICATUI_PLUGIN_TEST_ADD", origin_url(&origin));
         } else {
-          child.env_remove("SPOTATUI_PLUGIN_TEST_ADD");
+          child.env_remove("MUSICATUI_PLUGIN_TEST_ADD");
         }
         if extra_overrides {
           child
@@ -1478,8 +1478,10 @@ mod tests {
 
   #[test]
   fn load_lock_missing_is_empty() {
-    let path =
-      std::env::temp_dir().join(format!("spotatui_lock_missing_{}.json", std::process::id()));
+    let path = std::env::temp_dir().join(format!(
+      "musicatui_lock_missing_{}.json",
+      std::process::id()
+    ));
     let _ = std::fs::remove_file(&path);
     let lock = load_lock(&path).unwrap();
     assert!(lock.plugins.is_empty());
@@ -1487,7 +1489,7 @@ mod tests {
 
   #[test]
   fn save_then_load_lock() {
-    let path = std::env::temp_dir().join(format!("spotatui_lock_rt_{}.json", std::process::id()));
+    let path = std::env::temp_dir().join(format!("musicatui_lock_rt_{}.json", std::process::id()));
     let mut lock = PluginLock::default();
     lock.upsert(LockedPlugin {
       name: "lyrics".into(),
@@ -1511,7 +1513,7 @@ mod tests {
 
   #[test]
   fn untracked_lists_loose_files_and_untracked_dirs() {
-    let dir = std::env::temp_dir().join(format!("spotatui_untracked_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("musicatui_untracked_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("tracked-plugin")).unwrap();
     std::fs::create_dir_all(dir.join("hand-installed")).unwrap();
@@ -1745,7 +1747,7 @@ mod tests {
         "{error}"
       );
       assert!(
-        message.contains(&format!("`spotatui plugin add {url}`")),
+        message.contains(&format!("`musicatui plugin add {url}`")),
         "{error}"
       );
     }
@@ -1775,7 +1777,7 @@ mod tests {
       let error = update_plugins(dir.path(), Some(&name)).unwrap_err();
       let message = error.to_string();
       assert!(
-        message.contains("`spotatui plugin add <repo-url>`"),
+        message.contains("`musicatui plugin add <repo-url>`"),
         "{message}"
       );
       for credential in ["fixture-user", "fixture-token", "secret", "deploy"] {
@@ -1810,7 +1812,7 @@ mod tests {
       let error = update_plugins(dir.path(), Some(&name)).unwrap_err();
       assert_eq!(
         error.to_string(),
-        "plugin 'gone' is missing on disk (reinstall with `spotatui plugin add <repo-url>`)"
+        "plugin 'gone' is missing on disk (reinstall with `musicatui plugin add <repo-url>`)"
       );
       assert!(update_plugins(dir.path(), None).is_ok());
     }

@@ -1,4 +1,4 @@
-//! `spotatui mcp`: the stdio MCP server an agent spawns.
+//! `musicatui mcp`: the stdio MCP server an agent spawns.
 //!
 //! Mostly a **line pump** — the real server lives in the TUI process, where
 //! `App` is, and both hops speak the same newline-delimited JSON-RPC framing so
@@ -6,7 +6,7 @@
 //!
 //! Which end serves a given line is decided per line, not once at startup. The
 //! agent spawns this process when its session opens, which is routinely before
-//! the user has started spotatui, and the user may restart spotatui while the
+//! the user has started musicatui, and the user may restart musicatui while the
 //! session is still going. So each line connects if it can and is forwarded, and
 //! falls back to answering here with an actionable `isError` when it cannot.
 //! Deciding once meant the first of those orderings stranded every tool for the
@@ -86,7 +86,7 @@ fn control_rejection(line: &str) -> Option<String> {
     .as_str()?
   {
     "unauthorized" => Some(
-      "spotatui rejected the control token; the control file is stale, so restart spotatui"
+      "musicatui rejected the control token; the control file is stale, so restart musicatui"
         .to_string(),
     ),
     _ => None,
@@ -125,9 +125,9 @@ fn confirms_initialize(reply: &str, request: &str) -> bool {
 /// The distinction is the whole point: MCP tool calls are not idempotent, so
 /// "retry on any error" turns one dropped socket into a batch queued twice.
 enum ForwardError {
-  /// The line never reached spotatui. Replaying it cannot duplicate anything.
+  /// The line never reached musicatui. Replaying it cannot duplicate anything.
   Unsent(anyhow::Error),
-  /// spotatui had the line when the connection dropped. Whether it acted on it
+  /// musicatui had the line when the connection dropped. Whether it acted on it
   /// is unknowable from here, so it must not be replayed.
   Sent(anyhow::Error),
 }
@@ -139,9 +139,9 @@ enum ForwardError {
 /// the batch that may already have been queued.
 fn offline_reason(error: &ForwardError) -> String {
   match error {
-    ForwardError::Unsent(e) => format!("lost the connection to spotatui ({e})"),
+    ForwardError::Unsent(e) => format!("lost the connection to musicatui ({e})"),
     ForwardError::Sent(e) => format!(
-      "lost the connection to spotatui after the request was sent ({e}); it may or may not have \
+      "lost the connection to musicatui after the request was sent ({e}); it may or may not have \
        been applied, so check the current state before retrying"
     ),
   }
@@ -166,7 +166,7 @@ type Locate = Box<dyn Fn() -> Result<Handshake> + Send>;
 /// The connection is established per line rather than once at startup, because
 /// the two processes have independent lifetimes and neither order is unusual:
 /// an agent typically spawns this server when its session opens, which may be
-/// long before the user starts spotatui — and the user may restart spotatui
+/// long before the user starts musicatui — and the user may restart musicatui
 /// halfway through a session. Deciding once meant either state stranded the
 /// tools for the rest of the session with an error telling the user to do the
 /// thing they had just done.
@@ -269,14 +269,14 @@ impl Relay {
             }
           }
           // Left as `ensure_upstream` set it. The reconnect is the step that
-          // failed, and its reason ("is spotatui running with
+          // failed, and its reason ("is musicatui running with
           // behavior.mcp_enabled set?") is the one the user can act on;
           // overwriting it with the earlier send error hands the agent the
           // staler half of the story.
           log::debug!("MCP relay: reconnect failed after {e}");
         }
         Err(sent @ ForwardError::Sent(_)) => {
-          // Deliberately *not* retried. spotatui had the request when the socket
+          // Deliberately *not* retried. musicatui had the request when the socket
           // died, so it may have acted on it; re-forwarding `queue_tracks` would
           // queue the same batch twice. An honest "may or may not have applied"
           // is recoverable by an agent, a silent duplicate is not.
@@ -312,7 +312,7 @@ impl Relay {
       // The reply is the TUI's answer to a handshake the agent already had
       // answered, so it is consumed here rather than forwarded.
       if let Err(e) = send_line(&mut upstream, &handshake).await {
-        self.offline_reason = format!("could not replay the handshake to spotatui ({e})");
+        self.offline_reason = format!("could not replay the handshake to musicatui ({e})");
         return false;
       }
       // Deadlined like every other upstream read: a socket that accepts the
@@ -330,7 +330,7 @@ impl Relay {
             return false;
           }
           if !confirms_initialize(&reply, &handshake) {
-            self.offline_reason = "the handshake was answered by something that is not spotatui; \
+            self.offline_reason = "the handshake was answered by something that is not musicatui; \
                                    the control file may name a port another process now holds"
               .to_string();
             return false;
@@ -338,12 +338,12 @@ impl Relay {
           upstream.token_checked = true;
         }
         Ok(_) => {
-          self.offline_reason = "spotatui closed the connection during the handshake".to_string();
+          self.offline_reason = "musicatui closed the connection during the handshake".to_string();
           return false;
         }
         Err(_) => {
           self.offline_reason =
-            "spotatui did not answer the handshake in time; it may be stopped or wedged"
+            "musicatui did not answer the handshake in time; it may be stopped or wedged"
               .to_string();
           return false;
         }
@@ -370,7 +370,7 @@ impl Relay {
     if !expects_response {
       return Ok(None);
     }
-    // Past this point the request is in spotatui's hands, so every failure is
+    // Past this point the request is in musicatui's hands, so every failure is
     // `Sent`: it may already have queued the tracks. That includes the deadline
     // expiring, which is why it maps to the same variant — and why the socket is
     // then dropped rather than reused, since a late answer arriving on it would
@@ -392,11 +392,11 @@ impl Relay {
         Ok(Some(response))
       }
       Ok(Ok(None)) => Err(ForwardError::Sent(anyhow::anyhow!(
-        "spotatui closed the connection"
+        "musicatui closed the connection"
       ))),
       Ok(Err(e)) => Err(ForwardError::Sent(e.into())),
       Err(_) => Err(ForwardError::Sent(anyhow::anyhow!(
-        "spotatui did not answer within {}s",
+        "musicatui did not answer within {}s",
         response_timeout.as_secs()
       ))),
     }
@@ -410,7 +410,7 @@ impl Relay {
     // client's later requests carry no `_meta`, and would be rejected here for
     // exactly the fields the handshake exists to make unnecessary — turning the
     // player going away into a protocol error rather than the actionable
-    // "spotatui is not available" this path exists to give. Replay it first.
+    // "musicatui is not available" this path exists to give. Replay it first.
     if self.session.era == proto::Era::Unknown {
       if let Some(handshake) = self.handshake.clone() {
         let _ = server::handle_line(&mut self.session, &handshake, &executor).await;
@@ -436,14 +436,14 @@ async fn connect(locate: &Locate) -> std::result::Result<TcpStream, String> {
   let handshake: Handshake = locate().map_err(|e| {
     // The common cases are "not running" and "mcp_enabled is off"; both look
     // identical from here, so say so rather than guessing.
-    format!("{e} (is spotatui running with behavior.mcp_enabled set?)")
+    format!("{e} (is musicatui running with behavior.mcp_enabled set?)")
   })?;
 
   let mut stream = TcpStream::connect(("127.0.0.1", handshake.port))
     .await
     .map_err(|e| {
       format!(
-        "could not connect to spotatui on 127.0.0.1:{} ({e}); the control file may be stale",
+        "could not connect to musicatui on 127.0.0.1:{} ({e}); the control file may be stale",
         handshake.port
       )
     })?;
@@ -492,29 +492,29 @@ async fn call_tool_via(
   writer
     .write_all(format!("{request}\n").as_bytes())
     .await
-    .map_err(|e| format!("could not send the request to spotatui ({e})"))?;
+    .map_err(|e| format!("could not send the request to musicatui ({e})"))?;
 
   let line = tokio::time::timeout(UPSTREAM_RESPONSE_TIMEOUT, lines.next_line())
     .await
     .map_err(|_| {
       format!(
-        "spotatui did not answer within {}s",
+        "musicatui did not answer within {}s",
         UPSTREAM_RESPONSE_TIMEOUT.as_secs()
       )
     })?
-    .map_err(|e| format!("could not read spotatui's answer ({e})"))?
-    .ok_or_else(|| "spotatui closed the connection".to_string())?;
+    .map_err(|e| format!("could not read musicatui's answer ({e})"))?
+    .ok_or_else(|| "musicatui closed the connection".to_string())?;
   if let Some(reason) = control_rejection(&line) {
     return Err(reason);
   }
 
   let response: serde_json::Value =
-    serde_json::from_str(&line).map_err(|e| format!("unreadable answer from spotatui ({e})"))?;
+    serde_json::from_str(&line).map_err(|e| format!("unreadable answer from musicatui ({e})"))?;
   if let Some(error) = response.get("error") {
     let message = error
       .get("message")
       .and_then(serde_json::Value::as_str)
-      .unwrap_or("spotatui refused the request");
+      .unwrap_or("musicatui refused the request");
     return Err(message.to_string());
   }
   let result = &response["result"];
@@ -914,7 +914,7 @@ mod tests {
   async fn a_relay_that_started_before_the_player_connects_once_it_appears() {
     // The regression this exists for: the relay used to decide pump-vs-offline
     // once at startup, so an agent that spawned it before the user opened
-    // spotatui got "not available" for the rest of the session, from an error
+    // musicatui got "not available" for the rest of the session, from an error
     // telling the user to do the thing they had already done.
     let mut relay = relay_with_no_player();
     let offline: serde_json::Value =
@@ -966,7 +966,7 @@ mod tests {
     assert!(relay.handle(&notification).await.is_none());
     assert_eq!(wait_for_lines(&seen, 2).await.len(), 2);
 
-    // Drop the socket, as a spotatui restart would.
+    // Drop the socket, as a musicatui restart would.
     relay.upstream = None;
     let listed = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).to_string();
     relay.handle(&listed).await.unwrap();
@@ -977,7 +977,7 @@ mod tests {
 
   #[tokio::test]
   async fn a_request_lost_after_delivery_is_reported_rather_than_sent_twice() {
-    // MCP tool calls are not idempotent: if spotatui took `queue_tracks` and then
+    // MCP tool calls are not idempotent: if musicatui took `queue_tracks` and then
     // died, replaying it would queue the batch a second time. The relay cannot
     // know whether it was applied, so it has to say exactly that.
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
@@ -1073,14 +1073,14 @@ mod tests {
   }
 
   #[tokio::test]
-  async fn a_handshake_answered_by_something_other_than_spotatui_is_not_trusted() {
+  async fn a_handshake_answered_by_something_other_than_musicatui_is_not_trusted() {
     // A crash leaves the control file behind (only shutdown unpublishes it), so
     // the port in it can end up belonging to an unrelated process. Its first
     // line used to pass as the handshake answer, which marked the socket healthy
     // and sent the agent whatever came next as a JSON-RPC response.
     for reply in [
       // Not JSON-RPC at all.
-      json!({"hello": "not spotatui"}).to_string(),
+      json!({"hello": "not musicatui"}).to_string(),
       // Well-formed, but answering a request nobody here sent.
       json!({"jsonrpc": "2.0", "id": 99, "result": {"protocolVersion": "2025-06-18"}}).to_string(),
     ] {
@@ -1099,7 +1099,7 @@ mod tests {
         "{reply} must not pass as the handshake answer"
       );
       assert!(
-        relay.offline_reason.contains("not spotatui"),
+        relay.offline_reason.contains("not musicatui"),
         "{}",
         relay.offline_reason
       );
@@ -1109,7 +1109,7 @@ mod tests {
   #[tokio::test]
   async fn a_player_that_takes_the_request_and_never_answers_does_not_hang_the_session() {
     // `run` handles one agent line at a time, so an upstream read with no
-    // deadline blocks every later tool call too — a stopped spotatui would take
+    // deadline blocks every later tool call too — a stopped musicatui would take
     // the agent's whole MCP session down with it. The deadline has to end the
     // wait, and it has to be reported as `Sent`: the request did land, so the
     // agent must not be told nothing happened.

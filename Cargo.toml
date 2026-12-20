@@ -1,9 +1,9 @@
 [package]
-name = "spotatui"
+name = "musicatui"
 description = "Terminal music player for YouTube Music, SoundCloud and Bandcamp"
-homepage = "https://spotatui.com"
-documentation = "https://github.com/LargeModGames/spotatui/tree/main/docs"
-repository = "https://github.com/LargeModGames/spotatui"
+homepage = "https://github.com/A-DaRo/musicatui"
+documentation = "https://github.com/A-DaRo/musicatui/tree/main/docs"
+repository = "https://github.com/A-DaRo/musicatui"
 keywords = ["music-player", "youtube", "tui", "terminal", "music"]
 categories = ["command-line-utilities", "multimedia::audio"]
 version = "0.50.0"
@@ -140,7 +140,7 @@ youtube = ["audio-decode-queue", "queue", "queue-download"]
 # no new crates (reqwest / tokio "full" / serde_json are already non-optional).
 # Pulled by `mcp-server`.
 dj-core = []
-# Expose the player and listening history as MCP tools over a `spotatui mcp`
+# Expose the player and listening history as MCP tools over a `musicatui mcp`
 # stdio server, so Claude Code / Codex / any MCP client can drive playback. No
 # LLM client and no API key are compiled in: `--features mcp-server` alone is a
 # complete "drive it from your coding agent" build.
@@ -155,13 +155,13 @@ tokio = { version = "1", features = ["test-util"] }
 libc = "0.2"
 
 [lib]
-name = "spotatui"
+name = "musicatui"
 path = "src/lib.rs"
 
 [[bin]]
 bench = false
-path = "src/bin/spotatui.rs"
-name = "spotatui"
+path = "src/bin/musicatui.rs"
+name = "musicatui"
 
 [profile.release]
 codegen-units = 16    # Parallel codegen keeps a local source build within a laptop's memory budget
@@ -175,39 +175,39 @@ copyright = "2025, LargeModGames"
 license-file = ["LICENSE", "4"]
 depends = "$auto"
 # The YouTube source shells out to yt-dlp at runtime (ffmpeg improves the
-# downloaded audio container); both are optional — spotatui works without them.
+# downloaded audio container); both are optional — musicatui works without them.
 suggests = "yt-dlp, ffmpeg"
 section = "utils"
 priority = "optional"
 assets = [
-  ["target/release/spotatui", "usr/bin/", "755"],
-  ["README.md", "usr/share/doc/spotatui/README", "644"],
+  ["target/release/musicatui", "usr/bin/", "755"],
+  ["README.md", "usr/share/doc/musicatui/README", "644"],
 ]
 
 # cargo-binstall: fetch the prebuilt release binaries instead of compiling.
-#   cargo binstall spotatui
-# Our release assets use friendly names (spotatui-<os>-<arch>) rather than the
+#   cargo binstall musicatui
+# Our release assets use friendly names (musicatui-<os>-<arch>) rather than the
 # Rust target triple, and the binary sits at the archive root, so every target
 # needs an explicit override with an archive-root bin-dir.
 [package.metadata.binstall]
 bin-dir = "{ bin }{ binary-ext }"
 
 [package.metadata.binstall.overrides.x86_64-unknown-linux-gnu]
-pkg-url = "{ repo }/releases/download/v{ version }/spotatui-linux-x86_64.tar.gz"
+pkg-url = "{ repo }/releases/download/v{ version }/musicatui-linux-x86_64.tar.gz"
 pkg-fmt = "tgz"
 
 [package.metadata.binstall.overrides.aarch64-unknown-linux-gnu]
-pkg-url = "{ repo }/releases/download/v{ version }/spotatui-linux-aarch64.tar.gz"
+pkg-url = "{ repo }/releases/download/v{ version }/musicatui-linux-aarch64.tar.gz"
 pkg-fmt = "tgz"
 
 [package.metadata.binstall.overrides.x86_64-apple-darwin]
-pkg-url = "{ repo }/releases/download/v{ version }/spotatui-macos-x86_64.tar.gz"
+pkg-url = "{ repo }/releases/download/v{ version }/musicatui-macos-x86_64.tar.gz"
 pkg-fmt = "tgz"
 
 [package.metadata.binstall.overrides.aarch64-apple-darwin]
-pkg-url = "{ repo }/releases/download/v{ version }/spotatui-macos-aarch64.tar.gz"
+pkg-url = "{ repo }/releases/download/v{ version }/musicatui-macos-aarch64.tar.gz"
 pkg-fmt = "tgz"
 
 [package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
-pkg-url = "{ repo }/releases/download/v{ version }/spotatui-windows-x86_64.zip"
+pkg-url = "{ repo }/releases/download/v{ version }/musicatui-windows-x86_64.zip"
 pkg-fmt = "zip"

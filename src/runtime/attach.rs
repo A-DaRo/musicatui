@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context, Result};
 
 /// The name of the transient user unit the server runs as, when systemd starts it.
-pub(crate) const UNIT_NAME: &str = "spotatui";
+pub(crate) const UNIT_NAME: &str = "musicatui";
 
 /// How long the server waits for its first client before it starts the UI anyway. The UI asks the
 /// terminal what it supports as it starts, so a client should be there to answer.
@@ -153,13 +153,13 @@ impl Frame {
 // ---------------------------------------------------------------------------
 // Paths.
 
-/// `$XDG_RUNTIME_DIR/spotatui/tui.sock`; the folder is created private to the user.
+/// `$XDG_RUNTIME_DIR/musicatui/tui.sock`; the folder is created private to the user.
 pub(crate) fn socket_path() -> Result<PathBuf> {
   let base = std::env::var_os("XDG_RUNTIME_DIR")
     .filter(|value| !value.is_empty())
     .map(PathBuf::from)
     .ok_or_else(|| anyhow!("XDG_RUNTIME_DIR is not set"))?;
-  let dir = base.join("spotatui");
+  let dir = base.join("musicatui");
   std::fs::create_dir_all(&dir).context("creating the runtime folder")?;
   {
     use std::os::unix::fs::PermissionsExt;
@@ -751,19 +751,19 @@ mod tests {
     let env = vec![
       ("PATH".to_string(), "/bin".to_string()),
       (
-        "SPOTATUI_SOUNDCLOUD_OAUTH_TOKEN".to_string(),
+        "MUSICATUI_SOUNDCLOUD_OAUTH_TOKEN".to_string(),
         "x".to_string(),
       ),
-      ("SPOTATUI_DJ_API_KEY".to_string(), "x".to_string()),
+      ("MUSICATUI_DJ_API_KEY".to_string(), "x".to_string()),
       (
-        "SPOTATUI_YTDLP_COOKIES_YOUTUBE".to_string(),
+        "MUSICATUI_YTDLP_COOKIES_YOUTUBE".to_string(),
         "/run/c".to_string(),
       ),
       ("MULTI".to_string(), "a\nb".to_string()),
     ];
-    let args = systemd_run_args(Path::new("/bin/spotatui"), &["--debug".into()], &env);
+    let args = systemd_run_args(Path::new("/bin/musicatui"), &["--debug".into()], &env);
     assert!(args.contains(&"--setenv=PATH=/bin".to_string()));
-    assert!(args.contains(&"--setenv=SPOTATUI_YTDLP_COOKIES_YOUTUBE=/run/c".to_string()));
+    assert!(args.contains(&"--setenv=MUSICATUI_YTDLP_COOKIES_YOUTUBE=/run/c".to_string()));
     assert!(!args
       .iter()
       .any(|a| a.contains("OAUTH_TOKEN") || a.contains("API_KEY")));
@@ -773,7 +773,7 @@ mod tests {
       .skip_while(|a| *a != "--")
       .map(String::as_str)
       .collect();
-    assert_eq!(tail, vec!["--", "/bin/spotatui", "--serve", "--debug"]);
+    assert_eq!(tail, vec!["--", "/bin/musicatui", "--serve", "--debug"]);
     assert!(args.contains(&format!("--unit={UNIT_NAME}")));
   }
 

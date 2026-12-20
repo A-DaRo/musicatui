@@ -1,6 +1,6 @@
 # Keybindings
 
-Press `?` in spotatui to see the help menu with all keybindings. Inside the
+Press `?` in musicatui to see the help menu with all keybindings. Inside the
 help menu, press the search key (`/` by default) to filter rows by key,
 description, or context; matching text is highlighted in the visible rows.
 Press `Enter` to apply the filter and `Esc` to clear it.
@@ -123,8 +123,8 @@ layout keys (`{` / `}`, `(` / `)`, `|`), `s` (save the selected track), and
 
 ## Customizing Keybindings
 
-Edit `config.yml` in the spotatui app config directory (`$XDG_CONFIG_HOME/spotatui`
-when `XDG_CONFIG_HOME` is set to an absolute path, or `~/.config/spotatui` when
+Edit `config.yml` in the musicatui app config directory (`$XDG_CONFIG_HOME/musicatui`
+when `XDG_CONFIG_HOME` is set to an absolute path, or `~/.config/musicatui` when
 it is unset or not absolute):
 
 ```yaml

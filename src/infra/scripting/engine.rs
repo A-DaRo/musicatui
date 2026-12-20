@@ -84,7 +84,7 @@ coroutine.resume = function(...) return pass(pack(resume(...))) end
 "#;
 
 impl ScriptEngine {
-  /// Build the Lua state and install the `spotatui` global table.
+  /// Build the Lua state and install the `musicatui` global table.
   pub fn new() -> mlua::Result<Self> {
     let lua = Lua::new();
     let shared = Rc::new(ScriptShared::new());
@@ -104,12 +104,12 @@ impl ScriptEngine {
     };
     lua
       .load(PROTECTED_CALL_GUARD)
-      .set_name("spotatui")
+      .set_name("musicatui")
       .call::<()>(expired)?;
     let (http_tx, http_rx) = unbounded_channel();
     let http_client = reqwest::Client::builder()
       .timeout(std::time::Duration::from_secs(30))
-      .user_agent(format!("spotatui/{}", env!("CARGO_PKG_VERSION")))
+      .user_agent(format!("musicatui/{}", env!("CARGO_PKG_VERSION")))
       .build()
       .map_err(mlua::Error::external)?;
     let rt_handle = tokio::runtime::Handle::try_current().ok();
@@ -591,7 +591,7 @@ impl ScriptEngine {
     self.sync_route_and_emit_change(app);
   }
 
-  /// Intake queued `spotatui.get_*` requests (capture generation + dispatch the
+  /// Intake queued `musicatui.get_*` requests (capture generation + dispatch the
   /// matching IoEvent) and resolve pending ones whose generation advanced or
   /// whose deadline passed. Intake is atomic on the UI thread while holding
   /// `&mut App`, so no update can be lost between capture and dispatch.
@@ -802,7 +802,7 @@ impl ScriptEngine {
   }
 
   /// Write dirty storage namespaces to disk. Throttled unless `force` (quit).
-  /// Last writer wins across concurrent spotatui instances -- documented.
+  /// Last writer wins across concurrent musicatui instances -- documented.
   pub(super) fn flush_storage(&mut self, force: bool) {
     if self.shared.storage_dirty.borrow().is_empty() {
       return;
@@ -895,7 +895,7 @@ impl ScriptEngine {
     }
   }
 
-  /// Refresh the caches backing the synchronous reads (`spotatui.playlists()`
+  /// Refresh the caches backing the synchronous reads (`musicatui.playlists()`
   /// etc.) when their data generation advanced since the last refresh.
   fn refresh_data_caches(&mut self, app: &App) {
     let refresh = |slot: &mut u64, kind: PluginDataKind| -> bool {

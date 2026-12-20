@@ -15,7 +15,7 @@ impl KeepAwake {
         .sleep(true)
         .display(true)
         .reason("Playing music")
-        .app_name("spotatui")
+        .app_name("musicatui")
         .create()
         .ok()
     });

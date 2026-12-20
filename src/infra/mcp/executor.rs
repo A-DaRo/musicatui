@@ -25,9 +25,9 @@ impl ToolExecutor for OfflineExecutor {
   async fn call(&self, _call: DjToolCall) -> ToolOutcome {
     // An execution error rather than a protocol error: this is exactly the
     // "actionable feedback the model can act on" case, and the agent can tell
-    // the user to start spotatui.
+    // the user to start musicatui.
     ToolOutcome::error(format!(
-      "spotatui is not available: {}. Start spotatui and enable \
+      "musicatui is not available: {}. Start musicatui and enable \
        `behavior.mcp_enabled` in its config, then try again.",
       self.reason
     ))

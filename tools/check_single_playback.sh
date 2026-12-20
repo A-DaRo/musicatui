@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Live check: how many of this user's mpv processes started by spotatui are playing right now.
+# Live check: how many of this user's mpv processes started by musicatui are playing right now.
 #
-# Usage: check_single_playback.sh [spotatui-pid]
+# Usage: check_single_playback.sh [musicatui-pid]
 #
-# Counts the mpv processes owned by the current user whose command line carries spotatui's
-# socket marker (--input-ipc-server=<runtime dir>/spotatui/mpv-<pid>-<n>.sock). With a pid, only
+# Counts the mpv processes owned by the current user whose command line carries musicatui's
+# socket marker (--input-ipc-server=<runtime dir>/musicatui/mpv-<pid>-<n>.sock). With a pid, only
 # the mpv processes that instance started are counted. Each socket is asked for its `pause` and
 # `idle-active` properties; a process that is not paused and has a file loaded is playing.
 #
@@ -19,13 +19,13 @@ fi
 
 owner_pid="${1:-}"
 if [[ -n "$owner_pid" && ! "$owner_pid" =~ ^[0-9]+$ ]]; then
-  echo "usage: $0 [spotatui-pid]" >&2
+  echo "usage: $0 [musicatui-pid]" >&2
   exit 2
 fi
 
-# The same folder the app uses for its sockets: $XDG_RUNTIME_DIR/spotatui, else the temp dir.
+# The same folder the app uses for its sockets: $XDG_RUNTIME_DIR/musicatui, else the temp dir.
 runtime_base="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}"
-socket_dir="$runtime_base/spotatui"
+socket_dir="$runtime_base/musicatui"
 marker="--input-ipc-server=$socket_dir/mpv-"
 me="$(id -u)"
 

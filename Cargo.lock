@@ -2493,6 +2493,53 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
+name = "musicatui"
+version = "0.50.0"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "backtrace",
+ "chrono",
+ "clap",
+ "clap_complete",
+ "colorgrad",
+ "cpal",
+ "crossterm",
+ "dirs",
+ "discord-rich-presence",
+ "fern",
+ "futures",
+ "hex",
+ "hmac",
+ "image",
+ "keepawake",
+ "libc",
+ "log",
+ "mlua",
+ "mpris-server",
+ "open",
+ "pipewire",
+ "rand 0.10.5",
+ "ratatui",
+ "ratatui-image",
+ "realfft",
+ "reqwest",
+ "rodio",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha1",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tui-bar-graph",
+ "unicode-segmentation",
+ "unicode-width",
+ "url",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4117,53 +4164,6 @@ checksum = "3a766e1110788c36f4fa1c2b71b387a7815aa65f88ce0229841826633d93723e"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "spotatui"
-version = "0.50.0"
-dependencies = [
- "anyhow",
- "arboard",
- "backtrace",
- "chrono",
- "clap",
- "clap_complete",
- "colorgrad",
- "cpal",
- "crossterm",
- "dirs",
- "discord-rich-presence",
- "fern",
- "futures",
- "hex",
- "hmac",
- "image",
- "keepawake",
- "libc",
- "log",
- "mlua",
- "mpris-server",
- "open",
- "pipewire",
- "rand 0.10.5",
- "ratatui",
- "ratatui-image",
- "realfft",
- "reqwest",
- "rodio",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha1",
- "sha2",
- "tempfile",
- "tokio",
- "tui-bar-graph",
- "unicode-segmentation",
- "unicode-width",
- "url",
- "windows-sys 0.101.0",
 ]
 
 [[package]]

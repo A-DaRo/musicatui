@@ -2,7 +2,7 @@
 //! recording found on Bandcamp, YouTube and SoundCloud.
 //!
 //! The file is `cross_playlists.yml` in the config directory (override with
-//! `SPOTATUI_CROSS_PLAYLISTS_PATH`). Each entry keeps its candidates as
+//! `MUSICATUI_CROSS_PLAYLISTS_PATH`). Each entry keeps its candidates as
 //! playable URIs. [`resolver::play_order`] decides which candidate to try
 //! first. [`store`] reads and writes the file atomically under a lock file.
 
@@ -26,7 +26,7 @@ pub const TABLE_URI_PREFIX: &str = "cross:";
 /// The only file version this build reads and writes.
 pub const FILE_VERSION: u32 = 1;
 
-/// Name of the playlist that `spotatui cross add` uses when none is given.
+/// Name of the playlist that `musicatui cross add` uses when none is given.
 pub const DEFAULT_PLAYLIST: &str = "Inbox";
 
 /// Name of the built-in playlist of liked tracks. It is created on the first like, is listed

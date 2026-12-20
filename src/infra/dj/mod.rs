@@ -3,7 +3,7 @@
 //! There are two ways to drive the DJ and they deliberately share everything
 //! below the model:
 //!
-//! * **MCP** (`mcp-server`) — spotatui exposes [`tools`] over an MCP stdio
+//! * **MCP** (`mcp-server`) — musicatui exposes [`tools`] over an MCP stdio
 //!   server, so Claude Code / Codex / any MCP client is the DJ. No API key.
 //! * **In-TUI** (`ai-dj`) — a DJ screen whose "brain" is a local agent CLI, an
 //!   API key, or a local model, and which uses the same tools internally.

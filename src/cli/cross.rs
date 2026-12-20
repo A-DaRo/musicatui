@@ -1,4 +1,4 @@
-//! `spotatui cross`: edit the cross-source playlist file from the command line.
+//! `musicatui cross`: edit the cross-source playlist file from the command line.
 //!
 //! `add` takes a Bandcamp, SoundCloud or YouTube link, or one of the
 //! `bandcamp:`, `soundcloud:` or `youtube:` URIs. Without `--artist` and
@@ -140,10 +140,10 @@ pub fn cross_subcommand() -> Command {
   #[cfg(feature = "mcp-server")]
   let command = command.subcommand(
     Command::new("play")
-      .about("Start a cross playlist in the running spotatui")
+      .about("Start a cross playlist in the running musicatui")
       .long_about(
-        "Start a cross playlist in the running spotatui, replacing what is queued. The \
-         running spotatui must have behavior.mcp_enabled set; this command does not start \
+        "Start a cross playlist in the running musicatui, replacing what is queued. The \
+         running musicatui must have behavior.mcp_enabled set; this command does not start \
          playback itself.",
       )
       .arg(
@@ -1041,9 +1041,9 @@ pub async fn run_cross(matches: &ArgMatches) -> Result<String> {
 async fn fetch_now() -> Result<NowStatus> {
   let text = crate::infra::mcp::relay::call_tool("get_playback_status", serde_json::json!({}))
     .await
-    .map_err(|_| anyhow!("nothing is playing: no running spotatui answers"))?;
+    .map_err(|_| anyhow!("nothing is playing: no running musicatui answers"))?;
   serde_json::from_str(&text)
-    .map_err(|_| anyhow!("nothing is playing: no running spotatui answers"))
+    .map_err(|_| anyhow!("nothing is playing: no running musicatui answers"))
 }
 
 /// Every distinct track of the cross playlists, one picker line each.

@@ -26,8 +26,8 @@ fn erroring_handler_is_disabled_after_one_strike() {
     .load_source(
       "bad",
       r#"
-        spotatui.on("start", function() error("boom") end)
-        spotatui.on("start", function() spotatui.notify("healthy", 1) end)
+        musicatui.on("start", function() error("boom") end)
+        musicatui.on("start", function() musicatui.notify("healthy", 1) end)
       "#,
     )
     .unwrap();
@@ -56,7 +56,7 @@ fn erroring_handler_is_disabled_after_one_strike() {
 #[test]
 fn unknown_event_name_is_an_error() {
   let mut engine = ScriptEngine::new().unwrap();
-  let result = engine.load_source("test", r#"spotatui.on("bogus_event", function() end)"#);
+  let result = engine.load_source("test", r#"musicatui.on("bogus_event", function() end)"#);
   assert!(result.is_err());
 }
 
@@ -67,10 +67,10 @@ fn require_api_at_or_below_current_succeeds() {
   use crate::core::plugin_api::API_VERSION;
   let mut engine = ScriptEngine::new().unwrap();
   engine
-    .load_source("test", &format!("spotatui.require_api({API_VERSION})"))
+    .load_source("test", &format!("musicatui.require_api({API_VERSION})"))
     .unwrap();
   engine
-    .load_source("test2", "spotatui.require_api(1)")
+    .load_source("test2", "musicatui.require_api(1)")
     .unwrap();
 }
 
@@ -80,21 +80,23 @@ fn require_api_above_current_fails_with_clear_message() {
   let mut engine = ScriptEngine::new().unwrap();
   let too_high = API_VERSION + 1;
   let err = engine
-    .load_source("test", &format!("spotatui.require_api({too_high})"))
+    .load_source("test", &format!("musicatui.require_api({too_high})"))
     .unwrap_err()
     .to_string();
   assert!(err.contains(&too_high.to_string()), "message: {err}");
   assert!(err.contains(&API_VERSION.to_string()), "message: {err}");
 
   // The engine is not poisoned: a later, compatible plugin still loads.
-  engine.load_source("ok", "spotatui.require_api(1)").unwrap();
+  engine
+    .load_source("ok", "musicatui.require_api(1)")
+    .unwrap();
 }
 
 #[test]
 fn require_api_rejects_non_positive_version() {
   let mut engine = ScriptEngine::new().unwrap();
   assert!(engine
-    .load_source("test", "spotatui.require_api(0)")
+    .load_source("test", "musicatui.require_api(0)")
     .is_err());
 }
 
@@ -108,30 +110,30 @@ fn run_action(src: &str) -> Action {
 
 #[test]
 fn action_play_queues_play() {
-  assert!(matches!(run_action("spotatui.play()"), Action::Play));
+  assert!(matches!(run_action("musicatui.play()"), Action::Play));
 }
 
 #[test]
 fn action_pause_queues_pause() {
-  assert!(matches!(run_action("spotatui.pause()"), Action::Pause));
+  assert!(matches!(run_action("musicatui.pause()"), Action::Pause));
 }
 
 #[test]
 fn action_next_queues_next() {
-  assert!(matches!(run_action("spotatui.next()"), Action::NextTrack));
+  assert!(matches!(run_action("musicatui.next()"), Action::NextTrack));
 }
 
 #[test]
 fn action_previous_queues_previous() {
   assert!(matches!(
-    run_action("spotatui.previous()"),
+    run_action("musicatui.previous()"),
     Action::PreviousTrack
   ));
 }
 
 #[test]
 fn action_seek_queues_seek() {
-  match run_action("spotatui.seek(12345)") {
+  match run_action("musicatui.seek(12345)") {
     Action::SeekTo(ms) => assert_eq!(ms, 12345),
     other => panic!("unexpected effect: {:?}", std::mem::discriminant(&other)),
   }
@@ -139,11 +141,11 @@ fn action_seek_queues_seek() {
 
 #[test]
 fn action_set_volume_clamps_above_100() {
-  match run_action("spotatui.set_volume(250)") {
+  match run_action("musicatui.set_volume(250)") {
     Action::SetVolume(v) => assert_eq!(v, 100),
     other => panic!("unexpected effect: {:?}", std::mem::discriminant(&other)),
   }
-  match run_action("spotatui.set_volume(-10)") {
+  match run_action("musicatui.set_volume(-10)") {
     Action::SetVolume(v) => assert_eq!(v, 0),
     other => panic!("unexpected effect: {:?}", std::mem::discriminant(&other)),
   }
@@ -151,11 +153,11 @@ fn action_set_volume_clamps_above_100() {
 
 #[test]
 fn action_shuffle_queues_set_shuffle() {
-  match run_action("spotatui.shuffle(true)") {
+  match run_action("musicatui.shuffle(true)") {
     Action::SetShuffle(on) => assert!(on),
     other => panic!("unexpected effect: {:?}", std::mem::discriminant(&other)),
   }
-  match run_action("spotatui.shuffle(false)") {
+  match run_action("musicatui.shuffle(false)") {
     Action::SetShuffle(on) => assert!(!on),
     other => panic!("unexpected effect: {:?}", std::mem::discriminant(&other)),
   }
@@ -163,10 +165,21 @@ fn action_shuffle_queues_set_shuffle() {
 
 #[test]
 fn action_notify_default_ttl_is_4() {
-  match run_action(r#"spotatui.notify("hi")"#) {
+  match run_action(r#"musicatui.notify("hi")"#) {
     Action::Notify(m, ttl) => {
       assert_eq!(m, "hi");
       assert_eq!(ttl, 4);
+    }
+    _ => panic!("expected a Notify effect"),
+  }
+}
+
+#[test]
+fn a_plugin_written_for_the_old_name_still_runs() {
+  match run_action(r#"spotatui.notify("old", 2)"#) {
+    Action::Notify(m, ttl) => {
+      assert_eq!(m, "old");
+      assert_eq!(ttl, 2);
     }
     _ => panic!("expected a Notify effect"),
   }
@@ -202,10 +215,10 @@ mod http_tests {
       .load_source(
         "json",
         r#"
-          local decoded = spotatui.json_decode('{"name":"Song","nested":{"ok":true},"items":[1,2]}')
-          local encoded = spotatui.json_encode(decoded)
-          local again = spotatui.json_decode(encoded)
-          spotatui.notify(again.name .. ":" .. tostring(again.nested.ok) .. ":" .. tostring(again.items[2]), 1)
+          local decoded = musicatui.json_decode('{"name":"Song","nested":{"ok":true},"items":[1,2]}')
+          local encoded = musicatui.json_encode(decoded)
+          local again = musicatui.json_decode(encoded)
+          musicatui.notify(again.name .. ":" .. tostring(again.nested.ok) .. ":" .. tostring(again.items[2]), 1)
         "#,
       )
       .unwrap();
@@ -224,9 +237,9 @@ mod http_tests {
         "json",
         r#"
           local ok = pcall(function()
-            spotatui.json_decode("{")
+            musicatui.json_decode("{")
           end)
-          spotatui.notify(tostring(ok), 1)
+          musicatui.notify(tostring(ok), 1)
         "#,
       )
       .unwrap();
@@ -245,9 +258,9 @@ mod http_tests {
         "json",
         r#"
           local ok = pcall(function()
-            spotatui.json_encode(function() end)
+            musicatui.json_encode(function() end)
           end)
-          spotatui.notify(tostring(ok), 1)
+          musicatui.notify(tostring(ok), 1)
         "#,
       )
       .unwrap();
@@ -265,9 +278,9 @@ mod http_tests {
       .load_source(
         "json",
         r#"
-          local NULL = spotatui.json_decode("null")
-          local decoded = spotatui.json_decode('{"x":null}')
-          spotatui.notify(tostring(decoded.x == nil) .. ":" .. tostring(decoded.x == NULL), 1)
+          local NULL = musicatui.json_decode("null")
+          local decoded = musicatui.json_decode('{"x":null}')
+          musicatui.notify(tostring(decoded.x == nil) .. ":" .. tostring(decoded.x == NULL), 1)
         "#,
       )
       .unwrap();
@@ -283,11 +296,11 @@ mod http_tests {
     with_runtime_engine(|engine, url| {
       let source = format!(
         r#"
-            spotatui.http_get("{url}", function(resp, err)
+            musicatui.http_get("{url}", function(resp, err)
               if err then
-                spotatui.notify(err, 1)
+                musicatui.notify(err, 1)
               else
-                spotatui.notify(resp.body, 1)
+                musicatui.notify(resp.body, 1)
               end
             end)
           "#
@@ -326,11 +339,11 @@ mod http_tests {
     let mut engine = ScriptEngine::new().unwrap();
     let source = format!(
       r#"
-        spotatui.http_get("http://{addr}/lyrics", function(resp, err)
+        musicatui.http_get("http://{addr}/lyrics", function(resp, err)
           if err then
-            spotatui.notify(err, 1)
+            musicatui.notify(err, 1)
           else
-            spotatui.notify(tostring(resp.status) .. ":" .. resp.body, 1)
+            musicatui.notify(tostring(resp.status) .. ":" .. resp.body, 1)
           end
         end)
       "#
@@ -357,11 +370,11 @@ mod http_tests {
     with_runtime_engine(|engine, url| {
       let source = format!(
         r#"
-            spotatui.http_post("{url}", "body", nil, function(resp, err)
+            musicatui.http_post("{url}", "body", nil, function(resp, err)
               if err then
-                spotatui.notify(err, 1)
+                musicatui.notify(err, 1)
               else
-                spotatui.notify(tostring(resp.status) .. ":" .. resp.body, 1)
+                musicatui.notify(tostring(resp.status) .. ":" .. resp.body, 1)
               end
             end)
           "#
@@ -383,11 +396,11 @@ mod http_tests {
     with_runtime_engine(|engine, url| {
       let source = format!(
         r#"
-            spotatui.http_get("{url}", function(resp, err)
+            musicatui.http_get("{url}", function(resp, err)
               if err then
-                spotatui.notify(err, 1)
+                musicatui.notify(err, 1)
               else
-                spotatui.notify(resp.body, 1)
+                musicatui.notify(resp.body, 1)
               end
             end)
           "#
@@ -409,8 +422,8 @@ mod http_tests {
     with_runtime_engine(|engine, url| {
       let source = format!(
         r#"
-            spotatui.http_get("{url}", function(resp, err)
-              spotatui.notify(resp.body, 1)
+            musicatui.http_get("{url}", function(resp, err)
+              musicatui.notify(resp.body, 1)
             end)
           "#
       );
@@ -434,11 +447,11 @@ mod http_tests {
     with_runtime_engine(|engine, url| {
       let source = format!(
         r#"
-            spotatui.http_get("{url}a", function(resp, err)
-              spotatui.notify("a:" .. resp.body, 1)
+            musicatui.http_get("{url}a", function(resp, err)
+              musicatui.notify("a:" .. resp.body, 1)
             end)
-            spotatui.http_get("{url}b", function(resp, err)
-              spotatui.notify("b:" .. resp.body, 1)
+            musicatui.http_get("{url}b", function(resp, err)
+              musicatui.notify("b:" .. resp.body, 1)
             end)
           "#
       );
@@ -465,8 +478,8 @@ mod http_tests {
     with_runtime_engine(|engine, url| {
       let source = format!(
         r#"
-            spotatui.http_get("{url}", function(resp, err)
-              spotatui.set_playbar(resp.body)
+            musicatui.http_get("{url}", function(resp, err)
+              musicatui.set_playbar(resp.body)
             end)
           "#
       );
@@ -490,7 +503,7 @@ mod http_tests {
     with_runtime_engine(|engine, url| {
       let source = format!(
         r#"
-            spotatui.http_get("{url}", function(resp, err)
+            musicatui.http_get("{url}", function(resp, err)
               error("callback boom")
             end)
           "#
@@ -511,7 +524,7 @@ mod http_tests {
       assert!(engine.shared.current_plugin.borrow().is_empty());
 
       engine
-        .load_source("healthy", r#"spotatui.notify("still alive", 1)"#)
+        .load_source("healthy", r#"musicatui.notify("still alive", 1)"#)
         .unwrap();
       match one(engine) {
         Action::Notify(msg, 1) => assert_eq!(msg, "still alive"),
@@ -525,7 +538,7 @@ mod http_tests {
     let mut engine = ScriptEngine::new().unwrap();
     let result = engine.load_source(
       "fetcher",
-      r#"spotatui.http_get("ftp://example.com", function() end)"#,
+      r#"musicatui.http_get("ftp://example.com", function() end)"#,
     );
     assert!(result.is_err());
     assert!(result
@@ -539,7 +552,7 @@ mod http_tests {
     let mut engine = ScriptEngine::new().unwrap();
     let result = engine.load_source(
       "fetcher",
-      r#"spotatui.http_get("https://example.com", function() end)"#,
+      r#"musicatui.http_get("https://example.com", function() end)"#,
     );
     assert!(result.is_err());
     assert!(result
@@ -553,8 +566,8 @@ mod http_tests {
     with_runtime_engine(|engine, url| {
       let source = format!(
         r#"
-            spotatui.http_get("{url}", function(resp, err)
-              spotatui.notify(tostring(resp.ok), 1)
+            musicatui.http_get("{url}", function(resp, err)
+              musicatui.notify(tostring(resp.ok), 1)
             end)
           "#
       );
@@ -575,8 +588,8 @@ mod http_tests {
     with_runtime_engine(|engine, url| {
       let source = format!(
         r#"
-            spotatui.http_get("{url}", function(resp, err)
-              spotatui.notify(tostring(resp.ok) .. ":" .. tostring(err == nil), 1)
+            musicatui.http_get("{url}", function(resp, err)
+              musicatui.notify(tostring(resp.ok) .. ":" .. tostring(err == nil), 1)
             end)
           "#
       );
@@ -650,7 +663,7 @@ fn register_command_happy_path() {
   engine
     .load_source(
       "myplugin",
-      r#"spotatui.register_command("hello", function() spotatui.notify("hi", 1) end)"#,
+      r#"musicatui.register_command("hello", function() musicatui.notify("hi", 1) end)"#,
     )
     .unwrap();
   assert!(drain(&engine).is_empty());
@@ -659,7 +672,7 @@ fn register_command_happy_path() {
 #[test]
 fn register_command_empty_name_is_error() {
   let mut engine = ScriptEngine::new().unwrap();
-  let result = engine.load_source("test", r#"spotatui.register_command("", function() end)"#);
+  let result = engine.load_source("test", r#"musicatui.register_command("", function() end)"#);
   assert!(result.is_err());
 }
 
@@ -668,7 +681,7 @@ fn register_command_whitespace_name_is_error() {
   let mut engine = ScriptEngine::new().unwrap();
   let result = engine.load_source(
     "test",
-    r#"spotatui.register_command("bad name", function() end)"#,
+    r#"musicatui.register_command("bad name", function() end)"#,
   );
   assert!(result.is_err());
 }
@@ -677,9 +690,9 @@ fn register_command_whitespace_name_is_error() {
 fn register_command_duplicate_is_error() {
   let mut engine = ScriptEngine::new().unwrap();
   engine
-    .load_source("a", r#"spotatui.register_command("cmd", function() end)"#)
+    .load_source("a", r#"musicatui.register_command("cmd", function() end)"#)
     .unwrap();
-  let result = engine.load_source("b", r#"spotatui.register_command("cmd", function() end)"#);
+  let result = engine.load_source("b", r#"musicatui.register_command("cmd", function() end)"#);
   assert!(result.is_err());
 }
 
@@ -705,7 +718,7 @@ mod command_tests {
     engine
       .load_source(
         "myplugin",
-        r#"spotatui.register_command("greet", function() spotatui.notify("hello", 2) end)"#,
+        r#"musicatui.register_command("greet", function() musicatui.notify("hello", 2) end)"#,
       )
       .unwrap();
     let (mut app, _rx) = make_app();
@@ -730,7 +743,7 @@ mod command_tests {
     engine
       .load_source(
         "badplugin",
-        r#"spotatui.register_command("boom", function() error("explode") end)"#,
+        r#"musicatui.register_command("boom", function() error("explode") end)"#,
       )
       .unwrap();
     let (mut app, _rx) = make_app();
@@ -752,8 +765,8 @@ mod command_tests {
     engine
       .load_source(
         "myplugin",
-        r#"spotatui.register_command("check_plugin", function()
-          spotatui.notify("ok", 1)
+        r#"musicatui.register_command("check_plugin", function()
+          musicatui.notify("ok", 1)
         end)"#,
       )
       .unwrap();
@@ -772,7 +785,7 @@ mod command_tests {
 fn set_playbar_queues_segment_with_current_plugin() {
   let mut engine = ScriptEngine::new().unwrap();
   engine
-    .load_source("myplugin", r#"spotatui.set_playbar("hello world")"#)
+    .load_source("myplugin", r#"musicatui.set_playbar("hello world")"#)
     .unwrap();
   match one(&engine) {
     Action::SetPlaybarSegment { plugin, text } => {
@@ -787,7 +800,7 @@ fn set_playbar_queues_segment_with_current_plugin() {
 fn set_playbar_nil_queues_clear() {
   let mut engine = ScriptEngine::new().unwrap();
   engine
-    .load_source("myplugin", r#"spotatui.set_playbar(nil)"#)
+    .load_source("myplugin", r#"musicatui.set_playbar(nil)"#)
     .unwrap();
   match one(&engine) {
     Action::SetPlaybarSegment { plugin, text } => {
@@ -860,7 +873,7 @@ mod playbar_effect_tests {
 fn popup_plain_string_lines_work() {
   let mut engine = ScriptEngine::new().unwrap();
   engine
-    .load_source("test", r#"spotatui.popup("My Title", "single line")"#)
+    .load_source("test", r#"musicatui.popup("My Title", "single line")"#)
     .unwrap();
   match one(&engine) {
     Action::ShowPopup(p) => {
@@ -879,7 +892,7 @@ fn popup_plain_string_lines_work() {
 fn popup_array_of_strings() {
   let mut engine = ScriptEngine::new().unwrap();
   engine
-    .load_source("test", r#"spotatui.popup("T", {"line 1", "line 2"})"#)
+    .load_source("test", r#"musicatui.popup("T", {"line 1", "line 2"})"#)
     .unwrap();
   match one(&engine) {
     Action::ShowPopup(p) => {
@@ -897,7 +910,7 @@ fn popup_styled_table_lines() {
   engine
     .load_source(
       "test",
-      r#"spotatui.popup("T", {{ text = "bold red", fg = "Red", bold = true, italic = false }})"#,
+      r#"musicatui.popup("T", {{ text = "bold red", fg = "Red", bold = true, italic = false }})"#,
     )
     .unwrap();
   match one(&engine) {
@@ -917,7 +930,7 @@ fn popup_bad_color_raises() {
   let mut engine = ScriptEngine::new().unwrap();
   let result = engine.load_source(
     "test",
-    r#"spotatui.popup("T", {{ text = "hi", fg = "NotAColor" }})"#,
+    r#"musicatui.popup("T", {{ text = "hi", fg = "NotAColor" }})"#,
   );
   assert!(result.is_err(), "unknown named colors should raise");
   assert!(
@@ -929,14 +942,14 @@ fn popup_bad_color_raises() {
 #[test]
 fn popup_missing_text_field_raises() {
   let mut engine = ScriptEngine::new().unwrap();
-  let result = engine.load_source("test", r#"spotatui.popup("T", {{ bold = true }})"#);
+  let result = engine.load_source("test", r#"musicatui.popup("T", {{ bold = true }})"#);
   assert!(result.is_err(), "missing 'text' field should be an error");
 }
 
 #[test]
 fn popup_non_table_non_string_line_raises() {
   let mut engine = ScriptEngine::new().unwrap();
-  let result = engine.load_source("test", r#"spotatui.popup("T", {42})"#);
+  let result = engine.load_source("test", r#"musicatui.popup("T", {42})"#);
   assert!(result.is_err(), "integer line should be an error");
 }
 
@@ -988,7 +1001,7 @@ fn set_theme_valid_field_queues_effect() {
   engine
     .load_source(
       "test",
-      r#"spotatui.set_theme({ playbar_text = "Magenta" })"#,
+      r#"musicatui.set_theme({ playbar_text = "Magenta" })"#,
     )
     .unwrap();
   match one(&engine) {
@@ -1004,7 +1017,7 @@ fn set_theme_valid_field_queues_effect() {
 #[test]
 fn set_theme_unknown_field_raises() {
   let mut engine = ScriptEngine::new().unwrap();
-  let result = engine.load_source("test", r#"spotatui.set_theme({ not_a_field = "Red" })"#);
+  let result = engine.load_source("test", r#"musicatui.set_theme({ not_a_field = "Red" })"#);
   assert!(result.is_err(), "unknown theme field should raise");
 }
 
@@ -1012,7 +1025,7 @@ fn set_theme_unknown_field_raises() {
 fn set_theme_bad_color_raises() {
   let mut engine = ScriptEngine::new().unwrap();
   for color in ["NotAColor", "999, 999, 999", "1, 2, 3, 4"] {
-    let source = format!(r#"spotatui.set_theme({{ playbar_text = "{color}" }})"#);
+    let source = format!(r#"musicatui.set_theme({{ playbar_text = "{color}" }})"#);
     let result = engine.load_source("test", &source);
     assert!(result.is_err(), "invalid color {color:?} should raise");
     assert!(
@@ -1072,7 +1085,7 @@ mod action_tests {
       ("track", RepeatSetting::Track),
       ("context", RepeatSetting::Context),
     ] {
-      match run_action(&format!(r#"spotatui.set_repeat("{mode}")"#)) {
+      match run_action(&format!(r#"musicatui.set_repeat("{mode}")"#)) {
         Action::SetRepeat(setting) => assert_eq!(setting, expected),
         _ => panic!("expected SetRepeat for mode '{mode}'"),
       }
@@ -1083,21 +1096,21 @@ mod action_tests {
   fn set_repeat_invalid_mode_raises() {
     let mut engine = ScriptEngine::new().unwrap();
     assert!(engine
-      .load_source("test", r#"spotatui.set_repeat("all")"#)
+      .load_source("test", r#"musicatui.set_repeat("all")"#)
       .is_err());
   }
 
   #[test]
   fn cycle_repeat_queues_cycle_effect() {
     assert!(matches!(
-      run_action("spotatui.cycle_repeat()"),
+      run_action("musicatui.cycle_repeat()"),
       Action::CycleRepeat
     ));
   }
 
   #[test]
   fn play_uri_track_uses_uri_list() {
-    match run_action(r#"spotatui.play_uri("youtube:abc123")"#) {
+    match run_action(r#"musicatui.play_uri("youtube:abc123")"#) {
       Action::PlayUris { uris, offset: None } => {
         assert_eq!(uris, vec!["youtube:abc123".to_string()]);
       }
@@ -1109,7 +1122,7 @@ mod action_tests {
   fn play_uri_garbage_raises() {
     let mut engine = ScriptEngine::new().unwrap();
     assert!(engine
-      .load_source("test", r#"spotatui.play_uri("not-a-uri")"#)
+      .load_source("test", r#"musicatui.play_uri("not-a-uri")"#)
       .is_err());
   }
 
@@ -1117,7 +1130,7 @@ mod action_tests {
   fn play_context_rejects_track_uri() {
     let mut engine = ScriptEngine::new().unwrap();
     assert!(engine
-      .load_source("test", r#"spotatui.play_context("youtube:t1")"#)
+      .load_source("test", r#"musicatui.play_context("youtube:t1")"#)
       .is_err());
   }
 
@@ -1125,13 +1138,13 @@ mod action_tests {
   fn create_playlist_empty_name_raises() {
     let mut engine = ScriptEngine::new().unwrap();
     assert!(engine
-      .load_source("test", r#"spotatui.create_playlist("  ")"#)
+      .load_source("test", r#"musicatui.create_playlist("  ")"#)
       .is_err());
   }
 
   #[test]
   fn playlist_remove_track_requires_position() {
-    match run_action(r#"spotatui.playlist_remove_track("p1", "t1", 0)"#) {
+    match run_action(r#"musicatui.playlist_remove_track("p1", "t1", 0)"#) {
       Action::RemoveTrackFromPlaylist {
         playlist,
         track,
@@ -1146,10 +1159,10 @@ mod action_tests {
 
     let mut engine = ScriptEngine::new().unwrap();
     assert!(engine
-      .load_source("test", r#"spotatui.playlist_remove_track("p1", "t1")"#)
+      .load_source("test", r#"musicatui.playlist_remove_track("p1", "t1")"#)
       .is_err());
     assert!(engine
-      .load_source("test", r#"spotatui.playlist_remove_track("p1", "t1", -1)"#)
+      .load_source("test", r#"musicatui.playlist_remove_track("p1", "t1", -1)"#)
       .is_err());
   }
 
@@ -1157,7 +1170,7 @@ mod action_tests {
   fn empty_string_argument_raises() {
     let mut engine = ScriptEngine::new().unwrap();
     assert!(engine
-      .load_source("test", r#"spotatui.add_to_queue("")"#)
+      .load_source("test", r#"musicatui.add_to_queue("")"#)
       .is_err());
   }
 }
@@ -1185,7 +1198,7 @@ mod cache_refresh_tests {
       let (mut app, _rx) = make_app();
       if with_handler {
         engine
-          .load_source("pages", r#"spotatui.on("seek", function() end)"#)
+          .load_source("pages", r#"musicatui.on("seek", function() end)"#)
           .unwrap();
       }
       engine
@@ -1193,16 +1206,16 @@ mod cache_refresh_tests {
           "pages",
           r#"
             opened, closed = 0, 0
-            spotatui.register_screen("a", {
+            musicatui.register_screen("a", {
               title = "A",
               on_key = function(key)
-                spotatui.show_screen("b")
-                spotatui.set_timeout(0, function()
-                  if spotatui.current_route() == "plugin:b" then spotatui.close_screen("b") end
+                musicatui.show_screen("b")
+                musicatui.set_timeout(0, function()
+                  if musicatui.current_route() == "plugin:b" then musicatui.close_screen("b") end
                 end)
               end,
             })
-            spotatui.register_screen("b", {
+            musicatui.register_screen("b", {
               title = "B",
               on_key = function() end,
               on_open = function() opened = opened + 1 end,
@@ -1212,7 +1225,7 @@ mod cache_refresh_tests {
         )
         .unwrap();
       engine
-        .load_source("pages", r#"spotatui.show_screen("a")"#)
+        .load_source("pages", r#"musicatui.show_screen("a")"#)
         .unwrap();
       engine.drain_effects(&mut app);
       engine.on_start(&mut app);
@@ -1243,7 +1256,7 @@ mod cache_refresh_tests {
   }
 }
 
-// --- async data reads (spotatui.get_*) ---
+// --- async data reads (musicatui.get_*) ---
 
 #[cfg(test)]
 mod data_read_tests {
@@ -1261,11 +1274,11 @@ mod data_read_tests {
   }
 
   const GET_PLAYLISTS_NOTIFY: &str = r#"
-    spotatui.get_playlists(function(data, err)
+    musicatui.get_playlists(function(data, err)
       if err then
-        spotatui.notify("err: " .. err, 1)
+        musicatui.notify("err: " .. err, 1)
       else
-        spotatui.notify("ok: " .. #data .. ":" .. (data[1] and data[1].name or "-"), 1)
+        musicatui.notify("ok: " .. #data .. ":" .. (data[1] and data[1].name or "-"), 1)
       end
     end)
   "#;
@@ -1295,7 +1308,7 @@ mod data_read_tests {
     engine
       .load_source(
         "bad_reader",
-        r#"spotatui.get_playlists(function(data, err) error("data boom") end)"#,
+        r#"musicatui.get_playlists(function(data, err) error("data boom") end)"#,
       )
       .unwrap();
 
@@ -1327,8 +1340,8 @@ mod data_read_tests {
       .load_source(
         "reader",
         r#"
-          spotatui.get_playlists(function(data, err) spotatui.notify("first", 1) end)
-          spotatui.get_playlists(function(data, err) spotatui.notify("second", 1) end)
+          musicatui.get_playlists(function(data, err) musicatui.notify("first", 1) end)
+          musicatui.get_playlists(function(data, err) musicatui.notify("second", 1) end)
         "#,
       )
       .unwrap();
@@ -1359,7 +1372,7 @@ mod data_read_tests {
     engine
       .load_source(
         "searcher",
-        r#"spotatui.get_search_results("daft punk", function(data, err) end)"#,
+        r#"musicatui.get_search_results("daft punk", function(data, err) end)"#,
       )
       .unwrap();
 
@@ -1373,7 +1386,7 @@ mod data_read_tests {
     let mut engine = ScriptEngine::new().unwrap();
     let result = engine.load_source(
       "searcher",
-      r#"spotatui.get_search_results("", function() end)"#,
+      r#"musicatui.get_search_results("", function() end)"#,
     );
     assert!(result.is_err());
   }
@@ -1392,8 +1405,8 @@ mod data_read_tests {
       .load_source(
         "lyricist",
         r#"
-          spotatui.get_lyrics(function(data, err)
-            spotatui.notify(data.status .. ":" .. data.lines[1].text .. ":" .. data.lines[1].time_ms, 1)
+          musicatui.get_lyrics(function(data, err)
+            musicatui.notify(data.status .. ":" .. data.lines[1].text .. ":" .. data.lines[1].time_ms, 1)
           end)
         "#,
       )
@@ -1419,7 +1432,7 @@ mod data_read_tests {
     engine
       .load_source(
         "lyricist",
-        r#"spotatui.get_lyrics(function(data, err) spotatui.notify(data.status, 1) end)"#,
+        r#"musicatui.get_lyrics(function(data, err) musicatui.notify(data.status, 1) end)"#,
       )
       .unwrap();
 
@@ -1454,7 +1467,7 @@ mod timer_tests {
     engine
       .load_source(
         "timer",
-        r#"spotatui.set_timeout(100, function() spotatui.notify("fired", 1) end)"#,
+        r#"musicatui.set_timeout(100, function() musicatui.notify("fired", 1) end)"#,
       )
       .unwrap();
 
@@ -1479,7 +1492,7 @@ mod timer_tests {
     engine
       .load_source(
         "timer",
-        r#"spotatui.set_interval(100, function() spotatui.notify("tick", 1) end)"#,
+        r#"musicatui.set_interval(100, function() musicatui.notify("tick", 1) end)"#,
       )
       .unwrap();
 
@@ -1503,8 +1516,8 @@ mod timer_tests {
       .load_source(
         "timer",
         r#"
-          local h = spotatui.set_timeout(100, function() spotatui.notify("nope", 1) end)
-          spotatui.cancel_timer(h)
+          local h = musicatui.set_timeout(100, function() musicatui.notify("nope", 1) end)
+          musicatui.cancel_timer(h)
         "#,
       )
       .unwrap();
@@ -1521,7 +1534,7 @@ mod timer_tests {
     engine
       .load_source(
         "bad_timer",
-        r#"spotatui.set_interval(100, function() error("interval boom") end)"#,
+        r#"musicatui.set_interval(100, function() error("interval boom") end)"#,
       )
       .unwrap();
 
@@ -1548,8 +1561,8 @@ mod timer_tests {
       .load_source(
         "timer",
         r#"
-          spotatui.on("start", function()
-            spotatui.set_timeout(50, function() spotatui.notify("deferred", 1) end)
+          musicatui.on("start", function()
+            musicatui.set_timeout(50, function() musicatui.notify("deferred", 1) end)
           end)
         "#,
       )
@@ -1574,8 +1587,8 @@ mod timer_tests {
       .load_source(
         "timer",
         r#"
-          spotatui.set_timeout(10, function()
-            spotatui.set_timeout(10, function() spotatui.notify("nested", 1) end)
+          musicatui.set_timeout(10, function()
+            musicatui.set_timeout(10, function() musicatui.notify("nested", 1) end)
           end)
         "#,
       )
@@ -1599,10 +1612,10 @@ mod timer_tests {
   fn negative_ms_raises() {
     let mut engine = ScriptEngine::new().unwrap();
     assert!(engine
-      .load_source("timer", r#"spotatui.set_timeout(-5, function() end)"#)
+      .load_source("timer", r#"musicatui.set_timeout(-5, function() end)"#)
       .is_err());
     assert!(engine
-      .load_source("timer", r#"spotatui.set_interval(0, function() end)"#)
+      .load_source("timer", r#"musicatui.set_interval(0, function() end)"#)
       .is_err());
   }
 }
@@ -1619,7 +1632,7 @@ fn plugin_id_strips_lua_suffix_and_sanitizes() {
   assert_eq!(plugin_id("под.lua"), "___");
 }
 
-// --- directory plugin loading (spotatui plugin add) ---
+// --- directory plugin loading (musicatui plugin add) ---
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -1629,7 +1642,7 @@ static TMP_COUNTER: AtomicU32 = AtomicU32::new(0);
 /// Fresh, unique temp directory to act as a config dir.
 fn temp_config_dir() -> PathBuf {
   let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-  let dir = std::env::temp_dir().join(format!("spotatui_lua_load_{}_{}", std::process::id(), n));
+  let dir = std::env::temp_dir().join(format!("musicatui_lua_load_{}_{}", std::process::id(), n));
   let _ = std::fs::remove_dir_all(&dir);
   std::fs::create_dir_all(&dir).unwrap();
   dir
@@ -1653,7 +1666,7 @@ fn dir_plugin_main_lua_is_loaded() {
   let cfg = temp_config_dir();
   write_file(
     &cfg.join("plugins").join("foo").join("main.lua"),
-    r#"spotatui.notify("loaded foo", 1)"#,
+    r#"musicatui.notify("loaded foo", 1)"#,
   );
 
   let mut engine = ScriptEngine::new().unwrap();
@@ -1669,7 +1682,7 @@ fn dir_plugin_init_lua_is_used_as_fallback() {
   let cfg = temp_config_dir();
   write_file(
     &cfg.join("plugins").join("bar").join("init.lua"),
-    r#"spotatui.notify("loaded bar", 1)"#,
+    r#"musicatui.notify("loaded bar", 1)"#,
   );
 
   let mut engine = ScriptEngine::new().unwrap();
@@ -1687,7 +1700,7 @@ fn dir_plugin_without_entry_point_is_skipped() {
   std::fs::create_dir_all(cfg.join("plugins").join("empty")).unwrap();
   write_file(
     &cfg.join("plugins").join(".hidden").join("main.lua"),
-    r#"spotatui.notify("should not load", 1)"#,
+    r#"musicatui.notify("should not load", 1)"#,
   );
 
   let mut engine = ScriptEngine::new().unwrap();
@@ -1710,7 +1723,7 @@ fn dir_plugin_can_require_sibling_module() {
     &plugin.join("main.lua"),
     r#"
       local helper = require("helper")
-      spotatui.notify(helper.msg, 1)
+      musicatui.notify(helper.msg, 1)
     "#,
   );
 
@@ -1728,11 +1741,11 @@ fn single_file_and_directory_plugins_both_load() {
   let cfg = temp_config_dir();
   write_file(
     &cfg.join("plugins").join("flat.lua"),
-    r#"spotatui.notify("flat", 1)"#,
+    r#"musicatui.notify("flat", 1)"#,
   );
   write_file(
     &cfg.join("plugins").join("nested").join("main.lua"),
-    r#"spotatui.notify("nested", 1)"#,
+    r#"musicatui.notify("nested", 1)"#,
   );
 
   let mut engine = ScriptEngine::new().unwrap();
@@ -1749,7 +1762,7 @@ fn directory_named_with_lua_extension_loads_once_without_error() {
   let cfg = temp_config_dir();
   write_file(
     &cfg.join("plugins").join("weird.lua").join("main.lua"),
-    r#"spotatui.notify("weird ok", 1)"#,
+    r#"musicatui.notify("weird ok", 1)"#,
   );
 
   let mut engine = ScriptEngine::new().unwrap();
@@ -1772,7 +1785,7 @@ fn hidden_single_file_plugin_is_skipped() {
   let cfg = temp_config_dir();
   write_file(
     &cfg.join("plugins").join(".secret.lua"),
-    r#"spotatui.notify("should not load", 1)"#,
+    r#"musicatui.notify("should not load", 1)"#,
   );
 
   let mut engine = ScriptEngine::new().unwrap();
@@ -1804,9 +1817,9 @@ mod storage_tests {
       .load_source(
         "a.lua",
         r#"
-          spotatui.storage_set("count", 42)
-          spotatui.storage_set("nested", { x = 1, tags = {"a", "b"} })
-          spotatui.notify(spotatui.storage_get("count") .. ":" .. spotatui.storage_get("nested").tags[2], 1)
+          musicatui.storage_set("count", 42)
+          musicatui.storage_set("nested", { x = 1, tags = {"a", "b"} })
+          musicatui.notify(musicatui.storage_get("count") .. ":" .. musicatui.storage_get("nested").tags[2], 1)
         "#,
       )
       .unwrap();
@@ -1823,7 +1836,7 @@ mod storage_tests {
     {
       let mut engine = engine_with_dir(&cfg);
       engine
-        .load_source("a.lua", r#"spotatui.storage_set("song", "Nightcall")"#)
+        .load_source("a.lua", r#"musicatui.storage_set("song", "Nightcall")"#)
         .unwrap();
       engine.flush_storage(true);
     }
@@ -1836,7 +1849,7 @@ mod storage_tests {
     engine
       .load_source(
         "a.lua",
-        r#"spotatui.notify(spotatui.storage_get("song") or "missing", 1)"#,
+        r#"musicatui.notify(musicatui.storage_get("song") or "missing", 1)"#,
       )
       .unwrap();
     match one(&engine) {
@@ -1854,9 +1867,9 @@ mod storage_tests {
       .load_source(
         "a.lua",
         r#"
-          spotatui.storage_set("gone", "soon")
-          spotatui.storage_set("gone", nil)
-          spotatui.notify(tostring(spotatui.storage_get("gone")) .. ":" .. #spotatui.storage_keys(), 1)
+          musicatui.storage_set("gone", "soon")
+          musicatui.storage_set("gone", nil)
+          musicatui.notify(tostring(musicatui.storage_get("gone")) .. ":" .. #musicatui.storage_keys(), 1)
         "#,
       )
       .unwrap();
@@ -1875,11 +1888,11 @@ mod storage_tests {
       .load_source(
         "a.lua",
         r#"
-          spotatui.storage_set("one", 1)
-          spotatui.storage_set("two", 2)
-          spotatui.storage_remove("one")
-          local keys = spotatui.storage_keys()
-          spotatui.notify(#keys .. ":" .. keys[1], 1)
+          musicatui.storage_set("one", 1)
+          musicatui.storage_set("two", 2)
+          musicatui.storage_remove("one")
+          local keys = musicatui.storage_keys()
+          musicatui.notify(#keys .. ":" .. keys[1], 1)
         "#,
       )
       .unwrap();
@@ -1894,7 +1907,7 @@ mod storage_tests {
   fn storage_set_function_value_raises() {
     let cfg = temp_config_dir();
     let mut engine = engine_with_dir(&cfg);
-    let result = engine.load_source("a.lua", r#"spotatui.storage_set("f", function() end)"#);
+    let result = engine.load_source("a.lua", r#"musicatui.storage_set("f", function() end)"#);
     assert!(result.is_err(), "functions must not be storable");
     std::fs::remove_dir_all(&cfg).unwrap();
   }
@@ -1905,10 +1918,10 @@ mod storage_tests {
     {
       let mut engine = engine_with_dir(&cfg);
       engine
-        .load_source("a.lua", r#"spotatui.storage_set("who", "plugin a")"#)
+        .load_source("a.lua", r#"musicatui.storage_set("who", "plugin a")"#)
         .unwrap();
       engine
-        .load_source("b", r#"spotatui.storage_set("who", "plugin b")"#)
+        .load_source("b", r#"musicatui.storage_set("who", "plugin b")"#)
         .unwrap();
       engine.flush_storage(true);
     }
@@ -1918,7 +1931,7 @@ mod storage_tests {
 
     let mut engine = engine_with_dir(&cfg);
     engine
-      .load_source("b", r#"spotatui.notify(spotatui.storage_get("who"), 1)"#)
+      .load_source("b", r#"musicatui.notify(musicatui.storage_get("who"), 1)"#)
       .unwrap();
     match one(&engine) {
       Action::Notify(msg, 1) => assert_eq!(msg, "plugin b"),
@@ -1933,21 +1946,21 @@ mod storage_tests {
     write_file(
       &cfg.path().join("plugins/mix.notes.lua"),
       r#"
-        pre_dotted = spotatui.storage_get("name") or "missing"
-        if spotatui.storage_get("name") == nil then
-          spotatui.storage_set("name", "dotted")
+        pre_dotted = musicatui.storage_get("name") or "missing"
+        if musicatui.storage_get("name") == nil then
+          musicatui.storage_set("name", "dotted")
         end
-        spotatui.on("start", function() dotted = spotatui.storage_get("name") end)
+        musicatui.on("start", function() dotted = musicatui.storage_get("name") end)
       "#,
     );
     write_file(
       &cfg.path().join("plugins/mix_notes.lua"),
       r#"
-        pre_underscored = spotatui.storage_get("name") or "missing"
-        if spotatui.storage_get("name") == nil then
-          spotatui.storage_set("name", "underscored")
+        pre_underscored = musicatui.storage_get("name") or "missing"
+        if musicatui.storage_get("name") == nil then
+          musicatui.storage_set("name", "underscored")
         end
-        spotatui.on("start", function() underscored = spotatui.storage_get("name") end)
+        musicatui.on("start", function() underscored = musicatui.storage_get("name") end)
       "#,
     );
 
@@ -1992,12 +2005,12 @@ mod storage_tests {
     {
       let mut engine = engine_with_dir(&cfg);
       engine
-        .load_source("..lua", r#"spotatui.storage_set("v", "dot")"#)
+        .load_source("..lua", r#"musicatui.storage_set("v", "dot")"#)
         .unwrap();
       engine
         .load_source(
           "__af63a34c86018bb1.lua",
-          r#"spotatui.storage_set("v", "clean")"#,
+          r#"musicatui.storage_set("v", "clean")"#,
         )
         .unwrap();
       engine.flush_storage(true);
@@ -2005,12 +2018,12 @@ mod storage_tests {
 
     let mut reload = engine_with_dir(&cfg);
     reload
-      .load_source("..lua", r#"pre_dot = spotatui.storage_get("v")"#)
+      .load_source("..lua", r#"pre_dot = musicatui.storage_get("v")"#)
       .unwrap();
     reload
       .load_source(
         "__af63a34c86018bb1.lua",
-        r#"pre_clean = spotatui.storage_get("v")"#,
+        r#"pre_clean = musicatui.storage_get("v")"#,
       )
       .unwrap();
     let globals = reload.lua.globals();
@@ -2038,9 +2051,9 @@ mod storage_tests {
         .load_source(
           "my plugin.lua",
           r#"
-            migrated_theme = spotatui.storage_get("theme")
-            migrated_count = spotatui.storage_get("count")
-            spotatui.storage_set("count", 4)
+            migrated_theme = musicatui.storage_get("theme")
+            migrated_count = musicatui.storage_get("count")
+            musicatui.storage_set("count", 4)
           "#,
         )
         .unwrap();
@@ -2056,7 +2069,7 @@ mod storage_tests {
     reload
       .load_source(
         "my plugin.lua",
-        r#"reloaded_count = spotatui.storage_get("count")"#,
+        r#"reloaded_count = musicatui.storage_get("count")"#,
       )
       .unwrap();
     let globals = reload.lua.globals();
@@ -2070,9 +2083,9 @@ mod storage_tests {
     write_file(
       &cfg.path().join("plugins/mix_notes.lua"),
       r#"
-        existing = spotatui.storage_get("token")
+        existing = musicatui.storage_get("token")
         if existing == nil then
-          spotatui.storage_set("token", "clean-secret")
+          musicatui.storage_set("token", "clean-secret")
         end
       "#,
     );
@@ -2088,7 +2101,7 @@ mod storage_tests {
     // from `mix_notes.json`.
     write_file(
       &cfg.path().join("plugins/mix.notes.lua"),
-      r#"dotted_seen = spotatui.storage_get("token") or "missing""#,
+      r#"dotted_seen = musicatui.storage_get("token") or "missing""#,
     );
 
     let mut fresh = ScriptEngine::new().unwrap();
@@ -2104,9 +2117,9 @@ mod storage_tests {
     write_file(
       &cfg.path().join("plugins/Mix_Notes.lua"),
       r#"
-        existing = spotatui.storage_get("token")
+        existing = musicatui.storage_get("token")
         if existing == nil then
-          spotatui.storage_set("token", "upper-secret")
+          musicatui.storage_set("token", "upper-secret")
         end
       "#,
     );
@@ -2122,7 +2135,7 @@ mod storage_tests {
     // `Mix_Notes.lua` is installed.
     write_file(
       &cfg.path().join("plugins/mix.notes.lua"),
-      r#"dotted_seen = spotatui.storage_get("token") or "missing""#,
+      r#"dotted_seen = musicatui.storage_get("token") or "missing""#,
     );
 
     let mut fresh = ScriptEngine::new().unwrap();
@@ -2138,9 +2151,9 @@ mod storage_tests {
     write_file(
       &cfg.path().join("plugins/Mix_Notes.lua"),
       r#"
-        existing = spotatui.storage_get("token")
+        existing = musicatui.storage_get("token")
         if existing == nil then
-          spotatui.storage_set("token", "upper-secret")
+          musicatui.storage_set("token", "upper-secret")
         end
       "#,
     );
@@ -2160,7 +2173,7 @@ mod storage_tests {
     write_file(&lower_legacy, r#"{"token":"lower-secret"}"#);
     write_file(
       &cfg.path().join("plugins/mix.notes.lua"),
-      r#"dotted_seen = spotatui.storage_get("token") or "missing""#,
+      r#"dotted_seen = musicatui.storage_get("token") or "missing""#,
     );
 
     let mut fresh = ScriptEngine::new().unwrap();
@@ -2182,7 +2195,7 @@ mod storage_tests {
     engine
       .load_source(
         "a.lua",
-        r#"spotatui.notify(tostring(spotatui.storage_get("anything")), 1)"#,
+        r#"musicatui.notify(tostring(musicatui.storage_get("anything")), 1)"#,
       )
       .unwrap();
     match one(&engine) {
@@ -2198,7 +2211,7 @@ mod storage_tests {
     // a chunk with an empty plugin name.
     let cfg = temp_config_dir();
     let mut engine = engine_with_dir(&cfg);
-    let result = engine.load_source("", r#"spotatui.storage_get("x")"#);
+    let result = engine.load_source("", r#"musicatui.storage_get("x")"#);
     assert!(result.is_err());
     std::fs::remove_dir_all(&cfg).unwrap();
   }
@@ -2227,7 +2240,7 @@ mod state_event_tests {
     engine
       .load_source(
         "router",
-        r#"spotatui.on("route_change", function(ev) spotatui.notify("now at " .. ev.name, 1) end)"#,
+        r#"musicatui.on("route_change", function(ev) musicatui.notify("now at " .. ev.name, 1) end)"#,
       )
       .unwrap();
 
@@ -2247,7 +2260,10 @@ mod state_event_tests {
     app.push_navigation_stack(RouteId::Settings, ActiveBlock::Settings);
     engine.on_tick(&mut app);
     engine
-      .load_source("reader", r#"spotatui.notify(spotatui.current_route(), 1)"#)
+      .load_source(
+        "reader",
+        r#"musicatui.notify(musicatui.current_route(), 1)"#,
+      )
       .unwrap();
     match one(&engine) {
       Action::Notify(msg, 1) => assert_eq!(msg, "settings"),
@@ -2259,7 +2275,7 @@ mod state_event_tests {
   fn navigate_unknown_target_raises() {
     let mut engine = ScriptEngine::new().unwrap();
     assert!(engine
-      .load_source("nav", r#"spotatui.navigate("narnia")"#)
+      .load_source("nav", r#"musicatui.navigate("narnia")"#)
       .is_err());
   }
 
@@ -2268,7 +2284,7 @@ mod state_event_tests {
     let mut engine = ScriptEngine::new().unwrap();
     let (mut app, _rx) = make_app();
     app.push_navigation_stack(RouteId::Queue, ActiveBlock::Queue);
-    engine.load_source("nav", r#"spotatui.back()"#).unwrap();
+    engine.load_source("nav", r#"musicatui.back()"#).unwrap();
     engine.drain_effects(&mut app);
     assert_eq!(app.get_current_route().id, RouteId::Home);
   }
@@ -2292,13 +2308,13 @@ mod screen_tests {
   }
 
   const STATS_SCREEN: &str = r#"
-    spotatui.register_screen("stats", {
+    musicatui.register_screen("stats", {
       title = "Stats",
       on_key = function(key)
-        spotatui.notify("key: " .. key, 1)
+        musicatui.notify("key: " .. key, 1)
       end,
-      on_open = function() spotatui.notify("opened", 1) end,
-      on_close = function() spotatui.notify("closed", 1) end,
+      on_open = function() musicatui.notify("opened", 1) end,
+      on_close = function() musicatui.notify("closed", 1) end,
     })
   "#;
 
@@ -2308,7 +2324,7 @@ mod screen_tests {
     let (mut app, _rx) = make_app();
     engine.load_source("stats.lua", STATS_SCREEN).unwrap();
     engine
-      .load_source("stats.lua", r#"spotatui.show_screen("stats")"#)
+      .load_source("stats.lua", r#"musicatui.show_screen("stats")"#)
       .unwrap();
     engine.drain_effects(&mut app);
 
@@ -2322,7 +2338,7 @@ mod screen_tests {
     );
 
     engine
-      .load_source("stats.lua", r#"spotatui.close_screen("stats")"#)
+      .load_source("stats.lua", r#"musicatui.close_screen("stats")"#)
       .unwrap();
     engine.drain_effects(&mut app);
     assert!(!matches!(
@@ -2340,7 +2356,7 @@ mod screen_tests {
       .load_source(
         "stats.lua",
         r#"
-          spotatui.set_screen("stats", {
+          musicatui.set_screen("stats", {
             { type = "paragraph", lines = {"hello", { text = "styled", bold = true }}, height = 4 },
             { type = "list", title = "Songs", items = {"one", "two"}, selected = 2 },
             { type = "gauge", ratio = 1.7, label = "70%" },
@@ -2393,13 +2409,13 @@ mod screen_tests {
     assert!(engine
       .load_source(
         "stats.lua",
-        r#"spotatui.set_screen("stats", {{ type = "table" }})"#
+        r#"musicatui.set_screen("stats", {{ type = "table" }})"#
       )
       .is_err());
     assert!(engine
       .load_source(
         "stats.lua",
-        r#"spotatui.set_screen("stats", {{ type = "list", items = {"x"}, selected = 0 }})"#
+        r#"musicatui.set_screen("stats", {{ type = "list", items = {"x"}, selected = 0 }})"#
       )
       .is_err());
   }
@@ -2412,7 +2428,7 @@ mod screen_tests {
     engine
       .load_source(
         "stats.lua",
-        &format!(r#"spotatui.set_screen("stats", {widgets})"#),
+        &format!(r#"musicatui.set_screen("stats", {widgets})"#),
       )
       .unwrap();
     engine.drain_effects(&mut app);
@@ -2429,7 +2445,7 @@ mod screen_tests {
     engine
       .load_source(
         "stats.lua",
-        &format!(r#"spotatui.set_screen("stats", {widgets})"#),
+        &format!(r#"musicatui.set_screen("stats", {widgets})"#),
       )
       .expect_err("expected set_screen to fail")
       .to_string()
@@ -2589,12 +2605,12 @@ mod screen_tests {
 
     // Not registered at all.
     assert!(engine
-      .load_source("stats.lua", r#"spotatui.set_screen("nope", {})"#)
+      .load_source("stats.lua", r#"musicatui.set_screen("nope", {})"#)
       .is_err());
 
     // Registered, but owned by another plugin.
     let err = engine
-      .load_source("intruder.lua", r#"spotatui.show_screen("stats")"#)
+      .load_source("intruder.lua", r#"musicatui.show_screen("stats")"#)
       .unwrap_err()
       .to_string();
     assert!(err.contains("belongs to plugin"), "got: {err}");
@@ -2607,7 +2623,7 @@ mod screen_tests {
     assert!(engine
       .load_source(
         "other.lua",
-        r#"spotatui.register_screen("stats", { on_key = function() end })"#
+        r#"musicatui.register_screen("stats", { on_key = function() end })"#
       )
       .is_err());
   }
@@ -2618,7 +2634,7 @@ mod screen_tests {
     assert!(engine
       .load_source(
         "stats.lua",
-        r#"spotatui.register_screen("stats", { title = "T" })"#
+        r#"musicatui.register_screen("stats", { title = "T" })"#
       )
       .is_err());
   }
@@ -2644,7 +2660,7 @@ mod screen_tests {
     engine
       .load_source(
         "bad.lua",
-        r#"spotatui.register_screen("boom", { on_key = function() error("kaput") end })"#,
+        r#"musicatui.register_screen("boom", { on_key = function() error("kaput") end })"#,
       )
       .unwrap();
 
@@ -2674,7 +2690,7 @@ mod screen_tests {
     engine.run_pending_commands(&mut app);
 
     engine
-      .load_source("stats.lua", r#"spotatui.show_screen("stats")"#)
+      .load_source("stats.lua", r#"musicatui.show_screen("stats")"#)
       .unwrap();
     engine.drain_effects(&mut app);
     engine.run_pending_commands(&mut app);
@@ -2782,8 +2798,8 @@ mod config_tests {
       .load_source(
         "cfg",
         r#"
-          local c = spotatui.config()
-          spotatui.notify(c.theme.playbar_text .. ":" .. c.behavior.seek_milliseconds, 1)
+          local c = musicatui.config()
+          musicatui.notify(c.theme.playbar_text .. ":" .. c.behavior.seek_milliseconds, 1)
         "#,
       )
       .unwrap();
@@ -2811,8 +2827,8 @@ mod config_tests {
       .load_source(
         "cfg",
         r#"
-          local c = spotatui.config()
-          spotatui.notify(
+          local c = musicatui.config()
+          musicatui.notify(
             table.concat({
               tostring(c.behavior.shuffle_enabled),
               tostring(c.behavior.sidebar_width_percent),
@@ -2846,8 +2862,8 @@ mod config_tests {
       .load_source(
         "cfg",
         r#"
-          local c = spotatui.config()
-          spotatui.notify(tostring(c.behavior.sync_token) .. ":" .. tostring(c.behavior.relay_server_url), 1)
+          local c = musicatui.config()
+          musicatui.notify(tostring(c.behavior.sync_token) .. ":" .. tostring(c.behavior.relay_server_url), 1)
         "#,
       )
       .unwrap();

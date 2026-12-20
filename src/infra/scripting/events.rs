@@ -19,7 +19,7 @@ pub enum ScriptEvent {
 }
 
 impl ScriptEvent {
-  /// Lua-facing event name accepted by `spotatui.on`.
+  /// Lua-facing event name accepted by `musicatui.on`.
   pub(super) fn lua_name(&self) -> &'static str {
     match self {
       ScriptEvent::Start => "start",

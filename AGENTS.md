@@ -9,7 +9,7 @@ A terminal music player. It plays YouTube Music, SoundCloud and Bandcamp by
 running `yt-dlp` and decoding the audio through one shared rodio sink. It also
 carries a Lua plugin engine, an MCP server, MPRIS and Discord presence, and a
 cover-art and audio-visualizer view. The crate and the binary are named
-`spotatui`.
+`musicatui`.
 
 ## Build & Run
 
@@ -56,7 +56,7 @@ count says your test ran.
 ## Architecture
 
 One cargo package: a `[lib]` (`src/lib.rs`, private modules, public API
-`run_cli`) and one `[[bin]]` shim in `src/bin/spotatui.rs`. Five units under `src/`:
+`run_cli`) and one `[[bin]]` shim in `src/bin/musicatui.rs`. Five units under `src/`:
 
 | Unit | Role |
 |------|------|

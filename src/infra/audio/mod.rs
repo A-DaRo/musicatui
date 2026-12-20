@@ -12,7 +12,7 @@
 mod mpv;
 #[cfg(feature = "audio-decode")]
 mod player;
-/// The system output volume (`wpctl`) as spotatui's volume, on Linux.
+/// The system output volume (`wpctl`) as musicatui's volume, on Linux.
 pub mod system_volume;
 /// Whether playback goes through mpv (mpv on `PATH`).
 #[cfg(feature = "audio-decode")]

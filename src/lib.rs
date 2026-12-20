@@ -1,4 +1,4 @@
-//! spotatui as a library: one core behind the terminal frontend.
+//! musicatui as a library: one core behind the terminal frontend.
 //!
 //! The modules stay private; the public API is exactly the entry points the
 //! bin shim in `src/bin/` needs, nothing else.

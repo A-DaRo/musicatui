@@ -1139,7 +1139,7 @@ pub fn draw_source_picker(f: &mut Frame<'_>, app: &App) {
     .wrap(Wrap { trim: true })
     .block(
       Block::default().borders(Borders::NONE).title(Span::styled(
-        app.strings().screens.welcome_spotatui,
+        app.strings().screens.welcome_musicatui,
         Style::default()
           .fg(app.user_config.theme.active.into())
           .add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD)),

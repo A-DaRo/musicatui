@@ -112,7 +112,7 @@ pub(crate) async fn set_soundcloud_like(
 fn soundcloud_client() -> Result<reqwest::Client> {
   Ok(
     reqwest::Client::builder()
-      .user_agent("spotatui")
+      .user_agent("musicatui")
       .timeout(LIKE_TIMEOUT)
       .build()?,
   )

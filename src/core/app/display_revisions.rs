@@ -21,7 +21,7 @@ pub enum DisplayDomain {
   TrackTable,
   /// The settings rows a frontend offers.
   Settings,
-  /// The spotatui announcement that is active now.
+  /// The musicatui announcement that is active now.
   Announcement,
 }
 

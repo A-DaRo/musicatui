@@ -1,4 +1,4 @@
-//! The system output volume as spotatui's volume (Linux, `wpctl` on PipeWire/WirePlumber).
+//! The system output volume as musicatui's volume (Linux, `wpctl` on PipeWire/WirePlumber).
 //!
 //! With `behavior.volume_follows_system` on and `wpctl` working, the default sink's volume
 //! is the only volume: the keys, MPRIS, the CLI and MCP write it, and the UI reads it back
@@ -8,7 +8,7 @@
 //! Commands never run on the UI thread: writes go to one background writer that coalesces
 //! them (the latest value wins, and writes stay in order), and reads run on a short-lived
 //! thread whose result is picked up on a later driver tick. When `wpctl` is missing or
-//! fails, [`active`] turns false, the failure is logged once, and spotatui keeps its own
+//! fails, [`active`] turns false, the failure is logged once, and musicatui keeps its own
 //! volume as it did before.
 
 // Parts of this module serve the YouTube-family sources only; a build without them leaves them unused.
@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// How often the driver reads the system volume to follow changes made outside spotatui.
+/// How often the driver reads the system volume to follow changes made outside musicatui.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// The default sink as `wpctl` names it.
@@ -166,7 +166,7 @@ pub fn take_reading() -> Option<SystemVolume> {
 
 fn mark_unavailable(error: impl fmt::Display) {
   if !UNAVAILABLE.swap(true, Ordering::Relaxed) {
-    log::warn!("system volume unavailable, keeping spotatui's own volume: {error}");
+    log::warn!("system volume unavailable, keeping musicatui's own volume: {error}");
   }
 }
 

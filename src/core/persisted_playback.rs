@@ -93,7 +93,7 @@ pub struct PersistedPlayQueue {
 
 /// Environment override for users who keep their session elsewhere.
 /// Ignored in tests, which pass temporary paths directly.
-pub const PATH_ENV: &str = "SPOTATUI_LAST_SESSION_PATH";
+pub const PATH_ENV: &str = "MUSICATUI_LAST_SESSION_PATH";
 
 /// A snapshot of the playback session, enough to resume it on the
 /// next launch. One variant per source; the discriminant doubles as the source
@@ -165,7 +165,7 @@ pub enum PersistedPlayback {
   Radio { station: TrackInfo, paused: bool },
 }
 
-/// Location of the session file: `$SPOTATUI_LAST_SESSION_PATH` when set, else
+/// Location of the session file: `$MUSICATUI_LAST_SESSION_PATH` when set, else
 /// `<state dir>/last_session.yml`.
 pub fn default_session_path() -> Result<PathBuf> {
   if let Some(path) =
@@ -175,7 +175,7 @@ pub fn default_session_path() -> Result<PathBuf> {
   }
   crate::core::paths::app_state_dir()
     .map(|dir| dir.join(FILE_NAME))
-    .ok_or_else(|| anyhow!("cannot resolve the spotatui state directory"))
+    .ok_or_else(|| anyhow!("cannot resolve the musicatui state directory"))
 }
 
 /// Load the persisted session. A missing file means "no session to resume"

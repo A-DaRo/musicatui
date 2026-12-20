@@ -37,7 +37,7 @@ const DEFAULT_DISCORD_CLIENT_ID: &str = "1464235043462447166";
 
 #[cfg(feature = "discord-rpc")]
 fn resolve_discord_app_id(user_config: &UserConfig) -> Option<String> {
-  std::env::var("SPOTATUI_DISCORD_APP_ID")
+  std::env::var("MUSICATUI_DISCORD_APP_ID")
     .ok()
     .filter(|value| !value.trim().is_empty())
     .or_else(|| user_config.behavior.discord_rpc_client_id.clone())
@@ -104,7 +104,7 @@ pub(super) async fn prepare_frontend(boot: Boot) -> FrontendHandles {
     }
   }
   // Initialize MPRIS D-Bus integration for desktop media control
-  // This registers spotatui as a controllable media player on the session bus
+  // This registers musicatui as a controllable media player on the session bus
   #[cfg(all(feature = "mpris", target_os = "linux"))]
   let mpris_manager: Option<Arc<mpris::MprisManager>> = match mpris::MprisManager::new() {
     Ok(mgr) => {
@@ -238,7 +238,7 @@ pub(super) async fn launch_ui(boot: Boot) -> Result<()> {
   #[cfg(feature = "youtube")]
   crate::infra::credentials::remove_cookie_files();
   // Unpublish the control file on the way out, whether the UI exited cleanly
-  // or not: leaving it behind sends the next `spotatui mcp` at a port nothing
+  // or not: leaving it behind sends the next `musicatui mcp` at a port nothing
   // is listening on, which reads as a broken MCP server rather than an absent
   // one.
   #[cfg(feature = "mcp-server")]

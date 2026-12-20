@@ -32,12 +32,12 @@ The workflow runs when you push a tag.
 
 The desktop app installs an update only when its signature matches the public key built into the app. Set this up once, before the first release that ships the updater (pwsh):
 
-1. Generate the key pair: `cargo tauri signer generate -w "$HOME\.tauri\spotatui.key"`, and pick a password when it asks.
+1. Generate the key pair: `cargo tauri signer generate -w "$HOME\.tauri\musicatui.key"`, and pick a password when it asks.
 2. Keep the private key file and its password safe, outside the repository. A lost key means installed apps can never update again; a leaked key lets someone push a signed update to every user.
 3. Add both as repository secrets:
-   - `Get-Content -Raw "$HOME\.tauri\spotatui.key" | gh secret set TAURI_SIGNING_PRIVATE_KEY`
+   - `Get-Content -Raw "$HOME\.tauri\musicatui.key" | gh secret set TAURI_SIGNING_PRIVATE_KEY`
    - `gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (it asks for the value)
-4. Put the content of the public key (`spotatui.key.pub`) in `plugins.updater.pubkey` in `desktop/tauri.conf.json` and commit it.
+4. Put the content of the public key (`musicatui.key.pub`) in `plugins.updater.pubkey` in `desktop/tauri.conf.json` and commit it.
 
 Without the secrets the `desktop` job fails, because the build refuses to make updater bundles it cannot sign.
 
@@ -59,8 +59,8 @@ Homebrew publishing is automated via the CD workflow. When you push a new tag:
 
 1. The `publish-homebrew` job downloads the release artifacts
 2. Calculates SHA256 checksums for each platform binary
-3. Updates the formula in [homebrew-spotatui](https://github.com/LargeModGames/homebrew-spotatui)
+3. Updates the formula in [homebrew-musicatui](https://github.com/LargeModGames/homebrew-musicatui)
 
 
 
-TODO: Scoop packaging is not yet set up for spotatui. If you'd like to contribute packaging, PRs are welcome!
+TODO: Scoop packaging is not yet set up for musicatui. If you'd like to contribute packaging, PRs are welcome!

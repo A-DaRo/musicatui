@@ -6,8 +6,8 @@
 //! `PATH` (see [`enabled`]); without mpv it keeps its own decoder.
 //!
 //! One mpv process serves one player. It runs idle with no video, no terminal and no user
-//! configuration, listens on a socket in `$XDG_RUNTIME_DIR/spotatui/`, and is ended when the
-//! player is dropped or when spotatui exits (the parent-death signal).
+//! configuration, listens on a socket in `$XDG_RUNTIME_DIR/musicatui/`, and is ended when the
+//! player is dropped or when musicatui exits (the parent-death signal).
 //!
 //! The transport calls do not wait for mpv: a command is written to the socket and the state
 //! (pause, position, idle, the last load error) is kept up to date by a reader thread from
@@ -24,8 +24,8 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-/// The environment variable that turns mpv off (`SPOTATUI_AUDIO_BACKEND=builtin`).
-const BACKEND_ENV: &str = "SPOTATUI_AUDIO_BACKEND";
+/// The environment variable that turns mpv off (`MUSICATUI_AUDIO_BACKEND=builtin`).
+const BACKEND_ENV: &str = "MUSICATUI_AUDIO_BACKEND";
 
 /// How long a fresh mpv may take to open its socket.
 const SOCKET_WAIT: Duration = Duration::from_secs(5);
@@ -58,7 +58,7 @@ type SpawnJob = Box<dyn FnOnce() + Send>;
 /// The one thread that forks mpv processes. `PR_SET_PDEATHSIG` fires when the *thread* that
 /// forked the child exits, not when the process does, so forking from a tokio worker or a
 /// blocking-pool thread would kill mpv the moment that thread is recycled. This thread never
-/// exits (it only ends with the process), so a child it forks lives exactly as long as spotatui.
+/// exits (it only ends with the process), so a child it forks lives exactly as long as musicatui.
 fn spawner() -> &'static Mutex<std::sync::mpsc::Sender<SpawnJob>> {
   static SPAWNER: OnceLock<Mutex<std::sync::mpsc::Sender<SpawnJob>>> = OnceLock::new();
   SPAWNER.get_or_init(|| {
@@ -96,12 +96,12 @@ pub(crate) struct ProcessEntry {
 }
 
 /// The `--input-ipc-server` prefix every socket of this app starts with. The socket name carries
-/// the spotatui pid that created it: `mpv-<pid>-<n>.sock`.
+/// the musicatui pid that created it: `mpv-<pid>-<n>.sock`.
 fn socket_marker_prefix(socket_dir: &Path) -> String {
   format!("--input-ipc-server={}/mpv-", socket_dir.display())
 }
 
-/// The spotatui pid a process's socket marker names, when it carries one of this app's markers.
+/// The musicatui pid a process's socket marker names, when it carries one of this app's markers.
 fn owner_of(argv: &[String], socket_dir: &Path) -> Option<u32> {
   let prefix = socket_marker_prefix(socket_dir);
   argv.iter().find_map(|arg| {
@@ -111,8 +111,8 @@ fn owner_of(argv: &[String], socket_dir: &Path) -> Option<u32> {
   })
 }
 
-/// The pids of mpv processes a crashed spotatui left behind: processes carrying this app's
-/// socket marker whose owning spotatui is gone. Processes without the marker are never
+/// The pids of mpv processes a crashed musicatui left behind: processes carrying this app's
+/// socket marker whose owning musicatui is gone. Processes without the marker are never
 /// returned, and neither are processes of a live owner (including this one).
 pub(crate) fn stale_mpv_pids(
   processes: &[ProcessEntry],
@@ -151,7 +151,7 @@ fn read_process_table() -> Vec<ProcessEntry> {
     .collect()
 }
 
-/// Ends the mpv processes that a crashed earlier spotatui left running, so they do not keep
+/// Ends the mpv processes that a crashed earlier musicatui left running, so they do not keep
 /// playing with no app to control them. Call once at startup, under the single-instance lock.
 pub fn reap_stale_players() {
   #[cfg(target_os = "linux")]
@@ -164,7 +164,7 @@ pub fn reap_stale_players() {
       Path::new("/proc").join(pid.to_string()).exists()
     });
     for pid in stale {
-      log::warn!("[audio] ending mpv {pid} left by an earlier spotatui");
+      log::warn!("[audio] ending mpv {pid} left by an earlier musicatui");
       // SAFETY: kill only sends a signal to a pid whose socket marker names a dead owner.
       unsafe {
         libc::kill(pid as libc::pid_t, libc::SIGTERM);
@@ -246,7 +246,7 @@ impl Mpv {
         "--volume-max=100",
         "--keep-open=no",
         "--ytdl=no",
-        "--audio-client-name=spotatui",
+        "--audio-client-name=musicatui",
       ])
       .arg(format!("--input-ipc-server={}", socket_path.display()))
       .stdin(Stdio::null())
@@ -448,12 +448,12 @@ fn position_of(state: &State) -> Duration {
   }
 }
 
-/// `$XDG_RUNTIME_DIR/spotatui`, created private to the user.
+/// `$XDG_RUNTIME_DIR/musicatui`, created private to the user.
 fn socket_dir() -> Result<PathBuf> {
   let base = std::env::var_os("XDG_RUNTIME_DIR")
     .map(PathBuf::from)
     .unwrap_or_else(std::env::temp_dir);
-  let dir = base.join("spotatui");
+  let dir = base.join("musicatui");
   std::fs::create_dir_all(&dir).context("creating the mpv socket folder")?;
   #[cfg(unix)]
   {
@@ -615,11 +615,11 @@ mod process_tests {
 
   #[test]
   fn only_mpv_carrying_a_dead_owners_socket_marker_is_stale() {
-    let dir = Path::new("/run/user/1000/spotatui");
+    let dir = Path::new("/run/user/1000/musicatui");
     let processes = vec![
-      mpv(100, "/run/user/1000/spotatui/mpv-41-0.sock"), // dead owner
-      mpv(101, "/run/user/1000/spotatui/mpv-42-0.sock"), // live owner
-      mpv(102, "/run/user/1000/spotatui/mpv-43-1.sock"), // this process
+      mpv(100, "/run/user/1000/musicatui/mpv-41-0.sock"), // dead owner
+      mpv(101, "/run/user/1000/musicatui/mpv-42-0.sock"), // live owner
+      mpv(102, "/run/user/1000/musicatui/mpv-43-1.sock"), // this process
       ProcessEntry {
         pid: 103,
         argv: vec![
@@ -635,7 +635,7 @@ mod process_tests {
         pid: 105,
         argv: vec![
           "bash".into(),
-          "/run/user/1000/spotatui/mpv-41-0.sock".into(),
+          "/run/user/1000/musicatui/mpv-41-0.sock".into(),
         ],
       },
     ];

@@ -7,7 +7,7 @@
 //! endpoint fails.
 //!
 //! Bandcamp search is logged out unless the user has signed in: then the
-//! cookies named by `SPOTATUI_BANDCAMP_COOKIES` are sent with search requests
+//! cookies named by `MUSICATUI_BANDCAMP_COOKIES` are sent with search requests
 //! only (see [`bandcamp_search_cookie`]). Each request builds a fresh HTTP
 //! client with no cookie store, so a cookie never outlives its request. The
 //! playback calls never see the cookie: they go through yt-dlp with

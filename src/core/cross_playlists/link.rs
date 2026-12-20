@@ -1,5 +1,5 @@
 //! Linking a platform copy to a track of the library: the one set of writes behind
-//! `spotatui cross match` and the Search overlay's link keys. Each function takes plain data and
+//! `musicatui cross match` and the Search overlay's link keys. Each function takes plain data and
 //! the file paths, so the command line and the terminal frontend write the same entries.
 
 use std::path::Path;

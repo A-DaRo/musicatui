@@ -7,7 +7,7 @@ use crate::core::plugin_api::{PlaylistInfo, TrackInfo};
 /// Run one test in a child with a temporary HOME and XDG directories. Returns
 /// true in the child; the parent verifies its result and returns false.
 pub fn in_isolated_process(test_name: &str, config_home: &str) -> bool {
-  const CHILD: &str = "SPOTATUI_ISOLATED_TEST";
+  const CHILD: &str = "MUSICATUI_ISOLATED_TEST";
   if std::env::var(CHILD).as_deref() == Ok(test_name) {
     return true;
   }
@@ -27,10 +27,10 @@ pub fn in_isolated_process(test_name: &str, config_home: &str) -> bool {
     .env("XDG_CACHE_HOME", dir.path().join("cache"))
     .env("XDG_DATA_HOME", dir.path().join("data"))
     .env(
-      "SPOTATUI_LAST_SESSION_PATH",
+      "MUSICATUI_LAST_SESSION_PATH",
       dir.path().join("last_session.yml"),
     )
-    .env("SPOTATUI_SKIP_UPDATE", "1")
+    .env("MUSICATUI_SKIP_UPDATE", "1")
     .output()
     .unwrap();
   let stdout = String::from_utf8_lossy(&output.stdout);

@@ -332,7 +332,7 @@ impl NavTarget {
     NavTarget::MiniPlayer,
   ];
 
-  /// The name used by `spotatui.navigate(name)`.
+  /// The name used by `musicatui.navigate(name)`.
   pub fn name(self) -> &'static str {
     match self {
       NavTarget::Home => "home",

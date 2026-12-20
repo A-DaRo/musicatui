@@ -5,7 +5,7 @@
 //!
 //! * inside the running TUI, over a loopback TCP connection, with a real
 //!   [`ToolExecutor`] that can touch `App`;
-//! * inside `spotatui mcp` when no TUI is running, over stdio, with an executor
+//! * inside `musicatui mcp` when no TUI is running, over stdio, with an executor
 //!   that only reports that the player is not up.
 //!
 //! The spec explicitly allows the second case: the stdio framing — one
@@ -372,7 +372,7 @@ mod tests {
     assert_eq!(result["cacheScope"], json!(proto::CACHE_SCOPE));
     assert_eq!(
       result["_meta"][proto::META_SERVER_INFO]["name"],
-      json!("spotatui")
+      json!("musicatui")
     );
     let tools = result["tools"].as_array().unwrap();
     assert_eq!(tools.len(), crate::infra::dj::tools::TOOLS.len());

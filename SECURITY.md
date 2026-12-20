@@ -5,11 +5,11 @@ Security contact: @LargeModGames
 
 Security fixes go into the latest stable release only. Update to it before you report.
 
-This policy also covers our librespot fork, the `spotatui-librespot-*` crates ([LargeModGames/spotatui-librespot](https://github.com/LargeModGames/spotatui-librespot)). Report a problem in the fork here too.
+This policy also covers our librespot fork, the `musicatui-librespot-*` crates ([LargeModGames/spotatui-librespot](https://github.com/LargeModGames/spotatui-librespot)). Report a problem in the fork here too.
 
 ## Desktop app
 
-The desktop app shows the browser GUI's page in the system WebView (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux) instead of a browser tab. The page still comes from spotatui's own server on `127.0.0.1`, with the same protections:
+The desktop app shows the browser GUI's page in the system WebView (WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux) instead of a browser tab. The page still comes from musicatui's own server on `127.0.0.1`, with the same protections:
 
 - the server listens on loopback only, and the window opens with a one-time launch code, valid for 60 seconds, that the page trades for a session token over its socket;
 - every request must name the exact loopback host and port, and a request with an `Origin` must come from that same origin, which blocks DNS rebinding and other sites;
@@ -23,6 +23,6 @@ The app updates itself from the latest stable release's `latest.json`. It instal
 ## Reporting a Vulnerability
 
 - Please report vulnerabilities privately via GitHub Security Advisories (Security > Report a vulnerability) instead of opening a public issue.
-- Include details that help us reproduce and assess impact: spotatui version, OS, installation method, minimal repro steps, and any relevant logs (with secrets stripped).
+- Include details that help us reproduce and assess impact: musicatui version, OS, installation method, minimal repro steps, and any relevant logs (with secrets stripped).
 - You can expect an acknowledgment within 3 business days and status updates at least weekly until resolution.
 - If the issue is confirmed, we will coordinate a fix and release notes before public disclosure.

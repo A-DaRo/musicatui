@@ -230,13 +230,16 @@ mod tests {
       &WebOpen::Custom,
       "",
       "",
-      "/nonexistent/spotatui-opener",
+      "/nonexistent/musicatui-opener",
       "youtube",
       "https://example.com",
     );
     let result = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     let error = result.unwrap_err();
-    assert!(error.starts_with("/nonexistent/spotatui-opener"), "{error}");
+    assert!(
+      error.starts_with("/nonexistent/musicatui-opener"),
+      "{error}"
+    );
   }
 
   #[test]

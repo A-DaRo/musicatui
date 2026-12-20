@@ -191,12 +191,12 @@ impl PlayerBarVisualizer {
 }
 
 /// Controls the playback state on startup for the persisted session that
-/// spotatui resumes on launch.
+/// musicatui resumes on launch.
 #[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StartupBehavior {
   /// Restore the last state: resume the persisted session to the exact
-  /// play/pause state it had when spotatui last closed (a track playing at exit resumes playing). This is the default.
+  /// play/pause state it had when musicatui last closed (a track playing at exit resumes playing). This is the default.
   #[default]
   Continue,
   /// Always start playing the restored session on launch.
@@ -697,17 +697,17 @@ pub struct BehaviorConfig {
   pub cover_art_dither_algorithm: String,
   #[cfg(feature = "cover-art")]
   pub cover_art_dither_pixel_scale: u8,
-  /// Whether to open the local MCP control socket so `spotatui mcp` (and through
+  /// Whether to open the local MCP control socket so `musicatui mcp` (and through
   /// it Claude Code, Codex, or any MCP client) can drive playback.
   ///
   /// Off by default. Opening a socket that can control the player and read
   /// listening history is a security-posture change, so it is a deliberate act;
   /// the socket binds loopback-only and requires the token from
-  /// `~/.config/spotatui/mcp.json`.
+  /// `~/.config/musicatui/mcp.json`.
   #[cfg(feature = "mcp-server")]
   pub mcp_enabled: bool,
   pub keepawake_enabled: bool,
-  /// When false, spotatui ignores OS media-control commands (headphone
+  /// When false, musicatui ignores OS media-control commands (headphone
   /// play/pause/skip buttons, media keys, MPRIS/SMTC/Now Playing, playerctl).
   /// It still publishes track metadata to the OS; it just stops reacting.
   pub enable_media_keys: bool,
@@ -730,7 +730,7 @@ pub struct BehaviorConfig {
   /// `https://demo.navidrome.org`). `None` until configured.
   /// Subsonic account username.
   /// Subsonic account password. **Stored in plaintext in the YAML config** —
-  /// prefer the `SPOTATUI_SUBSONIC_PASSWORD` environment variable, which
+  /// prefer the `MUSICATUI_SUBSONIC_PASSWORD` environment variable, which
   /// overrides this field at connection time and is never written to disk.
   /// Path to the `yt-dlp` binary used by the YouTube source. `None` resolves
   /// plain `yt-dlp` through `$PATH`.
@@ -1064,7 +1064,7 @@ impl UserConfig {
         set_window_title: true,
         visualizer_style: VisualizerStyle::default(),
         player_bar_visualizer: PlayerBarVisualizer::default(),
-        relay_server_url: "wss://spotatui-party.spotatui.workers.dev/ws".to_string(),
+        relay_server_url: "wss://musicatui-party.musicatui.workers.dev/ws".to_string(),
         startup_behavior: StartupBehavior::Continue,
         #[cfg(feature = "art-decode")]
         draw_cover_art: true,
@@ -2214,7 +2214,7 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let blocker = dir.path().join("not-a-directory");
     std::fs::write(&blocker, "keep").unwrap();
-    for path in [blocker.clone(), blocker.join("config").join("spotatui")] {
+    for path in [blocker.clone(), blocker.join("config").join("musicatui")] {
       let error = super::config_paths_in(path.clone()).err().unwrap();
       assert!(
         error.to_string().contains(&path.display().to_string()),
@@ -2233,14 +2233,14 @@ mod tests {
     std::fs::create_dir(&parent).unwrap();
     std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    super::config_paths_in(parent.join("spotatui")).unwrap();
+    super::config_paths_in(parent.join("musicatui")).unwrap();
 
     assert_eq!(
       std::fs::metadata(&parent).unwrap().permissions().mode() & 0o777,
       0o755
     );
     assert_eq!(
-      std::fs::metadata(parent.join("spotatui"))
+      std::fs::metadata(parent.join("musicatui"))
         .unwrap()
         .permissions()
         .mode()
@@ -2252,7 +2252,7 @@ mod tests {
   #[test]
   fn config_paths_create_missing_parent_directories() {
     let dir = tempfile::tempdir().unwrap();
-    let app_config_dir = dir.path().join("missing/parents/config/spotatui");
+    let app_config_dir = dir.path().join("missing/parents/config/musicatui");
     assert!(!app_config_dir.parent().unwrap().exists());
 
     let paths = super::config_paths_in(app_config_dir.clone()).unwrap();

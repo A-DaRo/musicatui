@@ -26,7 +26,7 @@ const NOW_PLAYING_HEARTBEAT_SECS: u64 = 60;
 /// Push immediately when observed progress deviates this far from the progress
 /// expected since the last push (a seek), keeping the widget's bar honest.
 const NOW_PLAYING_SEEK_THRESHOLD_MS: u128 = 5_000;
-const SYNC_BASE_URL_ENV_KEY: &str = "SPOTATUI_SYNC_BASE_URL";
+const SYNC_BASE_URL_ENV_KEY: &str = "MUSICATUI_SYNC_BASE_URL";
 /// A jump longer than this between two snapshots is a seek, not play. The
 /// collector samples about once a second, so this is a conservative bound for
 /// honest movement, not a guarantee that every real step fits under it.
@@ -773,8 +773,8 @@ pub fn spawn_history_collector(app: Arc<Mutex<App>>) -> HistoryCollectorHandle {
 /// monthly check and the in-app `generate_recap` key.
 pub fn recap_output_path() -> Result<PathBuf> {
   crate::core::paths::app_state_dir()
-    .map(|dir| dir.join("spotatui-recap.html"))
-    .ok_or_else(|| anyhow!("cannot resolve the spotatui state directory"))
+    .map(|dir| dir.join("musicatui-recap.html"))
+    .ok_or_else(|| anyhow!("cannot resolve the musicatui state directory"))
 }
 
 fn last_recap_file_path() -> Result<PathBuf> {
@@ -1219,7 +1219,7 @@ fn listens_file_path() -> Result<PathBuf> {
 fn history_state_file_path(file_name: &str) -> Result<PathBuf> {
   crate::core::paths::app_state_dir()
     .map(|dir| dir.join(HISTORY_SUBDIR).join(file_name))
-    .ok_or_else(|| anyhow!("cannot resolve the spotatui state directory"))
+    .ok_or_else(|| anyhow!("cannot resolve the musicatui state directory"))
 }
 
 fn append_listen_record(record: &ListenRecord) -> Result<()> {
@@ -2104,7 +2104,7 @@ fn render_history_recap_html_with(
             </div>
             
             <div class="card-footer">
-              <span class="card-footer-left">{generated_by}<strong>spotatui</strong></span>
+              <span class="card-footer-left">{generated_by}<strong>musicatui</strong></span>
               <span class="card-footer-right">spotatui.com</span>
             </div>
           </div>
@@ -2160,11 +2160,11 @@ fn render_history_recap_html_with(
   </div>
 
   <script>
-    // Raw (JS-escaped, not HTML-escaped) card data emitted by spotatui: the
+    // Raw (JS-escaped, not HTML-escaped) card data emitted by musicatui: the
     // requested period first, the toggle alternative second.
     const CARDS = [{card_js}, {alt_card_js}];
     let activeCard = 0;
-    // Cover-art URL per card, found by spotatui when it made the recap; null = none found.
+    // Cover-art URL per card, found by musicatui when it made the recap; null = none found.
     const coverUrls = [CARDS[0].cover, CARDS[1].cover];
 
     function showCoverPlaceholder() {{
@@ -2419,7 +2419,7 @@ fn render_history_recap_html_with(
           const link = document.createElement('a');
           const dateStr = new Date().toISOString().slice(0, 10);
           const periodSlug = CARDS[activeCard].period.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-          link.download = `spotatui-recap-${{periodSlug}}-${{dateStr}}.png`;
+          link.download = `musicatui-recap-${{periodSlug}}-${{dateStr}}.png`;
           link.href = canvas.toDataURL('image/png');
           link.click();
         }} catch (err) {{
@@ -2982,7 +2982,7 @@ fn write_sync_offset(path: &Path, offset: u64) -> Result<()> {
   Ok(())
 }
 
-/// Resolve a sync endpoint, honoring the `SPOTATUI_SYNC_BASE_URL` override
+/// Resolve a sync endpoint, honoring the `MUSICATUI_SYNC_BASE_URL` override
 /// (useful for pointing the client at a local backend during development).
 fn resolve_sync_url(path: &str) -> String {
   let base = match std::env::var(SYNC_BASE_URL_ENV_KEY) {
@@ -3441,7 +3441,7 @@ mod tests {
   }
 
   #[test]
-  fn cloud_sync_uses_public_spotatui_domain() {
+  fn cloud_sync_uses_public_musicatui_domain() {
     assert_eq!(
       resolve_sync_url(CLOUD_SYNC_PATH),
       "https://spotatui.com/api/sync"
@@ -3449,7 +3449,7 @@ mod tests {
   }
 
   #[test]
-  fn now_playing_uses_public_spotatui_domain() {
+  fn now_playing_uses_public_musicatui_domain() {
     assert_eq!(
       resolve_sync_url(NOW_PLAYING_SYNC_PATH),
       "https://spotatui.com/api/sync/now-playing"
@@ -4125,7 +4125,7 @@ mod tests {
     let hash = html.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
       (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
     });
-    assert_eq!(hash, 0x83b19eaff2770434);
+    assert_eq!(hash, 0x6ad26a77480b4f7f);
   }
 
   #[test]

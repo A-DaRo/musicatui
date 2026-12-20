@@ -79,7 +79,7 @@ fn locale_from_lang(lang: Option<&str>) -> Locale {
 }
 
 /// The environment variable naming the YouTube Music region (`gl`), two letters such as `NL`.
-const REGION_ENV: &str = "SPOTATUI_YOUTUBE_REGION";
+const REGION_ENV: &str = "MUSICATUI_YOUTUBE_REGION";
 
 /// The search locale: the language from `LANG`, the region only from [`REGION_ENV`]. The region
 /// `LANG` names is often not where the listener is (`en_US` is a common default everywhere), and

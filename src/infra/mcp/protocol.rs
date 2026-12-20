@@ -2,7 +2,7 @@
 //!
 //! Hand-rolled rather than taken from an SDK, for two reasons. The
 //! `2026-07-28` revision is new enough that no Rust SDK implements it yet, and
-//! spotatui specifically needs to be **dual-era** — see [`Era`] — which is a
+//! musicatui specifically needs to be **dual-era** — see [`Era`] — which is a
 //! server-side concern the SDKs do not expose. The surface is small enough that
 //! newline-delimited JSON-RPC over `serde_json` is the cheaper option, and it
 //! keeps this feature free of new dependencies.
@@ -33,7 +33,7 @@ pub const SUPPORTED_VERSIONS: &[&str] = &[
 /// Version reported to a legacy client that did not name one we recognise.
 pub const PROTOCOL_LEGACY_FALLBACK: &str = "2025-06-18";
 
-pub const SERVER_NAME: &str = "spotatui";
+pub const SERVER_NAME: &str = "musicatui";
 pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Freshness hint on cacheable list results. The tool set is a compile-time
@@ -97,7 +97,7 @@ pub fn server_info() -> Value {
 
 /// Guidance handed to the model alongside the tool list.
 pub fn instructions() -> &'static str {
-  "Controls the user's spotatui music player. To act as their DJ: call \
+  "Controls the user's musicatui music player. To act as their DJ: call \
    get_listening_history first to learn their taste, then search_tracks to \
    confirm a track exists, then queue_tracks. queue_tracks reports anything it \
    could not find, so read the result rather than assuming every track was \

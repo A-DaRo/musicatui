@@ -15,7 +15,34 @@ use anyhow::Result;
 use super::{CrossEntry, CrossPlaylist};
 
 /// The offline folder when `behavior.offline_dir` is left at its default.
-pub const DEFAULT_OFFLINE_DIR: &str = "~/Music/spotatui";
+pub const DEFAULT_OFFLINE_DIR: &str = "~/Music/musicatui";
+
+/// The default offline folder under the player's old name.
+const OLD_DEFAULT_OFFLINE_DIR: &str = "~/Music/spotatui";
+
+/// Moves the old default offline folder to the new default, when the setting is left at its
+/// default, the old folder exists and nothing is at the new path. The entries store paths
+/// relative to the folder, so they keep pointing at their files. Returns whether it moved.
+pub fn move_renamed_default_dir(offline_dir: &str, home: Option<&Path>) -> bool {
+  if offline_dir.trim() != DEFAULT_OFFLINE_DIR {
+    return false;
+  }
+  let old = expand_dir(OLD_DEFAULT_OFFLINE_DIR, home);
+  let new = expand_dir(DEFAULT_OFFLINE_DIR, home);
+  if !old.is_dir() || std::fs::symlink_metadata(&new).is_ok() {
+    return false;
+  }
+  match std::fs::rename(&old, &new) {
+    Ok(()) => {
+      log::info!("[rename] moved {} to {}", old.display(), new.display());
+      true
+    }
+    Err(error) => {
+      log::warn!("[rename] cannot move {}: {error}", old.display());
+      false
+    }
+  }
+}
 
 /// Longest a single file or folder name may be, in characters, before it is cut.
 const MAX_NAME_CHARS: usize = 120;
@@ -216,6 +243,37 @@ pub fn remove_copies(offline_dir: &Path, list: &mut CrossPlaylist) -> Result<usi
 mod tests {
   use super::*;
 
+  #[test]
+  fn the_old_default_offline_folder_moves_to_the_new_default() {
+    let home = tempfile::tempdir().unwrap();
+    let old = home.path().join("Music/spotatui");
+    std::fs::create_dir_all(old.join("Inbox")).unwrap();
+    std::fs::write(old.join("Inbox/a.opus"), "x").unwrap();
+    assert!(move_renamed_default_dir(
+      DEFAULT_OFFLINE_DIR,
+      Some(home.path())
+    ));
+    assert!(home.path().join("Music/musicatui/Inbox/a.opus").is_file());
+    assert!(!old.exists());
+  }
+
+  #[test]
+  fn a_custom_offline_folder_or_an_existing_new_one_is_left_alone() {
+    let home = tempfile::tempdir().unwrap();
+    let old = home.path().join("Music/spotatui");
+    std::fs::create_dir_all(&old).unwrap();
+    assert!(!move_renamed_default_dir(
+      "~/Music/spotatui",
+      Some(home.path())
+    ));
+    std::fs::create_dir_all(home.path().join("Music/musicatui")).unwrap();
+    assert!(!move_renamed_default_dir(
+      DEFAULT_OFFLINE_DIR,
+      Some(home.path())
+    ));
+    assert!(old.is_dir());
+  }
+
   fn entry(artist: &str, title: &str, local_path: Option<&str>) -> CrossEntry {
     CrossEntry {
       artist: artist.into(),
@@ -239,8 +297,8 @@ mod tests {
   fn tilde_expands_to_the_home_directory_only_at_the_start() {
     let home = Path::new("/home/someone");
     assert_eq!(
-      expand_dir("~/Music/spotatui", Some(home)),
-      PathBuf::from("/home/someone/Music/spotatui")
+      expand_dir("~/Music/musicatui", Some(home)),
+      PathBuf::from("/home/someone/Music/musicatui")
     );
     assert_eq!(expand_dir("~", Some(home)), PathBuf::from("/home/someone"));
     assert_eq!(

@@ -39,8 +39,8 @@ pub(super) fn setup_logging(
   // The global level never goes above `Info`: dependencies (reqwest, hyper,
   // rustls, h2, ...) are deliberately never pinned individually with
   // `level_for`, so the global default is what keeps them quiet at
-  // `--debug`/`SPOTATUI_LOG=trace` without a pin list that has to be kept in
-  // sync as dependencies change. Below `Info` (e.g. `SPOTATUI_LOG=warn`) the
+  // `--debug`/`MUSICATUI_LOG=trace` without a pin list that has to be kept in
+  // sync as dependencies change. Below `Info` (e.g. `MUSICATUI_LOG=warn`) the
   // requested level applies globally instead, since nothing needs raising.
   let global_level = resolved_level.min(log::LevelFilter::Info);
   let mut dispatch = fern::Dispatch::new()
@@ -64,8 +64,8 @@ pub(super) fn setup_logging(
 
   // Print the location of log for user reference — on stderr, not stdout.
   //
-  // stdout belongs to program output: `spotatui history recap` writes HTML there
-  // and `spotatui mcp` writes JSON-RPC there, where the MCP spec is explicit
+  // stdout belongs to program output: `musicatui history recap` writes HTML there
+  // and `musicatui mcp` writes JSON-RPC there, where the MCP spec is explicit
   // that a server "MUST NOT write anything to its stdout that is not a valid MCP
   // message" (a stray line makes every client fail to start). A diagnostic notice
   // is exactly what stderr is for, and it stays visible on a terminal either way.
@@ -104,7 +104,7 @@ pub(super) fn install_panic_hook() {
     #[cfg(feature = "tui")]
     ratatui::restore();
     let panic_log_path =
-      crate::core::paths::app_state_dir().map(|dir| dir.join("spotatui_panic.log"));
+      crate::core::paths::app_state_dir().map(|dir| dir.join("musicatui_panic.log"));
 
     if let Some(path) = panic_log_path.as_ref() {
       if let Some(parent) = path.parent() {
@@ -117,7 +117,7 @@ pub(super) fn install_panic_hook() {
         .append(true)
         .open(path)
       {
-        let _ = writeln!(f, "\n==== spotatui panic ====");
+        let _ = writeln!(f, "\n==== musicatui panic ====");
         let _ = writeln!(f, "{}", info);
         let _ = writeln!(f, "{:?}", Backtrace::new());
         // Only the tail (at most the last 64 KiB / 200 lines) is read, never
@@ -145,7 +145,7 @@ pub(super) fn install_panic_hook() {
       eprintln!("{:?}", Backtrace::new());
     }
 
-    if cfg!(target_os = "windows") && std::env::var_os("SPOTATUI_PAUSE_ON_PANIC").is_some() {
+    if cfg!(target_os = "windows") && std::env::var_os("MUSICATUI_PAUSE_ON_PANIC").is_some() {
       eprintln!("Press Enter to close...");
       let mut s = String::new();
       let _ = std::io::stdin().read_line(&mut s);
@@ -227,13 +227,17 @@ pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) 
   // On Android librespot's TLS brings rustls' ring provider next to our aws-lc-rs one,
   // and rustls panics on the first connection unless the process has a default.
   // Auto-update on launch: silently check, download, install, and restart.
-  // Skip if a CLI subcommand is active or SPOTATUI_SKIP_UPDATE is set (prevents restart loops).
+  // Skip if a CLI subcommand is active or MUSICATUI_SKIP_UPDATE is set (prevents restart loops).
   let mut user_config = UserConfig::new();
   if let Some(config_file_path) = options.config_path {
     let path = UserConfigPaths { config_file_path };
     user_config.path_to_config.replace(path);
   }
   user_config.load_config()?;
+  crate::core::cross_playlists::offline::move_renamed_default_dir(
+    &user_config.behavior.offline_dir,
+    dirs::home_dir().as_deref(),
+  );
   // Before anything can read a sign-in: the helper command is fixed for the process.
   #[cfg(feature = "youtube")]
   crate::infra::credentials::configure(&user_config.behavior.credential_command);

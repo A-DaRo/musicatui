@@ -1,6 +1,6 @@
-# Contributing to spotatui
+# Contributing to musicatui
 
-Thanks for your interest in spotatui! You do not need to write code to help: bug reports, docs, themes, packaging and testing on your setup all count, and all of them get you on the [contributor list](#recognition).
+Thanks for your interest in musicatui! You do not need to write code to help: bug reports, docs, themes, packaging and testing on your setup all count, and all of them get you on the [contributor list](#recognition).
 
 - [Ways to help](#ways-to-help)
 - [Report a bug](#report-a-bug)
@@ -21,22 +21,22 @@ Thanks for your interest in spotatui! You do not need to write code to help: bug
 - **Fix the docs.** The user docs live in [`docs/`](docs/README.md); change them with a normal PR. (The GitHub wiki is out of date and takes no PRs; `docs/` replaces it.)
 - **Add a theme preset.** See `ThemePreset` in `src/core/theme.rs` and [`docs/themes.md`](docs/themes.md).
 - **Test on your setup.** Try a release on an unusual distro, BSD, WSL or audio setup and tell us what breaks.
-- **Package spotatui** for a system it is not on yet. See the [help wanted](https://github.com/LargeModGames/spotatui/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22help%20wanted%22) issues.
+- **Package musicatui** for a system it is not on yet. See the [help wanted](https://github.com/LargeModGames/spotatui/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22help%20wanted%22) issues.
 - **Write code.** Start with a [good first issue](https://github.com/LargeModGames/spotatui/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22good%20first%20issue%22), and open an issue first for a new feature or a large refactor.
 
 Be kind, and follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Report a bug
 
-Run spotatui again with `--debug`, make the bug happen, and attach the log:
+Run musicatui again with `--debug`, make the bug happen, and attach the log:
 
 ```bash
-spotatui --debug
+musicatui --debug
 ```
 
-spotatui prints the log path when it starts and when it exits: `spotatui_logs/spotatui_<timestamp>.log` in your temp directory. If it crashed, `spotatui_panic.log` in the state directory has the panic, a backtrace and the end of the log. Skim the log before you post it: tokens are never written, but a log can contain your display name. See [Logging](docs/configuration.md#logging).
+musicatui prints the log path when it starts and when it exits: `musicatui_logs/musicatui_<timestamp>.log` in your temp directory. If it crashed, `musicatui_panic.log` in the state directory has the panic, a backtrace and the end of the log. Skim the log before you post it: tokens are never written, but a log can contain your display name. See [Logging](docs/configuration.md#logging).
 
-Tell us the frontend (terminal or desktop app), the source, your OS, how you installed spotatui, and the version. Report what you see on the spotatui tracker, even when the cause may be in the librespot fork; we move it if it is.
+Tell us the frontend (terminal or desktop app), the source, your OS, how you installed musicatui, and the version. Report what you see on the musicatui tracker, even when the cause may be in the librespot fork; we move it if it is.
 
 Security problems go to the [security policy](SECURITY.md), not to a public issue.
 
@@ -56,7 +56,7 @@ Security problems go to the [security policy](SECURITY.md), not to a public issu
 | `src/infra/` | Spotify (through the librespot fork), the other sources, audio, Lua scripting, the AI DJ and MCP, OS integrations |
 | `src/tui/` | The terminal UI: event loop, key handlers, draw functions |
 | `src/gui/` | The server and protocol behind the browser GUI and the desktop app |
-| `src/cli/` | The `spotatui <subcommand>` commands |
+| `src/cli/` | The `musicatui <subcommand>` commands |
 | `src/runtime/` | Startup and the entry points of each frontend |
 | `gui/` | The web page of the browser GUI and the desktop app (TypeScript) |
 | `desktop/` | The Tauri desktop app, a separate crate with its own `Cargo.lock` |
@@ -86,7 +86,7 @@ cd gui
 npm ci
 npm run build
 cd ..
-cargo run --bin spotatui-gui --features gui
+cargo run --bin musicatui-gui --features gui
 ```
 
 The desktop app needs the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) and the built page:
@@ -171,14 +171,14 @@ These rules apply to the librespot fork too.
 
 ## Contributing to the librespot fork
 
-Spotify playback, Spotify Connect, the Spotify session and the calls spotatui makes to Spotify run on our librespot fork, [spotatui-librespot](https://github.com/LargeModGames/spotatui-librespot). It is published on crates.io as seven `spotatui-librespot-*` crates with one version, and spotatui pins the ones it uses to that exact version.
+Spotify playback, Spotify Connect, the Spotify session and the calls musicatui makes to Spotify run on our librespot fork, [musicatui-librespot](https://github.com/LargeModGames/spotatui-librespot). It is published on crates.io as seven `musicatui-librespot-*` crates with one version, and musicatui pins the ones it uses to that exact version.
 
-The fork is part of spotatui: **a merged PR there counts as a spotatui contribution**, and it gets you on the spotatui [contributor list](#recognition).
+The fork is part of musicatui: **a merged PR there counts as a musicatui contribution**, and it gets you on the musicatui [contributor list](#recognition).
 
-- **Bugs:** report what you see on the spotatui tracker. Open an issue on the [fork's tracker](https://github.com/LargeModGames/spotatui-librespot/issues) when you know the bug is in the library code.
-- **PRs** go to the fork's `spotatui` branch. Its [`.github/CONTRIBUTING.md`](https://github.com/LargeModGames/spotatui-librespot/blob/spotatui/.github/CONTRIBUTING.md) has the checks and how to test your change inside spotatui.
+- **Bugs:** report what you see on the musicatui tracker. Open an issue on the [fork's tracker](https://github.com/LargeModGames/spotatui-librespot/issues) when you know the bug is in the library code.
+- **PRs** go to the fork's `musicatui` branch. Its [`.github/CONTRIBUTING.md`](https://github.com/LargeModGames/spotatui-librespot/blob/musicatui/.github/CONTRIBUTING.md) has the checks and how to test your change inside musicatui.
 - **Releases:** after the merge, a maintainer publishes a new fork version and updates the pins here in a separate PR.
-- A fix that is not specific to spotatui is worth offering to [librespot](https://github.com/librespot-org/librespot) too.
+- A fix that is not specific to musicatui is worth offering to [librespot](https://github.com/librespot-org/librespot) too.
 
 ## Recognition
 
@@ -188,7 +188,7 @@ We use [all-contributors](https://allcontributors.org) to thank everyone who hel
 @all-contributors please add @your-name for code
 ```
 
-Use `code`, `doc`, `bug`, `ideas`, `design`, `platform` (packaging), `test`, or any other [contribution type](https://allcontributors.org/docs/en/emoji-key). The bot opens a PR that adds you to the [contributor list](README.md#spotatui-contributors). For a fork PR, comment on [#872](https://github.com/LargeModGames/spotatui/issues/872) and link the fork PR. A maintainer can also add you.
+Use `code`, `doc`, `bug`, `ideas`, `design`, `platform` (packaging), `test`, or any other [contribution type](https://allcontributors.org/docs/en/emoji-key). The bot opens a PR that adds you to the [contributor list](README.md#musicatui-contributors). For a fork PR, comment on [#872](https://github.com/LargeModGames/spotatui/issues/872) and link the fork PR. A maintainer can also add you.
 
 ## Questions
 

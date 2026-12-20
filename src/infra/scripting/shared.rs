@@ -9,23 +9,23 @@ use crate::core::plugin_api::{
 };
 
 /// Registry key for the table mapping event name -> array of `{ plugin, callback }`.
-pub(super) const HANDLERS_KEY: &str = "spotatui.handlers";
+pub(super) const HANDLERS_KEY: &str = "musicatui.handlers";
 
 /// Registry key for the table mapping command name -> `{ plugin, callback }`.
 pub(super) const COMMANDS_KEY: &str = "spotatui.commands";
 
 /// Registry key for the table mapping HTTP token -> `{ plugin, callback }`.
-pub(super) const HTTP_CALLBACKS_KEY: &str = "spotatui.http_callbacks";
+pub(super) const HTTP_CALLBACKS_KEY: &str = "musicatui.http_callbacks";
 
 /// Registry key for the table mapping data-request token -> `{ plugin, callback }`.
-pub(super) const DATA_CALLBACKS_KEY: &str = "spotatui.data_callbacks";
+pub(super) const DATA_CALLBACKS_KEY: &str = "musicatui.data_callbacks";
 
 /// Registry key for the table mapping timer token -> `{ plugin, callback }`.
-pub(super) const TIMER_CALLBACKS_KEY: &str = "spotatui.timer_callbacks";
+pub(super) const TIMER_CALLBACKS_KEY: &str = "musicatui.timer_callbacks";
 
 /// Registry key for the table mapping screen name ->
 /// `{ plugin, title, on_key, on_open?, on_close? }`.
-pub(super) const SCREENS_KEY: &str = "spotatui.screens";
+pub(super) const SCREENS_KEY: &str = "musicatui.screens";
 
 pub(super) type HttpResult = (u64, Result<HttpResponseData, String>);
 
@@ -34,7 +34,7 @@ pub(super) struct HttpResponseData {
   pub(super) body: String,
 }
 
-/// A timer armed by `spotatui.set_timeout` / `set_interval`, waiting for the
+/// A timer armed by `musicatui.set_timeout` / `set_interval`, waiting for the
 /// engine's next timer pass. Queued (rather than inserted directly into the
 /// engine's active list) so arming a timer from inside a firing callback can't
 /// invalidate the iteration.
@@ -45,7 +45,7 @@ pub(super) struct NewTimer {
   pub(super) interval: Option<std::time::Duration>,
 }
 
-/// A queued `spotatui.get_*` call, drained by the engine's intake pass while
+/// A queued `musicatui.get_*` call, drained by the engine's intake pass while
 /// it holds `&mut App` (so the generation capture + dispatch is atomic).
 pub(super) struct DataRequest {
   pub(super) token: u64,
@@ -113,27 +113,27 @@ pub(crate) struct ScriptShared {
   pub(crate) playback: RefCell<Option<PlaybackState>>,
   /// Actions queued by Lua calls, drained through `App::apply` by the engine.
   pub(crate) effects: RefCell<Vec<Action>>,
-  /// Plugin name currently being loaded, so `spotatui.on` can tag its callbacks.
+  /// Plugin name currently being loaded, so `musicatui.on` can tag its callbacks.
   pub(super) current_plugin: RefCell<String>,
   /// When the running entry into plugin code must stop; `None` outside one.
   pub(super) deadline: Cell<Option<std::time::Instant>>,
   /// Single token counter shared by HTTP requests, data requests and timers.
   pub(super) next_token: Cell<u64>,
-  /// Intake queue for `spotatui.get_*` data requests.
+  /// Intake queue for `musicatui.get_*` data requests.
   pub(super) data_requests: RefCell<Vec<DataRequest>>,
   /// Intake queue for newly-armed timers.
   pub(super) new_timers: RefCell<Vec<NewTimer>>,
-  /// Intake queue for `spotatui.cancel_timer` tokens.
+  /// Intake queue for `musicatui.cancel_timer` tokens.
   pub(super) cancelled_timers: RefCell<Vec<u64>>,
-  // Caches backing the synchronous reads (`spotatui.playlists()` etc.).
+  // Caches backing the synchronous reads (`musicatui.playlists()` etc.).
   // Refreshed by the engine only when the matching generation advanced.
   pub(super) playlists_cache: RefCell<Vec<PlaylistInfo>>,
   pub(super) queue_cache: RefCell<QueueSnapshot>,
   pub(super) search_results_cache: RefCell<SearchResults>,
-  /// Backs `spotatui.config()`; refreshed by the engine each tick.
+  /// Backs `musicatui.config()`; refreshed by the engine each tick.
   pub(super) config_cache: RefCell<ConfigSnapshot>,
   /// Current route name, refreshed alongside the engine's route diffing;
-  /// backs the synchronous `spotatui.current_route()` read.
+  /// backs the synchronous `musicatui.current_route()` read.
   pub(super) current_route: RefCell<String>,
   /// The app config directory, set by `load_user_scripts`. Plugin storage
   /// lives under `<config_dir>/plugin-data/<plugin_id>.json`.

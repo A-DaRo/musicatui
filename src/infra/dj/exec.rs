@@ -194,11 +194,11 @@ mod tests {
     assert!(result.is_error);
     assert_eq!(
       result.text,
-      "spotatui is shutting down; the request was not run"
+      "musicatui is shutting down; the request was not run"
     );
     assert_eq!(
       result.display_text(Language::ZhHant),
-      "spotatui 正在關閉，未執行此請求"
+      "musicatui 正在關閉，未執行此請求"
     );
   }
 

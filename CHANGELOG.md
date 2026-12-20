@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **spotatui is now musicatui**: the player for YouTube Music, SoundCloud and Bandcamp that this fork became is renamed. The command, the user unit, the MPRIS name and the folders are `musicatui`. On first launch the `spotatui` config, state and cache folders are copied to the new names (the old ones stay), and the default offline folder `~/Music/spotatui` moves to `~/Music/musicatui`. Environment variables are read as `MUSICATUI_*` only. Lua plugins can call `musicatui.*`; `spotatui.*` keeps working.
+
 ## [v0.50.0] 2026-12-12
 
 ### Added

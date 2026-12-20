@@ -3,16 +3,16 @@
 -- async data reads, timers, storage, navigation).
 --
 -- Install (single file; see PLUGINS.md for config path rules):
---   cp queue-browser.lua "${XDG_CONFIG_HOME:-$HOME/.config}/spotatui/plugins/"
+--   cp queue-browser.lua "${XDG_CONFIG_HOME:-$HOME/.config}/musicatui/plugins/"
 --
--- Suggested binding, in config.yml in the spotatui app config directory:
+-- Suggested binding, in config.yml in the musicatui app config directory:
 --   plugin_commands:
 --     queue_browser: "ctrl-b"
 --
 -- Keys inside the screen: j/k move, enter queues the selected liked song,
 -- r refreshes, Esc leaves.
 
-spotatui.require_api(5)
+musicatui.require_api(5)
 
 local SCREEN = "queue_browser"
 
@@ -30,7 +30,7 @@ local function render()
     items = { { text = "(no liked songs loaded)", italic = true } }
   end
 
-  spotatui.set_screen(SCREEN, {
+  musicatui.set_screen(SCREEN, {
     {
       type = "paragraph",
       height = 2,
@@ -48,7 +48,7 @@ local function refresh()
   status = "refreshing..."
   render()
 
-  spotatui.get_queue(function(queue, err)
+  musicatui.get_queue(function(queue, err)
     queue_lines = {}
     if err then
       queue_lines = { { text = "queue: " .. err, fg = "Red" } }
@@ -69,7 +69,7 @@ local function refresh()
     render()
   end)
 
-  spotatui.get_saved_tracks(function(tracks, err)
+  musicatui.get_saved_tracks(function(tracks, err)
     if err then
       status = "liked songs: " .. err
       render()
@@ -81,12 +81,12 @@ local function refresh()
         liked[#liked + 1] = { name = t.name .. " - " .. table.concat(t.artists, ", "), uri = t.uri }
       end
     end
-    status = #liked .. " liked songs (queued opens count: " .. (spotatui.storage_get("opens") or 0) .. ")"
+    status = #liked .. " liked songs (queued opens count: " .. (musicatui.storage_get("opens") or 0) .. ")"
     render()
   end)
 end
 
-spotatui.register_screen(SCREEN, {
+musicatui.register_screen(SCREEN, {
   title = "Queue Browser",
   on_key = function(key)
     if key == "j" and selected < #liked then
@@ -96,20 +96,20 @@ spotatui.register_screen(SCREEN, {
       selected = selected - 1
       render()
     elseif key == "enter" and liked[selected] then
-      spotatui.add_to_queue(liked[selected].uri)
-      spotatui.notify("Queued: " .. liked[selected].name, 3)
+      musicatui.add_to_queue(liked[selected].uri)
+      musicatui.notify("Queued: " .. liked[selected].name, 3)
       -- The queue changes server-side; re-read it shortly after.
-      spotatui.set_timeout(1000, refresh)
+      musicatui.set_timeout(1000, refresh)
     elseif key == "r" then
       refresh()
     end
   end,
   on_open = function()
-    spotatui.storage_set("opens", (spotatui.storage_get("opens") or 0) + 1)
+    musicatui.storage_set("opens", (musicatui.storage_get("opens") or 0) + 1)
     refresh()
   end,
 })
 
-spotatui.register_command("queue_browser", function()
-  spotatui.show_screen(SCREEN)
+musicatui.register_command("queue_browser", function()
+  musicatui.show_screen(SCREEN)
 end)

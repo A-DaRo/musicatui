@@ -1,6 +1,6 @@
 //! The link overlay and the pairing of `m` on a combined-search result. `m` on a result opens
 //! the overlay: the copy goes to the track waiting in the Player, the track playing now, or a
-//! library track, as `spotatui cross match` sets it. The "Pair" row marks the result instead, and
+//! library track, as `musicatui cross match` sets it. The "Pair" row marks the result instead, and
 //! `m` on a result of another site then saves both as one track. Every write goes through the
 //! core link functions, which the command line also uses.
 

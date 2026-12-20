@@ -1,7 +1,7 @@
 //! A track waiting for its copy to be picked in a web app.
 //!
 //! The Player's find key opens a site's search for the track and records a [`PendingMatch`] in
-//! the state dir. The user picks the track's page there, and `spotatui cross match <url>` then
+//! the state dir. The user picks the track's page there, and `musicatui cross match <url>` then
 //! sets that page as the verified copy of the track in every cross playlist that holds it. A
 //! pending match is valid for [`PENDING_MINUTES`] and is cleared once it is used.
 

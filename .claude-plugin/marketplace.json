@@ -1,14 +1,14 @@
 {
-  "name": "spotatui",
+  "name": "musicatui",
   "owner": {
     "name": "LargeModGames",
     "url": "https://github.com/LargeModGames"
   },
   "plugins": [
     {
-      "name": "spotatui",
+      "name": "musicatui",
       "source": "./agent-plugin",
-      "description": "Turn any MCP-capable coding agent into a DJ for spotatui, the terminal and desktop music player.",
+      "description": "Turn any MCP-capable coding agent into a DJ for musicatui, the terminal and desktop music player.",
       "version": "0.2.0",
       "license": "MIT"
     }
