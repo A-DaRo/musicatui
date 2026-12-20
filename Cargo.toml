@@ -67,7 +67,7 @@ hmac = { version = "0.13", optional = true }
 # ALSA on Linux and CoreAudio on macOS, plus the symphonia flac/mp3/mp4/vorbis/wav codecs; YouTube
 # needs `mp4` for M4A). It is gated by `audio-decode`, and it cannot be `default-features = false`
 # without dropping those codecs. Slim and headless builds do not compile it.
-rodio = { version = "0.22", optional = true }
+rodio = { version = "0.23", optional = true }
 
 futures = "0.3.32"
 url = "2.5"
