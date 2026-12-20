@@ -498,7 +498,7 @@ impl App {
   }
 
   /// Adds a combined-search track to the default cross playlist (Inbox), through
-  /// the same write the `spotatui cross add` command makes.
+  /// the same write the `musicatui cross add` command makes.
   pub(crate) fn add_multi_search_track_to_inbox(&mut self, track: &TrackInfo) {
     let uri = track.uri.clone().unwrap_or_default();
     let artist = track.artists.join(", ");

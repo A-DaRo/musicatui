@@ -1,6 +1,6 @@
 //! Lua scripting engine.
 //!
-//! Embeds `mlua` and exposes a curated `spotatui.*` API to user plugins. Lua never sees
+//! Embeds `mlua` and exposes a curated `musicatui.*` API to user plugins. Lua never sees
 //! `&mut App`: reads come from a cached snapshot of the [`plugin_api`]
 //! facade, and writes are queued as [`Action`](crate::core::action::Action)s that the
 //! driver drains through `App::apply` while holding `&mut App`. Every Rust->Lua callback

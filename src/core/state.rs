@@ -238,7 +238,7 @@ impl PersistedRuntimeState {
 pub fn default_state_path() -> Result<PathBuf> {
   crate::core::paths::app_state_dir()
     .map(|dir| dir.join(FILE_NAME))
-    .ok_or_else(|| anyhow!("cannot resolve the spotatui state directory"))
+    .ok_or_else(|| anyhow!("cannot resolve the musicatui state directory"))
 }
 
 /// Outcome of reading `state.yml` off disk, before deciding how to react to a
@@ -759,7 +759,7 @@ mod tests {
   #[test]
   fn state_round_trips_all_runtime_attributes() {
     let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("spotatui").join("state.yml");
+    let path = root.path().join("musicatui").join("state.yml");
     let state = PersistedRuntimeState {
       first_run_complete: Some(true),
       volume_percent: Some(42),

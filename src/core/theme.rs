@@ -95,7 +95,7 @@ impl Default for Theme {
 /// A [`Theme`] field addressed by name, one variant per struct field.
 ///
 /// This is the single source of truth coupling the runtime theme-override
-/// surface (Lua `spotatui.set_theme`, `Action::SetTheme`) to the struct:
+/// surface (Lua `musicatui.set_theme`, `Action::SetTheme`) to the struct:
 /// a new variant without a struct field breaks [`Theme::set`]'s exhaustive
 /// match, and a new `Theme` field breaks the full destructuring at the top
 /// of `set`, so either half added alone is a compile error where the old
@@ -343,7 +343,7 @@ impl ThemePreset {
       ThemePreset::Default => Theme::default(),
       // Deliberately uses named ANSI colors (unlike the RGB rationale in
       // Theme::default) so terminal-palette tools like pywal restyle the UI
-      // live, without restarting spotatui.
+      // live, without restarting musicatui.
       ThemePreset::Terminal => Theme {
         analysis_bar: Color::Cyan,
         analysis_bar_text: Color::Reset,

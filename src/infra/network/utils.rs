@@ -107,7 +107,7 @@ impl UtilsNetwork for Network {
 
   async fn fetch_announcements(&mut self) {
     const MAX_ANNOUNCEMENT_FEED_BYTES: usize = 256 * 1024;
-    const ANNOUNCEMENTS_ENV_KEY: &str = "SPOTATUI_ANNOUNCEMENTS_URL";
+    const ANNOUNCEMENTS_ENV_KEY: &str = "MUSICATUI_ANNOUNCEMENTS_URL";
     const DEFAULT_ANNOUNCEMENTS_URL: &str =
       "https://raw.githubusercontent.com/LargeModGames/spotatui/main/announcements.json";
 

@@ -1,21 +1,21 @@
 # Configuration
 
-spotatui reads `config.yml` from the app config directory:
+musicatui reads `config.yml` from the app config directory:
 
-- `$XDG_CONFIG_HOME/spotatui/config.yml` when `XDG_CONFIG_HOME` is set to an absolute path.
-- `${HOME}/.config/spotatui/config.yml` otherwise.
+- `$XDG_CONFIG_HOME/musicatui/config.yml` when `XDG_CONFIG_HOME` is set to an absolute path.
+- `${HOME}/.config/musicatui/config.yml` otherwise.
 
-You can also point spotatui at a specific config file with `--config <path>`.
+You can also point musicatui at a specific config file with `--config <path>`.
 
 All fields are optional; omitted values use the built-in defaults. A commented example of commonly used settings lives in [`examples/config.example.yml`](../examples/config.example.yml).
 
 Simple values (numbers, toggles, icons, positions) can also be changed live in the in-app **Settings** screen (`Alt+,`, or `Ctrl+,` on macOS; the desktop app has a Settings page). Press the search key (`/` by default) there to fuzzy-filter the rows by name or by their key in this file, so you can reach a setting without scrolling for it. Structured config (`format:` templates, `tables:` columns, and `playbar_control_labels`) is file-only. Edit the file while the app is closed: saving from the Settings screen rewrites the `behavior`, `theme`, and `keybindings` sections, but your `format:`, `tables:`, and `plugin_commands:` sections survive in-app saves untouched.
 
-Machine-managed runtime state lives separately in `$XDG_STATE_HOME/spotatui/state.yml` when `XDG_STATE_HOME` is set to an absolute path, or `${HOME}/.local/state/spotatui/state.yml` when it is unset or not absolute. This includes volume, shuffle, active source, the saved Spotify device, seen announcements, resized pane dimensions, and saved radio stations. The local listening history also lives under the app state directory. The Spotify login and the native-streaming audio cache live under `$XDG_CACHE_HOME/spotatui/streaming_cache` when `XDG_CACHE_HOME` is set to an absolute path, or `${HOME}/.cache/spotatui/streaming_cache` when it is unset or not absolute. `sync_token` remains user config and is stored in `config.yml`.
+Machine-managed runtime state lives separately in `$XDG_STATE_HOME/musicatui/state.yml` when `XDG_STATE_HOME` is set to an absolute path, or `${HOME}/.local/state/musicatui/state.yml` when it is unset or not absolute. This includes volume, shuffle, active source, the saved Spotify device, seen announcements, resized pane dimensions, and saved radio stations. The local listening history also lives under the app state directory. The Spotify login and the native-streaming audio cache live under `$XDG_CACHE_HOME/musicatui/streaming_cache` when `XDG_CACHE_HOME` is set to an absolute path, or `${HOME}/.cache/musicatui/streaming_cache` when it is unset or not absolute. `sync_token` remains user config and is stored in `config.yml`.
 
 ## Safe by default
 
-Most invalid values log a warning and fall back to the default. A misspelled key is usually ignored. Structural mistakes (an unknown sort field, a bad template placeholder, an invalid column id, an icon that is too wide) are logged as warnings and the affected value falls back to its built-in default. Warnings go to the log file whose path is printed at startup, a `spotatui_logs/spotatui_<timestamp>.log` file inside your system temp directory (`%TEMP%` on Windows, `$TMPDIR` where set, otherwise `/tmp`). The startup line reports the resolved path, so copy it from there rather than guessing.
+Most invalid values log a warning and fall back to the default. A misspelled key is usually ignored. Structural mistakes (an unknown sort field, a bad template placeholder, an invalid column id, an icon that is too wide) are logged as warnings and the affected value falls back to its built-in default. Warnings go to the log file whose path is printed at startup, a `musicatui_logs/musicatui_<timestamp>.log` file inside your system temp directory (`%TEMP%` on Windows, `$TMPDIR` where set, otherwise `/tmp`). The startup line reports the resolved path, so copy it from there rather than guessing.
 
 Fatal errors include YAML syntax errors (the file cannot be parsed at all), and a handful of out-of-range numeric values that bypass the warn-and-fallback policy: `volume_increment` outside 0–100, a tick rate (or animation tick rate) outside 1–999ms, an unparseable `auto_update_delay`, `playback_poll_seconds` below 1, and `like_animation_frames` below 1.
 
@@ -81,8 +81,8 @@ Builds with the `streaming` feature play Spotify themselves as a Connect device.
 
 ```yaml
 behavior:
-  enable_streaming: true           # register spotatui as a Spotify Connect device
-  streaming_device_name: spotatui  # the name in the Connect device list
+  enable_streaming: true           # register musicatui as a Spotify Connect device
+  streaming_device_name: musicatui  # the name in the Connect device list
   streaming_bitrate: 320           # 96, 160, or 320 kbps
   streaming_audio_cache: false     # keep played audio in the streaming cache
   streaming_audio_cache_limit: 1G  # cap the audio cache; empty or 0 = unlimited
@@ -106,13 +106,13 @@ With `mix_autoplay: true`, a native queue that runs dry is followed by up to ten
 
 ### History cross-feed
 
-`crossfeed_enabled` (default `false`) records a qualified YouTube listen as a SoundCloud play, and a qualified SoundCloud listen as a YouTube play, when the other platform has the same recording. `crossfeed_dry_run` (default `false`) matches and logs without sending. The SoundCloud send needs `SPOTATUI_SOUNDCLOUD_OAUTH_TOKEN`; the YouTube mark needs `SPOTATUI_YTDLP_COOKIES_YOUTUBE`. What is sent, the limits (one per track per day, 200 per day), the log file and the trade-offs are in [Cross-source playlists](cross-playlists.md#history-cross-feed).
+`crossfeed_enabled` (default `false`) records a qualified YouTube listen as a SoundCloud play, and a qualified SoundCloud listen as a YouTube play, when the other platform has the same recording. `crossfeed_dry_run` (default `false`) matches and logs without sending. The SoundCloud send needs `MUSICATUI_SOUNDCLOUD_OAUTH_TOKEN`; the YouTube mark needs `MUSICATUI_YTDLP_COOKIES_YOUTUBE`. What is sent, the limits (one per track per day, 200 per day), the log file and the trade-offs are in [Cross-source playlists](cross-playlists.md#history-cross-feed).
   playback_engine: librespot       # or soloist: Spotify's own player (feature `soloist`)
   soloist_path: /path/to/soloist   # the Soloist program; Settings can download it
   soloist_audio_quality: lossless  # normal, high, very_high or lossless
 ```
 
-The Soloist API key is in `soloist_credentials.yml` next to `config.yml` (`api_key: ...`), or in `SPOTATUI_SOLOIST_API_KEY`. The setup is in [Soloist](soloist.md).
+The Soloist API key is in `soloist_credentials.yml` next to `config.yml` (`api_key: ...`), or in `MUSICATUI_SOLOIST_API_KEY`. The setup is in [Soloist](soloist.md).
 ## Cover art dithering
 
 Build with `--features cover-art` to show the cover-art settings. Dithering is off by default and does not turn on cover art where terminal support has disabled it; `draw_cover_art_forced` still controls the basic-terminal fallback.
@@ -180,7 +180,7 @@ behavior:
   local_music_path: "/home/you/Music"
 ```
 
-When this key is omitted, spotatui uses the OS music directory. Setting it to an empty string disables that default and reports `No local music folder configured`. Paths are used exactly as written: `~` is not expanded, so use an absolute path (for example, `C:\\Users\\you\\Music` on Windows).
+When this key is omitted, musicatui uses the OS music directory. Setting it to an empty string disables that default and reports `No local music folder configured`. Paths are used exactly as written: `~` is not expanded, so use an absolute path (for example, `C:\\Users\\you\\Music` on Windows).
 
 The `local-files` cargo feature is required. It is included in the release binaries.
 
@@ -195,7 +195,7 @@ behavior:
   subsonic_password: "secret"
 ```
 
-`subsonic_password` is stored in plaintext in `config.yml`; the first-run Subsonic setup also writes it there. Prefer the `SPOTATUI_SUBSONIC_PASSWORD` environment variable when the password should not be written to disk. For normal configured-source connections, the environment variable overrides `subsonic_password`. During first-run setup, spotatui tests the password entered during setup.
+`subsonic_password` is stored in plaintext in `config.yml`; the first-run Subsonic setup also writes it there. Prefer the `MUSICATUI_SUBSONIC_PASSWORD` environment variable when the password should not be written to disk. For normal configured-source connections, the environment variable overrides `subsonic_password`. During first-run setup, musicatui tests the password entered during setup.
 
 The `subsonic` cargo feature is required. It is included in the release binaries.
 
@@ -211,38 +211,38 @@ behavior:
 yt-dlp downloads and the fallback search use `--ignore-config` and `--no-download-archive`.
 This prevents personal download settings from skipping a video or changing its audio output.
 
-Set `SPOTATUI_YTDLP_ARGS` to pass required yt-dlp options such as cookies, a proxy, a JS runtime or an ffmpeg path.
+Set `MUSICATUI_YTDLP_ARGS` to pass required yt-dlp options such as cookies, a proxy, a JS runtime or an ffmpeg path.
 These options do not apply to YouTube search, which asks YouTube Music directly. For a proxy there, set `HTTPS_PROXY`.
 Use a JSON array with each option and value as a separate string. On macOS or Linux, run
 
 ```sh
-export SPOTATUI_YTDLP_ARGS='["--cookies-from-browser","firefox","--js-runtimes","node"]'
-spotatui
+export MUSICATUI_YTDLP_ARGS='["--cookies-from-browser","firefox","--js-runtimes","node"]'
+musicatui
 ```
 
 For a native `yt-dlp.exe` on Windows, run the following in PowerShell.
 
 ```powershell
-$env:SPOTATUI_YTDLP_ARGS = ConvertTo-Json -Compress -InputObject @('--cookies-from-browser', 'firefox')
-spotatui.exe
+$env:MUSICATUI_YTDLP_ARGS = ConvertTo-Json -Compress -InputObject @('--cookies-from-browser', 'firefox')
+musicatui.exe
 ```
 
-Set the variable in the environment that launches spotatui.
-An executable configured through `ytdlp_path` can also supply options before forwarding spotatui's arguments.
+Set the variable in the environment that launches musicatui.
+An executable configured through `ytdlp_path` can also supply options before forwarding musicatui's arguments.
 Both methods accept an explicit `--config-locations PATH`.
-Keep these settings limited to authentication, networking and extraction. Spotatui supplies its own audio format and output arguments.
+Keep these settings limited to authentication, networking and extraction. Musicatui supplies its own audio format and output arguments.
 
-Local YouTube playlists are stored in `youtube_playlists.yml` in the app config directory. Set `SPOTATUI_YOUTUBE_PLAYLISTS_PATH` to replace that location; its value must be the full path to the `.yml` file, not a directory.
+Local YouTube playlists are stored in `youtube_playlists.yml` in the app config directory. Set `MUSICATUI_YOUTUBE_PLAYLISTS_PATH` to replace that location; its value must be the full path to the `.yml` file, not a directory.
 
 ### Bandcamp and SoundCloud
 
 Bandcamp and SoundCloud tracks play through the same yt-dlp path as YouTube. Their rules differ:
 
-- **Bandcamp** is always used logged out. Its calls take no cookies and never read `SPOTATUI_YTDLP_ARGS`.
-- **SoundCloud** is anonymous unless `SPOTATUI_SOUNDCLOUD_OAUTH_TOKEN` is set. The token is passed to yt-dlp as its OAuth login (`--username oauth --password <token>`) for SoundCloud calls only, and is never shown in an error or a log line. Keep it out of shared shell history.
-- **YouTube** gets `--cookies <file>` when `SPOTATUI_YTDLP_COOKIES_YOUTUBE` is set to the path of a Netscape-format cookies file. `SPOTATUI_YTDLP_ARGS` still applies to YouTube only.
+- **Bandcamp** is always used logged out. Its calls take no cookies and never read `MUSICATUI_YTDLP_ARGS`.
+- **SoundCloud** is anonymous unless `MUSICATUI_SOUNDCLOUD_OAUTH_TOKEN` is set. The token is passed to yt-dlp as its OAuth login (`--username oauth --password <token>`) for SoundCloud calls only, and is never shown in an error or a log line. Keep it out of shared shell history.
+- **YouTube** gets `--cookies <file>` when `MUSICATUI_YTDLP_COOKIES_YOUTUBE` is set to the path of a Netscape-format cookies file. `MUSICATUI_YTDLP_ARGS` still applies to YouTube only.
 
-Cross playlists, which combine these sites, are described in [Cross-source playlists](cross-playlists.md). Their file is set with `SPOTATUI_CROSS_PLAYLISTS_PATH`.
+Cross playlists, which combine these sites, are described in [Cross-source playlists](cross-playlists.md). Their file is set with `MUSICATUI_CROSS_PLAYLISTS_PATH`.
 
 ### Autoplay mixes
 
@@ -263,9 +263,9 @@ behavior:
       url: https://ice1.somafm.com/groovesalad-128-mp3
 ```
 
-`url` accepts a direct HTTP(S) audio stream or a simple PLS or M3U playlist. Spotatui uses the first absolute HTTP(S) entry in an M3U, or the lowest numbered HTTP(S) `File` entry in a PLS. Playlists can use CR, LF or CRLF and UTF-16 with a BOM. The body is limited to 64 KiB and 15 seconds. Use a direct stream URL for nested playlists or HLS.
+`url` accepts a direct HTTP(S) audio stream or a simple PLS or M3U playlist. Musicatui uses the first absolute HTTP(S) entry in an M3U, or the lowest numbered HTTP(S) `File` entry in a PLS. Playlists can use CR, LF or CRLF and UTF-16 with a BOM. The body is limited to 64 KiB and 15 seconds. Use a direct stream URL for nested playlists or HLS.
 
-An explicit audio Content-Type takes precedence over a playlist-looking URL. Spotatui inspects the body when the type is ambiguous. Connecting, reading headers and playlists, format detection and the startup cushion share a 25-second deadline; handing the stream to the audio device comes after it. Playback starts after format detection and a cushion of about three seconds of unread audio or 64 KiB of unread stream data, whichever comes first.
+An explicit audio Content-Type takes precedence over a playlist-looking URL. Musicatui inspects the body when the type is ambiguous. Connecting, reading headers and playlists, format detection and the startup cushion share a 25-second deadline; handing the stream to the audio device comes after it. Playback starts after format detection and a cushion of about three seconds of unread audio or 64 KiB of unread stream data, whichever comes first.
 
 For legacy SHOUTcast servers that send an `ICY 200 OK` status line, use a stream endpoint that returns a standard HTTP response.
 
@@ -282,25 +282,25 @@ behavior:
 
 This is the requested quality. Qobuz serves some tracks at a lower one, so when a track plays from a Qobuz listing, the playbar shows the format it delivered, for example `FLAC 16/44.1`.
 
-Environment variables: `SPOTATUI_QOBUZ_TOKEN` overrides the saved token. `SPOTATUI_QOBUZ_APP_ID`, `SPOTATUI_QOBUZ_APP_SECRET`, and `SPOTATUI_QOBUZ_OAUTH_KEY` (all three together) replace the constants spotatui otherwise reads from the Qobuz web player at runtime. Set them when Qobuz changes its web player and the login stops working, instead of waiting for a release.
+Environment variables: `MUSICATUI_QOBUZ_TOKEN` overrides the saved token. `MUSICATUI_QOBUZ_APP_ID`, `MUSICATUI_QOBUZ_APP_SECRET`, and `MUSICATUI_QOBUZ_OAUTH_KEY` (all three together) replace the constants musicatui otherwise reads from the Qobuz web player at runtime. Set them when Qobuz changes its web player and the login stops working, instead of waiting for a release.
 
 Each track plays while it downloads: the encrypted stream is decrypted and rebuilt as a temporary file in the delivered format (FLAC, or MP3 at quality 5), playback starts after the first segments arrive, and a seek past the downloaded part continues the download from there.
 
 ## Apple Music
 
-macOS only (`apple-music` feature, in the macOS release binaries). Unlike the other sources, the audio does not go through spotatui: the Music app plays the songs with your own Apple Music login and library, and spotatui is its remote. Music starts in the background and never comes to the front. The first time, macOS asks if your terminal may control Music; allow it (or later under **System Settings > Privacy & Security > Automation**).
+macOS only (`apple-music` feature, in the macOS release binaries). Unlike the other sources, the audio does not go through musicatui: the Music app plays the songs with your own Apple Music login and library, and musicatui is its remote. Music starts in the background and never comes to the front. The first time, macOS asks if your terminal may control Music; allow it (or later under **System Settings > Privacy & Security > Automation**).
 
-The sidebar lists **All songs** and your playlists, including Apple Music playlists you added to your library; search looks through your library. Play/pause, next, previous, seek, volume, the media keys and the playbar follow Music. Next and previous step through the playlist or search results a song was started from, and follow Music's shuffle setting. Starting a Music song from spotatui pauses Spotify and the other sources, and starting one of those pauses Music first. Pressing play in the Music app itself while another source plays is not detected.
+The sidebar lists **All songs** and your playlists, including Apple Music playlists you added to your library; search looks through your library. Play/pause, next, previous, seek, volume, the media keys and the playbar follow Music. Next and previous step through the playlist or search results a song was started from, and follow Music's shuffle setting. Starting a Music song from musicatui pauses Spotify and the other sources, and starting one of those pauses Music first. Pressing play in the Music app itself while another source plays is not detected.
 
-Not available for Apple Music songs: the queue, the shuffle and repeat toggles (change them in Music), likes, and playlist edits. Songs Music cannot play are listed, but choosing one shows a message instead of playing it, and next and previous skip them, because Music would answer them with a dialog that blocks every later start. For the same reason spotatui never lets Music's volume reach 0.
+Not available for Apple Music songs: the queue, the shuffle and repeat toggles (change them in Music), likes, and playlist edits. Songs Music cannot play are listed, but choosing one shows a message instead of playing it, and next and previous skip them, because Music would answer them with a dialog that blocks every later start. For the same reason musicatui never lets Music's volume reach 0.
 
 ## Resuming the last session
 
-When you quit while a non-Spotify source plays, spotatui restores that track and its position on the next launch, following `behavior.startup_behavior` (`continue`, `play`, or `pause`).
+When you quit while a non-Spotify source plays, musicatui restores that track and its position on the next launch, following `behavior.startup_behavior` (`continue`, `play`, or `pause`).
 
 ## Discord Rich Presence
 
-On by default with the built-in spotatui application id, so no setup is needed. Optional overrides:
+On by default with the built-in musicatui application id, so no setup is needed. Optional overrides:
 
 ```yaml
 behavior:
@@ -308,13 +308,13 @@ behavior:
   discord_rpc_client_id: "your_client_id"
 ```
 
-`SPOTATUI_DISCORD_APP_ID` also overrides the app id. Turn it off in Settings or with `enable_discord_rpc: false`.
+`MUSICATUI_DISCORD_APP_ID` also overrides the app id. Turn it off in Settings or with `enable_discord_rpc: false`.
 
-For Spotify tracks and episodes and YouTube videos, the title, artist line and first button open the current item. For other sources, the text links open the spotatui repository. The **spotatui on GitHub** button is always available to other users. Discord hides buttons on your own profile, so check from another account.
+For Spotify tracks and episodes and YouTube videos, the title, artist line and first button open the current item. For other sources, the text links open the musicatui repository. The **musicatui on GitHub** button is always available to other users. Discord hides buttons on your own profile, so check from another account.
 
 ## Global song counter
 
-spotatui counts how many songs all users played, for the badge and chart in the README. It is **on by default** and anonymous: it sends no personal information, song names, artists or history, only one increment after a song played for 30 seconds, from any source. Internet radio counts one song for every 2.5 minutes. Turn it off with:
+musicatui counts how many songs all users played, for the badge and chart in the README. It is **on by default** and anonymous: it sends no personal information, song names, artists or history, only one increment after a song played for 30 seconds, from any source. Internet radio counts one song for every 2.5 minutes. Turn it off with:
 
 ```yaml
 behavior:
@@ -326,7 +326,7 @@ behavior:
 Show what you listen to as a live card on your GitHub profile. Create an account at [spotatui.com](https://spotatui.com), paste your sync token into Settings (`sync_token`), then pick a public username and turn on the widget on your dashboard. Add this to your profile README:
 
 ```markdown
-[![Now playing on spotatui](https://spotatui.com/widget/your-username.svg)](https://spotatui.com)
+[![Now playing on musicatui](https://spotatui.com/widget/your-username.svg)](https://spotatui.com)
 ```
 
 The card shows cover art, title, artist, a progress bar and an animated equalizer while playing; internet radio gets a LIVE badge. Append `?theme=light` for the light variant. Only your current track is public, and only after you opt in.
@@ -349,13 +349,13 @@ While a Spotify track plays, `v` opens **Spotify Pitch**, the visualizer of the 
 
 Builds with the `milkdrop` cargo feature (`cargo run --features milkdrop`) play MilkDrop presets on the visualizer screen, through the [tidewarp](https://github.com/LargeModGames/tidewarp) engine. Press `m` to show MilkDrop and `v` to go back to the other styles. `[` and `]` step to the previous and the next preset, and every preset blends into the next after 30 seconds.
 
-spotatui ships six presets of its own. It also plays every `.milk` preset and `.milk2` double preset in the `milkdrop` folder of the config directory (`~/.config/spotatui/milkdrop`, created at start), subfolders included. A shader preset that samples an image by file name gets the JPEG, PNG or TGA file with that name from this folder or its subfolders, except subfolders whose name starts with `_`. Presets with pixel shaders (most MilkDrop 2 presets) render on the GPU; without a usable GPU, only the presets without shaders play.
+musicatui ships six presets of its own. It also plays every `.milk` preset and `.milk2` double preset in the `milkdrop` folder of the config directory (`~/.config/musicatui/milkdrop`, created at start), subfolders included. A shader preset that samples an image by file name gets the JPEG, PNG or TGA file with that name from this folder or its subfolders, except subfolders whose name starts with `_`. Presets with pixel shaders (most MilkDrop 2 presets) render on the GPU; without a usable GPU, only the presets without shaders play.
 
 In a terminal with the Kitty graphics protocol or Sixel (for example kitty, Ghostty, WezTerm, foot or Windows Terminal), MilkDrop draws real pixels; other terminals, and a Kitty terminal inside tmux, get colored half-blocks. The protocol is detected in builds with the `cover-art` feature, which every release build has.
 
 ## Listening history
 
-spotatui keeps a local play history at `$XDG_STATE_HOME/spotatui/history/listens.jsonl` when `XDG_STATE_HOME` is an absolute path, otherwise `~/.local/state/spotatui/history/listens.jsonl`. It powers the Stats screen and `spotatui history recap`. Short or skipped plays are stored but left out of recap totals.
+musicatui keeps a local play history at `$XDG_STATE_HOME/musicatui/history/listens.jsonl` when `XDG_STATE_HOME` is an absolute path, otherwise `~/.local/state/musicatui/history/listens.jsonl`. It powers the Stats screen and `musicatui history recap`. Short or skipped plays are stored but left out of recap totals.
 
 ## Layout
 
@@ -438,8 +438,8 @@ These keys also go under `behavior:`. Defaults below are the built-in values whe
 | `announcement_feed_url` | Unset | Override the remote JSON feed URL (HTTPS). |
 | `enable_lyrics` | `true` | Look up lyrics for each track. Spotify tracks try Spotify first, then fall back to LRCLIB if lyrics are unavailable or the request fails; LRCLIB receives the title, artist and length. |
 | `enable_monthly_recap_prompt` | `true` | Show a popup once a month when your listening recap is ready, and once in December for the recap of the year. |
-| `now_playing_panel_on_startup` | `false` | Open the terminal app's now playing panel (cover, details and up next beside the content, the panel `Enter` on the playbar toggles) when spotatui starts. It still hides while searching and when the content is narrower than 90 columns. |
-| `pin_community_playlist` | `true` | Pin the spotatui community playlist to the top of your Spotify playlists. |
+| `now_playing_panel_on_startup` | `false` | Open the terminal app's now playing panel (cover, details and up next beside the content, the panel `Enter` on the playbar toggles) when musicatui starts. It still hides while searching and when the content is narrower than 90 columns. |
+| `pin_community_playlist` | `true` | Pin the musicatui community playlist to the top of your Spotify playlists. |
 | `visualizer_style` | `Cava` | Visualizer look: `Cava`, `BarGraph`, `HeadUnit`, `AnalogVu`, `Winamp`, `PhosphorScope`, `Outrun`, `RackEq` or `Cassette` (case-sensitive). Older `Classic` and `Equalizer` values are accepted as aliases for `Cava`. |
 | `player_bar_visualizer` | `spectrum` | What the desktop app and the browser GUI draw behind the player bar: `off`, `spectrum` or `waveform`. Linux and Windows only (Linux builds require the `audio-viz` feature). A click on empty space in the bar also changes it. Its look is set in `visualizer.yml` (see the Themes guide). |
 | `stop_after_current_track` | `false` | Pause native Spotify streaming when the current track finishes; does not apply to other sources or remote Connect devices. |
@@ -451,7 +451,7 @@ These keys also go under `behavior:`. Defaults below are the built-in values whe
 | `enable_discord_rpc` | `true` | Show your current track in Discord. Requires `discord-rpc`. |
 | `discord_rpc_client_id` | Unset | Override the built-in Discord application ID with a string. A blank value counts as unset. Requires `discord-rpc`. |
 | `startup_behavior` | `continue` | Playback state at launch: `continue` preserves Spotify's state and resumes a saved non-Spotify session as it was; `play` always starts; `pause` always pauses. |
-| `disable_auto_update` | `false` | Skip the automatic update check on startup; use `spotatui update` to update manually. Requires `self-update`. |
+| `disable_auto_update` | `false` | Skip the automatic update check on startup; use `musicatui update` to update manually. Requires `self-update`. |
 
 The `discord-rpc`, `telemetry` and `self-update` features are in the default build. Every release binary includes cover art, but a plain `cargo run` does not; build with `--features cover-art` for the cover-art keys above.
 
@@ -602,7 +602,7 @@ them.
 | `dj_agent_timeout_secs` | `ai-dj` | `90` | Clamped to 5–600 |
 | `dj_model` | `ai-dj` | unset | Model id for the API backends; the agent CLIs use `dj_agent_model` instead |
 | `dj_base_url` | `ai-dj` | Ollama's local endpoint | Base URL for `openai_compat` |
-| `dj_api_key` | `ai-dj` | unset | Plaintext; prefer `SPOTATUI_DJ_API_KEY` |
+| `dj_api_key` | `ai-dj` | unset | Plaintext; prefer `MUSICATUI_DJ_API_KEY` |
 | `dj_max_tokens` | `ai-dj` | `8192` | Completion token budget for `anthropic` and `openai_compat` (clamped to 256–131072, or the model's limit if lower; lower on small-context servers) |
 | `dj_batch_size` | `ai-dj` | `6` | Tracks queued per round, max 8 |
 | `dj_history_period` | `ai-dj` | `30d` | History window summarised for the model |
@@ -611,10 +611,10 @@ them.
 
 `mcp_enabled` is off by default because opening a socket that can control the
 player and read your listening history is a deliberate act. It binds loopback only
-and requires the token in `~/.config/spotatui/mcp.json` (mode `0600`).
+and requires the token in `~/.config/musicatui/mcp.json` (mode `0600`).
 
-`SPOTATUI_DJ_API_KEY` overrides `dj_api_key` at request time and never touches
-disk — the same arrangement as `SPOTATUI_SUBSONIC_PASSWORD`.
+`MUSICATUI_DJ_API_KEY` overrides `dj_api_key` at request time and never touches
+disk — the same arrangement as `MUSICATUI_SUBSONIC_PASSWORD`.
 
 You do not have to write the `dj_backend` / `dj_agent_command` / model keys by hand:
 the DJ asks which AI and which model on your first visit and writes the answer back
@@ -627,16 +627,16 @@ Setup, tools, and troubleshooting: [`docs/mcp-setup.md`](mcp-setup.md) and
 ## Logging
 
 Every run writes a log file to the OS temp directory:
-`$TMPDIR/spotatui_logs/spotatui_<timestamp>.log` (`%TEMP%\spotatui_logs\...` on Windows).
-spotatui prints the path when it starts and again when it exits, so you never
+`$TMPDIR/musicatui_logs/musicatui_<timestamp>.log` (`%TEMP%\musicatui_logs\...` on Windows).
+musicatui prints the path when it starts and again when it exits, so you never
 have to guess which file belongs to the run you just had.
 
 Two ways to make it more detailed:
 
 | | Effect |
 | :--- | :--- |
-| `--debug` | Raises spotatui's own modules to `debug` and logs every Spotify Web API request: method, path with query, status, and duration |
-| `SPOTATUI_LOG=<level>` | `error`, `warn`, `info` (default), `debug`, or `trace`. Unparsable values are ignored with a warning |
+| `--debug` | Raises musicatui's own modules to `debug` and logs every Spotify Web API request: method, path with query, status, and duration |
+| `MUSICATUI_LOG=<level>` | `error`, `warn`, `info` (default), `debug`, or `trace`. Unparsable values are ignored with a warning |
 
 Both may be given; the more verbose of the two wins. `trace` additionally logs
 API response bodies and turns on librespot's playback logging, which is loud
@@ -645,32 +645,32 @@ enough to be worth reaching for only when a maintainer asks.
 Third-party dependencies (reqwest, hyper, rustls, ...) stay at `info`
 regardless, so raising the level does not bury your own logs under TLS and HTTP
 chatter. The embedded librespot crates are the exception: they follow
-spotatui's own level, and the noisy playback one joins only at `trace`.
+musicatui's own level, and the noisy playback one joins only at `trace`.
 
-**What gets redacted.** spotatui never logs request headers, so your access
+**What gets redacted.** musicatui never logs request headers, so your access
 token is not in there. Values under keys such as `access_token`,
 `refresh_token`, `password`, and `secret` are replaced in any JSON body it does
 log, and your search terms are blanked out of the logged query string. Request
 bodies appear only once the level is `debug` — through either `--debug` or
-`SPOTATUI_LOG` — never in the warning a failed request writes on its own. That
+`MUSICATUI_LOG` — never in the warning a failed request writes on its own. That
 list is maintained by hand and cannot be complete: a `debug` log can still
 contain your display name, and a `trace` log can contain your country, because
 Spotify returns it from `GET /v1/me`. Skim the file before you attach it to a
 public issue.
 
-If spotatui panics it writes `spotatui_panic.log` to the state directory (by
-default `~/.local/state/spotatui/` on Linux,
-`%USERPROFILE%\.local\state\spotatui\` on Windows) with the panic message, a
+If musicatui panics it writes `musicatui_panic.log` to the state directory (by
+default `~/.local/state/musicatui/` on Linux,
+`%USERPROFILE%\.local\state\musicatui\` on Windows) with the panic message, a
 backtrace, and up to the last 200 log lines from the last 64 KiB, and prints
 that path. That single file is usually enough for a bug report.
 
-On Windows, starting the console executable `spotatui.exe` by double-clicking or
+On Windows, starting the console executable `musicatui.exe` by double-clicking or
 from a shortcut closes the window immediately when a panic occurs. To keep the
 console open to read the crash message and log path, set
-`SPOTATUI_PAUSE_ON_PANIC` to print `Press Enter to close...` and wait for input
-(any set value enables it). This only helps console `spotatui.exe` (not GUI
+`MUSICATUI_PAUSE_ON_PANIC` to print `Press Enter to close...` and wait for input
+(any set value enables it). This only helps console `musicatui.exe` (not GUI
 builds or the desktop app) and has no effect on Linux or macOS:
 
 ```powershell
-$env:SPOTATUI_PAUSE_ON_PANIC = '1'; spotatui
+$env:MUSICATUI_PAUSE_ON_PANIC = '1'; musicatui
 ```

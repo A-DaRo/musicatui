@@ -546,7 +546,7 @@ pub fn search_results_snapshot(app: &App) -> SearchResults {
 ///
 /// The driver's shared track-change detector runs **after** the script engine's
 /// tick, so on the tick a track changes the lyrics state still belongs to the
-/// previous track. Without this check, `spotatui.get_lyrics` called from a
+/// previous track. Without this check, `musicatui.get_lyrics` called from a
 /// `track_change` handler - the obvious place to call it - sees a terminal
 /// status, resolves synchronously, and hands the plugin the *previous* track's
 /// lyrics; the one-shot callback is then spent by the time the real ones land.

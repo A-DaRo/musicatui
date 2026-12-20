@@ -15,7 +15,7 @@ use crate::core::plugin_api::TrackInfo;
 /// text and HTTP status) when it gave one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LikeReason {
-  /// The shown track has no copy on a platform spotatui can like on.
+  /// The shown track has no copy on a platform musicatui can like on.
   NoPlatformCopy,
   /// The platform's sign-in is missing.
   NotSignedIn,

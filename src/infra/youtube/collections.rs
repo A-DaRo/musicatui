@@ -78,7 +78,7 @@ impl YouTubeSource {
       return Ok(url.to_string());
     }
     let client = reqwest::Client::builder()
-      .user_agent("spotatui")
+      .user_agent("musicatui")
       .timeout(LIST_TIMEOUT)
       .build()?;
     let page = client

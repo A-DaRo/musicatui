@@ -1,6 +1,6 @@
 # Friends
 
-The **Friends** screen shows other spotatui users you follow: who is online and what they listen to now. It is in the terminal app only, and it needs no Spotify session.
+The **Friends** screen shows other musicatui users you follow: who is online and what they listen to now. It is in the terminal app only, and it needs no Spotify session.
 
 Friends runs on the spotatui.com service, with an account separate from your Spotify login.
 

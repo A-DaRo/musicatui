@@ -1,4 +1,4 @@
-//! The sites that the external `yt-dlp` binary serves for spotatui: YouTube,
+//! The sites that the external `yt-dlp` binary serves for musicatui: YouTube,
 //! Bandcamp and SoundCloud.
 //!
 //! Everything that differs between the sites lives here: the page URL that
@@ -7,13 +7,13 @@
 //!
 //! - **Bandcamp** playback calls are always logged out. Its yt-dlp calls get
 //!   `--no-cookies --no-cache-dir` and never any argument from the environment.
-//!   The signed-in Bandcamp search cookie (`SPOTATUI_BANDCAMP_COOKIES`) is read
+//!   The signed-in Bandcamp search cookie (`MUSICATUI_BANDCAMP_COOKIES`) is read
 //!   only by the search client in `site_search`, never into these credentials.
-//! - **YouTube** gets `--cookies <file>` when `SPOTATUI_YTDLP_COOKIES_YOUTUBE`
-//!   is set, followed by the global `SPOTATUI_YTDLP_ARGS` options. Those
+//! - **YouTube** gets `--cookies <file>` when `MUSICATUI_YTDLP_COOKIES_YOUTUBE`
+//!   is set, followed by the global `MUSICATUI_YTDLP_ARGS` options. Those
 //!   options are for YouTube only.
 //! - **SoundCloud** gets `--username oauth --password <token>` when
-//!   `SPOTATUI_SOUNDCLOUD_OAUTH_TOKEN` is set, and nothing else.
+//!   `MUSICATUI_SOUNDCLOUD_OAUTH_TOKEN` is set, and nothing else.
 //!
 //! Every request the app makes to YouTube and SoundCloud is signed in; Bandcamp is
 //! signed out only for the audio it streams or downloads. A call whose sign-in is
@@ -44,14 +44,14 @@ use anyhow::{anyhow, bail, Result};
 use super::{is_valid_video_id, FORMAT_SELECTOR};
 
 /// The env var holding a Netscape cookies file for YouTube calls.
-pub const YOUTUBE_COOKIES_ENV: &str = "SPOTATUI_YTDLP_COOKIES_YOUTUBE";
+pub const YOUTUBE_COOKIES_ENV: &str = "MUSICATUI_YTDLP_COOKIES_YOUTUBE";
 
 /// The env var holding a SoundCloud OAuth token for SoundCloud calls.
-pub const SOUNDCLOUD_TOKEN_ENV: &str = "SPOTATUI_SOUNDCLOUD_OAUTH_TOKEN";
+pub const SOUNDCLOUD_TOKEN_ENV: &str = "MUSICATUI_SOUNDCLOUD_OAUTH_TOKEN";
 
 /// The env var naming a Netscape cookies file with the Bandcamp login. Only the
 /// Bandcamp search reads it (see `site_search`); playback never does.
-pub const BANDCAMP_COOKIES_ENV: &str = "SPOTATUI_BANDCAMP_COOKIES";
+pub const BANDCAMP_COOKIES_ENV: &str = "MUSICATUI_BANDCAMP_COOKIES";
 
 /// Replaces every secret in an error or log line.
 pub const REDACTED: &str = "<redacted>";
@@ -113,7 +113,7 @@ impl Site {
   }
 
   /// The extra yt-dlp arguments for a call to this site, placed right after
-  /// `--ignore-config`. `global` is the parsed `SPOTATUI_YTDLP_ARGS`; it is
+  /// `--ignore-config`. `global` is the parsed `MUSICATUI_YTDLP_ARGS`; it is
   /// used for YouTube only.
   pub fn extra_args(self, global: &[String], creds: &SiteCredentials) -> Result<Vec<String>> {
     match self {

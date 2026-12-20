@@ -1,7 +1,7 @@
 {
-  "name": "spotatui",
+  "name": "musicatui",
   "version": "0.2.0",
-  "description": "Turn any MCP-capable coding agent into a DJ for spotatui, the terminal and desktop music player.",
+  "description": "Turn any MCP-capable coding agent into a DJ for musicatui, the terminal and desktop music player.",
   "homepage": "https://github.com/LargeModGames/spotatui",
   "repository": "https://github.com/LargeModGames/spotatui",
   "license": "MIT",

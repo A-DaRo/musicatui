@@ -1,6 +1,6 @@
-//! `spotatui mcp status`: a safe, machine-checkable probe of the MCP setup.
+//! `musicatui mcp status`: a safe, machine-checkable probe of the MCP setup.
 //!
-//! This exists because of a trap. `spotatui mcp` **is the server** — it reads
+//! This exists because of a trap. `musicatui mcp` **is the server** — it reads
 //! JSON-RPC from stdin and blocks forever. An AI agent told to "test the MCP
 //! server" will run it, hang, and eventually be killed, having learned nothing.
 //! `status` gives the agent something it can actually run: it checks each step of
@@ -54,7 +54,7 @@ pub async fn run(as_json: bool) -> (String, i32) {
   checks.push(Check::pass(
     "binary",
     format!(
-      "spotatui {} with the mcp-server feature",
+      "musicatui {} with the mcp-server feature",
       proto::SERVER_VERSION
     ),
   ));
@@ -76,15 +76,15 @@ pub async fn run(as_json: bool) -> (String, i32) {
     Err(e) => checks.push(Check::fail(
       "control-file",
       format!(
-        "{e}. Start spotatui and set `behavior.mcp_enabled: true` in {}, then restart it.",
+        "{e}. Start musicatui and set `behavior.mcp_enabled: true` in {}, then restart it.",
         // The resolved path, not a hard-coded `~/.config`: with an absolute
         // XDG_CONFIG_HOME the agent would otherwise be sent to edit a file
-        // spotatui never reads, and this check would keep failing.
+        // musicatui never reads, and this check would keep failing.
         control::handshake_path()
           .ok()
           .and_then(|path| path.parent().map(|dir| dir.join("config.yml")))
           .map(|path| path.display().to_string())
-          .unwrap_or_else(|| "the spotatui config directory".into())
+          .unwrap_or_else(|| "the musicatui config directory".into())
       ),
     )),
   }
@@ -99,7 +99,7 @@ pub async fn run(as_json: bool) -> (String, i32) {
       )),
       Err(e) => checks.push(Check::fail(
         "connection",
-        format!("{e}. The control file may be stale — restart spotatui."),
+        format!("{e}. The control file may be stale — restart musicatui."),
       )),
     }
   }
@@ -123,7 +123,7 @@ fn render_json(checks: &[Check], ready: bool) -> String {
       "ok": check.ok,
       "detail": check.detail,
     })).collect::<Vec<_>>(),
-    "register_command": "claude mcp add spotatui -- spotatui mcp",
+    "register_command": "claude mcp add musicatui -- musicatui mcp",
   });
   serde_json::to_string_pretty(&payload).unwrap_or_default()
 }
@@ -143,7 +143,7 @@ fn render_text(checks: &[Check], ready: bool) -> String {
   lines.push(String::new());
   if ready {
     lines.push("MCP is ready. Register it with your client, e.g.:".into());
-    lines.push("  claude mcp add spotatui -- spotatui mcp".into());
+    lines.push("  claude mcp add musicatui -- musicatui mcp".into());
   } else {
     lines.push("MCP is not ready yet — see the failing check(s) above.".into());
     lines.push("Full instructions: docs/mcp-setup.md".into());
@@ -171,7 +171,7 @@ async fn probe(handshake: &Handshake) -> Result<String, String> {
     "params": { "_meta": {
       proto::META_PROTOCOL_VERSION: proto::PROTOCOL_MODERN,
       proto::META_CLIENT_CAPABILITIES: {},
-      proto::META_CLIENT_INFO: { "name": "spotatui-mcp-status", "version": proto::SERVER_VERSION },
+      proto::META_CLIENT_INFO: { "name": "musicatui-mcp-status", "version": proto::SERVER_VERSION },
     }}
   });
   write_half
@@ -215,13 +215,13 @@ mod tests {
   fn text_report_ends_with_the_register_hint_when_ready() {
     let checks = vec![Check::pass(
       "binary",
-      "spotatui with the mcp-server feature",
+      "musicatui with the mcp-server feature",
     )];
     let report = render_text(&checks, true);
     assert!(report.starts_with("ok   binary"), "{report}");
     assert!(
       report.ends_with(
-        "\n\nMCP is ready. Register it with your client, e.g.:\n  claude mcp add spotatui -- spotatui mcp"
+        "\n\nMCP is ready. Register it with your client, e.g.:\n  claude mcp add musicatui -- musicatui mcp"
       ),
       "{report}"
     );

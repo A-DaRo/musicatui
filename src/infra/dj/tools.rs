@@ -2,7 +2,7 @@
 //!
 //! The MCP server (`mcp-server`) publishes these verbatim as MCP tools; the
 //! in-TUI DJ (`ai-dj`) calls the same handlers directly. Keeping the list here
-//! means an agent driving spotatui over MCP and the built-in DJ can never drift
+//! means an agent driving musicatui over MCP and the built-in DJ can never drift
 //! apart in what they are able to do.
 //!
 //! Schemas are JSON Schema 2020-12, which is the MCP default dialect (a tool
@@ -164,7 +164,7 @@ pub const TOOLS: &[ToolSpec] = &[
   ToolSpec {
     name: "play_cross_playlist",
     title: "Play cross playlist",
-    description: "Start one of the user's cross-source playlists in the player, from its first entry, replacing what is queued. Each entry plays from its first copy that can be streamed, on Bandcamp, YouTube or SoundCloud. Use this when the user asks for a playlist they keep in spotatui; use queue_tracks to add a few tracks instead. An unknown name is an error that lists the playlists that exist. Otherwise the reply only means the start was requested, so call get_now_playing to confirm.",
+    description: "Start one of the user's cross-source playlists in the player, from its first entry, replacing what is queued. Each entry plays from its first copy that can be streamed, on Bandcamp, YouTube or SoundCloud. Use this when the user asks for a playlist they keep in musicatui; use queue_tracks to add a few tracks instead. An unknown name is an error that lists the playlists that exist. Otherwise the reply only means the start was requested, so call get_now_playing to confirm.",
     read_only: false,
     needs_network: false,
     dj: false,
@@ -650,7 +650,7 @@ async fn play_cross_playlist_outcome(
   shuffle: bool,
 ) -> ToolOutcome {
   if !cfg!(feature = "youtube") {
-    return ToolOutcome::error("cross playlists need a spotatui build with the YouTube source");
+    return ToolOutcome::error("cross playlists need a musicatui build with the YouTube source");
   }
   let loaded = tokio::task::spawn_blocking(|| {
     crate::core::cross_playlists::store::default_path()

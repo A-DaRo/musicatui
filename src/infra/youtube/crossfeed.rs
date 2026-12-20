@@ -1,5 +1,5 @@
 //! History cross-feed: a qualified listen is recorded as a play on every platform that carries
-//! the recording: on the platform it was played from (spotatui streams through yt-dlp, so the
+//! the recording: on the platform it was played from (musicatui streams through yt-dlp, so the
 //! site never sees the play itself), and on the other one. A copy linked in the cross playlists
 //! is marked as it is; without one, the other platform gets a confident search match. A
 //! Bandcamp listen, which has no history to write, marks its YouTube and SoundCloud copies.
@@ -216,7 +216,7 @@ impl Crossfeed {
       shared: session_shared(),
       http: reqwest::Client::builder()
         .timeout(PLAY_HISTORY_TIMEOUT)
-        .user_agent("spotatui")
+        .user_agent("musicatui")
         .build()
         .unwrap_or_default(),
       api_base: SOUNDCLOUD_API_BASE.to_string(),

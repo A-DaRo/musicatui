@@ -131,7 +131,7 @@ fn build_activity(playback: &DiscordPlayback) -> activity::Activity<'_> {
     }
     None => REPO_URL.to_string(),
   };
-  buttons.push(activity::Button::new("spotatui on GitHub", REPO_URL));
+  buttons.push(activity::Button::new("musicatui on GitHub", REPO_URL));
 
   let mut activity = activity::Activity::new()
     .buttons(buttons)
@@ -196,7 +196,7 @@ mod tests {
       buttons_with_links("youtube:5NV6Rdv1a3I", url),
       serde_json::json!([
         {"label": "Open on YouTube", "url": url},
-        {"label": "spotatui on GitHub", "url": REPO_URL}
+        {"label": "musicatui on GitHub", "url": REPO_URL}
       ])
     );
   }
@@ -212,7 +212,7 @@ mod tests {
     ] {
       assert_eq!(
         buttons_with_links(uri, REPO_URL),
-        serde_json::json!([{"label": "spotatui on GitHub", "url": REPO_URL}])
+        serde_json::json!([{"label": "musicatui on GitHub", "url": REPO_URL}])
       );
     }
   }

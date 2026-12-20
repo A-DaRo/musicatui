@@ -12,7 +12,7 @@ pub const EN: RuntimeStatusStrings = RuntimeStatusStrings {
   mcp_listening: "MCP server listening on 127.0.0.1:{port}",
   mcp_start_failed: "MCP server failed to start: {error}",
   feature_missing:
-    "This spotatui was built without the `{feature}` feature, so nothing can play that.",
+    "This musicatui was built without the `{feature}` feature, so nothing can play that.",
 };
 
 // Keep ..EN so new English fields compile before their translations are added.
@@ -21,7 +21,7 @@ pub const ZH_HANS: RuntimeStatusStrings = RuntimeStatusStrings {
   local_file_missing: "找不到本地文件：{path}",
   mcp_listening: "MCP 服务器正在监听 127.0.0.1:{port}",
   mcp_start_failed: "MCP 服务器启动失败：{error}",
-  feature_missing: "此 spotatui 未编译 `{feature}` 功能，无法播放此内容。",
+  feature_missing: "此 musicatui 未编译 `{feature}` 功能，无法播放此内容。",
   ..EN
 };
 
@@ -31,7 +31,7 @@ pub const ZH_HANT: RuntimeStatusStrings = RuntimeStatusStrings {
   local_file_missing: "找不到本機檔案：{path}",
   mcp_listening: "MCP 伺服器正在監聽 127.0.0.1:{port}",
   mcp_start_failed: "MCP 伺服器啟動失敗：{error}",
-  feature_missing: "此 spotatui 未編譯 `{feature}` 功能，無法播放此內容。",
+  feature_missing: "此 musicatui 未編譯 `{feature}` 功能，無法播放此內容。",
   ..EN
 };
 

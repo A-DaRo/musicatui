@@ -639,12 +639,12 @@ mod error_screen_tests {
   #[test]
   fn error_screen_names_the_log_file_and_the_debug_flag() {
     let mut app = App::default();
-    app.log_path = "/tmp/spotatui_logs/spotatuilog42".to_string();
+    app.log_path = "/tmp/musicatui_logs/musicatuilog42".to_string();
 
     let rendered = rendered_error_screen(&app);
 
     assert!(
-      rendered.contains("/tmp/spotatui_logs/spotatuilog42"),
+      rendered.contains("/tmp/musicatui_logs/musicatuilog42"),
       "the error screen must name the log file a reporter has to attach:\n{rendered}"
     );
     assert!(
@@ -674,7 +674,7 @@ mod error_screen_tests {
   /// A log path under a CJK user directory is twice as wide as it is long.
   #[test]
   fn error_screen_shows_a_double_width_log_path_in_full() {
-    let path = format!("{}/spotatui.log", "中".repeat(65));
+    let path = format!("{}/musicatui.log", "中".repeat(65));
     let mut app = App::default();
     app.log_path = path.clone();
 
@@ -696,7 +696,7 @@ mod error_screen_tests {
   /// person filing the report.
   #[test]
   fn error_screen_shows_a_long_log_path_in_full() {
-    let path = "/tmp/spotatui_logs/a_very_long_directory_name/spotatuilog_2026_09_24_181205.log";
+    let path = "/tmp/musicatui_logs/a_very_long_directory_name/musicatuilog_2026_09_24_181205.log";
     let mut app = App::default();
     app.log_path = path.to_string();
     app.handle_error(anyhow::anyhow!(
@@ -718,7 +718,7 @@ mod error_screen_tests {
   #[test]
   fn error_screen_still_names_the_log_file_on_a_small_terminal() {
     let mut app = App::default();
-    app.log_path = "/tmp/spotatui_logs/spotatuilog42".to_string();
+    app.log_path = "/tmp/musicatui_logs/musicatuilog42".to_string();
     app.handle_error(anyhow::anyhow!(
       "{}",
       "Player command failed: No active device found. ".repeat(40)
@@ -727,7 +727,7 @@ mod error_screen_tests {
     let rendered = rendered_error_screen_at(&app, 80, 24);
 
     assert!(
-      rendered.contains("/tmp/spotatui_logs/spotatuilog42"),
+      rendered.contains("/tmp/musicatui_logs/musicatuilog42"),
       "a long error must not push the log path off an 80x24 screen:\n{rendered}"
     );
     assert!(

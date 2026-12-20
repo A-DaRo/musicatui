@@ -1,13 +1,13 @@
 # Lua scripting
 
-spotatui can run user-written Lua plugins. Plugins react to playback events and can drive
+musicatui can run user-written Lua plugins. Plugins react to playback events and can drive
 playback through a small, curated API. Scripting is compiled in behind the `scripting`
 feature, which is enabled in the default build.
 
 ## File locations
 
-Plugins are loaded from your app config directory (`$XDG_CONFIG_HOME/spotatui`
-when `XDG_CONFIG_HOME` is set to an absolute path, or `~/.config/spotatui`
+Plugins are loaded from your app config directory (`$XDG_CONFIG_HOME/musicatui`
+when `XDG_CONFIG_HOME` is set to an absolute path, or `~/.config/musicatui`
 when it is unset or not absolute) at startup, in this order:
 
 1. `init.lua`, if present.
@@ -22,17 +22,17 @@ files and load them with `require("module")` (resolving to `plugins/<name>/modul
 `require("util")`, the first-loaded plugin's `util.lua` is cached under that name and silently
 handed to the later plugin as well. Give helper modules distinctive (e.g. plugin-prefixed) names.
 
-Directory plugins are how the `spotatui plugin` installer (below) lays out git-cloned plugins.
+Directory plugins are how the `musicatui plugin` installer (below) lays out git-cloned plugins.
 
 Missing files or a missing `plugins/` directory are fine. If a file fails to load, the error
 is logged and shown as a status message, and the remaining plugins still load.
 
 ## Trust and safety
 
-Plugins are not sandboxed. A plugin runs with the same privileges as spotatui itself: it has the
+Plugins are not sandboxed. A plugin runs with the same privileges as musicatui itself: it has the
 full Lua standard library (including filesystem access via `io`/`os`) and can make arbitrary
-network requests through `spotatui.http_get`/`http_post`. `spotatui plugin add` clones a git
-repository and runs whatever its `main.lua` contains the next time you start spotatui.
+network requests through `musicatui.http_get`/`http_post`. `musicatui plugin add` clones a git
+repository and runs whatever its `main.lua` contains the next time you start musicatui.
 
 Treat installing a plugin like running any other program from the internet: only install plugins
 whose source you have read or whose author you trust, and prefer repositories you control. There is
@@ -40,26 +40,26 @@ no permission prompt and no isolation between a plugin and your account.
 
 ## Installing and managing plugins
 
-A plugin published as a git repository can be installed with the `spotatui plugin` command. This
+A plugin published as a git repository can be installed with the `musicatui plugin` command. This
 requires `git` on your PATH and does not need Spotify authentication.
 
 ```bash
-spotatui plugin add owner/repo      # GitHub shorthand
-spotatui plugin add https://gitlab.com/owner/repo.git
-spotatui plugin add owner/repo --force   # reinstall over an existing copy
+musicatui plugin add owner/repo      # GitHub shorthand
+musicatui plugin add https://gitlab.com/owner/repo.git
+musicatui plugin add owner/repo --force   # reinstall over an existing copy
 
-spotatui plugin list                # show installed plugins
-spotatui plugin update              # update every plugin to its latest commit
-spotatui plugin update <name>       # update just one
-spotatui plugin remove <name>       # uninstall
+musicatui plugin list                # show installed plugins
+musicatui plugin update              # update every plugin to its latest commit
+musicatui plugin update <name>       # update just one
+musicatui plugin remove <name>       # uninstall
 
-spotatui plugin new <name>          # scaffold a new plugin to start from
+musicatui plugin new <name>          # scaffold a new plugin to start from
 ```
 
-`add` clones the repository into `plugins/<name>/` under the spotatui app config
+`add` clones the repository into `plugins/<name>/` under the musicatui app config
 directory (a shallow clone) and records it in `plugins.lock` in that same
 directory. `update` fast-forwards each clone to the remote's latest commit.
-Restart spotatui after installing or updating for changes to take effect, and
+Restart musicatui after installing or updating for changes to take effect, and
 bind any commands the plugin registers under `plugin_commands` in `config.yml`.
 
 Single-file plugins you drop into `plugins/` by hand are not tracked in the lockfile; `plugin list`
@@ -67,14 +67,14 @@ shows them under "untracked".
 
 ## Publishing a plugin
 
-The quickest start is `spotatui plugin new <name>`, which scaffolds a working directory plugin in
+The quickest start is `musicatui plugin new <name>`, which scaffolds a working directory plugin in
 your config directory:
 
 ```bash
-spotatui plugin new my-plugin
+musicatui plugin new my-plugin
 ```
 
-This writes `plugins/my-plugin/main.lua` under the spotatui app config directory
+This writes `plugins/my-plugin/main.lua` under the musicatui app config directory
 (with a `require_api` guard, a sample command, and a suggested key binding) plus
 a `README.md`. Edit it, then `git init` and push to share it.
 
@@ -91,34 +91,34 @@ The repository name becomes the local plugin name (its last path segment, minus 
 *suggested* key binding in your README rather than writing to the user's `config.yml`; command
 names are decoupled from keys by design.
 
-To help others find it, add the GitHub topic `spotatui-plugin` to your repository, and open a pull
+To help others find it, add the GitHub topic `musicatui-plugin` to your repository, and open a pull
 request adding it to [`PLUGINS.md`](../PLUGINS.md).
 
-## The `spotatui` API
+## The `musicatui` API
 
-A global table named `spotatui` is available in every plugin.
+A global table named `musicatui` is available in every plugin.
 
 ### Constants
 
-- `spotatui.api_version` - integer API version (currently `6`).
+- `musicatui.api_version` - integer API version (currently `6`).
 
 ### Declaring API compatibility
 
 The scripting API is versioned and grows over time. If your plugin uses a feature added in a
-particular version, declare it on the first line so users on an older spotatui get a clear
+particular version, declare it on the first line so users on an older musicatui get a clear
 message instead of a cryptic `attempt to call nil` error:
 
 ```lua
-spotatui.require_api(6)
+musicatui.require_api(6)
 ```
 
-`spotatui.require_api(n)` raises a load error (`requires spotatui scripting API v{n} ...`) when
+`musicatui.require_api(n)` raises a load error (`requires musicatui scripting API v{n} ...`) when
 the running build's `api_version` is lower than `n`, which stops that plugin from loading while
 leaving the others untouched. Calling it with a version your build supports is a no-op.
 
 ### Events
 
-Register a callback with `spotatui.on(event, fn)`. Passing an unknown event name raises an
+Register a callback with `musicatui.on(event, fn)`. Passing an unknown event name raises an
 error. Valid events:
 
 | Event | Argument | Fires when |
@@ -133,7 +133,7 @@ error. Valid events:
 | `shuffle_change` | playback table or nil | Shuffle flips while playback exists on both sides of the tick. |
 | `repeat_change` | playback table or nil | The repeat mode changes while playback exists on both sides of the tick. |
 | `device_change` | none | The device list changes (by id, name, or which device is active). |
-| `search_results` | none | New search results arrive (from the Search screen or `spotatui.search`). |
+| `search_results` | none | New search results arrive (from the Search screen or `musicatui.search`). |
 | `route_change` | `{ name = "..." }` | The visible screen changes. Names are listed under Navigation below; plugin screens are `"plugin:<name>"`. |
 
 You can register multiple callbacks for the same event.
@@ -142,14 +142,14 @@ You can register multiple callbacks for the same event.
 
 These return a snapshot of the cached state. Snapshots are refreshed before callbacks run.
 
-- `spotatui.playback()` - playback table, or `nil` when there is no playback.
-- `spotatui.current_track()` - track table, or `nil`.
-- `spotatui.devices()` - array of device tables.
-- `spotatui.playlists()` - array of playlist tables (cached; empty until the app has fetched playlists).
-- `spotatui.queue()` - `{ currently_playing = item or nil, items = { ... } }` (cached).
-- `spotatui.search_results()` - `{ tracks, albums, artists, playlists, shows }` (cached).
-- `spotatui.current_route()` - the current screen name as a string.
-- `spotatui.config()` - theme + behavior settings (see "Reading configuration" below).
+- `musicatui.playback()` - playback table, or `nil` when there is no playback.
+- `musicatui.current_track()` - track table, or `nil`.
+- `musicatui.devices()` - array of device tables.
+- `musicatui.playlists()` - array of playlist tables (cached; empty until the app has fetched playlists).
+- `musicatui.queue()` - `{ currently_playing = item or nil, items = { ... } }` (cached).
+- `musicatui.search_results()` - `{ tracks, albums, artists, playlists, shows }` (cached).
+- `musicatui.current_route()` - the current screen name as a string.
+- `musicatui.config()` - theme + behavior settings (see "Reading configuration" below).
 
 The playback table has these fields:
 
@@ -199,30 +199,30 @@ These request fresh data from Spotify and deliver it to a callback, following th
 later UI tick once the data has arrived. If nothing arrives within 15 seconds the callback
 receives `(nil, "request timed out")`. Callbacks are one-shot.
 
-- `spotatui.get_playlists(cb)` - `cb(array of playlist tables, err)`.
-- `spotatui.get_queue(cb)` - `cb({ currently_playing, items }, err)`. Each queue item is
+- `musicatui.get_playlists(cb)` - `cb(array of playlist tables, err)`.
+- `musicatui.get_queue(cb)` - `cb({ currently_playing, items }, err)`. Each queue item is
   `{ kind = "track" | "episode", track = {...} or nil, episode = {...} or nil }`. An
   unavailable queue (no active device) delivers an empty snapshot.
-- `spotatui.get_search_results(query, cb)` - runs a search (without leaving the current
+- `musicatui.get_search_results(query, cb)` - runs a search (without leaving the current
   screen) and delivers `{ tracks, albums, artists, playlists, shows }`.
-- `spotatui.get_saved_tracks(cb)` - liked songs fetched so far.
-- `spotatui.get_saved_albums(cb)` - `{ album = {...}, added_at }` entries.
-- `spotatui.get_saved_shows(cb)` - saved podcasts.
-- `spotatui.get_recently_played(cb)` - recently played tracks.
-- `spotatui.get_devices(cb)` - refreshes the device list without opening the device picker.
-- `spotatui.get_lyrics(cb)` - `cb({ status, lines }, err)` for the current track, where
+- `musicatui.get_saved_tracks(cb)` - liked songs fetched so far.
+- `musicatui.get_saved_albums(cb)` - `{ album = {...}, added_at }` entries.
+- `musicatui.get_saved_shows(cb)` - saved podcasts.
+- `musicatui.get_recently_played(cb)` - recently played tracks.
+- `musicatui.get_devices(cb)` - refreshes the device list without opening the device picker.
+- `musicatui.get_lyrics(cb)` - `cb({ status, lines }, err)` for the current track, where
   `status` is `"not_started" | "loading" | "found" | "not_found"` and each line is
   `{ time_ms, text }`. Delivered immediately when the current track's lyrics are already
   resolved; otherwise waits for the in-flight fetch. Calling it from a `track_change` handler
   is safe: it waits for the new track's lyrics rather than returning the previous track's.
 
 ```lua
-spotatui.get_playlists(function(playlists, err)
+musicatui.get_playlists(function(playlists, err)
   if err then
-    spotatui.notify("playlists: " .. err, 4)
+    musicatui.notify("playlists: " .. err, 4)
     return
   end
-  spotatui.notify("you have " .. #playlists .. " playlists", 4)
+  musicatui.notify("you have " .. #playlists .. " playlists", 4)
 end)
 ```
 
@@ -232,39 +232,39 @@ Actions are queued and applied by the app on the next opportunity; they do not r
 result. Every action follows the exact same code path as the equivalent keybinding, including
 native streaming fast paths (librespot) when the native player is active.
 
-- `spotatui.play()` - resume playback. No-op if already playing.
-- `spotatui.pause()` - pause playback. No-op if already paused.
-- `spotatui.next()` - skip to the next track.
-- `spotatui.previous()` - go to the previous track, or restart the current track when more
+- `musicatui.play()` - resume playback. No-op if already playing.
+- `musicatui.pause()` - pause playback. No-op if already paused.
+- `musicatui.next()` - skip to the next track.
+- `musicatui.previous()` - go to the previous track, or restart the current track when more
   than 3 seconds in (matching the previous-track key behaviour).
-- `spotatui.seek(ms)` - seek to a position in milliseconds.
-- `spotatui.set_volume(pct)` - set volume; clamped to 0-100.
-- `spotatui.shuffle(on)` - set shuffle to the desired state. No-op if already in that state.
-- `spotatui.search(query)` - run a search and open the Search screen.
-- `spotatui.notify(msg, ttl_secs?)` - show a status message (default ttl 4 seconds).
+- `musicatui.seek(ms)` - seek to a position in milliseconds.
+- `musicatui.set_volume(pct)` - set volume; clamped to 0-100.
+- `musicatui.shuffle(on)` - set shuffle to the desired state. No-op if already in that state.
+- `musicatui.search(query)` - run a search and open the Search screen.
+- `musicatui.notify(msg, ttl_secs?)` - show a status message (default ttl 4 seconds).
   The duration is scaled by `behavior.status_message_ttl_percent` and rounded to the
   nearest second. The result is clamped between one second and the in-app Spotify
   login timeout (currently 300 seconds).
-- `spotatui.set_repeat(mode)` - set repeat to `"off"`, `"track"` or `"context"` (named
+- `musicatui.set_repeat(mode)` - set repeat to `"off"`, `"track"` or `"context"` (named
   `set_repeat` because `repeat` is a Lua reserved word).
-- `spotatui.cycle_repeat()` - cycle repeat exactly like the repeat keybinding (keeps the
+- `musicatui.cycle_repeat()` - cycle repeat exactly like the repeat keybinding (keeps the
   native-streaming fast path).
-- `spotatui.transfer_playback(device_id)` - transfer playback to a device (does not overwrite
+- `musicatui.transfer_playback(device_id)` - transfer playback to a device (does not overwrite
   your saved device preference).
-- `spotatui.play_uri(uri)` - play a `spotify:track:`/`spotify:episode:` uri directly, or start
+- `musicatui.play_uri(uri)` - play a `spotify:track:`/`spotify:episode:` uri directly, or start
   a `spotify:album:`/`playlist:`/`artist:`/`show:` uri as a context. Anything else raises.
-- `spotatui.play_context(uri, offset?)` - play a container uri, optionally from a 0-based
+- `musicatui.play_context(uri, offset?)` - play a container uri, optionally from a 0-based
   track offset.
-- `spotatui.add_to_queue(uri)` - add a track/episode to the queue.
-- `spotatui.create_playlist(name, uris?)` - create a playlist, optionally seeded with track uris.
-- `spotatui.playlist_add_track(playlist, track)` - add a track to a playlist (ids or uris).
-- `spotatui.playlist_remove_track(playlist, track, position)` - remove the track occurrence at
+- `musicatui.add_to_queue(uri)` - add a track/episode to the queue.
+- `musicatui.create_playlist(name, uris?)` - create a playlist, optionally seeded with track uris.
+- `musicatui.playlist_add_track(playlist, track)` - add a track to a playlist (ids or uris).
+- `musicatui.playlist_remove_track(playlist, track, position)` - remove the track occurrence at
   the given 0-based position (required).
-- `spotatui.follow_playlist(playlist)` / `spotatui.unfollow_playlist(playlist)`.
-- `spotatui.toggle_save_track(uri)` - like/unlike a track.
-- `spotatui.save_album(id)` / `spotatui.unsave_album(id)`.
-- `spotatui.save_show(id)` / `spotatui.unsave_show(id)`.
-- `spotatui.follow_artist(id)` / `spotatui.unfollow_artist(id)`.
+- `musicatui.follow_playlist(playlist)` / `musicatui.unfollow_playlist(playlist)`.
+- `musicatui.toggle_save_track(uri)` - like/unlike a track.
+- `musicatui.save_album(id)` / `musicatui.unsave_album(id)`.
+- `musicatui.save_show(id)` / `musicatui.unsave_show(id)`.
+- `musicatui.follow_artist(id)` / `musicatui.unfollow_artist(id)`.
 
 Arguments are lightly validated (non-empty, well-formed uri kinds, in-range numbers); invalid
 arguments raise a Lua error at call time. The network call itself still happens later, so a
@@ -272,10 +272,10 @@ valid-looking id that Spotify rejects surfaces as a normal API error message, no
 
 ### Timers
 
-- `spotatui.set_timeout(ms, fn) -> handle` - run `fn` once after roughly `ms` milliseconds.
-- `spotatui.set_interval(ms, fn) -> handle` - run `fn` repeatedly every roughly `ms`
+- `musicatui.set_timeout(ms, fn) -> handle` - run `fn` once after roughly `ms` milliseconds.
+- `musicatui.set_interval(ms, fn) -> handle` - run `fn` repeatedly every roughly `ms`
   milliseconds (`ms` must be at least 1).
-- `spotatui.cancel_timer(handle)` - cancel a pending timeout or interval. Unknown or expired
+- `musicatui.cancel_timer(handle)` - cancel a pending timeout or interval. Unknown or expired
   handles are a no-op.
 
 Timers fire from the app's tick loop, so their real resolution is the UI tick rate
@@ -285,12 +285,12 @@ tick. If the app stalls past several interval periods, the interval fires once a
 
 ### Navigation
 
-- `spotatui.navigate(target)` - open a screen, doing exactly what the matching keybinding does
+- `musicatui.navigate(target)` - open a screen, doing exactly what the matching keybinding does
   (including any data fetch it performs). Valid targets: `home`, `queue`, `settings`,
   `devices`, `help`, `lyrics`, `recently_played`, `party`, `analysis`, `miniplayer`. Unknown
   targets raise.
-- `spotatui.back()` - pop the navigation stack, like the back key.
-- `spotatui.current_route()` - the current screen name. Screen names also show up in the
+- `musicatui.back()` - pop the navigation stack, like the back key.
+- `musicatui.current_route()` - the current screen name. Screen names also show up in the
   `route_change` event: `home`, `search`, `track_table`, `album_tracks`, `album_list`,
   `artist`, `artists`, `recently_played`, `devices`, `queue`, `settings`, `help`, `lyrics`,
   `cover_art`, `miniplayer`, `analysis`, `discover`, `podcasts`, `podcast_episodes`,
@@ -302,28 +302,28 @@ tick. If the app stalls past several interval periods, the interval fires once a
 ### Persistent storage
 
 Each plugin gets a private key-value store persisted as plain JSON at
-`plugin-data/<plugin>.json` under the spotatui app config directory. Values must
+`plugin-data/<plugin>.json` under the musicatui app config directory. Values must
 be JSON-serializable (tables, strings, numbers, booleans); functions and userdata
 raise.
 
-- `spotatui.storage_get(key)` - the stored value, or `nil`.
-- `spotatui.storage_set(key, value)` - store a value. `nil` removes the key.
-- `spotatui.storage_remove(key)` - remove a key.
-- `spotatui.storage_keys()` - array of stored key names.
+- `musicatui.storage_get(key)` - the stored value, or `nil`.
+- `musicatui.storage_set(key, value)` - store a value. `nil` removes the key.
+- `musicatui.storage_remove(key)` - remove a key.
+- `musicatui.storage_keys()` - array of stored key names.
 
 Writes are flushed to disk in the background (roughly every 3 seconds) and always on quit.
 The files are plain JSON on disk -- other programs (and other plugins, via `io`) can read
-them, so do not store secrets. If two spotatui instances run at once, the last writer wins.
+them, so do not store secrets. If two musicatui instances run at once, the last writer wins.
 A missing or corrupt file starts the plugin with an empty store (corruption is logged).
 
 ```lua
-local plays = (spotatui.storage_get("play_count") or 0) + 1
-spotatui.storage_set("play_count", plays)
+local plays = (musicatui.storage_get("play_count") or 0) + 1
+musicatui.storage_set("play_count", plays)
 ```
 
 ### Reading configuration
 
-`spotatui.config()` returns the live user configuration:
+`musicatui.config()` returns the live user configuration:
 
 ```
 {
@@ -342,7 +342,7 @@ spotatui.storage_set("play_count", plays)
 ```
 
 Theme values use the same string forms as `config.yml` (named color or `"r, g, b"`), so they
-can round-trip through `spotatui.set_theme`. Secrets and service credentials (sync token,
+can round-trip through `musicatui.set_theme`. Secrets and service credentials (sync token,
 relay URL, Subsonic credentials, the Qobuz token, Discord client id) are never exposed, and
 source-specific settings (Subsonic, YouTube, Qobuz) are not part of the snapshot. The snapshot is
 populated once the app is running; reading it at load time (before the `start` event) returns
@@ -350,34 +350,34 @@ empty defaults.
 
 ### Logging
 
-- `spotatui.log(msg)` - write an info-level line to the app log.
+- `musicatui.log(msg)` - write an info-level line to the app log.
 
 ### JSON utilities
 
-- `spotatui.json_decode(json)` - parse a JSON string into Lua tables, strings, numbers,
+- `musicatui.json_decode(json)` - parse a JSON string into Lua tables, strings, numbers,
   booleans, and nil-compatible values. Invalid JSON raises a Lua error.
-- `spotatui.json_encode(value)` - serialize a Lua value to a compact JSON string. Values that
+- `musicatui.json_encode(value)` - serialize a Lua value to a compact JSON string. Values that
   cannot be represented as JSON, such as functions or userdata, raise a Lua error.
 
 JSON `null` decodes to a light userdata sentinel, not Lua `nil`, and the sentinel is truthy in
 Lua. To detect it, compare against a known null value:
 
 ```lua
-local NULL = spotatui.json_decode("null")
-local decoded = spotatui.json_decode('{"artist":null}')
+local NULL = musicatui.json_decode("null")
+local decoded = musicatui.json_decode('{"artist":null}')
 if decoded.artist == NULL then
   -- field was present but null
 end
 ```
 
 ```lua
-local body = spotatui.json_encode({
+local body = musicatui.json_encode({
   track = "spotify:track:...",
   rating = 5,
 })
 
-local decoded = spotatui.json_decode('{"ok":true,"items":[1,2]}')
-spotatui.log("first item: " .. decoded.items[1])
+local decoded = musicatui.json_decode('{"ok":true,"items":[1,2]}')
+musicatui.log("first item: " .. decoded.items[1])
 ```
 
 ### HTTP requests
@@ -385,8 +385,8 @@ spotatui.log("first item: " .. decoded.items[1])
 HTTP runs asynchronously. Calls return immediately; the callback runs on a later UI tick after
 the response arrives. Only `http://` and `https://` URLs are accepted.
 
-- `spotatui.http_get(url, callback)` - send a GET request.
-- `spotatui.http_post(url, body, headers, callback)` - send a POST request. `body` is a string.
+- `musicatui.http_get(url, callback)` - send a GET request.
+- `musicatui.http_post(url, body, headers, callback)` - send a POST request. `body` is a string.
   `headers` must be a table of string keys and string values, or `nil` for no headers. The
   four-argument form is required, so pass `nil` when you do not need headers.
 
@@ -399,42 +399,42 @@ Callbacks receive `callback(resp, err)`:
   `resp.ok = false`.
 
 Response bodies are decoded with lossy UTF-8 conversion. In-flight requests are dropped when
-spotatui exits.
+musicatui exits.
 
 ```lua
-spotatui.on("track_change", function(pb)
+musicatui.on("track_change", function(pb)
   if not pb or not pb.track then
     return
   end
 
   local url = "https://example.com/lyrics?uri=" .. pb.track.uri
-  spotatui.http_get(url, function(resp, err)
+  musicatui.http_get(url, function(resp, err)
     if err then
-      spotatui.notify("lyrics fetch failed: " .. err, 4)
+      musicatui.notify("lyrics fetch failed: " .. err, 4)
       return
     end
     if resp.ok then
-      local parsed = spotatui.json_decode(resp.body)
-      spotatui.popup("Lyrics", parsed.lines)
+      local parsed = musicatui.json_decode(resp.body)
+      musicatui.popup("Lyrics", parsed.lines)
     else
-      spotatui.notify("lyrics service returned " .. resp.status, 4)
+      musicatui.notify("lyrics service returned " .. resp.status, 4)
     end
   end)
 end)
 ```
 
 ```lua
-local body = spotatui.json_encode({ event = "track_started" })
+local body = musicatui.json_encode({ event = "track_started" })
 
-spotatui.http_post(
+musicatui.http_post(
   "https://example.com/webhook",
   body,
   { ["content-type"] = "application/json" },
   function(resp, err)
     if err then
-      spotatui.log("webhook failed: " .. err)
+      musicatui.log("webhook failed: " .. err)
     elseif not resp.ok then
-      spotatui.log("webhook returned " .. resp.status)
+      musicatui.log("webhook returned " .. resp.status)
     end
   end
 )
@@ -442,13 +442,13 @@ spotatui.http_post(
 
 ## Commands and keybindings
 
-`spotatui.register_command(name, fn)` registers a named, callable action. The name must be a
+`musicatui.register_command(name, fn)` registers a named, callable action. The name must be a
 non-empty string with no whitespace. Registering the same name twice (from any plugin) raises a
 Lua error at load time.
 
 ```lua
-spotatui.register_command("toggle_lyrics", function()
-  spotatui.notify("lyrics toggled", 3)
+musicatui.register_command("toggle_lyrics", function()
+  musicatui.notify("lyrics toggled", 3)
 end)
 ```
 
@@ -469,7 +469,7 @@ skipped entry logs a warning.
 
 Which keys are already taken depends on the build: an `ai-dj` build claims `ctrl-j`, `ctrl-t`,
 `ctrl-y`, `ctrl-o` and `ctrl-g` for the DJ, so a plugin binding on one of those is dropped on
-load with only a log line to say so. Check `?` in a running spotatui for the live list.
+load with only a log line to say so. Check `?` in a running musicatui for the live list.
 
 When the bound key is pressed, the corresponding command callback fires after the current key
 handler returns. An error in the callback is reported as a highlighted status message (6-second
@@ -483,16 +483,16 @@ in config. Command names are decoupled from keys by design: the user decides whi
 
 ### Playbar segment
 
-`spotatui.set_playbar(text)` sets a persistent text segment for the calling plugin, shown in
+`musicatui.set_playbar(text)` sets a persistent text segment for the calling plugin, shown in
 the playbar title as `" | {text}"` after any status message. Each plugin has its own segment
 slot; calling `set_playbar` again replaces it. Pass `nil` to clear the segment.
 
 ```lua
-spotatui.on("track_change", function(pb)
+musicatui.on("track_change", function(pb)
   if pb and pb.track then
-    spotatui.set_playbar(pb.track.name)
+    musicatui.set_playbar(pb.track.name)
   else
-    spotatui.set_playbar(nil)
+    musicatui.set_playbar(nil)
   end
 end)
 ```
@@ -502,7 +502,7 @@ own segment in alphabetical plugin-name order.
 
 ### Popup
 
-`spotatui.popup(title, lines)` opens a centered modal dialog. The dialog overlays every
+`musicatui.popup(title, lines)` opens a centered modal dialog. The dialog overlays every
 screen, including the help menu and queue. Press `j`/Down to scroll down, `k`/Up to scroll
 up, and `Esc` or `q` to close. All other keys are swallowed while the popup is open.
 
@@ -515,7 +515,7 @@ up, and `Esc` or `q` to close. All other keys are swallowed while the popup is o
   - Missing `text`, an unparseable color, or a non-string/non-table item raises a Lua error.
 
 ```lua
-spotatui.popup("Track info", {
+musicatui.popup("Track info", {
   { text = "Now playing", bold = true },
   { text = "Song title here", fg = "Cyan" },
   "",
@@ -525,7 +525,7 @@ spotatui.popup("Track info", {
 
 ### Theme overrides
 
-`spotatui.set_theme(tbl)` applies runtime color overrides to the active theme. Keys are
+`musicatui.set_theme(tbl)` applies runtime color overrides to the active theme. Keys are
 theme field names and values are color strings. Changes are applied immediately and affect all
 subsequent renders. They are never written back to `config.yml` -- they are runtime-only and
 reset on app restart.
@@ -540,7 +540,7 @@ Color string format is the same as in `config.yml` (named ANSI color or `"r, g, 
 An unknown field name or an invalid color raises a Lua error.
 
 ```lua
-spotatui.set_theme({
+musicatui.set_theme({
   playbar_text = "Magenta",
   hint = "0, 200, 0",
 })
@@ -553,15 +553,15 @@ Plugins can register full-screen views. Screens are retained-mode: you publish c
 the view to change (typically from `on_key`, a timer, or a data callback). There is no
 per-frame draw callback.
 
-- `spotatui.register_screen(name, spec)` - register a screen. `name` must be non-empty with no
+- `musicatui.register_screen(name, spec)` - register a screen. `name` must be non-empty with no
   whitespace and unique across all plugins. `spec` is a table:
   - `title` (optional string) - the window title (defaults to the screen name).
   - `on_key(key)` (required) - called for every key pressed while the screen is focused. `key`
     is a `config.yml`-style string (`"a"`, `"ctrl-x"`, `"enter"`, `"up"`, `"space"`, ...).
   - `on_open()` / `on_close()` (optional) - called when the screen gains/loses the route.
-- `spotatui.set_screen(name, widgets)` - publish the screen's content (see widgets below).
-- `spotatui.show_screen(name)` - navigate to the screen.
-- `spotatui.close_screen(name)` - leave the screen if it is currently shown.
+- `musicatui.set_screen(name, widgets)` - publish the screen's content (see widgets below).
+- `musicatui.show_screen(name)` - navigate to the screen.
+- `musicatui.close_screen(name)` - leave the screen if it is currently shown.
 
 `set_screen`/`show_screen`/`close_screen` verify the screen is registered and owned by the
 calling plugin.
@@ -569,7 +569,7 @@ calling plugin.
 `widgets` is an array; each entry is a table with a `type`:
 
 - `{ type = "paragraph", lines = <lines>, scroll? }` - styled text. `lines` uses the same
-  format as `spotatui.popup`. `scroll` defaults to `true`; set it to `false` on a fixed
+  format as `musicatui.popup`. `scroll` defaults to `true`; set it to `false` on a fixed
   header so `PageUp`/`PageDown` leave it alone.
 - `{ type = "list", items = <lines>, title?, selected? }` - a bordered list.
   `selected` is 1-based (like Lua arrays) and highlights that item.
@@ -603,7 +603,7 @@ gauge is honored instead of ignored.
 area among `children`. Nest them to build a grid:
 
 ```lua
-spotatui.set_screen("now_playing", {
+musicatui.set_screen("now_playing", {
   { type = "paragraph", lines = { "q to close" }, height = 1, scroll = false },
   {
     type = "row",
@@ -619,7 +619,7 @@ Trees are capped at 8 levels of nesting and 256 widgets per screen.
 
 #### Cover art
 
-`{ type = "cover_art" }` renders the artwork spotatui has *already* downloaded and decoded for
+`{ type = "cover_art" }` renders the artwork musicatui has *already* downloaded and decoded for
 the current track - there is no second download, and the app keeps ownership of the terminal
 graphics protocol, resizing, placement and cleanup. It works for every source that supplies
 art (Spotify, Subsonic, YouTube, Qobuz, local files with an embedded picture).
@@ -659,19 +659,19 @@ a header with `scroll = false` stays pinned while the rest of the screen moves.
 A minimal interactive screen:
 
 ```lua
-spotatui.require_api(5)
+musicatui.require_api(5)
 
 local selected = 1
 local names = {}
 
 local function render()
-  spotatui.set_screen("my_playlists", {
+  musicatui.set_screen("my_playlists", {
     { type = "paragraph", lines = { { text = "j/k to move, Esc to leave", italic = true } }, height = 2 },
     { type = "list", title = "Playlists", items = names, selected = selected },
   })
 end
 
-spotatui.register_screen("my_playlists", {
+musicatui.register_screen("my_playlists", {
   title = "My Playlists",
   on_key = function(key)
     if key == "j" and selected < #names then selected = selected + 1 end
@@ -679,7 +679,7 @@ spotatui.register_screen("my_playlists", {
     render()
   end,
   on_open = function()
-    spotatui.get_playlists(function(playlists, err)
+    musicatui.get_playlists(function(playlists, err)
       names = {}
       for _, p in ipairs(playlists or {}) do
         names[#names + 1] = p.name
@@ -689,8 +689,8 @@ spotatui.register_screen("my_playlists", {
   end,
 })
 
-spotatui.register_command("my_playlists", function()
-  spotatui.show_screen("my_playlists")
+musicatui.register_command("my_playlists", function()
+  musicatui.show_screen("my_playlists")
 end)
 ```
 
@@ -704,20 +704,20 @@ disabled (one strike). Other callbacks, including other callbacks for the same e
 running.
 
 Plugin errors are shown using the theme's error color and stay visible for 6 seconds.
-Normal notifications (e.g. a "Now playing" message from `spotatui.notify`) cannot overwrite
+Normal notifications (e.g. a "Now playing" message from `musicatui.notify`) cannot overwrite
 a live plugin error -- the error is shown first, and the notification takes effect only after
 the error expires. A later plugin error always replaces an earlier one immediately.
 
 ## Sample init.lua
 
 ```lua
-spotatui.on("track_change", function(pb)
+musicatui.on("track_change", function(pb)
   if pb and pb.track then
-    spotatui.notify("Now playing: " .. pb.track.name .. " by " .. table.concat(pb.track.artists, ", "), 4)
+    musicatui.notify("Now playing: " .. pb.track.name .. " by " .. table.concat(pb.track.artists, ", "), 4)
   end
 end)
 
-spotatui.on("start", function()
-  spotatui.log("plugins loaded, api version " .. spotatui.api_version)
+musicatui.on("start", function()
+  musicatui.log("plugins loaded, api version " .. musicatui.api_version)
 end)
 ```

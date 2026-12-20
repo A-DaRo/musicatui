@@ -84,9 +84,9 @@ pub async fn run_cli() -> Result<()> {
   result
 }
 
-/// Opens the log at the level `--debug` or `SPOTATUI_LOG` asks for, then writes the startup header.
+/// Opens the log at the level `--debug` or `MUSICATUI_LOG` asks for, then writes the startup header.
 fn start_logging(debug_flag: bool) -> Result<()> {
-  let env_log_value = std::env::var("SPOTATUI_LOG").ok();
+  let env_log_value = std::env::var("MUSICATUI_LOG").ok();
   let (log_level, log_level_warning) =
     logging::resolve_log_level(debug_flag, env_log_value.as_deref());
   bootstrap::setup_logging(log_level, &logging::target_levels(log_level))?;
@@ -120,8 +120,9 @@ async fn run_cli_inner() -> Result<()> {
   // being the very first statement. Accepted consequence: a clap usage error
   // above (bad flag, `--help`, `--version`) exits before any log file exists.
   start_logging(matches.get_flag("debug"))?;
+  crate::core::migrations::copy_renamed_app_dirs();
 
-  info!("spotatui {} starting up", env!("CARGO_PKG_VERSION"));
+  info!("musicatui {} starting up", env!("CARGO_PKG_VERSION"));
   bootstrap::init_audio_backend();
   info!("audio backend initialized");
 
@@ -132,7 +133,7 @@ async fn run_cli_inner() -> Result<()> {
   if let Some(s) = matches.get_one::<String>("completions") {
     let shell =
       completion_shell(s).ok_or_else(|| anyhow!("no completions available for '{}'", s))?;
-    generate(shell, &mut clap_app, "spotatui", &mut io::stdout());
+    generate(shell, &mut clap_app, "musicatui", &mut io::stdout());
     return Ok(());
   }
 
@@ -225,7 +226,7 @@ async fn run_cli_inner() -> Result<()> {
   #[cfg(not(feature = "tui"))]
   if matches.subcommand_name().is_none() {
     return Err(anyhow!(
-      "this spotatui build has no terminal UI (compiled without the `tui` feature); run a CLI subcommand instead"
+      "this musicatui build has no terminal UI (compiled without the `tui` feature); run a CLI subcommand instead"
     ));
   }
 

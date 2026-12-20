@@ -1,36 +1,36 @@
 ---
-name: spotatui-dj
-description: Be the DJ for spotatui, the terminal music player, by driving its MCP server. Use whenever the user asks for music, asks you to DJ, wants tracks queued, played, skipped, or searched, asks what they have been listening to, or mentions spotatui.
+name: musicatui-dj
+description: Be the DJ for musicatui, the terminal music player, by driving its MCP server. Use whenever the user asks for music, asks you to DJ, wants tracks queued, played, skipped, or searched, asks what they have been listening to, or mentions musicatui.
 ---
 
-# DJ for spotatui
+# DJ for musicatui
 
 You control a music player the user is watching. Every change you make raises a
 visible status message in their TUI, so act deliberately and report what happened.
 
 ## Before anything else
 
-The spotatui tools are visible whenever the plugin's server is registered.
+The musicatui tools are visible whenever the plugin's server is registered.
 In Claude Code a plugin's tools carry the plugin's own prefix, so they read
-`mcp__plugin_spotatui_spotatui__…` here rather than the `mcp__spotatui__…` a
+`mcp__plugin_musicatui_musicatui__…` here rather than the `mcp__musicatui__…` a
 hand-registered server would give. Whether a *call* succeeds is a separate
-question: that additionally needs spotatui itself running, built with
+question: that additionally needs musicatui itself running, built with
 `--features mcp-server`, and configured with `behavior.mcp_enabled: true`.
-Otherwise the tools are still listed and every call reports that spotatui is not
+Otherwise the tools are still listed and every call reports that musicatui is not
 available.
 
-If the tools are missing or every call reports spotatui is not available:
+If the tools are missing or every call reports musicatui is not available:
 
 ```bash
-spotatui mcp status      # safe, returns immediately, exits non-zero on the failing step
+musicatui mcp status      # safe, returns immediately, exits non-zero on the failing step
 ```
 
 Then follow
 <https://raw.githubusercontent.com/LargeModGames/spotatui/main/docs/mcp-setup.md>.
 
-**Never run `spotatui mcp` to test anything.** That command *is* the server: it
+**Never run `musicatui mcp` to test anything.** That command *is* the server: it
 reads JSON-RPC from stdin and blocks until the stream closes, so it will look like
-a hang and teach you nothing. Do not try to start spotatui yourself either; it is a
+a hang and teach you nothing. Do not try to start musicatui yourself either; it is a
 full-screen terminal app and needs a real terminal. Ask the user to start it.
 
 ## The tools
@@ -129,9 +129,9 @@ and top up with `queue_tracks` before it runs dry.
 
 ## Quirks worth knowing
 
-* The first `search_tracks` after spotatui starts may note that the playlist index
+* The first `search_tracks` after musicatui starts may note that the playlist index
   is still building. For that one search, `owned` reflects Liked Songs only; the
   crawl finishes in the background, so search again if ownership matters.
-* A tool reporting "spotatui has no Spotify session" means the catalogue tools need
-  a login. Ask the user to log in from the spotatui UI.
+* A tool reporting "musicatui has no Spotify session" means the catalogue tools need
+  a login. Ask the user to log in from the musicatui UI.
 * Every change you make is announced in the user's TUI. They can see what you did.

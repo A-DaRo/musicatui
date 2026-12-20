@@ -1,12 +1,12 @@
 # Cross-source playlists
 
 A cross playlist is a list of tracks where each track keeps its copies on several sites:
-Bandcamp, YouTube and SoundCloud. Spotatui plays the best copy that is available, and
+Bandcamp, YouTube and SoundCloud. Musicatui plays the best copy that is available, and
 falls back to the next one when a copy cannot be streamed.
 
 The list lives in `cross_playlists.yml` in the app config directory. Set
-`SPOTATUI_CROSS_PLAYLISTS_PATH` to the full path of a `.yml` file to use another
-location. The file is shared by the `spotatui cross` commands, the YouTube sidebar, and
+`MUSICATUI_CROSS_PLAYLISTS_PATH` to the full path of a `.yml` file to use another
+location. The file is shared by the `musicatui cross` commands, the YouTube sidebar, and
 the browser add-on that adds Bandcamp tracks.
 
 ## File format
@@ -40,10 +40,10 @@ A file that does not parse is an error, and it is left as it is.
 ## Command line
 
 ```sh
-spotatui cross add <link> [--playlist NAME] [--verified] [--artist A --title T --duration-ms N]
-spotatui cross list [NAME]
-spotatui cross remove NAME INDEX
-spotatui cross play NAME [--shuffle]
+musicatui cross add <link> [--playlist NAME] [--verified] [--artist A --title T --duration-ms N]
+musicatui cross list [NAME]
+musicatui cross remove NAME INDEX
+musicatui cross play NAME [--shuffle]
 ```
 
 - `add` accepts a Bandcamp, YouTube or SoundCloud track link. Without `--artist` and
@@ -52,10 +52,10 @@ spotatui cross play NAME [--shuffle]
 - An entry that already exists (same normalised artist and title) gets the new copy
   instead of a second entry.
 - `remove` takes the 1-based index that `list` shows.
-- `play` starts the playlist in the running spotatui, from its first entry and replacing
+- `play` starts the playlist in the running musicatui, from its first entry and replacing
   what is queued, in the same way as Enter on it in the YouTube sidebar. `--shuffle` deals
   the entries in a random order. It needs `behavior.mcp_enabled` (the same control channel
-  as `spotatui mcp`); when spotatui is not running it exits with an error and plays nothing.
+  as `musicatui mcp`); when musicatui is not running it exits with an error and plays nothing.
   It prints the tool's one-line answer. NAME is matched exactly first, then ignoring case.
 - Writes are atomic: the file is written to a temporary file and renamed over the old
   one. A lock file (`cross_playlists.yml.lock`) keeps two commands from losing each
@@ -81,7 +81,7 @@ The entries view is the shared track table, one row per entry:
 
 Enter on an entry starts the native queue from that entry; the entries after it follow in
 file order. `x` asks for confirmation and removes the entry from the file, the same removal
-as `spotatui cross remove`. Random play does nothing in this view.
+as `musicatui cross remove`. Random play does nothing in this view.
 
 Each entry is resolved to one copy, in this order:
 
@@ -93,7 +93,7 @@ A copy marked `streamable: false` is never tried.
 
 ### Looking up missing copies
 
-When the copy that should play is missing, spotatui searches when the entry is queued:
+When the copy that should play is missing, musicatui searches when the entry is queued:
 
 - YouTube is searched on YouTube Music. If none is found, SoundCloud is searched
   (`scsearch`).
@@ -107,7 +107,7 @@ reports how many entries had no copy.
 ### Bandcamp and streaming without an account
 
 Bandcamp is always used logged out. Its yt-dlp calls take no cookies and ignore
-`SPOTATUI_YTDLP_ARGS`, and its search and page requests use a fresh HTTP client with no
+`MUSICATUI_YTDLP_ARGS`, and its search and page requests use a fresh HTTP client with no
 cookie store.
 
 A Bandcamp track that has no streamable audio (no formats, or only a preview) is marked
@@ -123,12 +123,12 @@ off by default.
 
 - A **YouTube** listen posts a play to **SoundCloud**:
   `POST https://api-v2.soundcloud.com/me/play-history` with the SoundCloud OAuth token
-  (`SPOTATUI_SOUNDCLOUD_OAUTH_TOKEN`) in the `Authorization: OAuth` header and the body
+  (`MUSICATUI_SOUNDCLOUD_OAUTH_TOKEN`) in the `Authorization: OAuth` header and the body
   `{"track_urn": "soundcloud:tracks:<id>"}`. The track id is the one SoundCloud's search
   returned for the match.
 - A **SoundCloud** listen marks the matching **YouTube** video watched:
   `yt-dlp --mark-watched --simulate --cookies <file>` with the YouTube cookies file
-  (`SPOTATUI_YTDLP_COOKIES_YOUTUBE`). Without that file the listen is skipped and logged
+  (`MUSICATUI_YTDLP_COOKIES_YOUTUBE`). Without that file the listen is skipped and logged
   as "no youtube sign-in".
 - Likes are never sent. Bandcamp listens are never mirrored.
 
@@ -171,7 +171,7 @@ track and buttons to add the selection or the whole album. Each pick opens a
 handler for that link runs:
 
 ```sh
-spotatui cross add <track url> --verified --artist <artist> --title <title> --duration-ms <ms>
+musicatui cross add <track url> --verified --artist <artist> --title <title> --duration-ms <ms>
 ```
 
 `--verified` marks the Bandcamp copy as chosen, so it is tried first.
@@ -180,9 +180,9 @@ spotatui cross add <track url> --verified --artist <artist> --title <title> --du
 
 | Variable | Use |
 | --- | --- |
-| `SPOTATUI_CROSS_PLAYLISTS_PATH` | Full path of the cross playlists file. |
-| `SPOTATUI_YTDLP_COOKIES_YOUTUBE` | Netscape cookies file for YouTube calls only. |
-| `SPOTATUI_SOUNDCLOUD_OAUTH_TOKEN` | SoundCloud OAuth token for SoundCloud calls only. |
+| `MUSICATUI_CROSS_PLAYLISTS_PATH` | Full path of the cross playlists file. |
+| `MUSICATUI_YTDLP_COOKIES_YOUTUBE` | Netscape cookies file for YouTube calls only. |
+| `MUSICATUI_SOUNDCLOUD_OAUTH_TOKEN` | SoundCloud OAuth token for SoundCloud calls only. |
 
 The cookies and token apply to their own site only. See [Configuration](configuration.md)
 for the details.

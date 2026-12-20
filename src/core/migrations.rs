@@ -28,7 +28,7 @@ pub(crate) fn apply_legacy_state_file_migrations() -> Result<()> {
     return Ok(());
   };
   let state_dir = crate::core::paths::app_state_dir()
-    .ok_or_else(|| anyhow!("cannot resolve the spotatui state directory"))?;
+    .ok_or_else(|| anyhow!("cannot resolve the musicatui state directory"))?;
   crate::core::paths::ensure_private_dir(&state_dir)?;
 
   for relative_path in LEGACY_STATE_FILE_RELATIVE_PATHS {
@@ -293,6 +293,74 @@ pub(crate) fn apply_legacy_config_runtime_state_migration(
   Ok(patch)
 }
 
+/// The folder name this player used before it was renamed.
+const OLD_APP_DIR: &str = "spotatui";
+
+/// Copies the config, state and cache folders kept under the player's old name to the new
+/// name, each once: only when the old folder exists and the new one does not. The old folders
+/// are left as they are. Runs before anything creates the new folders (the instance lock
+/// lives in the state folder).
+pub(crate) fn copy_renamed_app_dirs() {
+  let dirs = [
+    crate::core::paths::app_config_dir(),
+    crate::core::paths::app_state_dir(),
+    crate::core::paths::app_cache_dir(),
+  ];
+  for new_dir in dirs.into_iter().flatten() {
+    let old_dir = new_dir.with_file_name(OLD_APP_DIR);
+    match copy_dir_if_unclaimed(&old_dir, &new_dir) {
+      Ok(true) => log::info!(
+        "[rename] copied {} to {}",
+        old_dir.display(),
+        new_dir.display()
+      ),
+      Ok(false) => {}
+      Err(error) => log::warn!("[rename] cannot copy {}: {error:#}", old_dir.display()),
+    }
+  }
+}
+
+/// Copies the folder `old` to `new` when `old` is a folder and nothing is at `new`. The copy
+/// is built next to `new` and renamed into place, so an interrupted copy leaves no `new`
+/// behind and is simply done again on the next launch.
+fn copy_dir_if_unclaimed(old: &Path, new: &Path) -> Result<bool> {
+  if path_exists(new)? || !old.is_dir() {
+    return Ok(false);
+  }
+  let partial = new.with_file_name(format!(
+    ".{}.copying",
+    new.file_name().and_then(|n| n.to_str()).unwrap_or("dir")
+  ));
+  if path_exists(&partial)? {
+    fs::remove_dir_all(&partial).with_context(|| format!("clearing {}", partial.display()))?;
+  }
+  copy_tree(old, &partial)?;
+  fs::rename(&partial, new).with_context(|| format!("moving {} into place", new.display()))?;
+  Ok(true)
+}
+
+/// Copies a folder tree: folders and files keep their permissions, links are recreated as
+/// links, and anything else (a socket, a pipe) is skipped.
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+  fs::create_dir(to).with_context(|| format!("creating {}", to.display()))?;
+  fs::set_permissions(to, fs::metadata(from)?.permissions())?;
+  for entry in fs::read_dir(from).with_context(|| format!("reading {}", from.display()))? {
+    let entry = entry?;
+    let kind = entry.file_type()?;
+    let target = to.join(entry.file_name());
+    if kind.is_dir() {
+      copy_tree(&entry.path(), &target)?;
+    } else if kind.is_file() {
+      fs::copy(entry.path(), &target)
+        .with_context(|| format!("copying {}", entry.path().display()))?;
+    } else if kind.is_symlink() {
+      #[cfg(unix)]
+      std::os::unix::fs::symlink(fs::read_link(entry.path())?, &target)?;
+    }
+  }
+  Ok(())
+}
+
 fn path_exists(path: &Path) -> Result<bool> {
   match fs::symlink_metadata(path) {
     Ok(_) => Ok(true),
@@ -347,6 +415,69 @@ fn string_sequence(value: &Value) -> Option<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+  #[test]
+  fn an_old_app_folder_is_copied_once_and_left_in_place() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let old = root.path().join(super::OLD_APP_DIR);
+    let new = root.path().join("musicatui");
+    std::fs::create_dir_all(old.join("plugins")).unwrap();
+    std::fs::write(old.join("config.yml"), "behavior: {}\n").unwrap();
+    std::fs::write(old.join("plugins/a.lua"), "-- a").unwrap();
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::os::unix::fs::symlink("config.yml", old.join("link.yml")).unwrap();
+
+    assert!(super::copy_dir_if_unclaimed(&old, &new).unwrap());
+    assert_eq!(
+      std::fs::read_to_string(new.join("config.yml")).unwrap(),
+      "behavior: {}\n"
+    );
+    assert_eq!(
+      std::fs::read_to_string(new.join("plugins/a.lua")).unwrap(),
+      "-- a"
+    );
+    assert_eq!(
+      std::fs::read_link(new.join("link.yml")).unwrap(),
+      std::path::PathBuf::from("config.yml")
+    );
+    assert_eq!(
+      std::fs::metadata(&new).unwrap().permissions().mode() & 0o777,
+      0o700
+    );
+    assert!(old.join("config.yml").is_file(), "the old folder stays");
+    assert!(!root.path().join(".musicatui.copying").exists());
+
+    std::fs::write(new.join("config.yml"), "changed\n").unwrap();
+    assert!(!super::copy_dir_if_unclaimed(&old, &new).unwrap());
+    assert_eq!(
+      std::fs::read_to_string(new.join("config.yml")).unwrap(),
+      "changed\n"
+    );
+  }
+
+  #[test]
+  fn nothing_is_copied_without_an_old_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let new = root.path().join("musicatui");
+    assert!(!super::copy_dir_if_unclaimed(&root.path().join(super::OLD_APP_DIR), &new).unwrap());
+    assert!(!new.exists());
+  }
+
+  #[test]
+  fn a_half_finished_copy_is_done_again() {
+    let root = tempfile::tempdir().unwrap();
+    let old = root.path().join(super::OLD_APP_DIR);
+    let new = root.path().join("musicatui");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("state.yml"), "a: 1\n").unwrap();
+    std::fs::create_dir_all(root.path().join(".musicatui.copying")).unwrap();
+    std::fs::write(root.path().join(".musicatui.copying/stray"), "").unwrap();
+
+    assert!(super::copy_dir_if_unclaimed(&old, &new).unwrap());
+    assert!(new.join("state.yml").is_file());
+    assert!(!new.join("stray").exists());
+  }
+
   use super::*;
   use crate::core::source::Source;
 

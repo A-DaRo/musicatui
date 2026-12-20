@@ -1,11 +1,11 @@
-//! `spotatui status`: the status-bar line for the running instance.
+//! `musicatui status`: the status-bar line for the running instance.
 //!
 //! Without `--follow` it prints one line and exits. With `--follow` it keeps running:
 //! one line at start, then one whenever the track, source, pause state or playlist
 //! changes, and the position at most every five seconds. With no instance running it
 //! prints the offline line and retries every two seconds; it never exits on its own.
 //! The state comes from the running instance over the MCP control channel, the same
-//! one `spotatui cross play` uses.
+//! one `musicatui cross play` uses.
 
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -27,8 +27,8 @@ pub fn status_subcommand() -> Command {
     .long_about(
       "Prints the JSON line an ashell custom module reads: the icon colour and `alt` \
        follow the source, and the tooltip names the track. With --follow it keeps \
-       running and prints a new line on each change. Needs the running spotatui to have \
-       behavior.mcp_enabled set; without it the line says spotatui is not running.",
+       running and prints a new line on each change. Needs the running musicatui to have \
+       behavior.mcp_enabled set; without it the line says musicatui is not running.",
     )
     .arg(
       Arg::new("follow")

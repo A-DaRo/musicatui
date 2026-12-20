@@ -399,7 +399,7 @@ impl App {
     }
   }
 
-  /// A site key in the chooser: records the waiting track for `spotatui cross match`, then opens
+  /// A site key in the chooser: records the waiting track for `musicatui cross match`, then opens
   /// the site's search for it through the configured opener.
   pub(crate) fn choose_player_find_site(
     &mut self,

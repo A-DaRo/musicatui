@@ -45,20 +45,20 @@
   from a tokio or blocking-pool thread. `PR_SET_PDEATHSIG` fires when the forking *thread* exits,
   so the spawner must outlive every child; it only ends with the process.
 - **Stale processes.** At UI launch, under the instance lock, `reap_stale_players()` ends mpv
-  processes whose socket marker (`--input-ipc-server=<runtime>/spotatui/mpv-<pid>-<n>.sock`)
-  names a spotatui pid that no longer exists. Other mpv processes are never touched.
+  processes whose socket marker (`--input-ipc-server=<runtime>/musicatui/mpv-<pid>-<n>.sock`)
+  names a musicatui pid that no longer exists. Other mpv processes are never touched.
 - **One audible player.** A sample (`infra/youtube/sample.rs`) is a `LocalPlayer` made with
   `new_sample`, registered with `LocalPlayer::register_sample`. Any `resume()` of a non-sample
   player first silences the registered sample (stop on a detached thread, marked `yielded`); a
   second sample silences the first. A yielded sample never resumes, and finishing it does not
   resume the main playback it was paused for. Starting another source stops the players of the
   sources it replaces (`take_decoded_sessions_except`), so one main player plays at a time.
-- **Lock holder only.** `LocalPlayer::new` refuses while another spotatui process holds the
+- **Lock holder only.** `LocalPlayer::new` refuses while another musicatui process holds the
   instance lock (`runtime/instance.rs::player_refusal`): a CLI subcommand that would start a
   decoded source gets that message instead of a second mpv. The MCP server relays to the running
   UI and never opens a player.
 - **Loads.** `stage_file_at` checks the stage and sends `loadfile … replace` under the stage lock
   (`load_for_stage`), so a superseded stage cannot load after a newer one.
-- **Live check.** `tools/check_single_playback.sh [spotatui-pid]` lists this user's mpv processes
+- **Live check.** `tools/check_single_playback.sh [musicatui-pid]` lists this user's mpv processes
   carrying the socket marker, asks each socket for `pause` and `idle-active`, and exits 1 when
   more than one is playing (exit 2 when `socat` is missing). It only reads properties.

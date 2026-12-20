@@ -3,7 +3,7 @@
 //! A write goes to a temporary file in the same directory, is synced, and is
 //! renamed over the old file, so a reader never sees half a file. Changes that
 //! read the file first run under a lock file, created exclusively, so two
-//! spotatui processes cannot lose each other's edits. A file that does not
+//! musicatui processes cannot lose each other's edits. A file that does not
 //! parse is an error and is left as it is.
 
 use std::fs::{self, File, OpenOptions};
@@ -16,7 +16,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use super::CrossFile;
 
 /// Environment variable that overrides the file location.
-pub const PATH_ENV: &str = "SPOTATUI_CROSS_PLAYLISTS_PATH";
+pub const PATH_ENV: &str = "MUSICATUI_CROSS_PLAYLISTS_PATH";
 const FILE_NAME: &str = "cross_playlists.yml";
 const LOCK_ATTEMPTS: u32 = 50;
 const LOCK_WAIT: Duration = Duration::from_millis(100);
@@ -48,7 +48,7 @@ pub fn default_path() -> Result<PathBuf> {
   }
   crate::core::user_config::default_app_config_dir()
     .map(|dir| dir.join(FILE_NAME))
-    .ok_or_else(|| anyhow!("cannot resolve the spotatui config directory"))
+    .ok_or_else(|| anyhow!("cannot resolve the musicatui config directory"))
 }
 
 /// Reads the file. A missing file is an empty one; anything else that does not
@@ -117,7 +117,7 @@ impl Lock {
       }
     }
     bail!(
-      "{} is locked by another spotatui command; if none is running, delete the lock file",
+      "{} is locked by another musicatui command; if none is running, delete the lock file",
       path.display()
     )
   }
@@ -252,7 +252,7 @@ mod tests {
     std::fs::write(dir.path().join("cross_playlists.yml.lock"), "").unwrap();
     let error = update(&path, |_| Ok(())).unwrap_err().to_string();
     assert!(
-      error.contains("locked by another spotatui command"),
+      error.contains("locked by another musicatui command"),
       "{error}"
     );
     assert!(!path.exists());

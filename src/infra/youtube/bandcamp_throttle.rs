@@ -1,4 +1,4 @@
-//! One throttle for every request spotatui makes to Bandcamp.
+//! One throttle for every request musicatui makes to Bandcamp.
 //!
 //! Bandcamp sits behind a bot check that answers a burst of requests from one address with a
 //! "Client Challenge" page, and then lets the artist pages time out. Every Bandcamp request goes

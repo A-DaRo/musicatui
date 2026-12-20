@@ -1,6 +1,6 @@
 //! The playback summary the status bar reads, and the JSON line drawn from it.
 //!
-//! `spotatui status --follow` asks the running instance for a [`NowStatus`] over the
+//! `musicatui status --follow` asks the running instance for a [`NowStatus`] over the
 //! control channel and prints [`status_line`] for it. Nothing here touches the
 //! terminal or the player, so the CLI and the tests use it directly.
 
@@ -193,9 +193,9 @@ pub fn status_line(status: &NowStatus) -> String {
   render(alt, color, tooltip)
 }
 
-/// The line printed while no spotatui instance answers.
+/// The line printed while no musicatui instance answers.
 pub fn offline_line() -> String {
-  render("idle", IDLE_COLOR, "spotatui is not running".to_string())
+  render("idle", IDLE_COLOR, "musicatui is not running".to_string())
 }
 
 fn render(alt: &'static str, color: Color, tooltip: String) -> String {
@@ -292,10 +292,10 @@ mod tests {
   }
 
   #[test]
-  fn offline_line_says_spotatui_is_not_running() {
+  fn offline_line_says_musicatui_is_not_running() {
     assert_eq!(
       offline_line(),
-      r##"{"text":"","alt":"idle","color":"#6e7681","tooltip":"spotatui is not running"}"##
+      r##"{"text":"","alt":"idle","color":"#6e7681","tooltip":"musicatui is not running"}"##
     );
   }
 

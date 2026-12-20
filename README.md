@@ -1,6 +1,6 @@
-# spotatui, personal fork (`zbook`)
+# musicatui, personal fork (`zbook`)
 
-This is a personal fork of **[spotatui](https://github.com/LargeModGames/spotatui)**, the terminal and
+This is a personal fork of **[musicatui](https://github.com/LargeModGames/spotatui)**, the terminal and
 desktop music player by LargeModGames and its contributors. For the real project (downloads,
 installation, documentation, Spotify, the desktop app, the community), go there:
 
@@ -16,7 +16,7 @@ player itself.
 
 ## What the fork changes
 
-The fork turns spotatui into a terminal player for **YouTube Music, SoundCloud and Bandcamp**
+The fork turns musicatui into a terminal player for **YouTube Music, SoundCloud and Bandcamp**
 treated as equal sources, with playlists that span all three. Spotify and upstream's other sources
 are still compiled in where the build enables them, but the fork's screens are built around the
 three sites.
@@ -47,14 +47,14 @@ grouped by view; each view's bottom line names the keys for what has focus.
 Each entry is one track with up to one copy per site, stored in `cross_playlists.yml`
 ([format](docs/cross-playlists.md)). The player picks the copy you chose, falls back to the next
 site when a copy cannot be streamed, and matches missing copies by artist, title and length.
-`spotatui cross add | list | remove | delete | tracks | match | now` works on the same file from a
+`musicatui cross add | list | remove | delete | tracks | match | now` works on the same file from a
 shell, which is how the companion browser add-on (Music Picker) hands tracks and matches over.
 
 ### Playback
 Every copy streams through mpv over its JSON IPC, through `yt-dlp` with the site's sign-in. One
 player is audible at a time across processes: a second launch is refused, and `--replace` takes
 over. The volume is the system's output volume (PipeWire, through `wpctl`), so the player and the
-desktop never disagree. MPRIS and a status JSON (`spotatui status --follow`) report the playing
+desktop never disagree. MPRIS and a status JSON (`musicatui status --follow`) report the playing
 track, including while it loads. Closing the terminal or a termination signal quits cleanly.
 
 ### Behaviour that differs from upstream
@@ -78,5 +78,5 @@ Commits on `zbook` use conventional commits. The checks are upstream's: `cargo f
 
 ## License
 
-MIT, as upstream: see [LICENSE](LICENSE). All credit for spotatui itself belongs to its authors;
-see the [upstream contributors](https://github.com/LargeModGames/spotatui#spotatui-contributors).
+MIT, as upstream: see [LICENSE](LICENSE). All credit for musicatui itself belongs to its authors;
+see the [upstream contributors](https://github.com/LargeModGames/spotatui#musicatui-contributors).

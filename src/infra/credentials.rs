@@ -10,7 +10,7 @@
 //! discarded, so a credential never reaches a log. A non-zero exit or empty output means
 //! signed out for that service.
 //!
-//! A cookie file from the helper is written to `<runtime dir>/spotatui/<service>.cookies`:
+//! A cookie file from the helper is written to `<runtime dir>/musicatui/<service>.cookies`:
 //! the directory is 0700, the file 0600, and each write replaces the file in one rename.
 //! The file is removed when the UI exits. A SoundCloud token stays in memory. A cookie
 //! file named by the environment is the wrapper's own file, so it is never removed here.
@@ -278,7 +278,7 @@ pub fn shared() -> Arc<CredentialSource> {
       // environment is not read.
       if cfg!(test) {
         Arc::new(CredentialSource::new(
-          Some((PathBuf::from("spotatui-test-no-webtoken"), Vec::new())),
+          Some((PathBuf::from("musicatui-test-no-webtoken"), Vec::new())),
           default_cookie_dir(),
           EnvCredentials::default(),
         ))
@@ -305,14 +305,14 @@ pub fn remove_cookie_files() {
   shared().remove_owned_files();
 }
 
-/// `$XDG_RUNTIME_DIR/spotatui`, or the system temporary directory's `spotatui` where the
+/// `$XDG_RUNTIME_DIR/musicatui`, or the system temporary directory's `musicatui` where the
 /// runtime directory is not set (macOS, Windows).
 pub fn default_cookie_dir() -> PathBuf {
   let runtime = std::env::var_os("XDG_RUNTIME_DIR")
     .filter(|value| !value.is_empty())
     .map(PathBuf::from)
     .unwrap_or_else(std::env::temp_dir);
-  runtime.join("spotatui")
+  runtime.join("musicatui")
 }
 
 impl CredentialSource {
@@ -346,8 +346,8 @@ impl CredentialSource {
   #[cfg(test)]
   pub fn fixed(snapshot: Snapshot) -> Self {
     let source = CredentialSource::new(
-      Some((PathBuf::from("spotatui-test-no-webtoken"), Vec::new())),
-      std::env::temp_dir().join("spotatui-test-unused"),
+      Some((PathBuf::from("musicatui-test-no-webtoken"), Vec::new())),
+      std::env::temp_dir().join("musicatui-test-unused"),
       EnvCredentials::default(),
     );
     {

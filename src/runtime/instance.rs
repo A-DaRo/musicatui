@@ -4,7 +4,7 @@
 //! The kernel drops that lock when the holder exits for any reason, so a lock left by a dead pid
 //! never blocks the next launch; `instance.pid` only names the holder in the refusal message.
 //!
-//! Only the process that holds the lock may open an audio player. Any other spotatui process (a
+//! Only the process that holds the lock may open an audio player. Any other musicatui process (a
 //! CLI subcommand, a second launch that was refused) refuses to start playback while the lock is
 //! held elsewhere, so there is never a second player beside the UI's own.
 
@@ -37,13 +37,13 @@ impl std::fmt::Display for AlreadyRunning {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     write!(
       f,
-      "spotatui is already running{}. Quit it first.",
+      "musicatui is already running{}. Quit it first.",
       self.holder
     )?;
     if self.replace_hint {
       write!(
         f,
-        " A headless leftover can be replaced with `spotatui --replace`."
+        " A headless leftover can be replaced with `musicatui --replace`."
       )?;
     }
     Ok(())
@@ -64,7 +64,7 @@ pub(crate) fn may_open_player(owns_lock: bool, held_elsewhere: bool) -> bool {
   owns_lock || !held_elsewhere
 }
 
-/// Whether another spotatui process holds the instance lock, as this process sees it.
+/// Whether another musicatui process holds the instance lock, as this process sees it.
 pub(crate) fn held_elsewhere() -> bool {
   if OWNS_LOCK.load(Ordering::SeqCst) {
     return false;
@@ -91,8 +91,8 @@ pub(crate) fn player_refusal() -> Option<&'static str> {
     None
   } else {
     Some(
-      "spotatui is already running in another process, and playback starts there. \
-       Use that instance, or `spotatui --replace` to take over a headless one.",
+      "musicatui is already running in another process, and playback starts there. \
+       Use that instance, or `musicatui --replace` to take over a headless one.",
     )
   }
 }
@@ -182,7 +182,7 @@ fn replace_holder(dir: &Path, file: &File, holder_pid: Option<u32>) -> Result<Op
   );
   if !released {
     anyhow::bail!(
-      "the running spotatui (pid {pid}) did not quit within {} s; it still holds the lock",
+      "the running musicatui (pid {pid}) did not quit within {} s; it still holds the lock",
       REPLACE_WAIT.as_secs()
     );
   }

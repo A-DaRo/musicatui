@@ -1605,7 +1605,7 @@ mod tests {
         message,
         strings.youtube_download_failed(strings.youtube_no_audio_file)
       );
-      assert!(message.contains("SPOTATUI_YTDLP_ARGS"));
+      assert!(message.contains("MUSICATUI_YTDLP_ARGS"));
       let other = anyhow::anyhow!("HTTP Error 403");
       assert_eq!(
         download_error_message(strings, &other),
@@ -1674,7 +1674,7 @@ mod tests {
   #[tokio::test]
   async fn an_off_screen_youtube_start_is_not_refused_as_a_livestream() {
     let mut app = test_app();
-    app.user_config.behavior.ytdlp_path = Some("/nonexistent/spotatui-test/yt-dlp".to_string());
+    app.user_config.behavior.ytdlp_path = Some("/nonexistent/musicatui-test/yt-dlp".to_string());
     let app = Arc::new(Mutex::new(app));
     assert!(
       route_youtube_event(

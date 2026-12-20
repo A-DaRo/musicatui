@@ -1,24 +1,24 @@
 -- session-stats: counts tracks played this session and shows them in a popup.
 --
 -- This is a *directory* plugin: it ships as a folder with an entry point (main.lua) plus a
--- helper module (stats.lua). This is the layout `spotatui plugin add owner/repo` produces.
+-- helper module (stats.lua). This is the layout `musicatui plugin add owner/repo` produces.
 --
 -- Install (directory; see PLUGINS.md for config path rules):
---   cp -r session-stats "${XDG_CONFIG_HOME:-$HOME/.config}/spotatui/plugins/"
+--   cp -r session-stats "${XDG_CONFIG_HOME:-$HOME/.config}/musicatui/plugins/"
 --
--- Suggested binding, in config.yml in the spotatui app config directory:
+-- Suggested binding, in config.yml in the musicatui app config directory:
 --   plugin_commands:
 --     session_stats: "ctrl-s"
 
 local stats = require("stats")
 
-spotatui.on("track_change", function(pb)
+musicatui.on("track_change", function(pb)
   if pb and pb.track then
     stats.record(pb.track.name)
   end
 end)
 
-spotatui.register_command("session_stats", function()
+musicatui.register_command("session_stats", function()
   local lines = {
     { text = "Tracks played this session: " .. stats.count, bold = true, fg = "Green" },
     "",
@@ -33,5 +33,5 @@ spotatui.register_command("session_stats", function()
   end
   table.insert(lines, "")
   table.insert(lines, "Press Esc to close")
-  spotatui.popup("Session stats", lines)
+  musicatui.popup("Session stats", lines)
 end)

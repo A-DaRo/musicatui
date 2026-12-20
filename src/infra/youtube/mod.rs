@@ -11,7 +11,7 @@
 //!
 //! This source is **unofficial-fragile by design** (see plan-multi-source.md):
 //! when YouTube hardens extraction, updating the `yt-dlp` binary is the fix,
-//! not a spotatui release.
+//! not a musicatui release.
 //!
 //! ## URIs
 //!
@@ -66,7 +66,7 @@ const YOUTUBE_PREFIX: &str = "youtube:";
 /// The `yt-dlp` binary to invoke when the user has not configured
 /// `behavior.ytdlp_path` — resolved through `$PATH`.
 const DEFAULT_YTDLP: &str = "yt-dlp";
-const YTDLP_ARGS_ENV: &str = "SPOTATUI_YTDLP_ARGS";
+const YTDLP_ARGS_ENV: &str = "MUSICATUI_YTDLP_ARGS";
 
 /// Result page size of the yt-dlp fallback search. Each flat-search page is one
 /// remote request for yt-dlp, so this is also the dominant term in its latency (~3-6 s).
@@ -354,7 +354,7 @@ pub(super) fn ytdlp_error_detail(
 pub struct YouTubeSource {
   /// Path or name of the `yt-dlp` binary (name is resolved via `$PATH`).
   ytdlp: String,
-  /// The raw `SPOTATUI_YTDLP_ARGS`; applied to YouTube calls only.
+  /// The raw `MUSICATUI_YTDLP_ARGS`; applied to YouTube calls only.
   extra_args: Option<OsString>,
   /// The sign-in of each service, shared by every call (see [`credentials`]).
   credentials: Arc<CredentialSource>,
@@ -655,7 +655,7 @@ impl YouTubeSource {
       .await
   }
 
-  /// The parsed `SPOTATUI_YTDLP_ARGS`, or nothing when it is unset.
+  /// The parsed `MUSICATUI_YTDLP_ARGS`, or nothing when it is unset.
   fn global_extra_args(&self) -> Result<Vec<String>> {
     let Some(value) = &self.extra_args else {
       return Ok(Vec::new());
@@ -744,7 +744,7 @@ impl YouTubeSource {
           tail.as_str()
         }
       );
-      // The config hint names SPOTATUI_YTDLP_ARGS, which only YouTube calls read.
+      // The config hint names MUSICATUI_YTDLP_ARGS, which only YouTube calls read.
       if site == Site::YouTube && status.code().is_some() {
         let hint = YtdlpError::WithConfigHint(error.to_string());
         return Err(error.context(hint));

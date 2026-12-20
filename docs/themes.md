@@ -1,12 +1,12 @@
 # Themes
 
-spotatui comes with several built-in theme presets. Access them via `Alt-,` (`Ctrl-,` on macOS) > Theme.
+musicatui comes with several built-in theme presets. Access them via `Alt-,` (`Ctrl-,` on macOS) > Theme.
 
 ## Built-in Presets
 
 | Preset           | Description                                 |
 | ---------------- | -------------------------------------------- |
-| Default (Cyan)   | Original spotatui theme                     |
+| Default (Cyan)   | Original musicatui theme                     |
 | Terminal (ANSI)  | Uses your terminal's ANSI colors            |
 | Pookie Pink      | Bright pink theme                           |
 | Spotify          | Official Spotify green (#1DB954)            |
@@ -24,15 +24,15 @@ spotatui comes with several built-in theme presets. Access them via `Alt-,` (`Ct
 
 ## Custom Themes
 
-You can create custom themes in `config.yml` in the spotatui app config directory
-(`$XDG_CONFIG_HOME/spotatui` when `XDG_CONFIG_HOME` is set to an absolute path,
-or `~/.config/spotatui` when it is unset or not absolute):
+You can create custom themes in `config.yml` in the musicatui app config directory
+(`$XDG_CONFIG_HOME/musicatui` when `XDG_CONFIG_HOME` is set to an absolute path,
+or `~/.config/musicatui` when it is unset or not absolute):
 
 ```yaml
 theme:
   preset: "Custom"             # Use the color keys below
   active: "137, 180, 250"      # Current playing song
-  banner: "180, 190, 254"      # The "spotatui" banner
+  banner: "180, 190, 254"      # The "musicatui" banner
   error_border: "243, 139, 168"
   error_text: "243, 139, 168"
   hint: "249, 226, 175"
@@ -49,7 +49,7 @@ theme:
   highlighted_lyrics: "166, 227, 161"
 ```
 
-spotatui writes `preset:` into `config.yml` every time you save settings. The
+musicatui writes `preset:` into `config.yml` every time you save settings. The
 color keys only apply when `preset` is `Custom`, or when there is no `preset:`
 line at all. With a named preset such as `preset: "Nord"`, that preset's colors
 win and the color keys are ignored, so set `preset: "Custom"` before editing
@@ -73,7 +73,7 @@ text: "205, 214, 244"    # RGB format: "red, green, blue" (0-255)
 
 The spectrum or waveform behind the player bar of the desktop app and the browser GUI takes its colors from the cover of the song that plays. To turn it off or switch to the waveform, set `player_bar_visualizer` under `behavior:` in `config.yml` (see the [configuration guide](configuration.md)). Every part of its look can be changed in `visualizer.yml`, in the same directory as `config.yml` (see [Custom Themes](#custom-themes)). The player bar visualizer is on Linux and Windows only, so other systems do not read this file.
 
-spotatui never writes this file, so your comments stay. The app reads it again within a second of each save, so you can tune the look while music plays. A key that is missing keeps its default. A value of the wrong type keeps its default, a number out of range is moved to the nearest end of its range, and the status line shows each problem.
+musicatui never writes this file, so your comments stay. The app reads it again within a second of each save, so you can tune the look while music plays. A key that is missing keeps its default. A value of the wrong type keeps its default, a number out of range is moved to the nearest end of its range, and the status line shows each problem.
 
 Every key with its default:
 

@@ -1,6 +1,6 @@
 # AI DJ
 
-spotatui can pick music for you. It reads the listening history it already
+musicatui can pick music for you. It reads the listening history it already
 collects locally, and holds a conversation with a model that can search the
 catalogue, look at your queue, and queue tracks. It can also just talk: ask it what
 you have been listening to, or answer a question it asks you before it plays
@@ -11,10 +11,10 @@ including the tool list, so both can do exactly the same things:
 
 | | [MCP server](mcp-setup.md) | In-TUI DJ (this page) |
 |---|---|---|
-| Where you talk | Your coding agent (Claude Code, Codex, …) | A DJ screen inside spotatui |
+| Where you talk | Your coding agent (Claude Code, Codex, …) | A DJ screen inside musicatui |
 | Needs an API key | No | Only for the API backends |
 | Build with | `--features mcp-server` | `--features ai-dj` |
-| Tools | The full set, driven by your agent | The same set, driven by spotatui |
+| Tools | The full set, driven by your agent | The same set, driven by musicatui |
 
 Use the MCP server if you would rather DJ from a window you already have open;
 **one command sets it up**, see [`docs/mcp-setup.md`](mcp-setup.md).
@@ -22,7 +22,7 @@ Use the MCP server if you would rather DJ from a window you already have open;
 ## How a turn works
 
 A turn is up to **four steps**. Each step the model either says something, asks for
-tools to be run, or both; spotatui runs what it asked for and hands back the
+tools to be run, or both; musicatui runs what it asked for and hands back the
 results, so it can look something up before committing. A step with words and no
 tool calls ends the turn — which is what an ordinary conversational reply is.
 
@@ -122,7 +122,7 @@ those as yours would reject nearly every good recommendation.
 Two things to expect the first time you turn it on:
 
 * **A short pause while it indexes.** Liked Songs are checked exactly, one call
-  per batch, with nothing cached. Playlists have no such lookup, so spotatui
+  per batch, with nothing cached. Playlists have no such lookup, so musicatui
   crawls yours once per session and caches the result. The title reads
   `fresh only (indexing…)` while that runs.
 * **Smaller batches sometimes.** The DJ asks for roughly double what it needs so
@@ -153,7 +153,7 @@ that AI's models. It appears whether you got there with <kbd>Ctrl</kbd>+<kbd>J</
 or from the sidebar's **AI DJ** row, and <kbd>Ctrl</kbd>+<kbd>G</kbd> brings it back
 at any time.
 
-**Step 1, the AI.** Every backend spotatui supports, and what each one bills
+**Step 1, the AI.** Every backend musicatui supports, and what each one bills
 against:
 
 | Row | Bills against |
@@ -170,7 +170,7 @@ against:
 the picker says so where you type one.
 
 An agent row you have not installed is marked **not on PATH** and is still
-selectable, because "I am about to install it" is a real answer. spotatui identifies
+selectable, because "I am about to install it" is a real answer. musicatui identifies
 them by looking for the binary on your `PATH` and never runs anything to find out,
 so opening the picker cannot stall the UI. The legacy `gemini` row is only offered
 if you actually have that binary.
@@ -197,13 +197,13 @@ exactly as it was, and **records that the question was answered**
 write fails the status bar says so, and the next launch asks again.
 
 The picker deliberately never asks for an API key: `behavior.dj_api_key` is
-plaintext YAML, so it points you at `SPOTATUI_DJ_API_KEY` instead. It also leaves
+plaintext YAML, so it points you at `MUSICATUI_DJ_API_KEY` instead. It also leaves
 `dj_base_url` alone, so a self-hosted `openai_compat` endpoint is still configured
 by hand.
 
 ### It never asked me
 
-Then something in your config already counts as a deliberate choice, and spotatui
+Then something in your config already counts as a deliberate choice, and musicatui
 does not interrogate a user who has already decided. Any one of these is enough:
 
 * `dj_configured: true`, which is what the picker writes when you finish or dismiss it
@@ -219,7 +219,7 @@ not count, because none of them is a choice of AI. Either way,
 
 ## Backends
 
-Set `behavior.dj_backend` in `~/.config/spotatui/config.yml`, or let the picker
+Set `behavior.dj_backend` in `~/.config/musicatui/config.yml`, or let the picker
 write it for you.
 
 **The two ways of paying are not interchangeable, and that is why the model matters
@@ -290,7 +290,7 @@ changes that list server-side, so run `agy models` for the current one. A name t
 CLI does not know fails locally in milliseconds, before anything is sent, so a stale
 suggestion costs you one error message and nothing else.
 
-Any other headless command works too, since spotatui writes the prompt and reads
+Any other headless command works too, since musicatui writes the prompt and reads
 stdout and nothing is hardcoded about these six. **A multi-part command you wrote
 yourself never gains a model flag**, so your own argv keeps ownership of its own flags.
 It can gain the restricting flag of its CLI, unless it already names a tool or sandbox
@@ -303,11 +303,11 @@ several seconds of startup latency, so a multi-step turn is several of those.
 That is what the four-step cap bounds. The API backends below keep one HTTP
 connection per step instead and are correspondingly quicker.
 
-The agent runs in a scratch directory (`~/.local/state/spotatui/dj-scratch`), *not* your
+The agent runs in a scratch directory (`~/.local/state/musicatui/dj-scratch`), *not* your
 current directory — otherwise it reads the `CLAUDE.md` and source files of whatever
 project you happen to be in and starts recommending music about Rust.
 
-The prompt carries track titles, and anyone can write a title. So spotatui restricts
+The prompt carries track titles, and anyone can write a title. So musicatui restricts
 the agent: `claude` gets `--tools "" --disallowedTools "mcp__*"`, which turns its built-in
 tools off and denies the tools of your configured MCP servers (the servers still start),
 and `codex exec` gets
@@ -331,7 +331,7 @@ behavior:
 ```
 
 ```bash
-export SPOTATUI_DJ_API_KEY=sk-ant-...
+export MUSICATUI_DJ_API_KEY=sk-ant-...
 ```
 
 The models the picker offers, with list price per million tokens:
@@ -361,7 +361,7 @@ behavior:
   dj_model: llama3.2
 ```
 
-A local model needs no key at all. For a hosted one, `export SPOTATUI_DJ_API_KEY=…`.
+A local model needs no key at all. For a hosted one, `export MUSICATUI_DJ_API_KEY=…`.
 
 There is no model list to offer here, because only your endpoint knows what it
 serves. The picker's second step gives you *Use the built-in default*, which is
@@ -370,7 +370,7 @@ serves. The picker's second step gives you *Use the built-in default*, which is
 
 ### The API key
 
-`SPOTATUI_DJ_API_KEY` wins over `behavior.dj_api_key`, and never lands on disk —
+`MUSICATUI_DJ_API_KEY` wins over `behavior.dj_api_key`, and never lands on disk —
 prefer it. The config field exists for convenience, but **it is plaintext YAML**;
 the config directory is `0700` on unix and carries a `.gitignore`, which is the
 same protection the Spotify token cache relies on, but a plaintext secret is still
@@ -405,7 +405,7 @@ model.
 
 ## How it decides, and where it fails
 
-The model returns *names*; spotatui resolves each one against Spotify (then
+The model returns *names*; musicatui resolves each one against Spotify (then
 YouTube, if that feature is on) and **drops anything it cannot confidently match**.
 Search always returns something, so a fuzzy near-miss would otherwise be queued in
 place of a track that does not exist. A remaster or a "/ Arpeggi" suffix still
@@ -436,10 +436,10 @@ batch rather than per track is what keeps latency and quota sane.
 | "did not answer within 90s" | Raise `dj_agent_timeout_secs`. If you go much above ~180, also revisit auto-queue: the refill watermark assumes a round trip well under the queue's runway. |
 | "could not read a decision out of … output" | The CLI answered with prose and no JSON. Check it is logged in by running the same command by hand. |
 | "There's an issue with the selected model (…)" | `dj_agent_model` names something that CLI does not accept. It fails locally in milliseconds without calling anything, so nothing was spent: pick another model with <kbd>Ctrl</kbd>+<kbd>G</kbd>, or clear the key. |
-| `codex`: "Not inside a trusted directory and --skip-git-repo-check was not specified" | `codex exec` refuses to run in the DJ's scratch directory. Known limitation: use another agent (`claude`, `agy`) or an API backend, or trust `~/.local/state/spotatui/dj-scratch` in your codex config. |
+| `codex`: "Not inside a trusted directory and --skip-git-repo-check was not specified" | `codex exec` refuses to run in the DJ's scratch directory. Known limitation: use another agent (`claude`, `agy`) or an API backend, or trust `~/.local/state/musicatui/dj-scratch` in your codex config. |
 | The DJ answers a question you did not ask | `agy` ignores stdin, so a config carrying `dj_agent_prompt_via: stdin` delivers the prompt nowhere. Remove that key so the preset decides, or set it to `arg`. |
 | It never asked which AI to use | Something in your config already counts as a deliberate choice. See [It never asked me](#it-never-asked-me), or just press <kbd>Ctrl</kbd>+<kbd>G</kbd>. |
-| "no API key for the Anthropic DJ backend" | `export SPOTATUI_DJ_API_KEY=…`. |
+| "no API key for the Anthropic DJ backend" | `export MUSICATUI_DJ_API_KEY=…`. |
 | "the model declined this request" | A safety refusal. Rephrase, or switch backend. |
 | "model hit the … token limit before producing a reply" / "model reply was cut off at the … token limit" | Reasoning models can exhaust the default 8192-token budget before emitting complete JSON. Raise `behavior.dj_max_tokens` (up to `131072`, or the model's output limit if lower) in `config.yml`. Conversely, lower it (e.g. to `2048`) if a small-context server rejects `prompt + max_tokens`, noting that HTTP API requests share a 120 s timeout. |
 | Everything is "not found" | Usually no Spotify session — log in from the UI. The catalogue lookup needs it. |
@@ -461,12 +461,12 @@ by design, so they never influence the DJ.
 | `dj_agent_timeout_secs` | `90` | Clamped to 5–600 |
 | `dj_model` | unset | Model id for the API backends; the agent CLIs use `dj_agent_model` instead |
 | `dj_base_url` | Ollama's local endpoint | For `openai_compat` |
-| `dj_api_key` | unset | Prefer `SPOTATUI_DJ_API_KEY` |
+| `dj_api_key` | unset | Prefer `MUSICATUI_DJ_API_KEY` |
 | `dj_max_tokens` | `8192` | Completion token budget for `anthropic` and `openai_compat` (clamped to 256–131072, capped by the model's limit if lower; lower it if a small-context server rejects large budgets; requests time out at 120 s) |
 | `dj_batch_size` | `6` | Tracks per round, max 8 |
 | `dj_history_period` | `30d` | `7d`, `30d`, `month`, `year`, `all` |
 | `dj_avoid_library` | `false` | Start in "only tracks I don't already have" mode |
-| `dj_configured` | unset | Written by the picker; `true` stops spotatui asking which AI to use |
+| `dj_configured` | unset | Written by the picker; `true` stops musicatui asking which AI to use |
 
 An invalid value is reported with a warning in the log and the default is kept —
-a bad config never stops spotatui from starting.
+a bad config never stops musicatui from starting.

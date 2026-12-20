@@ -457,7 +457,7 @@ async fn publish_pending_decoded(
 /// may not stream in full gets the subscription message as an error, so the
 /// advance that follows does not replace it with the next item's status. A
 /// yt-dlp failure is an error for the same reason: it carries the
-/// `SPOTATUI_YTDLP_ARGS` hint the user needs to act on.
+/// `MUSICATUI_YTDLP_ARGS` hint the user needs to act on.
 #[cfg(feature = "queue-download")]
 /// Whether a download failed because a Bandcamp copy has no streamable audio.
 #[cfg(feature = "youtube")]

@@ -493,7 +493,7 @@ pub(crate) fn parse_soundcloud_mixes(body: &Value) -> Result<Vec<ListedMix>> {
 /// A GET to the SoundCloud API with the OAuth token in the `Authorization` header.
 pub(super) async fn soundcloud_get(url: reqwest::Url, token: &str) -> Result<Value> {
   let client = reqwest::Client::builder()
-    .user_agent("spotatui")
+    .user_agent("musicatui")
     .timeout(HOME_TIMEOUT)
     .build()?;
   let response = client
