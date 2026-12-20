@@ -1,5 +1,4 @@
 mod analysis;
-mod announcement_prompt;
 mod common_key_events;
 #[cfg(feature = "cover-art")]
 mod cover_art_view;
@@ -7,7 +6,6 @@ mod dialog;
 mod empty;
 mod error_screen;
 mod filter_input;
-mod friends;
 mod help_menu;
 mod home;
 mod input;
@@ -25,7 +23,6 @@ mod playlist_detail;
 mod playlists_view;
 mod plugin_screen;
 mod queue_menu;
-mod recap_prompt;
 pub mod resize;
 mod save_overlay;
 mod search_collection;
@@ -41,7 +38,6 @@ use crate::core::app::{ActiveBlock, App, InputContext, RouteId, SearchResultBloc
 use crate::core::requirement::{Availability, Capability, Requirement};
 use crate::tui::event::Key;
 
-pub use announcement_prompt::dismiss as dismiss_announcement;
 pub(crate) use dialog::playlist_picker_captures_key;
 pub use input::handler as input_handler;
 pub use mouse::handler as mouse_handler;
@@ -61,19 +57,6 @@ fn key_matches_open_settings_binding(key: Key, binding: Key) -> bool {
 #[cfg(not(target_os = "macos"))]
 fn key_matches_open_settings_binding(key: Key, binding: Key) -> bool {
   key == binding
-}
-
-fn should_route_friends_before_globals(key: Key, app: &App) -> bool {
-  if app.get_current_route().active_block != ActiveBlock::Friends {
-    return false;
-  }
-
-  app.view.friend_add_dialog_visible
-    || !app.view.friend_search_input.is_empty()
-    || matches!(
-      key,
-      Key::Char('a') | Key::Char('c') | Key::Char('u') | Key::Tab
-    )
 }
 
 /// Ctrl+h: the page of every command and key, over the current screen.
@@ -162,23 +145,6 @@ pub fn handle_app(key: Key, app: &mut App) {
   // The DJ prompt is a typing surface, so it needs first refusal on every key —
   // otherwise global bindings eat any character that happens to be a shortcut
   // ('d' for devices, space for play/pause, and so on).
-
-  // The recap and announcement popups map keys ('d', 'o', space) that are also
-  // global bindings, so they need the keys before the globals claim them.
-  if matches!(
-    app.get_current_route().active_block,
-    ActiveBlock::RecapPrompt | ActiveBlock::AnnouncementPrompt
-  ) {
-    handle_block_events(key, app);
-    return;
-  }
-
-  // Friends has a few local keys that conflict with globals, plus inline input modes
-  // that need first chance to consume typed characters.
-  if should_route_friends_before_globals(key, app) {
-    handle_block_events(key, app);
-    return;
-  }
 
   if app.maybe_activate_open_settings_fallback(key) {
     app.open_settings_screen();
@@ -478,11 +444,7 @@ fn letter_is_local(app: &App, key: Key) -> bool {
 fn is_input_mode(app: &App) -> bool {
   matches!(
     app.get_current_route().active_block,
-    ActiveBlock::Input
-      | ActiveBlock::Dialog(_)
-      | ActiveBlock::AnnouncementPrompt
-      | ActiveBlock::ExitPrompt
-      | ActiveBlock::RecapPrompt
+    ActiveBlock::Input | ActiveBlock::Dialog(_) | ActiveBlock::ExitPrompt
   ) || {
     {
       false
@@ -559,9 +521,6 @@ fn handle_block_events(key: Key, app: &mut App) {
       dialog::handler(key, app);
     }
 
-    ActiveBlock::AnnouncementPrompt => {
-      announcement_prompt::handler(key, app);
-    }
     ActiveBlock::ExitPrompt => {}
     ActiveBlock::Settings => {
       settings::handler(key, app);
@@ -569,14 +528,8 @@ fn handle_block_events(key: Key, app: &mut App) {
     ActiveBlock::Queue => {
       queue_menu::handler(key, app);
     }
-    ActiveBlock::Friends => {
-      friends::handler(key, app);
-    }
     ActiveBlock::Stats => {
       stats::handler(key, app);
-    }
-    ActiveBlock::RecapPrompt => {
-      recap_prompt::handler(key, app);
     }
     ActiveBlock::PluginScreen => {
       plugin_screen::handler(key, app);
@@ -619,7 +572,6 @@ fn search_screen_captures_key(app: &App, key: Key) -> bool {
 
 fn handle_escape(app: &mut App) {
   match app.get_current_route().active_block {
-    // Delegated rather than duplicated, the way `ActiveBlock::Friends` is below.
     // The DJ's Esc is now three-state (step back through the picker, clear a
     // half-typed prompt, leave the screen), so a second copy of the rule here would
     // go stale the moment either side changed.
@@ -674,18 +626,7 @@ fn handle_escape(app: &mut App) {
       app.pop_navigation_stack();
     }
 
-    // Esc hands the popup its own dismissal, like Enter does
-    ActiveBlock::AnnouncementPrompt => {
-      announcement_prompt::handler(Key::Esc, app);
-    }
     ActiveBlock::ExitPrompt => {}
-    ActiveBlock::Friends => {
-      friends::handler(Key::Esc, app);
-    }
-    // "[ESC] Later" on the recap popup: dismiss without opening.
-    ActiveBlock::RecapPrompt => {
-      app.apply(Action::DismissRecapPrompt);
-    }
     _ => {
       app.set_current_route_state(Some(ActiveBlock::Empty), None);
     }
@@ -696,14 +637,6 @@ fn handle_escape(app: &mut App) {
 mod tests {
   use super::*;
   use crate::core::app::TrackTableContext;
-  use crate::core::user_config::UserConfig;
-  use std::sync::mpsc::{channel, TryRecvError};
-
-  fn friends_app() -> App {
-    let mut app = App::default();
-    app.push_navigation_stack(RouteId::Friends, ActiveBlock::Friends);
-    app
-  }
 
   #[test]
   fn digit_two_opens_the_search_screen_outside_text_input() {
@@ -795,74 +728,6 @@ mod tests {
 
     // In input mode, 'F' should be added to the input buffer
     assert_eq!(app.view.input, vec!['F']);
-  }
-
-  #[test]
-  fn friends_a_opens_add_dialog_before_the_global_queue_key() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new());
-    app.push_navigation_stack(RouteId::Friends, ActiveBlock::Friends);
-
-    handle_app(Key::Char('a'), &mut app);
-
-    assert!(app.view.friend_add_dialog_visible);
-    assert_eq!(app.get_current_route().active_block, ActiveBlock::Friends);
-    assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
-  }
-
-  #[test]
-  fn friends_c_prefers_friend_code_copy_over_global_song_copy() {
-    let mut app = friends_app();
-    app.friend_code = Some("jay-1234".to_string());
-    app.clipboard = None;
-
-    handle_app(Key::Char('c'), &mut app);
-
-    assert_eq!(app.status_message(), Some("Clipboard not available"));
-    assert!(!app.view.friend_add_dialog_visible);
-  }
-
-  #[test]
-  fn friends_search_buffer_keeps_globally_bound_characters_local() {
-    let mut app = friends_app();
-    app.view.friend_search_input = vec!['j'];
-
-    handle_app(Key::Char('a'), &mut app);
-    handle_app(Key::Char('c'), &mut app);
-
-    assert_eq!(app.view.friend_search_input, vec!['j', 'a', 'c']);
-    assert!(!app.view.friend_add_dialog_visible);
-    assert!(app.status_message().is_none());
-  }
-
-  #[test]
-  fn friends_without_local_state_still_allows_non_conflicting_globals() {
-    let (tx, rx) = channel();
-    let mut app = App::new(tx, UserConfig::new());
-    app.push_navigation_stack(RouteId::Friends, ActiveBlock::Friends);
-
-    handle_app(app.user_config.keys.next_track, &mut app);
-
-    // With nothing playing the key answers with a status instead of an event.
-    assert!(rx.try_recv().is_err());
-    assert_eq!(
-      app.status_message(),
-      Some(app.strings().status.app.nothing_playing)
-    );
-    assert!(app.view.friend_search_input.is_empty());
-    assert!(!app.view.friend_add_dialog_visible);
-  }
-
-  #[test]
-  fn friends_add_dialog_keeps_priority_for_conflicting_keys() {
-    let mut app = friends_app();
-    app.open_friend_add_dialog();
-
-    handle_app(Key::Char('c'), &mut app);
-
-    assert!(app.view.friend_add_dialog_visible);
-    assert_eq!(app.view.friend_add_input, vec!['c']);
-    assert!(app.status_message().is_none());
   }
 
   #[test]
@@ -966,117 +831,6 @@ mod tests {
 
     assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
   }
-
-  fn app_with_recap_prompt() -> App {
-    let mut app = App::default();
-    app.show_recap_prompt(crate::core::app::RecapPromptState {
-      path: std::path::PathBuf::from("recap.html"),
-      listens: 42,
-      year: None,
-    });
-    app
-  }
-
-  #[test]
-  fn d_on_the_recap_prompt_disables_it_instead_of_opening_devices() {
-    let mut app = app_with_recap_prompt();
-
-    handle_app(Key::Char('d'), &mut app);
-
-    assert!(!app.user_config.behavior.enable_monthly_recap_prompt);
-    assert!(app.recap_prompt().is_none());
-    assert_ne!(
-      app.get_current_route().active_block,
-      ActiveBlock::RecapPrompt
-    );
-  }
-
-  #[test]
-  fn esc_on_the_recap_prompt_dismisses_it() {
-    let mut app = app_with_recap_prompt();
-
-    handle_app(Key::Esc, &mut app);
-
-    assert!(app.recap_prompt().is_none());
-    assert!(app.user_config.behavior.enable_monthly_recap_prompt);
-    assert_ne!(
-      app.get_current_route().active_block,
-      ActiveBlock::RecapPrompt
-    );
-  }
-
-  #[test]
-  fn space_on_the_announcement_prompt_dismisses_it() {
-    use crate::core::app::{Announcement, AnnouncementLevel};
-
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = App::new_with_state(
-      std::sync::mpsc::channel().0,
-      crate::core::user_config::UserConfig::new(),
-      crate::core::state::RuntimeState::default(),
-      Some(dir.path().join("state.yml")),
-      crate::core::i18n::Language::En,
-    );
-    app.enqueue_announcements(vec![Announcement {
-      id: "only".to_string(),
-      title: "only".to_string(),
-      body: "only body".to_string(),
-      level: AnnouncementLevel::Info,
-      url: None,
-      received_at: std::time::Instant::now(),
-    }]);
-    app.push_navigation_stack(RouteId::AnnouncementPrompt, ActiveBlock::AnnouncementPrompt);
-
-    handle_app(Key::Char(' '), &mut app);
-
-    assert!(app.active_announcement.is_none());
-    assert_ne!(
-      app.get_current_route().active_block,
-      ActiveBlock::AnnouncementPrompt
-    );
-  }
-
-  #[test]
-  fn esc_dismisses_the_announcement_prompt() {
-    use crate::core::app::{Announcement, AnnouncementLevel, RouteId};
-
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = App::new_with_state(
-      std::sync::mpsc::channel().0,
-      crate::core::user_config::UserConfig::new(),
-      crate::core::state::RuntimeState::default(),
-      Some(dir.path().join("state.yml")),
-      crate::core::i18n::Language::En,
-    );
-    let announcement = |id: &str| Announcement {
-      id: id.to_string(),
-      title: id.to_string(),
-      body: format!("{id} body"),
-      level: AnnouncementLevel::Info,
-      url: None,
-      received_at: std::time::Instant::now(),
-    };
-    app.enqueue_announcements(vec![announcement("first"), announcement("second")]);
-    app.push_navigation_stack(RouteId::AnnouncementPrompt, ActiveBlock::AnnouncementPrompt);
-
-    handle_app(Key::Esc, &mut app);
-    let active = app.active_announcement.as_ref().map(|a| a.id.as_str());
-    assert_eq!(active, Some("second"));
-    assert_eq!(app.get_current_route().id, RouteId::AnnouncementPrompt);
-    assert_eq!(
-      app.get_current_route().active_block,
-      ActiveBlock::AnnouncementPrompt
-    );
-
-    handle_app(Key::Esc, &mut app);
-    assert!(app.active_announcement.is_none());
-    assert_ne!(app.get_current_route().id, RouteId::AnnouncementPrompt);
-    assert_ne!(
-      app.get_current_route().active_block,
-      ActiveBlock::AnnouncementPrompt
-    );
-  }
-
   #[test]
   fn esc_closes_the_audio_analysis_screen() {
     let mut app = App::default();

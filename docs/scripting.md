@@ -294,8 +294,8 @@ tick. If the app stalls past several interval periods, the interval fires once a
   `route_change` event: `home`, `search`, `track_table`, `album_tracks`, `album_list`,
   `artist`, `artists`, `recently_played`, `devices`, `queue`, `settings`, `help`, `lyrics`,
   `cover_art`, `miniplayer`, `analysis`, `discover`, `podcasts`, `podcast_episodes`,
-  `recommendations`, `party`, `friends`, `local_browser`, `create_playlist`, `dialog`,
-  `announcement`, `recap_prompt`, `exit_prompt`, `error`, `stats`, `playlist_sync`,
+  `recommendations`, `party`, `local_browser`, `create_playlist`, `dialog`,
+  `exit_prompt`, `error`, `stats`, `playlist_sync`,
   `community_pin_prompt`, `ai_dj` (only in builds with the `ai-dj` feature), and
   `plugin:<name>` for plugin screens.
 

@@ -176,7 +176,7 @@ same commit as the change they describe.
 | Strip upstream | `chore/strip-upstream` | Merged (`8a291146`) |
 | Minimal flake and single CI | `build/minimal-flake-zbook` | Merged |
 | Remove the Spotify Web API layer and playlist sync | `chore/strip-spotify-api` | Merged |
-| Own defaults, no upstream calls | `chore/own-defaults` | In progress (worktree `.claude/worktrees/defaults`) |
+| Own defaults, no upstream calls | `chore/own-defaults` | Merged |
 | Keys and latency | `feat/keys-and-latency` | Planned, after own defaults |
 | TUI harness and MCP driver tools | `test/tui-harness` | In progress (worktree `.claude/worktrees/harness`) |
 | `Site` trait | `refactor/site-trait` | Planned |
@@ -394,3 +394,10 @@ has only been run with a stand-in yt-dlp.
   scan of the commits since upstream's 0.50.0 found one hit, a made-up token in a test. The README
   now describes musicatui as its own project. The host change is committed on its own branch and
   passes the host flake checks against the local player.
+- 2026-12-20: own defaults on their own branch: `mix_autoplay`, `crossfeed_enabled` and
+  `mcp_enabled` default to true. Removed the announcement feed, the monthly recap popup (the recap
+  page and `generate_recap` stay), the Friends screen and its state, the listening-history cloud
+  sync with the now-playing widget (`sync_token`), the unused relay URL setting, the Welcome page
+  Discord link, the upstream-only tooling (`.all-contributorsrc`, `.coderabbit.yaml`,
+  `.claude-plugin`, `codecov.yml`, `install.sh`) and the community files that pointed upstream.
+  Old config and state files with the removed keys still load (tests).

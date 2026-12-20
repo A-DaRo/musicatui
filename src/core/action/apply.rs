@@ -105,10 +105,6 @@ impl App {
         position,
       } => self.remove_track_from_playlist(playlist, track, position),
       Action::DeletePlaylist(uri) => self.dispatch(IoEvent::DeleteYouTubePlaylist(uri)),
-      Action::AddFriendByCode(code) => self.dispatch(IoEvent::AddFriendByCode(code)),
-      Action::AddFriendById(user_id) => self.dispatch(IoEvent::AddFriendById(user_id)),
-      Action::UnfollowFriend(user_id) => self.dispatch(IoEvent::UnfollowFriend(user_id)),
-      Action::SearchFriendUsers(query) => self.search_friend_users(query),
       Action::Notify(msg, ttl) => self.set_status_message(msg, ttl),
       Action::NotifyError(msg, ttl) => self.set_error_status_message(msg, ttl),
       Action::Navigate(target) => apply_navigate(self, target),
@@ -158,11 +154,6 @@ impl App {
         };
       }
       Action::CycleVisualizerStyle => self.cycle_visualizer_style(),
-      Action::OpenRecap => self.open_recap(),
-      Action::DismissRecapPrompt => self.dismiss_recap_prompt(),
-      Action::DisableRecapPrompt => self.disable_recap_prompt(),
-      Action::DismissAnnouncement { id } => self.dismiss_announcement(&id),
-      Action::OpenAnnouncementUrl { id } => self.open_announcement_url(&id),
       Action::OpenChangelogLink { url } => self.open_changelog_link(&url),
       Action::SetScreenContent { name, content } => {
         self.plugin_screens.insert(name, content);

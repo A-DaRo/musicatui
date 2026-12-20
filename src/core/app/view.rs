@@ -155,24 +155,6 @@ pub struct ViewState {
   /// Whether typed keys are currently editing [`Self::playlist_picker_filter`]
   pub playlist_picker_filter_editing: bool,
 
-  // Friends screen state
-  /// Cursor position in the friends list
-  pub friend_selected_index: usize,
-  /// Active filter (All / Online)
-  pub friend_filter: FriendFilter,
-  /// Inline search / filter input on the Friends screen
-  pub friend_search_input: Vec<char>,
-  /// Whether the "Add Friend" overlay dialog is open
-  pub friend_add_dialog_visible: bool,
-  /// Which tab is active inside the add-friend dialog
-  pub friend_add_mode: FriendAddMode,
-  /// Input buffer for the "add by friend code" text field
-  pub friend_add_input: Vec<char>,
-  /// Input buffer for the "search by username" text field in the add dialog
-  pub friend_user_search_input: Vec<char>,
-  /// Selected row in the user-search results list
-  pub friend_user_search_selected: usize,
-
   // Plugin surfaces
   /// Vertical scroll for the focused plugin screen.
   pub plugin_screen_scroll: u16,

@@ -565,10 +565,7 @@ pub struct BehaviorConfigString {
   pub disable_mouse_inputs: Option<bool>,
   pub enable_discord_rpc: Option<bool>,
   pub discord_rpc_client_id: Option<String>,
-  pub enable_announcements: Option<bool>,
   pub enable_lyrics: Option<bool>,
-  pub announcement_feed_url: Option<String>,
-  pub enable_monthly_recap_prompt: Option<bool>,
   pub now_playing_panel_on_startup: Option<bool>,
   pub liked_icon: Option<String>,
   pub shuffle_icon: Option<String>,
@@ -579,7 +576,6 @@ pub struct BehaviorConfigString {
   pub set_window_title: Option<bool>,
   pub visualizer_style: Option<VisualizerStyle>,
   pub player_bar_visualizer: Option<PlayerBarVisualizer>,
-  pub relay_server_url: Option<String>,
   pub startup_behavior: Option<StartupBehavior>,
   #[cfg(feature = "art-decode")]
   pub draw_cover_art: Option<bool>,
@@ -604,7 +600,6 @@ pub struct BehaviorConfigString {
   pub mix_weights: Option<crate::core::mix::MixWeights>,
   pub crossfeed_enabled: Option<bool>,
   pub crossfeed_dry_run: Option<bool>,
-  pub sync_token: Option<String>,
   pub ytdlp_path: Option<String>,
   /// The helper that supplies sign-ins, split on whitespace; an empty value turns it off.
   pub credential_command: Option<String>,
@@ -663,10 +658,7 @@ pub struct BehaviorConfig {
   pub disable_mouse_inputs: bool,
   pub enable_discord_rpc: bool,
   pub discord_rpc_client_id: Option<String>,
-  pub enable_announcements: bool,
   pub enable_lyrics: bool,
-  pub announcement_feed_url: Option<String>,
-  pub enable_monthly_recap_prompt: bool,
   /// Open the terminal app's now playing panel (Enter on the playbar) at
   /// startup instead of leaving it closed.
   pub now_playing_panel_on_startup: bool,
@@ -679,7 +671,6 @@ pub struct BehaviorConfig {
   pub set_window_title: bool,
   pub visualizer_style: VisualizerStyle,
   pub player_bar_visualizer: PlayerBarVisualizer,
-  pub relay_server_url: String,
   pub startup_behavior: StartupBehavior,
   #[cfg(feature = "art-decode")]
   pub draw_cover_art: bool,
@@ -700,10 +691,8 @@ pub struct BehaviorConfig {
   /// Whether to open the local MCP control socket so `musicatui mcp` (and through
   /// it Claude Code, Codex, or any MCP client) can drive playback.
   ///
-  /// Off by default. Opening a socket that can control the player and read
-  /// listening history is a security-posture change, so it is a deliberate act;
-  /// the socket binds loopback-only and requires the token from
-  /// `~/.config/musicatui/mcp.json`.
+  /// On by default. The socket binds loopback-only and requires the token from
+  /// `~/.config/musicatui/mcp.json`; turn it off to close the socket.
   #[cfg(feature = "mcp-server")]
   pub mcp_enabled: bool,
   pub keepawake_enabled: bool,
@@ -714,16 +703,15 @@ pub struct BehaviorConfig {
   /// Use the default sink's system volume as the volume (Linux, through `wpctl`).
   pub volume_follows_system: bool,
   /// Keep playing when the native queue runs out: fetch a mix of related
-  /// tracks from the recent listens. Off by default.
+  /// tracks from the recent listens. On by default.
   pub mix_autoplay: bool,
   /// Interleave weights of the sources in an autoplay mix.
   pub mix_weights: crate::core::mix::MixWeights,
   /// Mirror plays of YouTube and SoundCloud listens onto the other platform
-  /// (see the cross-feed module). Off by default.
+  /// (see the cross-feed module). On by default.
   pub crossfeed_enabled: bool,
   /// Match and log cross-feed plays without sending them.
   pub crossfeed_dry_run: bool,
-  pub sync_token: Option<String>,
   /// Filesystem path to the local music library root (browsed by the Local
   /// Files screen). Defaults to the OS music directory; `None` if unavailable.
   /// Base URL of the Subsonic/OpenSubsonic server (e.g.
@@ -1050,10 +1038,7 @@ impl UserConfig {
         disable_mouse_inputs: false,
         enable_discord_rpc: true,
         discord_rpc_client_id: None,
-        enable_announcements: true,
         enable_lyrics: true,
-        announcement_feed_url: None,
-        enable_monthly_recap_prompt: true,
         now_playing_panel_on_startup: false,
         liked_icon: "♥".to_string(),
         shuffle_icon: "🔀".to_string(),
@@ -1064,7 +1049,6 @@ impl UserConfig {
         set_window_title: true,
         visualizer_style: VisualizerStyle::default(),
         player_bar_visualizer: PlayerBarVisualizer::default(),
-        relay_server_url: "wss://musicatui-party.musicatui.workers.dev/ws".to_string(),
         startup_behavior: StartupBehavior::Continue,
         #[cfg(feature = "art-decode")]
         draw_cover_art: true,
@@ -1081,7 +1065,7 @@ impl UserConfig {
         #[cfg(feature = "cover-art")]
         cover_art_dither_pixel_scale: 1,
         #[cfg(feature = "mcp-server")]
-        mcp_enabled: false,
+        mcp_enabled: true,
         // Unset, so the preset's own delivery mode applies. Pinning "stdin" here
         // would silently break `agy`, which reads the prompt from argv only.
         // Off by default: the filter costs a playlist crawl, and "more like this"
@@ -1089,11 +1073,10 @@ impl UserConfig {
         keepawake_enabled: true,
         enable_media_keys: true,
         volume_follows_system: cfg!(target_os = "linux"),
-        mix_autoplay: false,
+        mix_autoplay: true,
         mix_weights: crate::core::mix::MixWeights::default(),
-        crossfeed_enabled: false,
+        crossfeed_enabled: true,
         crossfeed_dry_run: false,
-        sync_token: None,
         ytdlp_path: None,
         credential_command: "webtoken get".to_string(),
         cookies_from_browser: String::new(),
@@ -1402,29 +1385,12 @@ impl UserConfig {
       self.behavior.enable_discord_rpc = enable_discord_rpc;
     }
 
-    if let Some(enable_announcements) = behavior_config.enable_announcements {
-      self.behavior.enable_announcements = enable_announcements;
-    }
-
     if let Some(enable_lyrics) = behavior_config.enable_lyrics {
       self.behavior.enable_lyrics = enable_lyrics;
     }
 
-    if let Some(enable_monthly_recap_prompt) = behavior_config.enable_monthly_recap_prompt {
-      self.behavior.enable_monthly_recap_prompt = enable_monthly_recap_prompt;
-    }
-
     if let Some(now_playing_panel_on_startup) = behavior_config.now_playing_panel_on_startup {
       self.behavior.now_playing_panel_on_startup = now_playing_panel_on_startup;
-    }
-
-    if let Some(announcement_feed_url) = behavior_config.announcement_feed_url {
-      let trimmed = announcement_feed_url.trim();
-      self.behavior.announcement_feed_url = if trimmed.is_empty() {
-        None
-      } else {
-        Some(trimmed.to_string())
-      };
     }
 
     if let Some(discord_rpc_client_id) = behavior_config.discord_rpc_client_id {
@@ -1439,21 +1405,6 @@ impl UserConfig {
 
     if let Some(visualizer_style) = behavior_config.visualizer_style {
       self.behavior.visualizer_style = visualizer_style;
-    }
-
-    if let Some(relay_server_url) = behavior_config.relay_server_url {
-      let trimmed = relay_server_url.trim();
-      if !trimmed.is_empty() {
-        self.behavior.relay_server_url = trimmed.to_string();
-      }
-    }
-    if let Some(sync_token) = behavior_config.sync_token {
-      let trimmed = sync_token.trim();
-      if trimmed.is_empty() {
-        self.behavior.sync_token = None;
-      } else {
-        self.behavior.sync_token = Some(trimmed.to_string());
-      }
     }
 
     if let Some(sidebar_width_percent) = behavior_config.sidebar_width_percent {
@@ -1891,10 +1842,7 @@ impl UserConfig {
       disable_mouse_inputs: Some(self.behavior.disable_mouse_inputs),
       enable_discord_rpc: Some(self.behavior.enable_discord_rpc),
       discord_rpc_client_id: self.behavior.discord_rpc_client_id.clone(),
-      enable_announcements: Some(self.behavior.enable_announcements),
       enable_lyrics: Some(self.behavior.enable_lyrics),
-      announcement_feed_url: self.behavior.announcement_feed_url.clone(),
-      enable_monthly_recap_prompt: Some(self.behavior.enable_monthly_recap_prompt),
       now_playing_panel_on_startup: Some(self.behavior.now_playing_panel_on_startup),
       liked_icon: Some(self.behavior.liked_icon.clone()),
       shuffle_icon: Some(self.behavior.shuffle_icon.clone()),
@@ -1904,8 +1852,6 @@ impl UserConfig {
       paused_icon: Some(self.behavior.paused_icon.clone()),
       set_window_title: Some(self.behavior.set_window_title),
       visualizer_style: Some(self.behavior.visualizer_style),
-      relay_server_url: Some(self.behavior.relay_server_url.clone()),
-      sync_token: self.behavior.sync_token.clone(),
       ytdlp_path: self.behavior.ytdlp_path.clone(),
       credential_command: Some(self.behavior.credential_command.clone()),
       cookies_from_browser: Some(self.behavior.cookies_from_browser.clone()),
@@ -2977,6 +2923,40 @@ volume_increment: 5
   }
 
   #[test]
+  fn a_config_with_the_removed_upstream_service_keys_still_loads() {
+    use super::{UserConfig, UserConfigString};
+
+    let yaml = "
+behavior:
+  enable_announcements: true
+  announcement_feed_url: https://example.invalid/feed.json
+  enable_monthly_recap_prompt: false
+  enable_global_song_count: true
+  disable_auto_update: true
+  sync_token: not-a-real-token
+  relay_server_url: wss://example.invalid/ws
+  volume_increment: 7
+";
+    let parsed: UserConfigString =
+      serde_yaml::from_str(yaml).expect("removed keys must not fail the parse");
+    let behavior = parsed.behavior.expect("the behavior section is kept");
+    let mut config = UserConfig::new();
+    config
+      .load_behaviorconfig(behavior)
+      .expect("loading must not fail");
+    assert_eq!(config.behavior.volume_increment, 7);
+  }
+
+  #[test]
+  fn autoplay_mixes_cross_feed_and_the_control_socket_are_on_by_default() {
+    let config = super::UserConfig::new();
+    assert!(config.behavior.mix_autoplay);
+    assert!(config.behavior.crossfeed_enabled);
+    #[cfg(feature = "mcp-server")]
+    assert!(config.behavior.mcp_enabled);
+  }
+
+  #[test]
   fn a_save_keeps_alt_arrow_bindings() {
     use super::{UserConfig, UserConfigPaths, UserConfigString};
     use crate::core::input::{Arrow, Key};
@@ -3101,20 +3081,6 @@ volume_increment: 5
     entries.insert("my_cmd".to_string(), "not-a-real-key".to_string());
     config.load_plugin_commands(entries);
     assert!(config.plugin_command_keys.is_empty());
-  }
-
-  #[test]
-  fn sync_token_loads_as_user_config_and_trims_blank_to_none() {
-    use super::{BehaviorConfigString, UserConfig};
-
-    let behavior: BehaviorConfigString = serde_yaml::from_str("sync_token: ' token '\n").unwrap();
-    let mut config = UserConfig::new();
-    config.load_behaviorconfig(behavior).unwrap();
-    assert_eq!(config.behavior.sync_token, Some("token".to_string()));
-
-    let behavior: BehaviorConfigString = serde_yaml::from_str("sync_token: '   '\n").unwrap();
-    config.load_behaviorconfig(behavior).unwrap();
-    assert_eq!(config.behavior.sync_token, None);
   }
 
   #[test]

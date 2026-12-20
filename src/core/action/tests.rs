@@ -669,32 +669,6 @@ fn open_library_stats_marks_loading_dispatches_and_pushes() {
   );
 }
 
-#[test]
-fn open_library_friends_first_open_fetches_code_and_list() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::OpenLibrary(LibraryTarget::Friends));
-
-  assert_eq!(app.get_current_route().id, RouteId::Friends);
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::GetFriendCode)));
-  assert!(matches!(rx.try_recv(), Ok(IoEvent::GetFriends)));
-}
-
-#[test]
-fn open_library_friends_skips_fetched_state_on_reopen() {
-  let (mut app, rx) = app_with_channel();
-  app.friend_code = Some("code".to_string());
-  app.friends_loading = true;
-
-  app.apply(Action::OpenLibrary(LibraryTarget::Friends));
-
-  assert_eq!(app.get_current_route().id, RouteId::Friends);
-  assert!(
-    rx.try_recv().is_err(),
-    "nothing refetches once loaded/loading"
-  );
-}
-
 // --- SelectSource ---
 
 #[test]
@@ -756,8 +730,6 @@ fn open_add_playing_track_dialog_without_playback_reports_no_track() {
   assert!(rx.try_recv().is_err());
   assert!(app.pending_playlist_track_add.is_none());
 }
-
-// --- the listening party family ---
 
 // --- decoded-source playlists, sidebar folders and saved stations ---
 
@@ -829,76 +801,6 @@ fn queue_track_without_a_uri_reports_it() {
   assert!(app.native_queue.is_empty());
   assert_eq!(app.status_message(), Some("Cannot queue: track has no URI"));
   assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-}
-
-// --- the create-playlist form and the friends social graph ---
-
-use crate::core::app::FriendSearchResult;
-
-#[test]
-fn add_friend_by_code_dispatches() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::AddFriendByCode("JAY123".to_string()));
-
-  match rx.try_recv() {
-    Ok(IoEvent::AddFriendByCode(code)) => assert_eq!(code, "JAY123"),
-    _other => panic!("expected AddFriendByCode (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn add_friend_by_user_id_dispatches() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::AddFriendById("user-1".to_string()));
-
-  match rx.try_recv() {
-    Ok(IoEvent::AddFriendById(user_id)) => assert_eq!(user_id, "user-1"),
-    _other => panic!("expected AddFriendById (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn unfollow_friend_dispatches() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::UnfollowFriend("user-1".to_string()));
-
-  match rx.try_recv() {
-    Ok(IoEvent::UnfollowFriend(user_id)) => assert_eq!(user_id, "user-1"),
-    _other => panic!("expected UnfollowFriend (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn search_friend_users_asks_from_two_bytes_up() {
-  let (mut app, rx) = app_with_channel();
-
-  app.apply(Action::SearchFriendUsers("ab".to_string()));
-
-  match rx.try_recv() {
-    Ok(IoEvent::SearchFriendUsers(query)) => assert_eq!(query, "ab"),
-    _other => panic!("expected SearchFriendUsers (IoEvent is not Debug)"),
-  }
-}
-
-#[test]
-fn search_friend_users_below_the_threshold_clears_stale_results() {
-  let (mut app, rx) = app_with_channel();
-  app.friend_user_search_results = vec![FriendSearchResult {
-    id: "user-1".to_string(),
-    name: "Jay".to_string(),
-    is_following: false,
-  }];
-
-  app.apply(Action::SearchFriendUsers("a".to_string()));
-
-  assert!(rx.try_recv().is_err(), "expected no IoEvent dispatched");
-  assert!(
-    app.friend_user_search_results.is_empty(),
-    "a below-threshold query drops the stale results"
-  );
 }
 
 // --- stats, settings, sort and the native queue ---
@@ -1147,85 +1049,4 @@ fn set_theme_bumps_the_theme_revision_only_when_a_color_changes() {
   assert_eq!(app.display_revisions().get(DisplayDomain::Theme), rev + 1);
   app.apply(action());
   assert_eq!(app.display_revisions().get(DisplayDomain::Theme), rev + 1);
-}
-
-fn announcement_app() -> (App, Receiver<IoEvent>, tempfile::TempDir) {
-  use crate::core::app::{ActiveBlock, Announcement, AnnouncementLevel};
-  let (mut app, rx) = app_with_channel();
-  let dir = tempfile::tempdir().unwrap();
-  app.state_path = Some(dir.path().join("state.yml"));
-  let announcement = |id: &str| Announcement {
-    id: id.to_string(),
-    title: id.to_string(),
-    body: format!("{id} body"),
-    level: AnnouncementLevel::Info,
-    url: None,
-    received_at: std::time::Instant::now(),
-  };
-  app.enqueue_announcements(vec![announcement("first"), announcement("second")]);
-  app.push_navigation_stack(RouteId::AnnouncementPrompt, ActiveBlock::AnnouncementPrompt);
-  (app, rx, dir)
-}
-
-#[test]
-fn dismiss_announcement_persists_it_as_seen_and_shows_the_next_until_none_is_left() {
-  let (mut app, _rx, dir) = announcement_app();
-
-  app.apply(Action::DismissAnnouncement {
-    id: "first".to_string(),
-  });
-
-  let active = app.active_announcement.as_ref().map(|a| a.id.as_str());
-  assert_eq!(active, Some("second"));
-  assert_eq!(app.runtime_state.seen_announcement_ids, ["first"]);
-  let saved = std::fs::read_to_string(dir.path().join("state.yml")).unwrap();
-  assert!(saved.contains("first"), "{saved}");
-  assert_eq!(app.get_current_route().id, RouteId::AnnouncementPrompt);
-
-  app.apply(Action::DismissAnnouncement {
-    id: "second".to_string(),
-  });
-
-  assert!(app.active_announcement.is_none());
-  assert_eq!(app.runtime_state.seen_announcement_ids, ["first", "second"]);
-  assert_ne!(app.get_current_route().id, RouteId::AnnouncementPrompt);
-}
-
-#[test]
-fn an_announcement_dismissed_under_the_recap_popup_leaves_no_prompt_frame() {
-  let (mut app, _rx, _dir) = announcement_app();
-  let depth = app.navigation_depth();
-  app.show_recap_prompt(crate::core::app::RecapPromptState {
-    path: std::path::PathBuf::from("recap.html"),
-    listens: 1,
-    year: None,
-  });
-
-  for id in ["first", "second"] {
-    app.apply(Action::DismissAnnouncement { id: id.to_string() });
-  }
-  assert_eq!(app.get_current_route().id, RouteId::RecapPrompt);
-  app.apply(Action::DismissRecapPrompt);
-
-  assert_eq!(app.navigation_depth(), depth - 1);
-}
-
-#[test]
-fn dismiss_announcement_with_an_id_that_is_not_active_changes_nothing() {
-  let (mut app, _rx, dir) = announcement_app();
-  let rev = app.display_revisions().get(DisplayDomain::Announcement);
-
-  app.apply(Action::DismissAnnouncement {
-    id: "second".to_string(),
-  });
-
-  let active = app.active_announcement.as_ref().map(|a| a.id.as_str());
-  assert_eq!(active, Some("first"));
-  assert!(app.runtime_state.seen_announcement_ids.is_empty());
-  assert!(!dir.path().join("state.yml").exists());
-  assert_eq!(
-    app.display_revisions().get(DisplayDomain::Announcement),
-    rev
-  );
-  assert_eq!(app.get_current_route().id, RouteId::AnnouncementPrompt);
 }

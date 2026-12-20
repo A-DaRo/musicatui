@@ -87,12 +87,12 @@ behavior:
   streaming_audio_cache: false     # keep played audio in the streaming cache
   streaming_audio_cache_limit: 1G  # cap the audio cache; empty or 0 = unlimited
   streaming_autoplay: true         # enable Spotify's related-songs autoplay
-  mix_autoplay: false              # add a mix of related tracks when the native queue runs out
+  mix_autoplay: true               # add a mix of related tracks when the native queue runs out
   mix_weights:                     # how the mix sources are interleaved
     youtube: 3
     soundcloud: 2
     bandcamp: 1
-  crossfeed_enabled: false         # record a listen on the other platform (YouTube <-> SoundCloud)
+  crossfeed_enabled: true          # record a listen on the other platform (YouTube <-> SoundCloud)
   crossfeed_dry_run: false         # with crossfeed_enabled: match and log, send nothing
 A
 edit("docs/configuration.md", <<'A', <<'B');
@@ -106,7 +106,7 @@ With `mix_autoplay: true`, a native queue that runs dry is followed by up to ten
 
 ### History cross-feed
 
-`crossfeed_enabled` (default `false`) records a qualified YouTube listen as a SoundCloud play, and a qualified SoundCloud listen as a YouTube play, when the other platform has the same recording. `crossfeed_dry_run` (default `false`) matches and logs without sending. The SoundCloud send needs `MUSICATUI_SOUNDCLOUD_OAUTH_TOKEN`; the YouTube mark needs `MUSICATUI_YTDLP_COOKIES_YOUTUBE`. What is sent, the limits (one per track per day, 200 per day), the log file and the trade-offs are in [Cross-source playlists](cross-playlists.md#history-cross-feed).
+`crossfeed_enabled` (default `true`) records a qualified YouTube listen as a SoundCloud play, and a qualified SoundCloud listen as a YouTube play, when the other platform has the same recording. `crossfeed_dry_run` (default `false`) matches and logs without sending. The SoundCloud send needs `MUSICATUI_SOUNDCLOUD_OAUTH_TOKEN`; the YouTube mark needs `MUSICATUI_YTDLP_COOKIES_YOUTUBE`. What is sent, the limits (one per track per day, 200 per day), the log file and the trade-offs are in [Cross-source playlists](cross-playlists.md#history-cross-feed).
   playback_engine: librespot       # or soloist: Spotify's own player (feature `soloist`)
   soloist_path: /path/to/soloist   # the Soloist program; Settings can download it
   soloist_audio_quality: lossless  # normal, high, very_high or lossless
@@ -312,25 +312,6 @@ behavior:
 
 For Spotify tracks and episodes and YouTube videos, the title, artist line and first button open the current item. For other sources, the text links open the musicatui repository. The **musicatui on GitHub** button is always available to other users. Discord hides buttons on your own profile, so check from another account.
 
-## Global song counter
-
-musicatui counts how many songs all users played, for the badge and chart in the README. It is **on by default** and anonymous: it sends no personal information, song names, artists or history, only one increment after a song played for 30 seconds, from any source. Internet radio counts one song for every 2.5 minutes. Turn it off with:
-
-```yaml
-behavior:
-  enable_global_song_count: false
-```
-
-## GitHub profile widget
-
-Show what you listen to as a live card on your GitHub profile. Create an account at [spotatui.com](https://spotatui.com), paste your sync token into Settings (`sync_token`), then pick a public username and turn on the widget on your dashboard. Add this to your profile README:
-
-```markdown
-[![Now playing on musicatui](https://spotatui.com/widget/your-username.svg)](https://spotatui.com)
-```
-
-The card shows cover art, title, artist, a progress bar and an animated equalizer while playing; internet radio gets a LIVE badge. Append `?theme=light` for the light variant. Only your current track is public, and only after you opt in.
-
 ## Audio visualizer
 
 Press `v` for the visualizer and `V` to switch between Cava, Bar Graph, Head Unit, Analog VU, Winamp, Phosphor Scope, Outrun, Rack EQ, Cassette Deck and Spotify Pitch. All but Spotify Pitch analyse your system audio in real time, so they also react to videos, games and any other sound:
@@ -434,10 +415,7 @@ These keys also go under `behavior:`. Defaults below are the built-in values whe
 | `show_loading_indicator` | `true` | Show loading status in the UI. |
 | `group_folders_first` | `false` | List folders at the top of the Playlists tab. |
 | `disable_mouse_inputs` | `false` | Disable mouse inputs for keyboard-only navigation. |
-| `enable_announcements` | `true` | Show one-time announcements from a remote JSON feed. |
-| `announcement_feed_url` | Unset | Override the remote JSON feed URL (HTTPS). |
 | `enable_lyrics` | `true` | Look up lyrics for each track. Spotify tracks try Spotify first, then fall back to LRCLIB if lyrics are unavailable or the request fails; LRCLIB receives the title, artist and length. |
-| `enable_monthly_recap_prompt` | `true` | Show a popup once a month when your listening recap is ready, and once in December for the recap of the year. |
 | `now_playing_panel_on_startup` | `false` | Open the terminal app's now playing panel (cover, details and up next beside the content, the panel `Enter` on the playbar toggles) when musicatui starts. It still hides while searching and when the content is narrower than 90 columns. |
 | `pin_community_playlist` | `true` | Pin the musicatui community playlist to the top of your Spotify playlists. |
 | `visualizer_style` | `Cava` | Visualizer look: `Cava`, `BarGraph`, `HeadUnit`, `AnalogVu`, `Winamp`, `PhosphorScope`, `Outrun`, `RackEq` or `Cassette` (case-sensitive). Older `Classic` and `Equalizer` values are accepted as aliases for `Cava`. |
@@ -447,11 +425,9 @@ These keys also go under `behavior:`. Defaults below are the built-in values whe
 | `cover_art_theme` | `false` | Recolor UI accents from the current cover art, fading on track change. Requires `art-decode`, which `cover-art` includes. |
 | `keepawake_enabled` | `true` | Prevent the system from sleeping while music is playing. |
 | `enable_media_keys` | `true` | Let OS media keys, headphone buttons and remote controls (`playerctl`, Now Playing) control playback. |
-| `enable_global_song_count` | `true` | Contribute to the anonymous worldwide song counter: an increment after 30 seconds of playback (half the duration for tracks shorter than a minute), or every 2.5 minutes of radio; no personal info, song names or history. Requires `telemetry`. |
 | `enable_discord_rpc` | `true` | Show your current track in Discord. Requires `discord-rpc`. |
 | `discord_rpc_client_id` | Unset | Override the built-in Discord application ID with a string. A blank value counts as unset. Requires `discord-rpc`. |
 | `startup_behavior` | `continue` | Playback state at launch: `continue` preserves Spotify's state and resumes a saved non-Spotify session as it was; `play` always starts; `pause` always pauses. |
-| `disable_auto_update` | `false` | Skip the automatic update check on startup; use `musicatui update` to update manually. Requires `self-update`. |
 
 The `discord-rpc`, `telemetry` and `self-update` features are in the default build. Every release binary includes cover art, but a plain `cargo run` does not; build with `--features cover-art` for the cover-art keys above.
 
@@ -594,7 +570,7 @@ them.
 
 | Key | Feature | Default | Meaning |
 |---|---|---|---|
-| `mcp_enabled` | `mcp-server` | `false` | Open the local MCP control socket so a coding agent can drive playback |
+| `mcp_enabled` | `mcp-server` | `true` | Open the local MCP control socket so a coding agent can drive playback |
 | `dj_backend` | `ai-dj` | `agent_cli` | `agent_cli`, `anthropic`, or `openai_compat` |
 | `dj_agent_command` | `ai-dj` | `["claude", "-p"]` | argv for `agent_cli`; a bare binary name expands to a known preset (`claude`, `codex`, `agy`, `copilot`, `opencode`, or the legacy `gemini`) |
 | `dj_agent_model` | `ai-dj` | unset | Model passed as that CLI's own flag (`claude --model haiku`, `agy --model gemini-3.6-flash-low`); unset passes no flag |
@@ -609,8 +585,7 @@ them.
 | `dj_avoid_library` | `ai-dj` | `false` | Start in "only tracks I don't already have" mode |
 | `dj_configured` | `ai-dj` | unset | Written by the in-TUI AI/model picker (`Ctrl-g`). `true` stops the DJ asking which AI to use on your first visit |
 
-`mcp_enabled` is off by default because opening a socket that can control the
-player and read your listening history is a deliberate act. It binds loopback only
+`mcp_enabled` is on by default; set it to `false` to close the socket. The socket binds loopback only
 and requires the token in `~/.config/musicatui/mcp.json` (mode `0600`).
 
 `MUSICATUI_DJ_API_KEY` overrides `dj_api_key` at request time and never touches

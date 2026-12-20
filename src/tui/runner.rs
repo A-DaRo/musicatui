@@ -72,13 +72,6 @@ fn import_prompt_captures_key_before_back(app: &App) -> bool {
     && app.view.input_context == InputContext::ImportPlaylist
 }
 
-/// The Friends search box and the add-friend dialog take text: while either is
-/// up, a typed `q` is the letter, not "back". The idle list keeps `q` as back.
-fn friends_captures_key_before_back(app: &App) -> bool {
-  app.get_current_route().active_block == ActiveBlock::Friends
-    && (app.view.friend_add_dialog_visible || !app.view.friend_search_input.is_empty())
-}
-
 /// Blocks that must see the configurable back key *before* the runner acts on it
 /// themselves. Ordering is the whole point, so this is one predicate rather than
 /// two conditions spelled out at the call site: a screen that is missing here has
@@ -92,9 +85,6 @@ fn key_reaches_handlers_before_back(app: &App, key: Key) -> bool {
     return true;
   }
   if import_prompt_captures_key_before_back(app) {
-    return true;
-  }
-  if friends_captures_key_before_back(app) {
     return true;
   }
   if modal_captures_key_before_back(app) {
@@ -184,11 +174,6 @@ fn draw_frame(f: &mut ratatui::Frame<'_>, app: &mut App, active_block: ActiveBlo
     ActiveBlock::MiniPlayer => ui::draw_miniplayer(f, app),
     #[cfg(feature = "cover-art")]
     ActiveBlock::CoverArtView => ui::draw_cover_art_view(f, app),
-    ActiveBlock::AnnouncementPrompt => ui::draw_announcement_prompt(f, app),
-    ActiveBlock::RecapPrompt => {
-      ui::draw_main_layout(f, app);
-      ui::draw_recap_prompt(f, app);
-    }
     ActiveBlock::ExitPrompt => ui::draw_exit_prompt(f, app),
     ActiveBlock::Settings => ui::settings::draw_settings(f, app),
     ActiveBlock::PluginScreen => ui::draw_plugin_screen(f, app),
@@ -270,8 +255,6 @@ pub(crate) fn dispatch_key(key: Key, app: &mut App) -> bool {
     if !handlers::leave_focused_pane(app) {
       if current_active_block == ActiveBlock::Settings {
         handlers::handle_app(key, app);
-      } else if app.get_current_route().active_block == ActiveBlock::AnnouncementPrompt {
-        handlers::dismiss_announcement(app);
       } else if let ActiveBlock::Dialog(dialog_context) = current_active_block {
         handlers::dismiss_dialog(app, dialog_context);
       } else if app.get_current_route().active_block != ActiveBlock::Input {
@@ -713,41 +696,6 @@ mod tests {
     app.push_navigation_stack(RouteId::ExitPrompt, ActiveBlock::ExitPrompt);
 
     assert!(dispatch_key(Key::Char('y'), &mut app));
-  }
-
-  #[test]
-  fn typing_q_into_the_friend_search_types_it() {
-    let mut app = app();
-    app.push_navigation_stack(RouteId::Friends, ActiveBlock::Friends);
-    app.view.friend_search_input = vec!['a'];
-
-    dispatch_key(Key::Char('q'), &mut app);
-
-    assert_eq!(app.view.friend_search_input, vec!['a', 'q']);
-    assert_eq!(app.get_current_route().id, RouteId::Friends);
-  }
-
-  #[test]
-  fn typing_q_into_the_add_friend_box_types_it() {
-    let mut app = app();
-    app.push_navigation_stack(RouteId::Friends, ActiveBlock::Friends);
-    app.open_friend_add_dialog();
-
-    dispatch_key(Key::Char('q'), &mut app);
-
-    assert_eq!(app.view.friend_add_input, vec!['q']);
-    assert!(app.view.friend_add_dialog_visible);
-    assert_eq!(app.get_current_route().id, RouteId::Friends);
-  }
-
-  #[test]
-  fn q_on_the_idle_friends_list_goes_back() {
-    let mut app = app();
-    app.push_navigation_stack(RouteId::Friends, ActiveBlock::Friends);
-
-    dispatch_key(Key::Char('q'), &mut app);
-
-    assert_ne!(app.get_current_route().id, RouteId::Friends);
   }
 
   #[test]

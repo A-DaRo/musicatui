@@ -1,14 +1,5 @@
 use super::*;
 
-/// State backing the recap popup.
-#[derive(Clone, Debug)]
-pub struct RecapPromptState {
-  pub path: PathBuf,
-  pub listens: usize,
-  /// The year of the December year recap; `None` for the monthly recap.
-  pub year: Option<i32>,
-}
-
 // Is it possible to compose enums?
 #[derive(PartialEq, Debug)]
 pub enum TrackTableContext {

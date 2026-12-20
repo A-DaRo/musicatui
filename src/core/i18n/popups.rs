@@ -34,20 +34,6 @@ pub struct PopupStrings {
   pub playlist_picker_search_edit_hint: &'static str,
   pub playlist_picker_search_hint_template: &'static str,
   pub no_matching_playlists_template: &'static str,
-  pub announcement_info: &'static str,
-  pub announcement_warning: &'static str,
-  pub announcement_critical: &'static str,
-  pub announcement_more_template: &'static str,
-  pub announcement_dismiss: &'static str,
-  pub announcement_title: &'static str,
-  pub recap_ready: &'static str,
-  pub recap_listens_template: &'static str,
-  pub recap_browser: &'static str,
-  pub recap_controls: &'static str,
-  pub recap_title: &'static str,
-  pub recap_year_ready: &'static str,
-  pub recap_year_listens_template: &'static str,
-  pub recap_year_title: &'static str,
   pub exit_question: &'static str,
   pub exit_yes_no: &'static str,
   pub exit_controls: &'static str,
@@ -91,20 +77,6 @@ pub const EN: PopupStrings = PopupStrings {
   playlist_picker_search_edit_hint: "  Enter: apply  Esc: clear",
   playlist_picker_search_hint_template: "{key} search playlists",
   no_matching_playlists_template: "No playlists match \"{query}\"",
-  announcement_info: "INFO",
-  announcement_warning: "WARNING",
-  announcement_critical: "CRITICAL",
-  announcement_more_template: "More: {url}",
-  announcement_dismiss: "[Press ENTER or ESC to dismiss]",
-  announcement_title: " Announcement ",
-  recap_ready: "Your monthly listening recap is ready! 🎉",
-  recap_listens_template: "{count} listens made it into your 30-day recap.",
-  recap_browser: "Open it in the browser to view and download your share card.",
-  recap_controls: "[ENTER] Open   [ESC] Later   [d] Don't show this again",
-  recap_title: " Monthly Recap ",
-  recap_year_ready: "Your {year} listening recap is ready! 🎉",
-  recap_year_listens_template: "{count} listens made it into your {year} recap.",
-  recap_year_title: " {year} Recap ",
   exit_question: "Exit musicatui?",
   exit_yes_no: "Press Y for Yes or N for No",
   exit_controls: "[ENTER = Yes, ESC = No]",
@@ -150,20 +122,6 @@ pub const ZH_HANS: PopupStrings = PopupStrings {
   playlist_picker_search_edit_hint: "  Enter：应用  Esc：清除",
   playlist_picker_search_hint_template: "{key} 搜索播放列表",
   no_matching_playlists_template: "没有匹配“{query}”的播放列表",
-  announcement_info: "信息",
-  announcement_warning: "警告",
-  announcement_critical: "紧急",
-  announcement_more_template: "详情：{url}",
-  announcement_dismiss: "[按 ENTER 或 ESC 关闭]",
-  announcement_title: " 公告 ",
-  recap_ready: "你的月度听歌回顾已生成！🎉",
-  recap_listens_template: "你的 30 天回顾收录了 {count} 次播放。",
-  recap_browser: "在浏览器中打开，可查看并下载分享卡片。",
-  recap_controls: "[ENTER] 打开   [ESC] 稍后   [d] 不再提示",
-  recap_title: " 月度回顾 ",
-  recap_year_ready: "你的 {year} 年度听歌回顾已生成！🎉",
-  recap_year_listens_template: "你的 {year} 年回顾收录了 {count} 次播放。",
-  recap_year_title: " {year} 年度回顾 ",
   exit_question: "退出 musicatui？",
   exit_yes_no: "按 Y 确认，按 N 取消",
   exit_controls: "[ENTER = 确认，ESC = 取消]",
@@ -210,20 +168,6 @@ pub const ZH_HANT: PopupStrings = PopupStrings {
   playlist_picker_search_edit_hint: "  Enter：套用  Esc：清除",
   playlist_picker_search_hint_template: "{key} 搜尋播放清單",
   no_matching_playlists_template: "沒有符合「{query}」的播放清單",
-  announcement_info: "資訊",
-  announcement_warning: "警告",
-  announcement_critical: "緊急",
-  announcement_more_template: "詳情：{url}",
-  announcement_dismiss: "[按 ENTER 或 ESC 關閉]",
-  announcement_title: " 公告 ",
-  recap_ready: "你的每月聆聽回顧已產生！🎉",
-  recap_listens_template: "你的 30 天回顧收錄了 {count} 次播放。",
-  recap_browser: "在瀏覽器中開啟，可查看並下載分享卡片。",
-  recap_controls: "[ENTER] 開啟   [ESC] 稍後   [d] 不再提示",
-  recap_title: " 每月回顧 ",
-  recap_year_ready: "你的 {year} 年度聆聽回顧已產生！🎉",
-  recap_year_listens_template: "你的 {year} 年回顧收錄了 {count} 次播放。",
-  recap_year_title: " {year} 年度回顧 ",
   exit_question: "結束 musicatui？",
   exit_yes_no: "按 Y 確認，按 N 取消",
   exit_controls: "[ENTER = 確認，ESC = 取消]",
@@ -235,45 +179,7 @@ pub const ZH_HANT: PopupStrings = PopupStrings {
 };
 
 #[cfg(any(feature = "tui", test))]
-impl PopupStrings {
-  pub fn recap_listens(&self, count: usize) -> String {
-    super::format_template(
-      self.recap_listens_template,
-      &[("count", &count.to_string())],
-    )
-  }
-
-  pub fn recap_year_ready(&self, year: i32) -> String {
-    super::format_template(self.recap_year_ready, &[("year", &year.to_string())])
-  }
-
-  pub fn recap_year_listens(&self, year: i32, count: usize) -> String {
-    super::format_template(
-      self.recap_year_listens_template,
-      &[("year", &year.to_string()), ("count", &count.to_string())],
-    )
-  }
-
-  pub fn recap_year_title(&self, year: i32) -> String {
-    super::format_template(self.recap_year_title, &[("year", &year.to_string())])
-  }
-
-  /// The title, the ready line and the listens line of the monthly or the year recap popup.
-  pub fn recap_lines(&self, year: Option<i32>, listens: usize) -> (String, String, String) {
-    match year {
-      Some(year) => (
-        self.recap_year_title(year),
-        self.recap_year_ready(year),
-        self.recap_year_listens(year, listens),
-      ),
-      None => (
-        self.recap_title.to_string(),
-        self.recap_ready.to_string(),
-        self.recap_listens(listens),
-      ),
-    }
-  }
-}
+impl PopupStrings {}
 
 #[cfg(any(feature = "tui", test))]
 impl PopupStrings {
@@ -320,10 +226,6 @@ impl PopupStrings {
   pub fn no_matching_playlists(&self, query: &str) -> String {
     super::format_template(self.no_matching_playlists_template, &[("query", query)])
   }
-
-  pub fn announcement_more(&self, url: &str) -> String {
-    super::format_template(self.announcement_more_template, &[("url", url)])
-  }
 }
 
 #[cfg(test)]
@@ -335,10 +237,6 @@ mod tests {
     assert_eq!(
       EN.queue_empty("a"),
       "Queue is empty — press a on a track to add it"
-    );
-    assert_eq!(
-      EN.recap_listens(42),
-      "42 listens made it into your 30-day recap."
     );
   }
 }

@@ -195,7 +195,6 @@ fn chinese_main_routes_render_in_tiny_and_practical_viewports() {
     (RouteId::Home, ActiveBlock::Home),
     (RouteId::TrackTable, ActiveBlock::TrackTable),
     (RouteId::Stats, ActiveBlock::Stats),
-    (RouteId::Friends, ActiveBlock::Friends),
     (RouteId::Search, ActiveBlock::SearchResultBlock),
   ];
   for language in [Language::ZhHans, Language::ZhHant] {

@@ -29,17 +29,6 @@ impl App {
   /// fires the same sequence through `Action::OpenLibrary`.
   pub fn open_library_section(&mut self, target: LibraryTarget) {
     match target {
-      LibraryTarget::Friends => {
-        self.push_navigation_stack(RouteId::Friends, ActiveBlock::Friends);
-        // Load friend code + friends list on first open (or if empty)
-        if self.friend_code.is_none() {
-          self.dispatch(IoEvent::GetFriendCode);
-        }
-        if self.friends.is_empty() && !self.friends_loading {
-          self.dispatch(IoEvent::GetFriends);
-        }
-        self.last_friends_refresh_at = std::time::Instant::now();
-      }
       LibraryTarget::Stats => {
         self.reload_stats();
         self.push_navigation_stack(RouteId::Stats, ActiveBlock::Stats);

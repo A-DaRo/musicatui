@@ -2855,7 +2855,7 @@ mod config_tests {
   fn config_excludes_secrets() {
     let mut engine = ScriptEngine::new().unwrap();
     let (mut app, _rx) = make_app();
-    app.user_config.behavior.sync_token = Some("SECRET".to_string());
+    app.user_config.behavior.discord_rpc_client_id = Some("SECRET".to_string());
     engine.on_tick(&mut app);
 
     engine
@@ -2863,12 +2863,12 @@ mod config_tests {
         "cfg",
         r#"
           local c = musicatui.config()
-          musicatui.notify(tostring(c.behavior.sync_token) .. ":" .. tostring(c.behavior.relay_server_url), 1)
+          musicatui.notify(tostring(c.behavior.discord_rpc_client_id), 1)
         "#,
       )
       .unwrap();
     match one(&engine) {
-      Action::Notify(msg, 1) => assert_eq!(msg, "nil:nil"),
+      Action::Notify(msg, 1) => assert_eq!(msg, "nil"),
       _ => panic!("expected secrets-excluded notify"),
     }
   }

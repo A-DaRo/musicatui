@@ -156,31 +156,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_QUERY_中"]
     );
     check!(
-      "popups.announcement_more",
-      strings.popups.announcement_more("SENTINEL_URL_中"),
-      ["SENTINEL_URL_中"]
-    );
-    check!(
-      "popups.recap_listens",
-      strings.popups.recap_listens(9101),
-      ["9101"]
-    );
-    check!(
-      "popups.recap_year_ready",
-      strings.popups.recap_year_ready(9103),
-      ["9103"]
-    );
-    check!(
-      "popups.recap_year_listens",
-      strings.popups.recap_year_listens(9104, 9105),
-      ["9104", "9105"]
-    );
-    check!(
-      "popups.recap_year_title",
-      strings.popups.recap_year_title(9106),
-      ["9106"]
-    );
-    check!(
       "screens.folder_tracks",
       strings.screens.folder_tracks("SENTINEL_NAME_中", 9102),
       ["SENTINEL_NAME_中", "9102"]
@@ -199,16 +174,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       "screens.lyrics_notes",
       strings.screens.lyrics_notes("SENTINEL_NOTES_中"),
       ["SENTINEL_NOTES_中"]
-    );
-    check!(
-      "screens.friends_all",
-      strings.screens.friends_all(9101),
-      ["9101"]
-    );
-    check!(
-      "screens.friends_online",
-      strings.screens.friends_online(9101),
-      ["9101"]
     );
     check!(
       "screens.day_streak",
@@ -273,16 +238,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       "screens.repeat_segment",
       strings.screens.repeat_segment("SENTINEL_MODE_中"),
       ["SENTINEL_MODE_中"]
-    );
-    check!(
-      "screens.party_listeners",
-      strings.screens.party_listeners(9101),
-      ["9101"]
-    );
-    check!(
-      "screens.party_following",
-      strings.screens.party_following("SENTINEL_HOST_中"),
-      ["SENTINEL_HOST_中"]
     );
     check!(
       "screens.status_title",
@@ -394,11 +349,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_KEY_中", "SENTINEL_ACTION_中"]
     );
     check!(
-      "status_app.friend_code_copied",
-      strings.status.app.friend_code_copied("SENTINEL_CODE_中"),
-      ["SENTINEL_CODE_中"]
-    );
-    check!(
       "status_app.link_copied",
       strings.status.app.link_copied("SENTINEL_URL_中"),
       ["SENTINEL_URL_中"]
@@ -429,22 +379,9 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_NAME_中"]
     );
     check!(
-      "status_app.recap_browser_failed",
-      strings.status.app.recap_browser_failed("SENTINEL_PATH_中"),
-      ["SENTINEL_PATH_中"]
-    );
-    check!(
       "status_app.source_selected",
       strings.status.app.source_selected("SENTINEL_SOURCE_中"),
       ["SENTINEL_SOURCE_中"]
-    );
-    check!(
-      "status_app.announcement_save_failed",
-      strings
-        .status
-        .app
-        .announcement_save_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
     );
     check!(
       "status_app.link_open_failed",
@@ -640,24 +577,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       ["SENTINEL_ERROR_中"]
     );
     check!(
-      "status_infra.friend_added_code",
-      strings.status.infra.friend_added_code("SENTINEL_CODE_中"),
-      ["SENTINEL_CODE_中"]
-    );
-    check!(
-      "status_infra.friend_add_failed",
-      strings.status.infra.friend_add_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
-      "status_infra.friend_unfollow_failed",
-      strings
-        .status
-        .infra
-        .friend_unfollow_failed("SENTINEL_ERROR_中"),
-      ["SENTINEL_ERROR_中"]
-    );
-    check!(
       "status_infra.dj_queued",
       strings.status.infra.dj_queued(9101),
       ["9101"]
@@ -707,22 +626,6 @@ fn every_typed_message_fills_its_placeholders_and_preserves_all_arguments() {
       "status_infra.mcp_status",
       strings.status.infra.mcp_status("SENTINEL_MESSAGE_中"),
       ["SENTINEL_MESSAGE_中"]
-    );
-    check!(
-      "status_infra.monthly_recap_ready",
-      strings
-        .status
-        .infra
-        .monthly_recap_ready("SENTINEL_PATH_中", 9102),
-      ["SENTINEL_PATH_中", "9102"]
-    );
-    check!(
-      "status_infra.year_recap_ready",
-      strings
-        .status
-        .infra
-        .year_recap_ready(9107, "SENTINEL_PATH_中", 9108),
-      ["9107", "SENTINEL_PATH_中", "9108"]
     );
     check!(
       "status_runtime.local_file_missing",

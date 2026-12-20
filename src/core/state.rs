@@ -2,8 +2,8 @@
 //!
 //! This is the machine-owned counterpart to `config.yml`. It holds values that
 //! change as the app runs, or data the app manages directly, so ordinary config
-//! edits do not churn every time volume, source, pane sizes, announcements, or
-//! layout changes.
+//! edits do not churn every time volume, source, pane sizes, or layout
+//! changes.
 
 use crate::core::{
   limits::MAX_PLAYBAR_ROWS,
@@ -34,8 +34,6 @@ pub struct RuntimeState {
   pub volume_percent: u8,
   pub shuffle_enabled: bool,
   pub active_source: Source,
-  pub seen_announcement_ids: Vec<String>,
-  pub dismissed_announcements: Vec<String>,
   pub sidebar_width_percent: u8,
   pub playbar_height_rows: u16,
   pub library_height_percent: u8,
@@ -49,8 +47,6 @@ impl Default for RuntimeState {
       volume_percent: 100,
       shuffle_enabled: false,
       active_source: Source::default(),
-      seen_announcement_ids: Vec::new(),
-      dismissed_announcements: Vec::new(),
       sidebar_width_percent: 20,
       playbar_height_rows: 6,
       library_height_percent: 30,
@@ -75,12 +71,6 @@ impl RuntimeState {
     if let Some(active_source) = state.active_source {
       self.active_source = active_source;
     }
-    if let Some(seen_announcement_ids) = &state.seen_announcement_ids {
-      self.seen_announcement_ids = sanitized_ids(seen_announcement_ids);
-    }
-    if let Some(dismissed_announcements) = &state.dismissed_announcements {
-      self.dismissed_announcements = sanitized_ids(dismissed_announcements);
-    }
     if let Some(sidebar_width_percent) = state.sidebar_width_percent {
       self.sidebar_width_percent = sidebar_width_percent.min(100);
     }
@@ -103,23 +93,10 @@ impl RuntimeState {
       volume_percent: Some(self.volume_percent.min(100)),
       shuffle_enabled: Some(self.shuffle_enabled),
       active_source: Some(self.active_source),
-      seen_announcement_ids: Some(sanitized_ids(&self.seen_announcement_ids)),
-      dismissed_announcements: Some(sanitized_ids(&self.dismissed_announcements)),
       sidebar_width_percent: Some(self.sidebar_width_percent.min(100)),
       playbar_height_rows: Some(self.playbar_height_rows.min(MAX_PLAYBAR_ROWS)),
       library_height_percent: Some(self.library_height_percent.min(100)),
       pane_layout: self.pane_layout.sanitized(),
-    }
-  }
-
-  pub fn mark_announcement_seen(&mut self, announcement_id: impl Into<String>) {
-    let id = announcement_id.into();
-    if id.is_empty() {
-      return;
-    }
-
-    if !self.seen_announcement_ids.iter().any(|seen| seen == &id) {
-      self.seen_announcement_ids.push(id);
     }
   }
 }
@@ -145,10 +122,6 @@ pub struct PersistedRuntimeState {
   )]
   pub active_source: Option<Source>,
   #[serde(skip_serializing_if = "Option::is_none")]
-  pub seen_announcement_ids: Option<Vec<String>>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub dismissed_announcements: Option<Vec<String>>,
-  #[serde(skip_serializing_if = "Option::is_none")]
   pub sidebar_width_percent: Option<u8>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub playbar_height_rows: Option<u16>,
@@ -173,17 +146,6 @@ impl PersistedRuntimeState {
   pub fn active_source(active_source: Source) -> Self {
     Self {
       active_source: Some(active_source),
-      ..Default::default()
-    }
-  }
-
-  pub fn announcements(
-    seen_announcement_ids: &[String],
-    dismissed_announcements: &[String],
-  ) -> Self {
-    Self {
-      seen_announcement_ids: Some(sanitized_ids(seen_announcement_ids)),
-      dismissed_announcements: Some(sanitized_ids(dismissed_announcements)),
       ..Default::default()
     }
   }
@@ -225,8 +187,6 @@ impl PersistedRuntimeState {
       && self.volume_percent.is_none()
       && self.shuffle_enabled.is_none()
       && self.active_source.is_none()
-      && self.seen_announcement_ids.is_none()
-      && self.dismissed_announcements.is_none()
       && self.sidebar_width_percent.is_none()
       && self.playbar_height_rows.is_none()
       && self.library_height_percent.is_none()
@@ -460,8 +420,6 @@ fn sanitized_persisted_state(state: &PersistedRuntimeState) -> PersistedRuntimeS
     volume_percent: state.volume_percent.map(|volume| volume.min(100)),
     shuffle_enabled: state.shuffle_enabled,
     active_source: state.active_source,
-    seen_announcement_ids: state.seen_announcement_ids.as_deref().map(sanitized_ids),
-    dismissed_announcements: state.dismissed_announcements.as_deref().map(sanitized_ids),
     sidebar_width_percent: state.sidebar_width_percent.map(|width| width.min(100)),
     playbar_height_rows: state
       .playbar_height_rows
@@ -484,18 +442,6 @@ fn merge_state_patch(merged: &mut PersistedRuntimeState, patch: &PersistedRuntim
   }
   if let Some(active_source) = patch.active_source {
     merged.active_source = Some(active_source);
-  }
-  if let Some(seen_announcement_ids) = &patch.seen_announcement_ids {
-    merged.seen_announcement_ids = Some(merged_ids(
-      merged.seen_announcement_ids.as_deref().unwrap_or(&[]),
-      seen_announcement_ids,
-    ));
-  }
-  if let Some(dismissed_announcements) = &patch.dismissed_announcements {
-    merged.dismissed_announcements = Some(merged_ids(
-      merged.dismissed_announcements.as_deref().unwrap_or(&[]),
-      dismissed_announcements,
-    ));
   }
   if let Some(sidebar_width_percent) = patch.sidebar_width_percent {
     merged.sidebar_width_percent = Some(sidebar_width_percent.min(100));
@@ -542,29 +488,6 @@ where
   )
 }
 
-fn sanitized_ids(ids: &[String]) -> Vec<String> {
-  ids
-    .iter()
-    .map(|id| id.trim().to_string())
-    .filter(|id| !id.is_empty())
-    .collect()
-}
-
-fn merged_ids(existing: &[String], incoming: &[String]) -> Vec<String> {
-  let mut seen = std::collections::HashSet::new();
-  existing
-    .iter()
-    .chain(incoming.iter())
-    .filter_map(|id| {
-      let id = id.trim();
-      if id.is_empty() || !seen.insert(id.to_string()) {
-        return None;
-      }
-      Some(id.to_string())
-    })
-    .collect()
-}
-
 mod source_config {
   use super::Source;
   use serde::{Deserialize, Deserializer, Serializer};
@@ -595,6 +518,19 @@ mod source_config {
 mod tests {
   use super::*;
   use crate::core::pane::{Pane, SplitAxis};
+
+  #[test]
+  fn a_state_file_with_the_removed_announcement_keys_still_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state.yml");
+    std::fs::write(
+      &path,
+      "volume_percent: 42\nseen_announcement_ids:\n  - old\ndismissed_announcements:\n  - older\n",
+    )
+    .unwrap();
+
+    assert_eq!(load(&path).unwrap().volume_percent, Some(42));
+  }
 
   #[test]
   fn first_run_completion_survives_sparse_state_saves() {
@@ -765,8 +701,6 @@ mod tests {
       volume_percent: Some(42),
       shuffle_enabled: Some(true),
       active_source: Some(Source::YouTube),
-      seen_announcement_ids: Some(vec!["a".to_string(), "b".to_string()]),
-      dismissed_announcements: Some(vec!["old".to_string()]),
       sidebar_width_percent: Some(25),
       playbar_height_rows: Some(7),
       library_height_percent: Some(35),
@@ -844,14 +778,12 @@ mod tests {
     let existing = PersistedRuntimeState {
       volume_percent: Some(20),
       active_source: Some(Source::YouTube),
-      seen_announcement_ids: Some(vec!["first".to_string()]),
       ..Default::default()
     };
     save(&path, &existing).unwrap();
 
     let patch = PersistedRuntimeState {
       shuffle_enabled: Some(true),
-      seen_announcement_ids: Some(vec!["second".to_string()]),
       ..Default::default()
     };
     save(&path, &patch).unwrap();
@@ -862,7 +794,6 @@ mod tests {
         volume_percent: Some(20),
         shuffle_enabled: Some(true),
         active_source: Some(Source::YouTube),
-        seen_announcement_ids: Some(vec!["first".to_string(), "second".to_string()]),
         ..Default::default()
       }
     );
@@ -876,7 +807,6 @@ mod tests {
     save(
       &path,
       &PersistedRuntimeState {
-        seen_announcement_ids: Some((0..16_384).map(|n| format!("notice-{n}")).collect()),
         ..Default::default()
       },
     )
@@ -992,7 +922,6 @@ mod tests {
     let state = PersistedRuntimeState {
       volume_percent: Some(150),
       active_source: Some(Source::SoundCloud),
-      seen_announcement_ids: Some(vec![" seen ".to_string(), " ".to_string()]),
       sidebar_width_percent: Some(120),
       playbar_height_rows: Some(MAX_PLAYBAR_ROWS + 10),
       library_height_percent: Some(101),
@@ -1004,7 +933,6 @@ mod tests {
 
     assert_eq!(runtime.volume_percent, 100);
     assert_eq!(runtime.active_source, Source::SoundCloud);
-    assert_eq!(runtime.seen_announcement_ids, vec!["seen"]);
     assert_eq!(runtime.sidebar_width_percent, 100);
     assert_eq!(runtime.playbar_height_rows, MAX_PLAYBAR_ROWS);
     assert_eq!(runtime.library_height_percent, 100);

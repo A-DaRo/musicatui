@@ -2,7 +2,6 @@
 mod cover;
 #[cfg(feature = "mcp-server")]
 pub mod dj;
-pub mod friends;
 pub mod utils;
 
 use self::utils::UtilsNetwork;
@@ -17,8 +16,7 @@ static SHARED_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::Onc
 
 /// A `reqwest::Client` owns a connection pool and is meant to be built once and
 /// reused. The client is internally reference-counted, so the returned
-/// `&'static` reference is shared cheaply across the friends service, the
-/// announcement feed and the lyrics lookup.
+/// `&'static` reference is shared cheaply across callers such as the lyrics lookup.
 pub fn shared_http_client() -> &'static reqwest::Client {
   SHARED_HTTP_CLIENT.get_or_init(|| {
     // These paths all return bounded, non-streaming responses, so a blanket
@@ -149,21 +147,8 @@ pub enum IoEvent {
     std::sync::Weak<crate::infra::audio::LocalPlayer>,
     Box<IoEvent>,
   ),
-  FetchAnnouncements,
   /// Title, artists and duration in seconds of the track to look up on LRCLIB.
   GetLyrics(String, Vec<String>, f64),
-  /// Fetch the current user's own friend code from spotatui.com
-  GetFriendCode,
-  /// Fetch the current user's friends list from spotatui.com
-  GetFriends,
-  /// Add a friend by their 6-character friend code
-  AddFriendByCode(String),
-  /// Add a friend by their spotatui.com user ID
-  AddFriendById(String),
-  /// Unfollow a friend by their spotatui.com user ID
-  UnfollowFriend(String),
-  /// Search spotatui.com users by display name or friend code
-  SearchFriendUsers(String),
   /// Aggregate local listening history for the Stats screen
   LoadListeningStats(crate::infra::history::RecapPeriod),
   /// Export the shareable HTML recap and open it in the browser
@@ -254,16 +239,7 @@ impl Network {
     }
     matches!(
       io_event,
-      IoEvent::FetchAnnouncements
-        | IoEvent::GetLyrics(..)
-        | IoEvent::GetFriendCode
-        | IoEvent::GetFriends
-        | IoEvent::AddFriendByCode(_)
-        | IoEvent::AddFriendById(_)
-        | IoEvent::UnfollowFriend(_)
-        | IoEvent::SearchFriendUsers(_)
-        | IoEvent::LoadListeningStats(_)
-        | IoEvent::GenerateRecap(_)
+      IoEvent::GetLyrics(..) | IoEvent::LoadListeningStats(_) | IoEvent::GenerateRecap(_)
     )
   }
 
@@ -283,9 +259,6 @@ impl Network {
     let uses_spinner = !on_service_lane && source_load_epoch.is_none();
 
     match io_event {
-      IoEvent::FetchAnnouncements => {
-        self.fetch_announcements().await;
-      }
       IoEvent::GetLyrics(track, artists, duration) => {
         self.get_lyrics(track, artists, duration).await;
       }
@@ -302,24 +275,6 @@ impl Network {
       }
       IoEvent::GenerateRecap(period) => {
         self.generate_recap(period).await;
-      }
-      IoEvent::GetFriendCode => {
-        friends::handle_get_friend_code(self).await;
-      }
-      IoEvent::GetFriends => {
-        friends::handle_get_friends(self).await;
-      }
-      IoEvent::AddFriendByCode(code) => {
-        friends::handle_add_friend_by_code(self, code).await;
-      }
-      IoEvent::AddFriendById(user_id) => {
-        friends::handle_add_friend_by_user_id(self, user_id).await;
-      }
-      IoEvent::UnfollowFriend(user_id) => {
-        friends::handle_unfollow_friend(self, user_id).await;
-      }
-      IoEvent::SearchFriendUsers(query) => {
-        friends::handle_search_friend_users(self, query).await;
       }
       // Everything else is consumed by a source router before it reaches here;
       // an event that falls through has nobody to act on it.
@@ -419,9 +374,5 @@ impl Network {
   /// Snapshot the active table after releasing the app lock.
   async fn strings(&self) -> &'static crate::core::i18n::Strings {
     crate::infra::app_strings(&self.app).await
-  }
-
-  async fn show_status_message(&self, message: String, ttl_secs: u64) {
-    self.app.lock().await.set_status_message(message, ttl_secs);
   }
 }

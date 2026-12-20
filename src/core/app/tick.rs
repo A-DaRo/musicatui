@@ -52,16 +52,6 @@ impl App {
       }
     }
 
-    // Periodic friends refresh: re-fetch when the Friends screen is active, every 30 seconds.
-    if self.get_current_route().id == RouteId::Friends
-      && self.last_friends_refresh_at.elapsed() >= Duration::from_secs(30)
-      && !self.friends_loading
-      && self.user_config.behavior.sync_token.is_some()
-    {
-      self.last_friends_refresh_at = Instant::now();
-      self.dispatch(IoEvent::GetFriends);
-    }
-
     if let Some(expires_at) = self.status_message_expires_at {
       if Instant::now() >= expires_at {
         self.clear_status_message();

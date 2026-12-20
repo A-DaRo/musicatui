@@ -14,7 +14,6 @@ pub struct AppStatusStrings {
   pub track_cannot_edit: &'static str,
   pub remove_requires_playlist: &'static str,
   pub settings_shortcut_fallback: &'static str,
-  pub friend_code_loading: &'static str,
   pub clipboard_unavailable: &'static str,
   pub clipboard_copy_failed: &'static str,
   pub queue_no_uri: &'static str,
@@ -26,20 +25,16 @@ pub struct AppStatusStrings {
   pub repeat_one: &'static str,
   pub shuffle_unsupported: &'static str,
   pub repeat_unsupported: &'static str,
-  pub recap_disabled: &'static str,
   pub nothing_playing: &'static str,
   pub music_cannot_queue: &'static str,
-  pub friend_code_copied: &'static str,
   pub link_copied: &'static str,
   pub state_save_failed: &'static str,
   pub shortcut_save_failed: &'static str,
   pub shortcut_saved: &'static str,
   pub clipboard_set_failed: &'static str,
   pub queued: &'static str,
-  pub recap_browser_failed: &'static str,
   pub entry_not_playable: &'static str,
   pub source_selected: &'static str,
-  pub announcement_save_failed: &'static str,
   pub link_open_failed: &'static str,
   pub capture_unavailable: &'static str,
   pub copy_needs_track: &'static str,
@@ -66,7 +61,6 @@ pub const EN: AppStatusStrings = AppStatusStrings {
   track_cannot_edit: "Track cannot be edited in playlist",
   remove_requires_playlist: "Remove only works in selected playlist views",
   settings_shortcut_fallback: "Ctrl+, not detected in this terminal; using Alt+, for this session",
-  friend_code_loading: "Friend code not loaded yet",
   clipboard_unavailable: "Clipboard not available",
   clipboard_copy_failed: "Failed to copy to clipboard",
   queue_no_uri: "Cannot queue: track has no URI",
@@ -78,20 +72,16 @@ pub const EN: AppStatusStrings = AppStatusStrings {
   repeat_one: "Repeat: One",
   shuffle_unsupported: "Shuffle does not apply to this source",
   repeat_unsupported: "Repeat does not apply to this source",
-  recap_disabled: "Monthly recap prompt disabled (re-enable in Settings)",
   nothing_playing: "Nothing is playing",
   music_cannot_queue: "Apple Music tracks can't be queued",
-  friend_code_copied: "Copied friend code: {code}",
   link_copied: "Copied link: {url}",
   state_save_failed: "Failed to save state: {error}",
   shortcut_save_failed: "Failed to save keybinding fallback: {error}",
   shortcut_saved: "Saved open settings shortcut as {key}",
   clipboard_set_failed: "Failed to set clipboard content: {error}",
   queued: "Queued: {name}",
-  recap_browser_failed: "Recap saved at {path} (couldn't open browser)",
   entry_not_playable: "This entry can't be played directly",
   source_selected: "Source: {source}",
-  announcement_save_failed: "Failed to persist dismissed announcement: {error}",
   link_open_failed: "Couldn't open {url} in the browser",
   capture_unavailable: "Visualizer can't capture system audio - see the log for details.",
   copy_needs_track: "Copy URL needs a track playing",
@@ -121,7 +111,6 @@ pub const ZH_HANS: AppStatusStrings = AppStatusStrings {
   track_cannot_edit: "无法在播放列表中编辑这首歌曲",
   remove_requires_playlist: "只能在已选播放列表中移除歌曲",
   settings_shortcut_fallback: "此终端无法识别 Ctrl+,；本次使用 Alt+,",
-  friend_code_loading: "好友代码尚未加载",
   clipboard_unavailable: "剪贴板不可用",
   clipboard_copy_failed: "复制到剪贴板失败",
   queue_no_uri: "无法加入队列：歌曲没有 URI",
@@ -133,20 +122,16 @@ pub const ZH_HANS: AppStatusStrings = AppStatusStrings {
   repeat_one: "循环播放：单曲",
   shuffle_unsupported: "此音源不支持随机播放",
   repeat_unsupported: "此音源不支持循环播放",
-  recap_disabled: "已关闭月度回顾提示（可在设置中重新开启）",
   nothing_playing: "当前没有播放内容",
   music_cannot_queue: "Apple Music 歌曲无法加入队列",
-  friend_code_copied: "已复制好友代码：{code}",
   link_copied: "已复制链接：{url}",
   state_save_failed: "保存状态失败：{error}",
   shortcut_save_failed: "保存备用快捷键失败：{error}",
   shortcut_saved: "已将打开设置的快捷键保存为 {key}",
   clipboard_set_failed: "设置剪贴板内容失败：{error}",
   queued: "已加入队列：{name}",
-  recap_browser_failed: "回顾已保存至 {path}（无法打开浏览器）",
   entry_not_playable: "此条目无法直接播放",
   source_selected: "音源：{source}",
-  announcement_save_failed: "保存已关闭公告的状态失败：{error}",
   link_open_failed: "无法在浏览器中打开 {url}",
   capture_unavailable: "可视化器无法采集系统音频，详情请查看日志。",
   copy_needs_track: "复制 URL 需要正在播放歌曲",
@@ -176,7 +161,6 @@ pub const ZH_HANT: AppStatusStrings = AppStatusStrings {
   track_cannot_edit: "無法在播放清單中編輯這首歌曲",
   remove_requires_playlist: "只能在已選播放清單中移除歌曲",
   settings_shortcut_fallback: "此終端機無法辨識 Ctrl+,；本次使用 Alt+,",
-  friend_code_loading: "好友代碼尚未載入",
   clipboard_unavailable: "剪貼簿無法使用",
   clipboard_copy_failed: "複製到剪貼簿失敗",
   queue_no_uri: "無法加入佇列：歌曲沒有 URI",
@@ -188,20 +172,16 @@ pub const ZH_HANT: AppStatusStrings = AppStatusStrings {
   repeat_one: "循環播放：單曲",
   shuffle_unsupported: "此來源不支援隨機播放",
   repeat_unsupported: "此來源不支援循環播放",
-  recap_disabled: "已關閉每月回顧提示（可在設定中重新開啟）",
   nothing_playing: "目前沒有播放內容",
   music_cannot_queue: "Apple Music 歌曲無法加入佇列",
-  friend_code_copied: "已複製好友代碼：{code}",
   link_copied: "已複製連結：{url}",
   state_save_failed: "儲存狀態失敗：{error}",
   shortcut_save_failed: "儲存備用快速鍵失敗：{error}",
   shortcut_saved: "已將開啟設定的快速鍵儲存為 {key}",
   clipboard_set_failed: "設定剪貼簿內容失敗：{error}",
   queued: "已加入佇列：{name}",
-  recap_browser_failed: "回顧已儲存至 {path}（無法開啟瀏覽器）",
   entry_not_playable: "此項目無法直接播放",
   source_selected: "來源：{source}",
-  announcement_save_failed: "儲存已關閉公告的狀態失敗：{error}",
   link_open_failed: "無法在瀏覽器中開啟 {url}",
   capture_unavailable: "視覺化工具無法擷取系統音訊，詳情請查看日誌。",
   copy_needs_track: "複製 URL 需要正在播放歌曲",
@@ -219,10 +199,6 @@ pub const ZH_HANT: AppStatusStrings = AppStatusStrings {
 // build with all of them (CI's all-sources leg) checks that none is dead.
 #[allow(dead_code)]
 impl AppStatusStrings {
-  pub fn friend_code_copied(&self, code: &str) -> String {
-    crate::core::i18n::format_template(self.friend_code_copied, &[("code", code)])
-  }
-
   pub fn link_copied(&self, url: &str) -> String {
     crate::core::i18n::format_template(self.link_copied, &[("url", url)])
   }
@@ -241,14 +217,8 @@ impl AppStatusStrings {
   pub fn queued(&self, name: &str) -> String {
     crate::core::i18n::format_template(self.queued, &[("name", name)])
   }
-  pub fn recap_browser_failed(&self, path: &str) -> String {
-    crate::core::i18n::format_template(self.recap_browser_failed, &[("path", path)])
-  }
   pub fn source_selected(&self, source: &str) -> String {
     crate::core::i18n::format_template(self.source_selected, &[("source", source)])
-  }
-  pub fn announcement_save_failed(&self, error: &str) -> String {
-    crate::core::i18n::format_template(self.announcement_save_failed, &[("error", error)])
   }
   pub fn link_open_failed(&self, url: &str) -> String {
     crate::core::i18n::format_template(self.link_open_failed, &[("url", url)])
