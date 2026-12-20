@@ -27,6 +27,8 @@ pub mod brief;
 #[cfg(feature = "mcp-server")]
 pub mod exec;
 pub mod resolve;
+#[cfg(feature = "mcp-server")]
+pub mod screen;
 /// The tool surface, shared by both front doors: the MCP server publishes it
 /// verbatim, and the in-TUI DJ's agent loop drives the same table.
 pub mod tools;

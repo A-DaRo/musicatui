@@ -10,6 +10,10 @@
 pub(crate) mod attach;
 mod bootstrap;
 mod cli;
+#[cfg(all(feature = "mcp-server", feature = "tui", target_os = "linux"))]
+pub(crate) mod drive;
+#[cfg(all(feature = "tui", target_os = "linux"))]
+mod frame;
 /// Without a pseudo-terminal server the UI always runs in the foreground.
 #[cfg(all(feature = "tui", not(target_os = "linux")))]
 pub(crate) mod attach {

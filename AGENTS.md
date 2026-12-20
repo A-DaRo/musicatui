@@ -233,7 +233,9 @@ for the active source. A row with a rebindable key stays visible with the
 
 ### Testing conventions
 
-- Tests are colocated (`#[cfg(test)] mod tests`); there is no `tests/` dir.
+- Tests are colocated (`#[cfg(test)] mod tests`). The one exception is `tests/tui.rs`: it needs the
+  built `musicatui` executable (`CARGO_BIN_EXE_musicatui`), starts it with `--serve` in scratch
+  folders and drives it through its socket with `src/runtime/drive.rs`, which it includes.
   UI tests use ratatui's `TestBackend`; HTTP tests bind a real `127.0.0.1:0`
   listener into an injected base-URL field.
 - `App::new` is `#[cfg(test)]`-only. `App::default()` has no IoEvent channel

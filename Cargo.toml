@@ -72,6 +72,7 @@ rodio = { version = "0.22", optional = true }
 futures = "0.3.32"
 url = "2.5"
 sha1 = "0.11"
+vt100 = { version = "0.18.1", optional = true }
 
 # The phones have no backend; there the media session keeps playback alive.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
@@ -144,10 +145,11 @@ dj-core = []
 # stdio server, so Claude Code / Codex / any MCP client can drive playback. No
 # LLM client and no API key are compiled in: `--features mcp-server` alone is a
 # complete "drive it from your coding agent" build.
-mcp-server = ["dj-core", "dep:hmac", "dep:sha2", "dep:hex"]
+mcp-server = ["dj-core", "dep:vt100", "dep:hmac", "dep:sha2", "dep:hex"]
 
 [dev-dependencies]
 tempfile = "3"
+vt100 = "0.18.1"
 # `#[tokio::test(start_paused = true)]` needs `test-util`, which `full` omits.
 tokio = { version = "1", features = ["test-util"] }
 

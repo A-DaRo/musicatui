@@ -24,6 +24,11 @@ use tokio::sync::Mutex;
 /// Most results one `search_tracks` call returns.
 pub(crate) const SEARCH_LIMIT: u32 = 10;
 
+/// The longest a `tui_wait_for` call waits, whatever the caller asks.
+pub(crate) const MAX_WAIT_MS: u64 = 30_000;
+/// How long `tui_wait_for` waits when the caller names no time.
+pub(crate) const DEFAULT_WAIT_MS: u64 = 5_000;
+
 /// Static description of one tool.
 pub struct ToolSpec {
   pub name: &'static str,
@@ -217,6 +222,53 @@ pub const TOOLS: &[ToolSpec] = &[
       })
     },
   },
+  ToolSpec {
+    name: "tui_screen",
+    title: "Terminal screen",
+    description: "The player's terminal screen as text, exactly as a person sees it. Use it to look at the real interface; the first call takes the screen from a terminal attached to the player.",
+    read_only: true,
+    needs_network: false,
+    dj: false,
+    destructive: false,
+    schema: || json!({"type": "object", "additionalProperties": false}),
+  },
+  ToolSpec {
+    name: "tui_press",
+    title: "Press keys",
+    description: "Press keys in the player's terminal interface and return the screen once it settles. Plain characters stand for themselves; named keys are <Enter> <Esc> <Tab> <Space> <BS> <Up> <Down> <Left> <Right> and <C-x> for control plus a letter; <lt> is a literal <. Example: \"/rock<Enter>\".",
+    read_only: false,
+    needs_network: false,
+    dj: false,
+    destructive: false,
+    schema: || {
+      json!({
+        "type": "object",
+        "properties": {"keys": {"type": "string", "minLength": 1, "description": "The keys to press, in order."}},
+        "required": ["keys"],
+        "additionalProperties": false
+      })
+    },
+  },
+  ToolSpec {
+    name: "tui_wait_for",
+    title: "Wait for text on screen",
+    description: "Wait until some text is on the player's terminal screen and return the screen. Fails with the screen as it was when the time ran out.",
+    read_only: true,
+    needs_network: false,
+    dj: false,
+    destructive: false,
+    schema: || {
+      json!({
+        "type": "object",
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "description": "Text to wait for."},
+          "timeout_ms": {"type": "integer", "minimum": 1, "maximum": MAX_WAIT_MS, "description": format!("How long to wait. Defaults to {}.", DEFAULT_WAIT_MS)}
+        },
+        "required": ["text"],
+        "additionalProperties": false
+      })
+    },
+  },
 ];
 
 /// [`parse_call`] for the in-app DJ: an MCP-only tool is unknown to it.
@@ -268,6 +320,17 @@ pub enum DjToolCall {
   SkipTrack,
   SetDjVibe {
     vibe: Option<String>,
+  },
+  /// Read the terminal screen as text.
+  TuiScreen,
+  /// Press keys in the terminal interface.
+  TuiPress {
+    keys: String,
+  },
+  /// Wait for text to appear on the terminal screen.
+  TuiWaitFor {
+    text: String,
+    timeout_ms: u64,
   },
 }
 
@@ -528,6 +591,33 @@ pub fn parse_call(name: &str, args: &Value) -> Result<DjToolCall, ToolCallError>
       Ok(DjToolCall::PlayCrossPlaylist { name, shuffle })
     }
     "skip_track" => Ok(DjToolCall::SkipTrack),
+    "tui_screen" => Ok(DjToolCall::TuiScreen),
+    "tui_press" => {
+      let keys = get("keys")
+        .and_then(Value::as_str)
+        .filter(|keys| !keys.is_empty())
+        .ok_or_else(|| invalid("keys is required and must be a non-empty string"))?;
+      Ok(DjToolCall::TuiPress {
+        keys: keys.to_string(),
+      })
+    }
+    "tui_wait_for" => {
+      let text = get("text")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| invalid("text is required and must be a non-empty string"))?;
+      let timeout_ms = match get("timeout_ms") {
+        None | Some(Value::Null) => DEFAULT_WAIT_MS,
+        Some(value) => value
+          .as_u64()
+          .filter(|ms| (1..=MAX_WAIT_MS).contains(ms))
+          .ok_or_else(|| invalid("timeout_ms must be an integer from 1 to 30000"))?,
+      };
+      Ok(DjToolCall::TuiWaitFor {
+        text: text.to_string(),
+        timeout_ms,
+      })
+    }
     "set_dj_vibe" => {
       let vibe = match get("vibe") {
         None | Some(Value::Null) => None,
@@ -584,6 +674,9 @@ impl DjToolCall {
       Self::PlayCrossPlaylist { .. } => "play_cross_playlist",
       Self::SkipTrack => "skip_track",
       Self::SetDjVibe { .. } => "set_dj_vibe",
+      Self::TuiScreen => "tui_screen",
+      Self::TuiPress { .. } => "tui_press",
+      Self::TuiWaitFor { .. } => "tui_wait_for",
     }
   }
 }
@@ -635,6 +728,18 @@ pub async fn execute_app_only(
           .vibe_set(vibe, vibe_effect(&app, strings)),
         None => strings.status.tools.vibe_cleared.to_string(),
       }))
+    }
+    DjToolCall::TuiScreen | DjToolCall::TuiPress { .. } | DjToolCall::TuiWaitFor { .. } => {
+      #[cfg(feature = "mcp-server")]
+      {
+        Some(super::screen::run(call.clone()).await)
+      }
+      #[cfg(not(feature = "mcp-server"))]
+      {
+        Some(ToolOutcome::error(
+          "the screen tools need the MCP server build",
+        ))
+      }
     }
     // These run the network handlers on the pump.
     DjToolCall::SearchTracks { .. }
@@ -960,7 +1065,42 @@ mod tests {
     assert_eq!(names.len(), unique.len(), "duplicate tool name");
     // Order is part of the contract: MCP clients cache tools/list.
     assert_eq!(names[0], "get_listening_history");
-    assert_eq!(names.last(), Some(&"set_dj_vibe"));
+    assert_eq!(names.last(), Some(&"tui_wait_for"));
+  }
+
+  #[test]
+  fn the_screen_tools_parse_their_arguments_and_stay_out_of_the_in_app_dj() {
+    assert_eq!(
+      parse_call("tui_screen", &json!({})),
+      Ok(DjToolCall::TuiScreen)
+    );
+    assert_eq!(
+      parse_call("tui_press", &json!({"keys": "/rock<Enter>"})),
+      Ok(DjToolCall::TuiPress {
+        keys: "/rock<Enter>".to_string()
+      })
+    );
+    assert!(parse_call("tui_press", &json!({"keys": ""})).is_err());
+    assert!(parse_call("tui_press", &json!({})).is_err());
+    assert_eq!(
+      parse_call("tui_wait_for", &json!({"text": "Help"})),
+      Ok(DjToolCall::TuiWaitFor {
+        text: "Help".to_string(),
+        timeout_ms: DEFAULT_WAIT_MS
+      })
+    );
+    assert!(parse_call("tui_wait_for", &json!({"text": "x", "timeout_ms": 0})).is_err());
+    assert!(parse_call(
+      "tui_wait_for",
+      &json!({"text": "x", "timeout_ms": MAX_WAIT_MS + 1})
+    )
+    .is_err());
+    for name in ["tui_screen", "tui_press", "tui_wait_for"] {
+      assert!(
+        parse_dj_call(name, &json!({})).is_err(),
+        "{name} is MCP-only"
+      );
+    }
   }
 
   #[test]
