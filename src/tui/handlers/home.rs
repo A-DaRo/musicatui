@@ -11,7 +11,7 @@ use crate::tui::ui::home::{HOME_CARDS, MIXES_PANE, NOW_PLAYING_CARD, PLAYLISTS_P
 pub fn captures_key_before_globals(key: Key) -> bool {
   matches!(
     key,
-    Key::Char('h' | 'l' | 's' | 'e' | 'N' | 'v' | 'i' | 'P' | 'w' | 'a')
+    Key::Char('h' | 'l' | 's' | 'e' | 'c' | 'v' | 'i' | 'P' | 'w' | 'a')
       | Key::Tab
       | Key::Enter
       | Key::Ctrl('r')
@@ -139,7 +139,7 @@ pub fn handler(key: Key, app: &mut App) {
     Key::Char('e') => {
       app.cycle_home_engine();
     }
-    Key::Char('N') => open_new_playlist_prompt(app),
+    Key::Char('c') => open_new_playlist_prompt(app),
     Key::Char('v') => preview(app),
     Key::Ctrl('r') => {
       app.refresh_home_mixes();
@@ -227,7 +227,7 @@ mod tests {
   #[test]
   fn n_opens_the_name_prompt_in_the_input_box() {
     let mut app = App::default();
-    handler(Key::Char('N'), &mut app);
+    handler(Key::Char('c'), &mut app);
     assert_eq!(app.get_current_route().active_block, ActiveBlock::Input);
     assert_eq!(app.view.input_context, InputContext::NewPlaylistName);
   }
@@ -373,7 +373,7 @@ pub(crate) mod key_flow_tests {
     let path = file_with(&dir, vec![]);
     let mut app = App::default();
     app.refresh_home_playlists();
-    handler(Key::Char('N'), &mut app);
+    handler(Key::Char('c'), &mut app);
     for c in "Late".chars() {
       crate::tui::handlers::input_handler(Key::Char(c), &mut app);
     }

@@ -532,10 +532,7 @@ mod tests {
   fn the_controls_line_names_the_configured_back_key() {
     let app = filtered_app("", false);
     let default_rendered = rendered(&app);
-    assert!(
-      default_rendered.contains("Esc/q: Exit"),
-      "{default_rendered}"
-    );
+    assert!(default_rendered.contains("Esc: Exit"), "{default_rendered}");
 
     let mut rebound = filtered_app("", false);
     rebound.user_config.keys.back = Key::Char('x');

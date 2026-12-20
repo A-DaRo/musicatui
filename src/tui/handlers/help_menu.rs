@@ -245,9 +245,9 @@ mod tests {
     handle_app(Key::Char('?'), &mut app);
     assert_eq!(app.get_current_route().id, RouteId::HelpMenu);
 
-    // Close help menu with 'q' (simulating the back key handling in the runner)
+    // Close help menu with Esc (the default back key)
     let back_key = app.user_config.keys.back;
-    assert_eq!(back_key, Key::Char('q'));
+    assert_eq!(back_key, Key::Esc);
 
     let pop_result = app.pop_navigation_stack();
     assert!(pop_result.is_some());

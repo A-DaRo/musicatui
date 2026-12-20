@@ -244,7 +244,7 @@ impl App {
       format!("Saved {} - {} to \"{name}\"", entry.artist, entry.title),
       4,
     );
-    self.refresh_home_playlists();
+    self.reload_home_playlists();
     self.start_copy_lookups(&name, &entry);
     self.offline_entry_added(&name);
   }

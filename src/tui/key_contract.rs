@@ -644,8 +644,8 @@ fn playlists_keys_reach_the_playlists_view() {
   for (key, block) in [
     (Key::Char('i'), ActiveBlock::PlaylistDetail),
     (Key::Char('l'), ActiveBlock::PlaylistDetail),
-    (Key::Char('N'), ActiveBlock::Input),
-    (Key::Char('r'), ActiveBlock::Input),
+    (Key::Char('c'), ActiveBlock::Input),
+    (Key::Char('E'), ActiveBlock::Input),
     (Key::Char('I'), ActiveBlock::Input),
   ] {
     let (mut app, _rx) = playlists(&dir);

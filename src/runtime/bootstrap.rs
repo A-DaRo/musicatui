@@ -217,7 +217,6 @@ pub(super) struct BootOptions {
   pub(super) system_language: Option<crate::core::i18n::Language>,
   pub(super) config_path: Option<PathBuf>,
   pub(super) tick_rate: Option<u64>,
-  pub(super) play_file: Option<String>,
 }
 
 /// The shared bootstrap sequence: user config, runtime state, the persisted
@@ -406,24 +405,6 @@ pub(super) async fn boot(options: BootOptions, onboarding: Arc<dyn Onboarding>) 
     system_language,
   )));
 
-  // `--play-file <PATH>`: queue a local file to start once the UI is up. The
-  // path is canonicalised to an absolute `file://` URI so the local-files
-  // dispatch can route it; an unreadable path is reported as a status message.
-  if let Some(path) = options.play_file.as_deref() {
-    match std::fs::canonicalize(path).ok().and_then(|abs| {
-      url::Url::from_file_path(abs)
-        .ok()
-        .map(|url| url.to_string())
-    }) {
-      Some(uri) => app.lock().await.pending_play_file = Some(uri),
-      None => {
-        let mut app = app.lock().await;
-        let message = app.strings().status.runtime.local_file_missing(path);
-        app.set_status_message(message, 8);
-      }
-    }
-  }
-
   Ok(Boot {
     app,
     sync_io_rx,
@@ -506,7 +487,6 @@ mod tests {
       system_language: Some(crate::core::i18n::Language::En),
       config_path: None,
       tick_rate: None,
-      play_file: None,
     }
   }
 

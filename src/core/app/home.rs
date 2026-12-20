@@ -502,7 +502,7 @@ impl App {
     match result {
       Ok(_) => {
         self.playlist_detail = None;
-        self.refresh_home_playlists();
+        self.reload_home_playlists();
         let last = self.cross_playlists().len().saturating_sub(1);
         self.view.home_cursor[TOP_PLAYLISTS_CARD] =
           self.view.home_cursor[TOP_PLAYLISTS_CARD].min(last);
@@ -552,13 +552,35 @@ impl App {
   }
 
   pub(crate) fn refresh_home_playlists(&mut self) {
-    match super::playlist_pages::cross_playlists_file() {
-      Ok(file) => {
-        let summaries = self.offline_summaries(&file);
-        self.set_cross_playlists(summaries);
+    let stamp = match self.cached_cross_file() {
+      Ok(_) => (self.cross_file_stamp, self.cross_file_loaded),
+      Err(error) => {
+        self.set_status_message(format!("Cannot load playlists: {error:#}"), 4);
+        return;
       }
-      Err(error) => self.set_status_message(format!("Cannot load playlists: {error:#}"), 4),
+    };
+    if self.home_playlists_stamp == Some(stamp) {
+      return;
     }
+    let dir = self.offline_dir();
+    let summaries = {
+      let file = &self.cross_file;
+      let mut summaries = file.summaries();
+      for summary in summaries.iter_mut() {
+        if let Some(list) = file.playlist(&summary.name).filter(|list| list.offline) {
+          summary.offline_bytes = crate::core::cross_playlists::offline::playlist_bytes(&dir, list);
+        }
+      }
+      summaries
+    };
+    self.set_cross_playlists(summaries);
+    self.home_playlists_stamp = Some(stamp);
+  }
+
+  /// Forces a reload of the cross-playlist cache and refreshes Home summaries after a local write.
+  pub(crate) fn reload_home_playlists(&mut self) {
+    self.invalidate_cross_file_cache();
+    self.refresh_home_playlists();
   }
 
   /// Enter (or `s`, shuffled) on playlist `index`: its entries become the user queue in zero
@@ -571,7 +593,7 @@ impl App {
     else {
       return;
     };
-    let file = match super::playlist_pages::cross_playlists_file() {
+    let file = match self.cached_cross_file() {
       Ok(file) => file,
       Err(error) => {
         self.set_status_message(format!("Cannot load playlists: {error:#}"), 4);
@@ -669,7 +691,7 @@ impl App {
     });
     match outcome {
       Ok(()) => {
-        self.refresh_home_playlists();
+        self.reload_home_playlists();
         self.set_status_message(format!("Created playlist \"{name}\""), 3);
         self
           .cross_playlists()
@@ -701,21 +723,23 @@ impl App {
   /// Loads playlist `name` from the file for the Playlist Detail screen. Returns whether it
   /// was found and loaded.
   pub(crate) fn load_playlist_detail(&mut self, name: &str) -> bool {
-    let file = match super::playlist_pages::cross_playlists_file() {
-      Ok(file) => file,
+    let detail = match self.cached_cross_file() {
+      Ok(file) => match file.playlist(name) {
+        Some(list) => PlaylistDetail {
+          name: list.name.clone(),
+          entries: list.entries.clone(),
+        },
+        None => {
+          self.set_status_message(format!("No playlist named \"{name}\""), 4);
+          return false;
+        }
+      },
       Err(error) => {
         self.set_status_message(format!("Cannot load playlists: {error:#}"), 4);
         return false;
       }
     };
-    let Some(list) = file.playlist(name) else {
-      self.set_status_message(format!("No playlist named \"{name}\""), 4);
-      return false;
-    };
-    self.playlist_detail = Some(PlaylistDetail {
-      name: list.name.clone(),
-      entries: list.entries.clone(),
-    });
+    self.playlist_detail = Some(detail);
     self.view.detail_cursor = 0;
     true
   }
@@ -833,7 +857,7 @@ impl App {
           format!("Added {} - {} to \"{name}\"", entry.artist, entry.title),
           4,
         );
-        self.refresh_home_playlists();
+        self.reload_home_playlists();
         self.start_copy_lookups(&name, &entry);
         self.offline_entry_added(&name);
         self.reload_playlist_detail_keeping_cursor(&name);
@@ -920,7 +944,7 @@ impl App {
         detail.name = new.clone();
       }
     }
-    self.refresh_home_playlists();
+    self.reload_home_playlists();
     if let Some(index) = self
       .cross_playlists()
       .iter()
@@ -943,7 +967,7 @@ impl App {
     };
     // An offline playlist downloads what it still lacks, so `x` also retries failed copies.
     self.offline_entry_added(&name);
-    let file = match super::playlist_pages::cross_playlists_file() {
+    let file = match self.cached_cross_file() {
       Ok(file) => file,
       Err(error) => {
         self.set_error_status_message(format!("Cannot load playlists: {error:#}"), 6);

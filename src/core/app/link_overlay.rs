@@ -216,8 +216,8 @@ impl App {
       label: "⇄ Pair with another result (press m on it)".to_string(),
       action: LinkAction::Pair,
     });
-    if let Ok(file) = store::default_path().and_then(|path| store::load(&path)) {
-      for library_track in library::library_tracks(&file) {
+    if let Ok(file) = self.cached_cross_file() {
+      for library_track in library::library_tracks(file) {
         rows.push(LinkRow {
           label: library_label(&library_track),
           action: LinkAction::Library(library_track.key.clone()),
@@ -313,9 +313,7 @@ impl App {
   /// Re-reads the cross file after a write, so the Player's Copies row and the Search marks show
   /// the new copy at once rather than on the next file-change check.
   fn after_cross_write(&mut self) {
-    self.cross_file_stamp = None;
-    self.refresh_cross_file_cache();
-    self.refresh_home_playlists();
+    self.reload_home_playlists();
   }
 
   /// Whether a library track already holds `uri` as one of its copies.

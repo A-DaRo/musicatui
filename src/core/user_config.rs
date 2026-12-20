@@ -481,6 +481,28 @@ pub struct KeyBindingsString {
   open_settings: Option<String>,
   save_settings: Option<String>,
   generate_recap: Option<String>,
+  quit_or_detach: Option<String>,
+  quit_and_stop: Option<String>,
+  like_track: Option<String>,
+  new_playlist: Option<String>,
+  row_add_to_queue: Option<String>,
+  row_save_to_playlist: Option<String>,
+  row_shuffle_play: Option<String>,
+  row_inspect: Option<String>,
+  row_open_web: Option<String>,
+  row_find_other_site: Option<String>,
+  row_rematch: Option<String>,
+  row_rename: Option<String>,
+  row_remove: Option<String>,
+  row_delete: Option<String>,
+  row_move_down: Option<String>,
+  row_move_up: Option<String>,
+  row_sample: Option<String>,
+  row_not_interested: Option<String>,
+  queue_mode: Option<String>,
+  queue_engine: Option<String>,
+  queue_reroll: Option<String>,
+  queue_clear: Option<String>,
   detach_pane: Option<String>,
   close_pane: Option<String>,
   focus_pane_left: Option<String>,
@@ -533,6 +555,28 @@ pub struct KeyBindings {
   pub open_settings: Key,
   pub save_settings: Key,
   pub generate_recap: Key,
+  pub quit_or_detach: Key,
+  pub quit_and_stop: Key,
+  pub like_track: Key,
+  pub new_playlist: Key,
+  pub row_add_to_queue: Key,
+  pub row_save_to_playlist: Key,
+  pub row_shuffle_play: Key,
+  pub row_inspect: Key,
+  pub row_open_web: Key,
+  pub row_find_other_site: Key,
+  pub row_rematch: Key,
+  pub row_rename: Key,
+  pub row_remove: Key,
+  pub row_delete: Key,
+  pub row_move_down: Key,
+  pub row_move_up: Key,
+  pub row_sample: Key,
+  pub row_not_interested: Key,
+  pub queue_mode: Key,
+  pub queue_engine: Key,
+  pub queue_reroll: Key,
+  pub queue_clear: Key,
   pub detach_pane: Key,
   pub close_pane: Key,
   pub focus_pane_left: Key,
@@ -960,7 +1004,7 @@ impl UserConfig {
       #[cfg(feature = "cover-art")]
       cover_art_dither_color: None,
       keys: KeyBindings {
-        back: Key::Char('q'),
+        back: Key::Esc,
         move_up: Key::Char('k'),
         move_down: Key::Char('j'),
         move_left: Key::Char('h'),
@@ -969,15 +1013,7 @@ impl UserConfig {
         previous_page: Key::Ctrl('u'),
         jump_to_start: Key::Ctrl('a'),
         jump_to_end: Key::Ctrl('e'),
-        // Ctrl+O for "only new". The readline-ish keys the DJ prompt implements
-        // (Ctrl+A/B/D/E/F/H/U) are all spoken for, and this has to work while the
-        // prompt has focus.
-        // Ctrl+G, chosen because it is the only unused modifier key that also
-        // survives the DJ prompt: Ctrl+L is the macOS settings alias, Ctrl+N is
-        // `down_event` for every list in the app, and Ctrl+K / Ctrl+W kill a line in
-        // the search input. Needs a modifier at all because the DJ prompt takes
-        // every bare character.
-        manage_devices: Key::Char('d'),
+        manage_devices: Key::Unknown,
         decrease_volume: Key::Char('-'),
         increase_volume: Key::Char('+'),
         toggle_playback: Key::Char(' '),
@@ -985,20 +1021,20 @@ impl UserConfig {
         seek_forwards: Key::Char('>'),
         next_track: Key::Char('n'),
         previous_track: Key::Char('p'),
-        force_previous_track: Key::Char('P'),
+        force_previous_track: Key::Unknown,
         help: Key::Char('?'),
-        shuffle: Key::Ctrl('s'),
-        repeat: Key::Ctrl('r'),
+        shuffle: Key::Unknown,
+        repeat: Key::Char('R'),
         search: Key::Char('/'),
         submit: Key::Enter,
-        copy_song_url: Key::Char('c'),
-        audio_analysis: Key::Char('v'),
+        copy_song_url: Key::Unknown,
+        audio_analysis: Key::Alt('v'),
         lyrics_view: Key::Char('B'),
         miniplayer_view: Key::Char('T'),
         cover_art_view: Key::Char('G'),
-        add_item_to_queue: Key::Char('z'),
-        show_queue: Key::Char('Q'),
-        remove_from_queue: Key::Char('x'),
+        add_item_to_queue: Key::Unknown,
+        show_queue: Key::Unknown,
+        remove_from_queue: Key::Unknown,
         // On macOS, use Ctrl+, for settings since Alt+, produces ≤ on most keyboard layouts
         // On other platforms, keep Alt+, for consistency with many apps
         open_settings: if is_macos {
@@ -1008,6 +1044,28 @@ impl UserConfig {
         },
         save_settings: Key::Alt('s'),
         generate_recap: Key::Unknown,
+        quit_or_detach: Key::Char('q'),
+        quit_and_stop: Key::Char('Q'),
+        like_track: Key::Char('L'),
+        new_playlist: Key::Char('c'),
+        row_add_to_queue: Key::Char('a'),
+        row_save_to_playlist: Key::Char('w'),
+        row_shuffle_play: Key::Char('s'),
+        row_inspect: Key::Char('i'),
+        row_open_web: Key::Char('o'),
+        row_find_other_site: Key::Char('f'),
+        row_rematch: Key::Char('r'),
+        row_rename: Key::Char('E'),
+        row_remove: Key::Char('d'),
+        row_delete: Key::Char('D'),
+        row_move_down: Key::Char('J'),
+        row_move_up: Key::Char('K'),
+        row_sample: Key::Char('v'),
+        row_not_interested: Key::Char('N'),
+        queue_mode: Key::Char('m'),
+        queue_engine: Key::Char('e'),
+        queue_reroll: Key::Char('x'),
+        queue_clear: Key::Char('C'),
         detach_pane: Key::Alt('d'),
         close_pane: Key::Alt('x'),
         focus_pane_left: Key::Alt('h'),
@@ -1174,6 +1232,28 @@ impl UserConfig {
     to_keys!(open_settings);
     to_keys!(save_settings);
     to_keys!(generate_recap);
+    to_keys!(quit_or_detach);
+    to_keys!(quit_and_stop);
+    to_keys!(like_track);
+    to_keys!(new_playlist);
+    to_keys!(row_add_to_queue);
+    to_keys!(row_save_to_playlist);
+    to_keys!(row_shuffle_play);
+    to_keys!(row_inspect);
+    to_keys!(row_open_web);
+    to_keys!(row_find_other_site);
+    to_keys!(row_rematch);
+    to_keys!(row_rename);
+    to_keys!(row_remove);
+    to_keys!(row_delete);
+    to_keys!(row_move_down);
+    to_keys!(row_move_up);
+    to_keys!(row_sample);
+    to_keys!(row_not_interested);
+    to_keys!(queue_mode);
+    to_keys!(queue_engine);
+    to_keys!(queue_reroll);
+    to_keys!(queue_clear);
     to_keys!(detach_pane);
     to_keys!(close_pane);
     to_keys!(focus_pane_left);
@@ -1189,7 +1269,121 @@ impl UserConfig {
     to_keys!(shrink_pane);
     to_keys!(reset_panes);
 
+    for warning in self.resolve_key_collisions() {
+      log::warn!("[config] {warning}");
+    }
+
     Ok(())
+  }
+
+  /// Reverts any user-configured binding that collides with another active binding
+  /// back to its default, returning a human-readable warning for each conflict.
+  pub fn resolve_key_collisions(&mut self) -> Vec<String> {
+    let defaults = Self::new().keys;
+    let mut warnings = Vec::new();
+    for (first, second, key) in key_collisions(&self.keys) {
+      let reverted = self.reset_key_to_default(second, &defaults);
+      if reverted {
+        warnings.push(format!(
+          "keybindings.{second} collides with keybindings.{first} ({key}); keeping the default"
+        ));
+      } else {
+        warnings.push(format!(
+          "keybindings.{second} collides with keybindings.{first} ({key})"
+        ));
+      }
+    }
+    warnings
+  }
+
+  fn reset_key_to_default(&mut self, name: &str, defaults: &KeyBindings) -> bool {
+    macro_rules! reset_match {
+      ($($field:ident),+ $(,)?) => {
+        match name {
+          $(stringify!($field) => {
+            if self.keys.$field != defaults.$field {
+              self.keys.$field = defaults.$field;
+              true
+            } else {
+              false
+            }
+          })+
+          _ => false,
+        }
+      };
+    }
+    reset_match!(
+      back,
+      move_up,
+      move_down,
+      move_left,
+      move_right,
+      next_page,
+      previous_page,
+      jump_to_start,
+      jump_to_end,
+      manage_devices,
+      decrease_volume,
+      increase_volume,
+      toggle_playback,
+      seek_backwards,
+      seek_forwards,
+      next_track,
+      previous_track,
+      force_previous_track,
+      help,
+      shuffle,
+      repeat,
+      search,
+      submit,
+      copy_song_url,
+      audio_analysis,
+      lyrics_view,
+      miniplayer_view,
+      cover_art_view,
+      add_item_to_queue,
+      show_queue,
+      remove_from_queue,
+      open_settings,
+      save_settings,
+      generate_recap,
+      quit_or_detach,
+      quit_and_stop,
+      like_track,
+      new_playlist,
+      row_add_to_queue,
+      row_save_to_playlist,
+      row_shuffle_play,
+      row_inspect,
+      row_open_web,
+      row_find_other_site,
+      row_rematch,
+      row_rename,
+      row_remove,
+      row_delete,
+      row_move_down,
+      row_move_up,
+      row_sample,
+      row_not_interested,
+      queue_mode,
+      queue_engine,
+      queue_reroll,
+      queue_clear,
+      detach_pane,
+      close_pane,
+      focus_pane_left,
+      focus_pane_down,
+      focus_pane_up,
+      focus_pane_right,
+      move_pane_left,
+      move_pane_down,
+      move_pane_up,
+      move_pane_right,
+      rotate_pane,
+      grow_pane,
+      shrink_pane,
+      reset_panes,
+    )
   }
 
   pub fn load_theme(&mut self, theme: UserTheme) -> Result<()> {
@@ -1691,6 +1885,28 @@ impl UserConfig {
       k.open_settings,
       k.save_settings,
       k.generate_recap,
+      k.quit_or_detach,
+      k.quit_and_stop,
+      k.like_track,
+      k.new_playlist,
+      k.row_add_to_queue,
+      k.row_save_to_playlist,
+      k.row_shuffle_play,
+      k.row_inspect,
+      k.row_open_web,
+      k.row_find_other_site,
+      k.row_rematch,
+      k.row_rename,
+      k.row_remove,
+      k.row_delete,
+      k.row_move_down,
+      k.row_move_up,
+      k.row_sample,
+      k.row_not_interested,
+      k.queue_mode,
+      k.queue_engine,
+      k.queue_reroll,
+      k.queue_clear,
       k.detach_pane,
       k.close_pane,
       k.focus_pane_left,
@@ -1953,6 +2169,28 @@ impl UserConfig {
       open_settings: Some(key_to_config_string(self.keys.open_settings)),
       save_settings: Some(key_to_config_string(self.keys.save_settings)),
       generate_recap: Some(key_to_config_string(self.keys.generate_recap)),
+      quit_or_detach: Some(key_to_config_string(self.keys.quit_or_detach)),
+      quit_and_stop: Some(key_to_config_string(self.keys.quit_and_stop)),
+      like_track: Some(key_to_config_string(self.keys.like_track)),
+      new_playlist: Some(key_to_config_string(self.keys.new_playlist)),
+      row_add_to_queue: Some(key_to_config_string(self.keys.row_add_to_queue)),
+      row_save_to_playlist: Some(key_to_config_string(self.keys.row_save_to_playlist)),
+      row_shuffle_play: Some(key_to_config_string(self.keys.row_shuffle_play)),
+      row_inspect: Some(key_to_config_string(self.keys.row_inspect)),
+      row_open_web: Some(key_to_config_string(self.keys.row_open_web)),
+      row_find_other_site: Some(key_to_config_string(self.keys.row_find_other_site)),
+      row_rematch: Some(key_to_config_string(self.keys.row_rematch)),
+      row_rename: Some(key_to_config_string(self.keys.row_rename)),
+      row_remove: Some(key_to_config_string(self.keys.row_remove)),
+      row_delete: Some(key_to_config_string(self.keys.row_delete)),
+      row_move_down: Some(key_to_config_string(self.keys.row_move_down)),
+      row_move_up: Some(key_to_config_string(self.keys.row_move_up)),
+      row_sample: Some(key_to_config_string(self.keys.row_sample)),
+      row_not_interested: Some(key_to_config_string(self.keys.row_not_interested)),
+      queue_mode: Some(key_to_config_string(self.keys.queue_mode)),
+      queue_engine: Some(key_to_config_string(self.keys.queue_engine)),
+      queue_reroll: Some(key_to_config_string(self.keys.queue_reroll)),
+      queue_clear: Some(key_to_config_string(self.keys.queue_clear)),
       detach_pane: Some(key_to_config_string(self.keys.detach_pane)),
       close_pane: Some(key_to_config_string(self.keys.close_pane)),
       focus_pane_left: Some(key_to_config_string(self.keys.focus_pane_left)),
@@ -3404,4 +3642,104 @@ mod language_tests {
       assert_eq!(config.language, Some(expected), "{value}");
     }
   }
+
+  #[test]
+  fn default_keybindings_have_no_collisions() {
+    let config = UserConfig::new();
+    let collisions = super::key_collisions(&config.keys);
+    assert!(
+      collisions.is_empty(),
+      "default keybindings collide: {collisions:?}"
+    );
+  }
+
+  #[test]
+  fn a_colliding_user_binding_reverts_to_default_and_is_reported() {
+    let mut config = UserConfig::new();
+    let yaml: KeyBindingsString = serde_yaml::from_str("quit_and_stop: q").unwrap();
+    config.load_keybindings(yaml).unwrap();
+    assert_eq!(config.keys.quit_and_stop, Key::Char('Q'));
+    assert_eq!(config.keys.quit_or_detach, Key::Char('q'));
+  }
+}
+
+/// Reports collisions between active (non-`Unknown`) global and view/row bindings.
+pub fn key_collisions(keys: &KeyBindings) -> Vec<(&'static str, &'static str, Key)> {
+  let globals: [(&'static str, Key); 32] = [
+    ("back", keys.back),
+    ("move_up", keys.move_up),
+    ("move_down", keys.move_down),
+    ("move_left", keys.move_left),
+    ("move_right", keys.move_right),
+    ("next_page", keys.next_page),
+    ("previous_page", keys.previous_page),
+    ("jump_to_start", keys.jump_to_start),
+    ("jump_to_end", keys.jump_to_end),
+    ("manage_devices", keys.manage_devices),
+    ("decrease_volume", keys.decrease_volume),
+    ("increase_volume", keys.increase_volume),
+    ("toggle_playback", keys.toggle_playback),
+    ("seek_backwards", keys.seek_backwards),
+    ("seek_forwards", keys.seek_forwards),
+    ("next_track", keys.next_track),
+    ("previous_track", keys.previous_track),
+    ("force_previous_track", keys.force_previous_track),
+    ("help", keys.help),
+    ("shuffle", keys.shuffle),
+    ("repeat", keys.repeat),
+    ("search", keys.search),
+    ("submit", keys.submit),
+    ("copy_song_url", keys.copy_song_url),
+    ("audio_analysis", keys.audio_analysis),
+    ("lyrics_view", keys.lyrics_view),
+    ("miniplayer_view", keys.miniplayer_view),
+    ("cover_art_view", keys.cover_art_view),
+    ("open_settings", keys.open_settings),
+    ("save_settings", keys.save_settings),
+    ("quit_or_detach", keys.quit_or_detach),
+    ("quit_and_stop", keys.quit_and_stop),
+  ];
+  let view_keys: [(&'static str, Key); 20] = [
+    ("like_track", keys.like_track),
+    ("new_playlist", keys.new_playlist),
+    ("row_add_to_queue", keys.row_add_to_queue),
+    ("row_save_to_playlist", keys.row_save_to_playlist),
+    ("row_shuffle_play", keys.row_shuffle_play),
+    ("row_inspect", keys.row_inspect),
+    ("row_open_web", keys.row_open_web),
+    ("row_find_other_site", keys.row_find_other_site),
+    ("row_rematch", keys.row_rematch),
+    ("row_rename", keys.row_rename),
+    ("row_remove", keys.row_remove),
+    ("row_delete", keys.row_delete),
+    ("row_move_down", keys.row_move_down),
+    ("row_move_up", keys.row_move_up),
+    ("row_sample", keys.row_sample),
+    ("row_not_interested", keys.row_not_interested),
+    ("queue_mode", keys.queue_mode),
+    ("queue_engine", keys.queue_engine),
+    ("queue_reroll", keys.queue_reroll),
+    ("queue_clear", keys.queue_clear),
+  ];
+  let mut collisions = Vec::new();
+  let mut seen: Vec<(&'static str, Key)> = Vec::with_capacity(globals.len());
+  for (name, key) in globals {
+    if key == Key::Unknown {
+      continue;
+    }
+    if let Some((first, _)) = seen.iter().find(|(_, seen_key)| *seen_key == key) {
+      collisions.push((*first, name, key));
+    } else {
+      seen.push((name, key));
+    }
+  }
+  for (name, key) in view_keys {
+    if key == Key::Unknown {
+      continue;
+    }
+    if let Some((first, _)) = seen.iter().find(|(_, seen_key)| *seen_key == key) {
+      collisions.push((*first, name, key));
+    }
+  }
+  collisions
 }

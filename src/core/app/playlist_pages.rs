@@ -39,14 +39,14 @@ impl App {
   /// per entry (see [`crate::core::cross_playlists::table_row`]). The file is
   /// a small local file, read here on the caller's thread.
   pub(crate) fn open_cross_playlist_entries(&mut self, name: String) {
-    let file = match cross_playlists_file() {
-      Ok(file) => file,
+    let rows = match self.cached_cross_file() {
+      Ok(file) => crate::core::cross_playlists::entry_rows(file, &name),
       Err(error) => {
         self.set_status_message(format!("Cannot load cross playlists: {error:#}"), 4);
         return;
       }
     };
-    let Some(rows) = crate::core::cross_playlists::entry_rows(&file, &name) else {
+    let Some(rows) = rows else {
       self.set_status_message(format!("No cross playlist named \"{name}\""), 4);
       return;
     };
@@ -74,8 +74,10 @@ impl App {
   /// Re-reads the cross playlists for the sidebar, and reopens `name` in the
   /// track table when it is the one showing.
   fn refresh_cross_playlist_views(&mut self, name: &str, index: usize) {
-    if let Ok(file) = cross_playlists_file() {
-      self.set_cross_playlists(file.summaries());
+    self.invalidate_cross_file_cache();
+    if let Ok(file) = self.cached_cross_file() {
+      let summaries = file.summaries();
+      self.set_cross_playlists(summaries);
     }
     let showing = matches!(
       &self.track_table.context,
@@ -302,8 +304,4 @@ mod tests {
 
 pub(super) fn cross_playlists_path() -> anyhow::Result<std::path::PathBuf> {
   crate::core::cross_playlists::store::default_path()
-}
-
-pub(super) fn cross_playlists_file() -> anyhow::Result<crate::core::cross_playlists::CrossFile> {
-  crate::core::cross_playlists::store::load(&cross_playlists_path()?)
 }

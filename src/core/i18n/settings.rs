@@ -746,10 +746,11 @@ impl SettingsStrings {
   }
 
   pub fn navigation_controls(&self, search: &str, save: &str, back: &str) -> String {
-    super::format_template(
+    let text = super::format_template(
       self.navigation_controls_template,
       &[("search", search), ("save", save), ("back", back)],
-    )
+    );
+    text.replace("Esc/<Esc>", "Esc")
   }
 
   pub fn filter_edit(&self, query: &str) -> String {

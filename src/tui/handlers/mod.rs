@@ -204,7 +204,7 @@ pub fn handle_app(key: Key, app: &mut App) {
       }
     }
     // Reachable from anywhere, without a trip through the sidebar row.
-    _ if key == app.user_config.keys.manage_devices => {
+    _ if key != Key::Unknown && key == app.user_config.keys.manage_devices => {
       app.apply(Action::Navigate(NavTarget::Devices));
     }
     _ if key == app.user_config.keys.decrease_volume => {
@@ -229,21 +229,21 @@ pub fn handle_app(key: Key, app: &mut App) {
     _ if key == app.user_config.keys.previous_track => {
       app.apply(Action::PreviousTrack);
     }
-    _ if key == app.user_config.keys.force_previous_track => {
+    _ if key != Key::Unknown && key == app.user_config.keys.force_previous_track => {
       app.apply(Action::ForcePreviousTrack);
     }
     _ if key == app.user_config.keys.help => {
       help_menu::open(app);
     }
-    _ if key == app.user_config.keys.show_queue => {
+    _ if key != Key::Unknown && key == app.user_config.keys.show_queue => {
       app.apply(Action::Navigate(NavTarget::Queue));
     }
 
-    _ if key == app.user_config.keys.shuffle => {
+    _ if key != Key::Unknown && key == app.user_config.keys.shuffle => {
       app.apply(Action::ToggleShuffle);
     }
-    _ if key == app.user_config.keys.repeat => {
-      app.apply(Action::CycleRepeat);
+    _ if key != Key::Unknown && key == app.user_config.keys.repeat => {
+      app.play_queue_cycle_repeat();
     }
     // The digits switch between the five views (Home, Search, Queue, Player, Playlists),
     // unless a text input has focus. A switch replaces the view; it never stacks one.
@@ -258,8 +258,11 @@ pub fn handle_app(key: Key, app: &mut App) {
     _ if key == app.user_config.keys.search => {
       open_global_search(app);
     }
-    _ if key == app.user_config.keys.copy_song_url => {
+    _ if key != Key::Unknown && key == app.user_config.keys.copy_song_url => {
       app.apply(Action::CopyUrl(CopyTarget::CurrentSong));
+    }
+    _ if key != Key::Unknown && key == app.user_config.keys.like_track && !is_input_mode(app) => {
+      like_selected_or_playing(app);
     }
     _ if key == app.user_config.keys.audio_analysis => {
       app.apply(Action::Navigate(NavTarget::Analysis));
@@ -293,8 +296,6 @@ pub fn handle_app(key: Key, app: &mut App) {
         app.apply(Action::GenerateRecap);
       }
     }
-    // The play queue's repeat cycles from anywhere outside a text field.
-    Key::Char('R') if !is_input_mode(app) => app.play_queue_cycle_repeat(),
     // Resize sidebar: { decreases, } increases width
     Key::Char('{') => {
       if is_input_mode(app) {
@@ -361,6 +362,67 @@ pub fn handle_app(key: Key, app: &mut App) {
         handle_block_events(key, app);
       }
     }
+  }
+}
+
+/// Likes the selected track in the active view, falling back to the playing track.
+fn like_selected_or_playing(app: &mut App) {
+  use crate::core::app::LikeTarget;
+  use crate::infra::media_metadata::current_playback_snapshot;
+  let route = app.get_current_route().active_block;
+  let target = match route {
+    ActiveBlock::SearchResultBlock if app.multi_search().is_some() => {
+      let site = crate::core::app::SearchSite::ALL[app
+        .view
+        .multi_search_focus
+        .min(crate::core::app::SearchSite::ALL.len() - 1)];
+      app.view.multi_search_cursor[site.index()]
+        .and_then(|idx| app.multi_search_row(site, idx))
+        .and_then(|row| match row {
+          crate::core::app::MultiSearchRow::Track(track) => Some(LikeTarget::from_track(&track)),
+          _ => None,
+        })
+    }
+    ActiveBlock::PlayQueue => app
+      .play_queue()
+      .user_queue()
+      .chain(app.play_queue().algo_buffer())
+      .nth(app.view.play_queue_cursor)
+      .map(|item| LikeTarget {
+        uri: Some(item.uri.clone()),
+        artist: item.artist.clone(),
+        title: item.title.clone(),
+        duration_ms: item.duration_ms,
+      }),
+    ActiveBlock::PlaylistDetail => app
+      .playlist_detail()
+      .and_then(|d| d.entries.get(app.view.detail_cursor))
+      .map(|e| LikeTarget::from_track(&crate::core::cross_playlists::table_row(e))),
+    ActiveBlock::Player => app
+      .player_preview()
+      .map(LikeTarget::from_track)
+      .or_else(|| {
+        current_playback_snapshot(app).map(|snapshot| LikeTarget {
+          uri: snapshot.item_uri.clone(),
+          artist: snapshot.primary_artist(),
+          title: snapshot.metadata.title.clone(),
+          duration_ms: (snapshot.metadata.duration_ms > 0)
+            .then_some(u64::from(snapshot.metadata.duration_ms)),
+        })
+      }),
+    _ => current_playback_snapshot(app).map(|snapshot| LikeTarget {
+      uri: snapshot.item_uri.clone(),
+      artist: snapshot.primary_artist(),
+      title: snapshot.metadata.title.clone(),
+      duration_ms: (snapshot.metadata.duration_ms > 0)
+        .then_some(u64::from(snapshot.metadata.duration_ms)),
+    }),
+  };
+  if let Some(target) = target {
+    app.toggle_like(target);
+  } else {
+    let message = app.strings().screens.player_like_nothing;
+    app.set_status_message(message, 3);
   }
 }
 
@@ -814,6 +876,7 @@ mod tests {
   #[test]
   fn the_copy_key_without_a_clipboard_says_the_clipboard_is_not_available() {
     let mut app = App::default().without_clipboard();
+    app.user_config.keys.copy_song_url = Key::Char('c');
     app.set_current_route_state(Some(ActiveBlock::Empty), Some(ActiveBlock::Library));
 
     handle_app(app.user_config.keys.copy_song_url, &mut app);

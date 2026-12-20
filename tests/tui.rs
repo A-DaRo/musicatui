@@ -165,11 +165,21 @@ fn q_with_nothing_playing_ends_the_server() {
   let Some((mut server, driver)) = started() else {
     return;
   };
-  // The first q leaves the focused pane and the next one asks whether to quit.
+  // `q` acts at once: with nothing playing it exits the server immediately.
   driver.press("q").unwrap();
-  driver.press("q").unwrap();
-  driver.wait_for("Exit musicatui?", SHORT).unwrap();
-  driver.press("<Enter>").unwrap();
+  assert!(
+    server.wait_exit(SHORT),
+    "the server kept running; the screen shows:\n{}",
+    driver.screen()
+  );
+}
+
+#[test]
+fn capital_q_with_nothing_playing_ends_the_server() {
+  let Some((mut server, driver)) = started() else {
+    return;
+  };
+  driver.press("Q").unwrap();
   assert!(
     server.wait_exit(SHORT),
     "the server kept running; the screen shows:\n{}",

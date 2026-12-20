@@ -361,21 +361,50 @@ impl App {
     true
   }
 
+  /// Clears the cached cross-playlist stamp so the next refresh re-reads disk.
+  pub(crate) fn invalidate_cross_file_cache(&mut self) {
+    self.cross_file_stamp = None;
+    self.cross_file_loaded = false;
+    self.home_playlists_stamp = None;
+  }
+
   /// Re-reads the cross-playlist file when it changed on disk since the last read. The tick
-  /// calls this, so a draw never reads the disk.
-  pub(crate) fn refresh_cross_file_cache(&mut self) {
+  /// calls this, so a draw never reads the disk. Returns whether the file was reloaded.
+  pub(crate) fn refresh_cross_file_cache(&mut self) -> bool {
     let Ok(path) = crate::core::cross_playlists::store::default_path() else {
-      return;
+      return false;
     };
     let stamp = std::fs::metadata(&path)
-      .and_then(|meta| meta.modified())
-      .ok();
-    if stamp == self.cross_file_stamp {
-      return;
+      .ok()
+      .and_then(|meta| meta.modified().ok().map(|mtime| (mtime, meta.len())));
+    if self.cross_file_loaded && stamp == self.cross_file_stamp {
+      return false;
     }
     self.cross_file_stamp = stamp;
+    self.cross_file_loaded = true;
     self.cross_file = crate::core::cross_playlists::store::load(&path).unwrap_or_default();
+    self.home_playlists_stamp = None;
     self.recount_home_plays();
+    true
+  }
+
+  /// Ensures `self.cross_file` is up to date with disk (stat only when unchanged) and returns it.
+  pub(crate) fn cached_cross_file(
+    &mut self,
+  ) -> anyhow::Result<&crate::core::cross_playlists::CrossFile> {
+    let path = crate::core::cross_playlists::store::default_path()?;
+    let stamp = std::fs::metadata(&path)
+      .ok()
+      .and_then(|meta| meta.modified().ok().map(|mtime| (mtime, meta.len())));
+    if !self.cross_file_loaded || stamp != self.cross_file_stamp {
+      let file = crate::core::cross_playlists::store::load(&path)?;
+      self.cross_file_stamp = stamp;
+      self.cross_file_loaded = true;
+      self.cross_file = file;
+      self.home_playlists_stamp = None;
+      self.recount_home_plays();
+    }
+    Ok(&self.cross_file)
   }
 }
 

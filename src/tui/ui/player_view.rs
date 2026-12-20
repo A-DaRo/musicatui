@@ -235,11 +235,19 @@ pub(crate) fn render(f: &mut Frame<'_>, app: &App, facts: &PlayerFacts, area: Re
   }
 
   let [body, footer] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
-  let keys = if facts.preview {
-    strings.player_keys_preview
+  let quit_hint = if app.active_decoded_source() || app.play_queue_has_next() {
+    "q detach"
   } else {
-    strings.player_keys_playing
+    "q quit"
   };
+  let keys = format!(
+    "{} · {quit_hint}",
+    if facts.preview {
+      strings.player_keys_preview
+    } else {
+      strings.player_keys_playing
+    }
+  );
   // The last status message takes the footer's place while it lasts, so every outcome of a key
   // here shows on this screen, whatever the playbar has room for.
   let footer_line = match app.status_message() {

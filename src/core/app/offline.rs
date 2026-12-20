@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::core::cross_playlists::offline as copies;
-use crate::core::cross_playlists::{store, CrossFile, CrossPlaylistSummary};
+use crate::core::cross_playlists::{store, CrossFile};
 
 /// One playlist's offline download: running with its progress, or finished with the number of
 /// entries that failed. A record stays after the run, so the Playlists view can say what failed,
@@ -30,18 +30,6 @@ impl App {
       &self.user_config.behavior.offline_dir,
       dirs::home_dir().as_deref(),
     )
-  }
-
-  /// The cross playlists with the size of their offline copies filled in.
-  pub(crate) fn offline_summaries(&self, file: &CrossFile) -> Vec<CrossPlaylistSummary> {
-    let dir = self.offline_dir();
-    let mut summaries = file.summaries();
-    for summary in summaries.iter_mut() {
-      if let Some(list) = file.playlist(&summary.name).filter(|list| list.offline) {
-        summary.offline_bytes = copies::playlist_bytes(&dir, list);
-      }
-    }
-    summaries
   }
 
   /// The offline record of playlist `name`, when it has one.
@@ -99,7 +87,7 @@ impl App {
       job.running = false;
       job.failed = failed;
     }
-    self.refresh_home_playlists();
+    self.reload_home_playlists();
   }
 
   /// `O` on the Playlists view. An offline playlist asks first, since turning it off deletes
@@ -171,7 +159,7 @@ impl App {
         Ok(removed)
       })
     });
-    self.refresh_home_playlists();
+    self.reload_home_playlists();
     match outcome {
       Ok(Ok(removed)) => {
         self.offline_jobs.retain(|job| job.playlist != name);
@@ -204,7 +192,7 @@ impl App {
     });
     match outcome {
       Ok(()) => {
-        self.refresh_home_playlists();
+        self.reload_home_playlists();
         true
       }
       Err(error) => {
