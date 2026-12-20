@@ -164,42 +164,64 @@ same commit as the change they describe.
   `config.yml` with `yq` at every start. It writes `web_open: custom` and
   `web_open_command: music-web-open` once, only when absent.
 
-## Status
+## Status (2026-12-20)
 
-| Change | Branch | State |
+### Achieved
+
+musicatui is its own public repository, `A-DaRo/musicatui` (not a fork), with the old `zbook`
+history on `main`. Every change below is merged there.
+
+| Change | Branch | Result |
 |---|---|---|
-| Queue modes, interleave, fast suggestions | `feat/queue-modes` | Merged |
-| Detachable TUI | `feat/background-playback` | Merged; playing-while-closed still to check by hand |
-| Credential helper setting | `feat/credential-command` | Merged |
-| Browser sign-in through yt-dlp | `feat/browser-sign-in` | Merged; untested against a real browser |
-| Web page presets | `feat/web-open-presets` | Merged; Chinese strings unchecked |
-| Strip upstream | `chore/strip-upstream` | Merged (`8a291146`) |
-| Minimal flake and single CI | `build/minimal-flake-zbook` | Merged |
-| Remove the Spotify Web API layer and playlist sync | `chore/strip-spotify-api` | Merged |
-| Own defaults, no upstream calls | `chore/own-defaults` | Merged |
-| Keys and latency | `feat/keys-and-latency` | Planned, after own defaults |
-| TUI harness and MCP driver tools | `test/tui-harness` | Ready (`6d4bcfdd`): driver, six end-to-end tests, the three MCP tools; recorded fixtures, `insta` snapshots and the lock-hold check still to do |
-| `Site` trait | `refactor/site-trait` | Planned |
-| Automatic cross-link matcher | `feat/auto-cross-link` | Planned |
-| ListenBrainz | `feat/listenbrainz` | Planned |
-| Command palette | `feat/command-palette` | Planned |
-| Not interested | `feat/not-interested` | Planned |
-| Synced lyrics | `feat/synced-lyrics` | Planned |
-| Sleep timer and stop after | `feat/sleep-timer` | Planned |
-| Rename to musicatui | `chore/rename-musicatui` | Merged (`aaf9a379`) |
-| Generic setup docs and README | `docs/generic-setup` | README merged (`8d7d7423`); docs/ still to rewrite |
-| Repository cut-over | none | Done: public `A-DaRo/musicatui`, `main` is the old `zbook`; the local folder rename waits for the worktrees to close |
-| Host change | `music-player-musicatui` in the host repo | Committed (`c5646cf`), host checks pass against the local player; lock and build after own defaults merges, then the host test ladder |
+| Queue modes, interleave, fast suggestions | `feat/queue-modes` | A playlist plays Partial (default) or Zero, a mix only Total; Partial alternates playlist track and suggestion, also when shuffled; suggestions are fetched concurrently off the pump and never block the next track |
+| Detachable TUI | `feat/background-playback` | The player runs as `musicatui.service` (or a detached process); closing the window or `q` keeps playing, the next launch reattaches, the newer client takes over, an idle server exits after 30 s |
+| Credential helper setting | `feat/credential-command` | Sign-ins from env vars, then `behavior.credential_command` (default `webtoken get`) |
+| Browser sign-in through yt-dlp | `feat/browser-sign-in` | `behavior.cookies_from_browser` exports only the three sites' cookies into private runtime files |
+| Web page presets | `feat/web-open-presets` | `behavior.web_open`: `system`, `firefox-profile`, `chromium-app`, `custom` |
+| Strip upstream | `chore/strip-upstream` | Spotify playback, the other sources, the GUI, desktop, mobile and relay code removed |
+| Remove the Spotify Web API layer and playlist sync | `chore/strip-spotify-api` | rspotify and 20 crates gone; Lua API v7 |
+| Minimal flake and single CI | `build/minimal-flake-zbook` | `nixpkgs` only; the package carries mpv, yt-dlp, wpctl and aws-lc; tests in `checks.tests`; one cargo job plus `nix flake check` |
+| Rename to musicatui | `chore/rename-musicatui` | Crate, binary, paths, env vars, MPRIS name; old folders copied on first launch, the default offline folder moved, the `spotatui` Lua global kept as an alias |
+| Own defaults, no upstream calls | `chore/own-defaults` | Mixes, cross-feed and the MCP socket on by default; announcement feed, recap popup, Friends and cloud sync removed; old config and state files still load |
+| TUI harness and MCP driver tools | `test/tui-harness` | `tests/tui.rs` drives the real binary through its socket (home, help, search, quit, takeover, latency p95 about 7 ms); MCP tools `tui_screen`, `tui_press`, `tui_wait_for` |
+| Public README | none | Install (Nix, Cargo), use, sign-in, web pages, development, credits |
+| Repository cut-over | none | Public repo created and pushed; `old-origin` is the old fork; `upstream` and the merged branches removed |
 
-Order: the rename (done while no other branch was open, since it touches nearly every file),
-own defaults (the host change drops the wrapper's `yq` edits that turn the upstream calls off, so
-the calls must be gone from the app first), the repository cut-over, the host change, then the
-old repository is archived. The features follow in the new repository: keys, the harness (so every
-later feature ships with a harness test), the `Site` trait, the matcher, ListenBrainz, the
-extras, and the docs.
+Gate on `main`: clippy `-D warnings` clean on both feature sets; 2027 library tests and 12
+end-to-end tests on the default build, 1315 and 12 on the slim build.
 
-Known on `zbook`: closing the window while a song actually plays is untested; the browser sign-in
-has only been run with a stand-in yt-dlp.
+### Remaining
+
+In order:
+
+1. **Host change** (host repo branch `music-player-musicatui`, committed): lock the `musicatui`
+   input to the pushed `main`, build, diff the closure, then the host test ladder with
+   `nixos-rebuild test` (needs the user's sudo) and its verification rows, then switch and tag.
+2. **Old repository**: once the new host generation is accepted, the user archives or deletes
+   `A-DaRo/spotatui`; the `old-origin` remote goes with it.
+3. **Keys and latency** (`feat/keys-and-latency`): the approved key table, every key rebindable,
+   a collision test, `q detach` / `q quit` in the footer, `L` like everywhere, the `N` collision,
+   `--play-file` removed, and the lock-hold fixes listed in its design.
+4. **`Site` trait** (`refactor/site-trait`): one interface for search, metadata, stream URL and
+   links over the three sites, shared by the matcher, the recommender bridges and rematch.
+5. **Automatic cross-link matcher** (`feat/auto-cross-link`): page links and ISRC, MusicBrainz,
+   gated search, Chromaprint as the last resort; `musicatui open-url` as the `music-queue://`
+   handler; `musicatui cross eval` for calibration.
+6. **ListenBrainz** (`feat/listenbrainz`): scrobbles, stats, friends' listens, like/love sync.
+7. **Extras**: command palette, Not interested, synced lyrics (LRCLIB, already a dependency of
+   the lyrics view), sleep timer and stop after.
+8. **Docs** (`docs/generic-setup`): rewrite the Spotify-era `docs/` (installation still lists
+   desktop downloads that do not exist, configuration, themes, scripting), new logos or none.
+9. **Small decisions**: drop the iTunes cover lookup used only by the recap export; register a
+   Discord application of our own (presence shows the old name until then).
+
+Harness follow-ups, each with the feature that needs it: a stand-in mpv speaking the JSON IPC for
+playback tests, recorded HTTP fixtures, `insta` snapshots, the lock-hold check, and a latency
+bound of 50 ms under a slow network.
+
+Still to check by hand: closing the window while a song plays, then reattaching; browser sign-in
+against a real browser; the MCP `tui_*` tools against a live player; the Chinese strings for the
+web-open settings.
 
 ## Designs for the planned work
 
@@ -408,3 +430,5 @@ has only been run with a stand-in yt-dlp.
   bound 200 ms for now). `tui_screen`, `tui_press` and `tui_wait_for` use the same driver and take
   the screen from an attached terminal. Mocked `mpv` and fixtures are not needed yet: the app starts
   `mpv` only when something plays.
+- 2026-12-20: own defaults and the TUI harness merged into `main` and pushed. The status section
+  now lists what is achieved and what remains, in order.
