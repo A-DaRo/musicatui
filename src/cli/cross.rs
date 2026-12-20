@@ -138,7 +138,7 @@ pub fn cross_subcommand() -> Command {
         .arg(format_arg()),
     );
   #[cfg(feature = "mcp-server")]
-  let command = command.subcommand(
+  let mut command = command.subcommand(
     Command::new("play")
       .about("Start a cross playlist in the running musicatui")
       .long_about(
@@ -159,7 +159,62 @@ pub fn cross_subcommand() -> Command {
           .help("Play the entries in a random order"),
       ),
   );
+  command = command.subcommand(
+    Command::new("eval")
+      .about("Evaluate the cross-link matcher thresholds on a calibration dataset")
+      .arg(
+        Arg::new("file")
+          .long("file")
+          .value_name("PATH")
+          .help("JSON calibration dataset (defaults to the built-in set)"),
+      )
+      .arg(
+        Arg::new("max-ber")
+          .long("max-ber")
+          .value_name("BER")
+          .value_parser(clap::value_parser!(f64))
+          .help("Maximum sliding bit error rate"),
+      )
+      .arg(
+        Arg::new("min-margin")
+          .long("min-margin")
+          .value_name("MARGIN")
+          .value_parser(clap::value_parser!(f64))
+          .help("Minimum gap between mean BER and best offset BER"),
+      ),
+  );
   command
+}
+
+/// `musicatui open-url <URL>`: handle `music-queue://` links directly.
+pub fn open_url_subcommand() -> Command {
+  Command::new("open-url")
+    .about("Handle a music-queue:// URL (add or match a track)")
+    .arg(Arg::new("url").required(true).value_name("URL"))
+}
+
+/// Executes `musicatui open-url <URL>` against the default cross-playlist file.
+pub fn handle_open_url_matches(matches: &ArgMatches) -> Result<String> {
+  use crate::core::cross_playlists::matcher::{parse_music_queue_url, OpenUrlAction};
+  let raw = matches.get_one::<String>("url").expect("required by clap");
+  let path = store::default_path()?;
+  match parse_music_queue_url(raw)? {
+    OpenUrlAction::Add { url, playlist } => {
+      let mut argv = vec!["cross", "add", &url];
+      let playlist_name = playlist.as_deref().unwrap_or(DEFAULT_PLAYLIST);
+      argv.extend(["--playlist", playlist_name]);
+      let parsed = cross_subcommand().try_get_matches_from(argv)?;
+      handle_cross_matches(&parsed).map(|msg| format!("{msg} ({})", path.display()))
+    }
+    OpenUrlAction::Match { url, entry } => {
+      let mut argv = vec!["cross", "match", &url];
+      if let Some(ref key) = entry {
+        argv.extend(["--entry", key]);
+      }
+      let parsed = cross_subcommand().try_get_matches_from(argv)?;
+      handle_cross_matches(&parsed)
+    }
+  }
 }
 
 /// Runs one `cross` subcommand against the default file and returns what to print.
@@ -192,8 +247,41 @@ pub fn handle_cross_matches(matches: &ArgMatches) -> Result<String> {
         pending::path().ok_or_else(|| anyhow!("no state directory for the waiting match"))?;
       match_track(matched, &path, &pending_path, Utc::now())
     }
-    _ => bail!("expected add, list, remove, delete, tracks, match or now"),
+    Some(("eval", eval_matches)) => eval_matcher(eval_matches),
+    _ => bail!("expected add, list, remove, delete, tracks, match, eval or now"),
   }
+}
+
+fn eval_matcher(matches: &ArgMatches) -> Result<String> {
+  use crate::core::cross_playlists::matcher::{
+    builtin_eval_dataset, evaluate_pairs, EvalDataset, DEFAULT_MAX_BER, DEFAULT_MIN_MARGIN,
+  };
+  let dataset: EvalDataset = match matches.get_one::<String>("file") {
+    Some(file_path) => {
+      let text = std::fs::read_to_string(file_path)?;
+      serde_json::from_str(&text)?
+    }
+    None => builtin_eval_dataset(),
+  };
+  let max_ber = matches
+    .get_one::<f64>("max-ber")
+    .copied()
+    .unwrap_or(DEFAULT_MAX_BER);
+  let min_margin = matches
+    .get_one::<f64>("min-margin")
+    .copied()
+    .unwrap_or(DEFAULT_MIN_MARGIN);
+  let report = evaluate_pairs(&dataset, max_ber, min_margin);
+  Ok(format!(
+    "pairs: {} | tp: {} fp: {} tn: {} fn: {} | precision: {:.3} | recall: {:.3} (max_ber={max_ber:.3}, min_margin={min_margin:.3})",
+    dataset.pairs.len(),
+    report.tp,
+    report.fp,
+    report.tn,
+    report.fn_,
+    report.precision,
+    report.recall
+  ))
 }
 
 /// A link or URI resolved to the site, and the target that site's calls take.

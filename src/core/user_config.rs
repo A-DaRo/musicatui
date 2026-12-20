@@ -599,6 +599,7 @@ pub struct BehaviorConfigString {
   pub mix_autoplay: Option<bool>,
   pub mix_weights: Option<crate::core::mix::MixWeights>,
   pub crossfeed_enabled: Option<bool>,
+  pub auto_cross_link: Option<bool>,
   pub crossfeed_dry_run: Option<bool>,
   pub ytdlp_path: Option<String>,
   /// The helper that supplies sign-ins, split on whitespace; an empty value turns it off.
@@ -710,6 +711,7 @@ pub struct BehaviorConfig {
   /// Mirror plays of YouTube and SoundCloud listens onto the other platform
   /// (see the cross-feed module). On by default.
   pub crossfeed_enabled: bool,
+  pub auto_cross_link: bool,
   /// Match and log cross-feed plays without sending them.
   pub crossfeed_dry_run: bool,
   /// Filesystem path to the local music library root (browsed by the Local
@@ -1076,6 +1078,7 @@ impl UserConfig {
         mix_autoplay: true,
         mix_weights: crate::core::mix::MixWeights::default(),
         crossfeed_enabled: true,
+        auto_cross_link: true,
         crossfeed_dry_run: false,
         ytdlp_path: None,
         credential_command: "webtoken get".to_string(),
@@ -1479,6 +1482,9 @@ impl UserConfig {
     }
     if let Some(crossfeed_enabled) = behavior_config.crossfeed_enabled {
       self.behavior.crossfeed_enabled = crossfeed_enabled;
+    }
+    if let Some(auto_cross_link) = behavior_config.auto_cross_link {
+      self.behavior.auto_cross_link = auto_cross_link;
     }
     if let Some(crossfeed_dry_run) = behavior_config.crossfeed_dry_run {
       self.behavior.crossfeed_dry_run = crossfeed_dry_run;
@@ -1889,6 +1895,7 @@ impl UserConfig {
       gauge_filled_icon: Some(self.behavior.gauge_filled_icon.clone()),
       gauge_unfilled_icon: Some(self.behavior.gauge_unfilled_icon.clone()),
       crossfeed_enabled: Some(self.behavior.crossfeed_enabled),
+      auto_cross_link: Some(self.behavior.auto_cross_link),
       crossfeed_dry_run: Some(self.behavior.crossfeed_dry_run),
       active_source_icon: Some(self.behavior.active_source_icon.clone()),
       list_highlight_icon: Some(self.behavior.list_highlight_icon.clone()),

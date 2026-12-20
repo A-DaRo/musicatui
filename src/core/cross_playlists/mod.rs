@@ -8,6 +8,7 @@
 
 pub mod library;
 pub mod link;
+pub mod matcher;
 pub mod offline;
 pub mod resolver;
 pub mod store;

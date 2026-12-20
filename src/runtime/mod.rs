@@ -197,6 +197,11 @@ async fn run_cli_inner() -> Result<()> {
     return crate::cli::run_status(status).await;
   }
   #[cfg(feature = "youtube")]
+  if let Some(open_url_matches) = matches.subcommand_matches("open-url") {
+    println!("{}", crate::cli::handle_open_url_matches(open_url_matches)?);
+    return Ok(());
+  }
+  #[cfg(feature = "youtube")]
   if let Some(cross_matches) = matches.subcommand_matches("cross") {
     println!("{}", crate::cli::run_cross(cross_matches).await?);
     return Ok(());
