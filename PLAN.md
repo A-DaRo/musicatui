@@ -176,7 +176,7 @@ same commit as the change they describe.
 | Strip upstream | `chore/strip-upstream` | Merged (`8a291146`) |
 | Minimal flake and single CI | `build/minimal-flake-zbook` | Merged |
 | Remove the Spotify Web API layer and playlist sync | `chore/strip-spotify-api` | Merged |
-| Own defaults, no upstream calls | `chore/own-defaults` | Planned, after the Spotify cleanup |
+| Own defaults, no upstream calls | `chore/own-defaults` | Planned, after the rename and before the host change |
 | Keys and latency | `feat/keys-and-latency` | Planned, after own defaults |
 | TUI harness and MCP driver tools | `test/tui-harness` | Planned |
 | `Site` trait | `refactor/site-trait` | Planned |
@@ -186,15 +186,17 @@ same commit as the change they describe.
 | Not interested | `feat/not-interested` | Planned |
 | Synced lyrics | `feat/synced-lyrics` | Planned |
 | Sleep timer and stop after | `feat/sleep-timer` | Planned |
-| Rename to musicatui | `chore/rename-musicatui` | Planned, after the features |
+| Rename to musicatui | `chore/rename-musicatui` | Ready (`41aa3d01`): gate green on both feature sets, migration smoke-tested; awaiting merge approval |
 | Generic setup docs and README | `docs/generic-setup` | Planned, after the rename |
 | Repository cut-over | none | Planned; every push and deletion confirmed first |
 | Host change | host repo branch | Planned; its own test ladder |
 
-Order: the Spotify cleanup and the flake run side by side, then own defaults, keys, the harness
-(so every later feature ships with a harness test), the `Site` trait, the matcher, ListenBrainz,
-the extras, the rename (it touches nearly every file, so it goes alone), the docs, the cut-over,
-and the host change.
+Order: the rename (done while no other branch was open, since it touches nearly every file),
+own defaults (the host change drops the wrapper's `yq` edits that turn the upstream calls off, so
+the calls must be gone from the app first), the repository cut-over, the host change, then the
+old repository is archived. The features follow in the new repository: keys, the harness (so every
+later feature ships with a harness test), the `Site` trait, the matcher, ListenBrainz, the
+extras, and the docs.
 
 Known on `zbook`: closing the window while a song actually plays is untested; the browser sign-in
 has only been run with a stand-in yt-dlp.
@@ -214,6 +216,11 @@ has only been run with a stand-in yt-dlp.
 
 - `mix_autoplay`, `crossfeed_enabled`, `mcp_enabled` default to true; the four upstream calls and
   their settings go. A config that sets the removed keys still loads.
+- Also the remaining spotatui.com services: the Friends screen, the listening-history cloud sync
+  (`behavior.sync_token`) and the GitHub now-playing widget, and the upstream-only repository
+  tooling (`.all-contributorsrc`, `.coderabbit.yaml`, `.claude-plugin/marketplace.json`).
+- The Discord application id is upstream's, so presence shows "spotatui" until a musicatui
+  application is registered and its id set in `behavior.discord_rpc_client_id` (or as the default).
 
 ### Keys and latency
 
@@ -341,6 +348,12 @@ has only been run with a stand-in yt-dlp.
   `github:A-DaRo/musicatui`; the overlay overrides go (aws-lc, `doCheck`, LTO); the wrappers in
   `home/music/default.nix`, `music-queue.sh`, `desk-music.sh`, the backup path in `backup.nix`,
   `home/webapps/apps.toml` and the `[repos.spotatui]` entry in `repos.toml` follow the rename.
+- Also every other host file that names the player: `dotfiles/niri/keybinds.kdl` and
+  `scratchpads.kdl`, `dotfiles/quickshell/MusicTile.qml` and `HomeScreen.qml`, `home/desk/shell.nix`,
+  `home/desk/feeds.nix`, `home/tools.nix`, `home/video.nix`, `modules/services/matrix.nix` and
+  `modules/core/zbook-update.py`. MPRIS clients now see `org.mpris.MediaPlayer2.musicatui`, and the
+  user unit is `musicatui.service`.
+- The flake installs a `musicatui.desktop` entry (the MPRIS desktop entry names it).
 
 ## Verification
 
@@ -372,3 +385,6 @@ has only been run with a stand-in yt-dlp.
 - 2026-12-20: the Spotify cleanup and the flake branch merged into `zbook`. `nix flake check` on the
   merge passed with 2067 tests in the sandbox; `nix build .#default` gives `spotatui 0.50.0`, closure
   1024 MiB.
+- 2026-12-20: the rename to musicatui on its own branch: 138 files, upstream links, website and
+  changelog history kept. A smoke test in an isolated home copied the config (with plugins),
+  state and cache folders, kept the old ones, and moved the default offline folder at UI start.
