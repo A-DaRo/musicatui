@@ -1,0 +1,1 @@
+- **The system volume is followed at once, and a failed read no longer leaves the music quiet**: one failed `wpctl` read, such as during a Bluetooth reconnect, used to switch musicatui to its own saved volume on top of the system's until a restart. It now keeps following, and changes made elsewhere show as PipeWire reports them (`pw-mon`) instead of on a 2 s poll.

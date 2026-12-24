@@ -196,7 +196,7 @@ impl Driver {
     };
 
     Driver {
-      volume_poll_elapsed: crate::infra::audio::system_volume::POLL_INTERVAL,
+      volume_poll_elapsed: std::time::Duration::MAX,
       #[cfg(all(feature = "mpris", target_os = "linux"))]
       mpris_manager,
       #[cfg(feature = "discord-rpc")]
@@ -228,8 +228,8 @@ impl Driver {
   pub fn tick(&mut self, app: &mut App, elapsed: Duration, env: TickEnv) {
     app.update_on_tick(elapsed);
 
-    self.volume_poll_elapsed += elapsed;
-    if self.volume_poll_elapsed >= crate::infra::audio::system_volume::POLL_INTERVAL {
+    self.volume_poll_elapsed = self.volume_poll_elapsed.saturating_add(elapsed);
+    if self.volume_poll_elapsed >= crate::infra::audio::system_volume::poll_interval() {
       self.volume_poll_elapsed = std::time::Duration::ZERO;
       crate::infra::audio::system_volume::refresh_in_background();
     }

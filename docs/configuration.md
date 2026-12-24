@@ -45,7 +45,7 @@ behavior:
   status_message_ttl_percent: 100     # scales status message duration (10..=1000)
   volume_increment: 10                # step for + and - (0..=100)
   # volume_percent: 80                # initial default only; saved runtime volume wins once set
-  volume_follows_system: true         # default true on Linux (uses wpctl), false elsewhere
+  volume_follows_system: true         # default true on Linux (uses wpctl, and pw-mon for instant updates), false elsewhere
   table_scroll_padding: 5             # rows kept visible below selection
 ```
 

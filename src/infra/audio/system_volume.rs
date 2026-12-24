@@ -2,26 +2,36 @@
 //!
 //! With `behavior.volume_follows_system` on and `wpctl` working, the default sink's volume
 //! is the only volume: the keys, MPRIS, the CLI and MCP write it, and the UI reads it back
-//! on a poll. Every player then plays at full gain (see [`engine_percent`]), so the system
+//! as soon as PipeWire reports a change (`pw-mon`), with a poll behind it. Every player then plays at full gain (see [`engine_percent`]), so the system
 //! attenuates the sound exactly once.
 //!
 //! Commands never run on the UI thread: writes go to one background writer that coalesces
 //! them (the latest value wins, and writes stay in order), and reads run on a short-lived
-//! thread whose result is picked up on a later driver tick. When `wpctl` is missing or
-//! fails, [`active`] turns false, the failure is logged once, and musicatui keeps its own
-//! volume as it did before.
+//! thread whose result is picked up on a later driver tick. While `wpctl` has never worked
+//! (it is missing, or there is no sink yet), [`active`] is false and musicatui keeps its own
+//! volume; the poll keeps trying, and [`take_mode_change`] says when to set the player again.
+//! Once it has worked, a failure is taken as passing (the sink or the session manager is
+//! restarting): falling back then would attenuate the sound twice.
 
 // Parts of this module serve the YouTube-family sources only; a build without them leaves them unused.
 #![cfg_attr(not(feature = "youtube"), allow(dead_code))]
 
 use std::fmt;
-use std::io;
+use std::io::{self, BufRead, BufReader};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// How often the driver reads the system volume to follow changes made outside musicatui.
-pub const POLL_INTERVAL: Duration = Duration::from_secs(2);
+/// How often the driver reads the system volume while no change events arrive, or after a
+/// failed read.
+const POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+/// The same while [`watch_events`] reports changes: only a safety net.
+const POLL_INTERVAL_WITH_EVENTS: Duration = Duration::from_secs(30);
+
+/// How long to wait before starting `pw-mon` again after it ended (PipeWire restarted).
+const MONITOR_RESTART_DELAY: Duration = Duration::from_secs(5);
 
 /// The default sink as `wpctl` names it.
 const SINK: &str = "@DEFAULT_AUDIO_SINK@";
@@ -60,6 +70,48 @@ pub fn engine_percent_for(following: bool, user_percent: u8) -> u8 {
     100
   } else {
     user_percent
+  }
+}
+
+/// Whether `wpctl` answers, and whether it ever has.
+#[derive(Clone, Copy, Debug, Default)]
+struct Health {
+  worked: bool,
+  failing: bool,
+}
+
+impl Health {
+  /// Only a `wpctl` that has never worked hands the volume back to musicatui.
+  fn usable(self) -> bool {
+    self.worked || !self.failing
+  }
+
+  fn succeed(&mut self) {
+    self.worked = true;
+    self.failing = false;
+  }
+
+  /// Records a failure; true for the first one in a row, which is the one to log.
+  fn fail(&mut self) -> bool {
+    !std::mem::replace(&mut self.failing, true)
+  }
+}
+
+/// Whether a line of `pw-mon` names an object whose change can move the default sink's
+/// volume. Clients are left out: every `wpctl` call is one, so reading on them would loop.
+fn is_volume_event(line: &str) -> bool {
+  line
+    .trim()
+    .strip_prefix("type: PipeWire:Interface:")
+    .and_then(|rest| rest.split_whitespace().next())
+    .is_some_and(|kind| matches!(kind, "Node" | "Device" | "Metadata"))
+}
+
+fn poll_interval_for(events: bool, failing: bool) -> Duration {
+  if events && !failing {
+    POLL_INTERVAL_WITH_EVENTS
+  } else {
+    POLL_INTERVAL
   }
 }
 
@@ -108,12 +160,21 @@ struct Shared {
   wanted: Option<u8>,
   writer_busy: bool,
   poll_busy: bool,
+  /// A read was asked for while one ran or a write was pending; it runs after that.
+  read_again: bool,
   /// Bumped on every queued write, so a read that started before it is discarded.
   write_seq: u64,
 }
 
 static FOLLOWING: AtomicBool = AtomicBool::new(false);
-static UNAVAILABLE: AtomicBool = AtomicBool::new(false);
+static HEALTH: Mutex<Health> = Mutex::new(Health {
+  worked: false,
+  failing: false,
+});
+/// What [`active`] was when [`take_mode_change`] last looked.
+static APPLIED_ACTIVE: AtomicBool = AtomicBool::new(false);
+static MONITOR_STARTED: AtomicBool = AtomicBool::new(false);
+static EVENTS_LIVE: AtomicBool = AtomicBool::new(false);
 static SHARED: Mutex<Shared> = Mutex::new(Shared {
   reading: None,
   reading_generation: 0,
@@ -121,6 +182,7 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
   wanted: None,
   writer_busy: false,
   poll_busy: false,
+  read_again: false,
   write_seq: 0,
 });
 
@@ -130,8 +192,13 @@ fn shared() -> std::sync::MutexGuard<'static, Shared> {
     .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Turns the feature on or off (`behavior.volume_follows_system`). Turning it on again
-/// retries `wpctl` after an earlier failure.
+fn health() -> std::sync::MutexGuard<'static, Health> {
+  HEALTH
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Turns the feature on or off (`behavior.volume_follows_system`).
 pub fn set_following(on: bool) {
   // Tests never switch the process-wide flag: a test that set it would turn the volume
   // keys of every other test into writes.
@@ -139,14 +206,23 @@ pub fn set_following(on: bool) {
     return;
   }
   FOLLOWING.store(on, Ordering::Relaxed);
-  if on {
-    UNAVAILABLE.store(false, Ordering::Relaxed);
-  }
 }
 
 /// Whether the system volume is the volume in use right now.
 pub fn active() -> bool {
-  FOLLOWING.load(Ordering::Relaxed) && !UNAVAILABLE.load(Ordering::Relaxed)
+  FOLLOWING.load(Ordering::Relaxed) && health().usable()
+}
+
+/// Whether [`active`] changed since the last call. The gain of a running player depends on
+/// it, so the caller sets the player's volume again.
+pub fn take_mode_change() -> bool {
+  let now = active();
+  APPLIED_ACTIVE.swap(now, Ordering::Relaxed) != now
+}
+
+/// How long the driver waits between two reads.
+pub fn poll_interval() -> Duration {
+  poll_interval_for(EVENTS_LIVE.load(Ordering::Relaxed), health().failing)
 }
 
 /// The percent a player should run at: full gain while [`active`], the user's percent otherwise.
@@ -164,9 +240,14 @@ pub fn take_reading() -> Option<SystemVolume> {
   state.reading
 }
 
-fn mark_unavailable(error: impl fmt::Display) {
-  if !UNAVAILABLE.swap(true, Ordering::Relaxed) {
-    log::warn!("system volume unavailable, keeping musicatui's own volume: {error}");
+fn mark_failed(error: impl fmt::Display) {
+  let mut health = health();
+  if health.fail() {
+    if health.usable() {
+      log::warn!("system volume not readable for now, trying again: {error}");
+    } else {
+      log::warn!("system volume unavailable, keeping musicatui's own volume until it is: {error}");
+    }
   }
 }
 
@@ -191,26 +272,36 @@ fn write_loop() {
         Some(percent) => percent,
         None => {
           state.writer_busy = false;
+          let again = std::mem::take(&mut state.read_again);
+          drop(state);
+          if again {
+            refresh_in_background();
+          }
           return;
         }
       }
     };
     let argument = volume_argument(next);
     if let Err(error) = run_wpctl(&["set-volume", SINK, &argument]) {
-      mark_unavailable(WpctlError(error.to_string()));
+      mark_failed(WpctlError(error.to_string()));
     }
   }
 }
 
-/// Starts a read of the sink on a background thread, unless one is running or a write is
-/// pending (its answer would be stale). The result is published by [`take_reading`].
+/// Starts a read of the sink on a background thread. While one is running or a write is
+/// pending, whose answer would be stale, the read waits for it instead. The result is
+/// published by [`take_reading`].
 pub fn refresh_in_background() {
-  if !active() {
+  if !FOLLOWING.load(Ordering::Relaxed) {
     return;
+  }
+  if !MONITOR_STARTED.swap(true, Ordering::Relaxed) {
+    spawn_monitor();
   }
   let seq = {
     let mut state = shared();
     if state.poll_busy || state.writer_busy || state.wanted.is_some() {
+      state.read_again = true;
       return;
     }
     state.poll_busy = true;
@@ -228,18 +319,65 @@ fn read_once(seq: u64) {
     });
   let mut state = shared();
   state.poll_busy = false;
+  let again = std::mem::take(&mut state.read_again);
   match result {
     Ok(reading) => {
+      health().succeed();
       if state.write_seq == seq {
         state.reading = Some(reading);
         state.reading_generation += 1;
       }
     }
-    Err(error) => {
-      drop(state);
-      mark_unavailable(error);
+    Err(error) => mark_failed(error),
+  }
+  drop(state);
+  if again {
+    refresh_in_background();
+  }
+}
+
+/// Follows PipeWire's changes for the rest of the process. Without `pw-mon` the poll alone
+/// follows the volume.
+fn spawn_monitor() {
+  let monitor = || loop {
+    let ended = watch_events();
+    EVENTS_LIVE.store(false, Ordering::Relaxed);
+    if let Err(error) = ended {
+      log::info!("no system volume events, polling instead: {error}");
+      if error.kind() == io::ErrorKind::NotFound {
+        return;
+      }
+    }
+    std::thread::sleep(MONITOR_RESTART_DELAY);
+  };
+  if let Err(error) = std::thread::Builder::new()
+    .name("system-volume-events".to_string())
+    .spawn(monitor)
+  {
+    log::warn!("cannot start the system volume event reader: {error}");
+  }
+}
+
+/// Runs `pw-mon` and reads the volume on each change that can concern it, until it ends.
+/// `pw-mon` outlives musicatui only until its next line, which finds the pipe closed.
+fn watch_events() -> io::Result<()> {
+  let mut child = crate::core::paths::helper_std_command("pw-mon")
+    .args(["--no-colors", "--hide-props", "--hide-params"])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .spawn()?;
+  if let Some(stdout) = child.stdout.take() {
+    for line in BufReader::new(stdout).lines() {
+      let Ok(line) = line else { break };
+      if is_volume_event(&line) {
+        EVENTS_LIVE.store(true, Ordering::Relaxed);
+        refresh_in_background();
+      }
     }
   }
+  let _ = child.kill();
+  child.wait().map(|_| ())
 }
 
 fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
@@ -247,7 +385,7 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
     .name(name.to_string())
     .spawn(work)
   {
-    mark_unavailable(format!("cannot start {name}: {error}"));
+    mark_failed(format!("cannot start {name}: {error}"));
     shared().writer_busy = false;
     shared().poll_busy = false;
   }
@@ -256,6 +394,52 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_failure_after_a_working_read_keeps_following_the_system() {
+    let mut health = Health::default();
+    assert!(health.usable());
+    health.succeed();
+    assert!(health.fail());
+    assert!(health.usable());
+  }
+
+  #[test]
+  fn a_wpctl_that_never_worked_is_unusable_until_it_answers() {
+    let mut health = Health::default();
+    assert!(health.fail());
+    assert!(!health.fail(), "only the first failure in a row is logged");
+    assert!(!health.usable());
+    health.succeed();
+    assert!(health.usable());
+  }
+
+  #[test]
+  fn sink_changes_are_volume_events_and_wpctl_clients_are_not() {
+    assert!(is_volume_event(
+      "\ttype: PipeWire:Interface:Node (version 3)"
+    ));
+    assert!(is_volume_event(
+      "\ttype: PipeWire:Interface:Device (version 3)"
+    ));
+    assert!(is_volume_event(
+      "\ttype: PipeWire:Interface:Metadata (version 3)"
+    ));
+    assert!(!is_volume_event(
+      "\ttype: PipeWire:Interface:Client (version 3)"
+    ));
+    assert!(!is_volume_event(
+      "\ttype: PipeWire:Interface:ClientNode (version 6)"
+    ));
+    assert!(!is_volume_event("changed:"));
+  }
+
+  #[test]
+  fn the_poll_slows_down_only_while_events_arrive_and_reads_work() {
+    assert_eq!(poll_interval_for(true, false), POLL_INTERVAL_WITH_EVENTS);
+    assert_eq!(poll_interval_for(true, true), POLL_INTERVAL);
+    assert_eq!(poll_interval_for(false, false), POLL_INTERVAL);
+  }
 
   #[test]
   fn a_plain_wpctl_volume_reads_as_a_whole_percent() {

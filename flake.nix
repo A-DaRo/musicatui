@@ -78,6 +78,7 @@
                   pkgs.mpv
                   pkgs.yt-dlp
                   pkgs.wireplumber
+                  pkgs.pipewire
                   pkgs.ffmpeg-headless
                 ]
               }

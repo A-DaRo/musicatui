@@ -20,7 +20,11 @@ impl App {
   }
 
   /// Adopts a reading of the system volume taken by the driver. Only a changed value is shown.
+  /// A running player is set again when the system volume comes into use or goes out of it.
   pub fn apply_system_volume(&mut self) {
+    if system_volume::take_mode_change() && self.playback_owner() != PlaybackOwner::None {
+      self.dispatch(IoEvent::ChangeVolume(self.runtime_state.volume_percent));
+    }
     if !system_volume::active() {
       return;
     }
