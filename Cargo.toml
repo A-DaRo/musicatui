@@ -51,7 +51,9 @@ cpal = { version = "0.18", optional = true }
 realfft = { version = "3.4", optional = true }
 discord-rich-presence = { version = "1.1", optional = true }
 ratatui-image = { version = "12.0.0", optional = true, default-features = false, features = ["crossterm"] }
-image = { version = "0.25", optional = true }
+# Only the formats cover art is served in. The defaults add an AV1 encoder and
+# EXR/TIFF codecs that nothing here uses.
+image = { version = "0.25", optional = true, default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 mlua = { version = "0.12", features = ["lua54", "vendored", "serde"], optional = true }
 # YouTube streams each track to a tempfile before playing it through the shared
 # rodio sink. Also a dev-dependency (used by tests across features).
@@ -166,6 +168,15 @@ path = "src/lib.rs"
 bench = false
 path = "src/bin/musicatui.rs"
 name = "musicatui"
+
+# Keeps `target/debug` small. Panic backtraces still show file and line for this
+# crate; for a debugger session run `CARGO_PROFILE_DEV_DEBUG=full cargo build`.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false  # The cache grows with every edit; CARGO_INCREMENTAL=1 trades disk for faster rebuilds
+
+[profile.dev.package."*"]
+debug = false
 
 [profile.release]
 codegen-units = 16    # Parallel codegen keeps a local source build within a laptop's memory budget
