@@ -1,11 +1,9 @@
-//! Four-stage cross-link matcher helpers and offline calibration evaluator.
+//! Cross-link matcher rules and offline calibration evaluator.
 //!
-//! Stage order:
-//! 1. Source links and ISRC (exact proof).
-//! 2. MusicBrainz URL / ISRC relations (exact proof).
-//! 3. Search with version-token and duration guardrails (3 s, or 45 s for non-Art-Track video).
-//! 4. Sliding bit error rate comparison over Chromaprint `u32` fingerprints (last resort;
-//!    `instrumental` and `acapella` tokens remain mandatory).
+//! A candidate copy, wherever it came from (a page link, MusicBrainz or a search), passes three
+//! checks, cheapest first: [`names_compatible`], [`length_gate`], and a comparison of the audio
+//! over Chromaprint `u32` fingerprints ([`compare_fingerprints`]). Nothing is linked without
+//! the last one.
 
 use serde::{Deserialize, Serialize};
 
@@ -47,49 +45,121 @@ impl MatchEvidence {
   }
 }
 
-/// Multi-word and single-word version tokens whose presence must agree between copies.
+/// Words and phrases that mark a different version of a song. Their presence must agree between
+/// two copies. A remaster is not one of them: the audio comparison decides it.
 const VERSION_TOKENS: &[&str] = &[
   "radio edit",
   "sped up",
+  "re recorded",
+  "rerecorded",
   "remix",
+  "rework",
+  "bootleg",
+  "flip",
+  "mashup",
+  "dub",
+  "mix",
+  "version",
   "vip",
   "extended",
   "live",
   "acoustic",
   "cover",
+  "karaoke",
+  "tribute",
   "instrumental",
   "acapella",
   "slowed",
   "nightcore",
   "demo",
-  "remaster",
   "edit",
 ];
 
-/// Tokens that remain mandatory even when comparing audio fingerprints, because chroma
-/// folding can make an instrumental score close to the vocal.
-const MANDATORY_FINGERPRINT_TOKENS: &[&str] = &["instrumental", "acapella"];
+/// Phrases that name the ordinary recording although they hold a version word.
+const PLAIN_VERSION_PHRASES: &[&str] = &["original mix", "original version", "album version"];
+
+/// Words that say nothing about which song a title names.
+const FILLER_WORDS: &[&str] = &[
+  "the",
+  "a",
+  "an",
+  "of",
+  "and",
+  "in",
+  "on",
+  "to",
+  "for",
+  "with",
+  "by",
+  "official",
+  "audio",
+  "video",
+  "visualizer",
+  "visualiser",
+  "lyric",
+  "lyrics",
+  "hq",
+  "hd",
+  "4k",
+  "feat",
+  "ft",
+  "featuring",
+  "prod",
+  "original",
+  "remaster",
+  "remastered",
+];
+
+/// Words of a channel or label name that do not identify a performer.
+const ARTIST_FILLER_WORDS: &[&str] = &[
+  "music",
+  "records",
+  "recordings",
+  "topic",
+  "channel",
+  "dj",
+  "tv",
+  "vevo",
+];
+
+/// The lowercase words of `text`. An apostrophe joins its word ("don't" is "dont").
+fn words(text: &str) -> Vec<String> {
+  text
+    .to_lowercase()
+    .replace(['\'', '’'], "")
+    .split(|c: char| !c.is_alphanumeric())
+    .filter(|w| !w.is_empty())
+    .map(str::to_string)
+    .collect()
+}
+
+fn position_of(words: &[String], phrase: &str) -> Option<(usize, usize)> {
+  let parts: Vec<&str> = phrase.split(' ').collect();
+  words
+    .windows(parts.len())
+    .position(|w| w.iter().zip(&parts).all(|(a, b)| a == b))
+    .map(|start| (start, parts.len()))
+}
+
+/// The words of a title without the phrases that name the ordinary recording.
+fn title_words(title: &str) -> Vec<String> {
+  let mut words = words(title);
+  for phrase in PLAIN_VERSION_PHRASES {
+    while let Some((start, len)) = position_of(&words, phrase) {
+      words.drain(start..start + len);
+    }
+  }
+  words
+}
 
 /// Extracts canonical version tokens present in `title` (case-insensitive word boundaries).
 pub fn version_tokens(title: &str) -> Vec<&'static str> {
-  let lower = title.to_ascii_lowercase();
-  let words: Vec<&str> = lower
-    .split(|c: char| !c.is_ascii_alphanumeric())
-    .filter(|w| !w.is_empty())
-    .collect();
-  let mut found = Vec::new();
-  for &token in VERSION_TOKENS {
-    let parts: Vec<&str> = token.split(' ').collect();
-    let present = if parts.len() == 1 {
-      words.contains(&parts[0])
-    } else {
-      words.windows(parts.len()).any(|w| w == parts.as_slice())
-    };
-    if present {
-      found.push(token);
-    }
-  }
-  found
+  let words = title_words(title);
+  VERSION_TOKENS
+    .iter()
+    .copied()
+    .filter(|token| position_of(&words, token).is_some())
+    .collect()
 }
 
 /// Whether two titles share the exact same set of version tokens.
@@ -97,50 +167,147 @@ pub fn versions_compatible(a: &str, b: &str) -> bool {
   version_tokens(a) == version_tokens(b)
 }
 
-/// Whether two titles agree on mandatory fingerprint tokens (`instrumental`, `acapella`).
-pub fn mandatory_versions_compatible(a: &str, b: &str) -> bool {
-  let ta = version_tokens(a);
-  let tb = version_tokens(b);
-  MANDATORY_FINGERPRINT_TOKENS
+type WordSet = std::collections::BTreeSet<String>;
+
+/// The words that identify a title or a part of one. A title made of filler words only ("On & On")
+/// keeps them.
+fn significant(words: Vec<String>) -> WordSet {
+  let kept: WordSet = words
     .iter()
-    .all(|tok| ta.contains(tok) == tb.contains(tok))
+    .filter(|w| !FILLER_WORDS.contains(&w.as_str()))
+    .cloned()
+    .collect();
+  if kept.is_empty() {
+    words.into_iter().collect()
+  } else {
+    kept
+  }
 }
 
-/// Duration guardrail outcome for a candidate relative to the reference track.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DurationGate {
-  /// Within the standard 3 s tolerance.
-  Exact,
-  /// Regular YouTube video within 45 s; allowed only if a fingerprint confirms it.
-  NeedsFingerprint,
-  /// Outside tolerance or mismatched version tokens.
-  Reject,
+fn artist_words(artist: &str) -> WordSet {
+  let all = significant(words(artist));
+  let kept: WordSet = all
+    .iter()
+    .filter(|w| !ARTIST_FILLER_WORDS.contains(&w.as_str()))
+    .cloned()
+    .collect();
+  if kept.is_empty() {
+    all
+  } else {
+    kept
+  }
 }
 
-/// Evaluates the duration and version-token guardrails for a search candidate.
-pub fn check_guardrails(
+/// The parts of a title written as "X - Y", each as its identifying words.
+fn title_parts(title: &str) -> Vec<WordSet> {
+  title
+    .replace(['–', '—', '|'], "-")
+    .split(" - ")
+    .map(|part| significant(title_words(part)))
+    .filter(|part| !part.is_empty())
+    .collect()
+}
+
+/// Whether two word sets share at least one word and at least half of the smaller set.
+fn share_key_words(a: &WordSet, b: &WordSet) -> bool {
+  let shared = a.intersection(b).count();
+  shared > 0 && shared * 2 >= a.len().min(b.len())
+}
+
+/// Whether the names of two copies can be the same recording: the version words agree, an artist
+/// word of one side appears on the other, and the titles share key words. This is deliberately
+/// lenient about wording, because the audio comparison has the last word.
+pub fn names_compatible(
+  ref_artist: &str,
   ref_title: &str,
-  ref_duration_ms: Option<u64>,
+  cand_artist: &str,
   cand_title: &str,
+) -> bool {
+  if !versions_compatible(ref_title, cand_title) {
+    return false;
+  }
+  let (ref_by, cand_by) = (artist_words(ref_artist), artist_words(cand_artist));
+  let ref_all = significant(title_words(ref_title));
+  let cand_all = significant(title_words(cand_title));
+  // An uploader's name is often not the artist, so the artist may stand in the title instead.
+  let named = |by: &WordSet, other_by: &WordSet, other_title: &WordSet| {
+    by.iter()
+      .any(|w| other_by.contains(w) || other_title.contains(w))
+  };
+  if !ref_by.is_empty()
+    && !cand_by.is_empty()
+    && !named(&ref_by, &cand_by, &cand_all)
+    && !named(&cand_by, &ref_by, &ref_all)
+  {
+    return false;
+  }
+
+  // "Song - Artist" against "Other song - Artist": a part both titles hold (the credit) says
+  // nothing about the song, so the parts left over decide.
+  let (mut ref_parts, mut cand_parts) = (title_parts(ref_title), title_parts(cand_title));
+  if ref_parts.len() > 1 && cand_parts.len() > 1 {
+    let mut paired = 0;
+    ref_parts.retain(|part| {
+      let same = cand_parts
+        .iter()
+        .position(|other| part.is_subset(other) || other.is_subset(part));
+      if let Some(index) = same {
+        cand_parts.remove(index);
+        paired += 1;
+      }
+      same.is_none()
+    });
+    if paired > 0 {
+      if ref_parts.is_empty() || cand_parts.is_empty() {
+        return paired > 1;
+      }
+      let join = |parts: &[WordSet]| parts.iter().flatten().cloned().collect::<WordSet>();
+      return share_key_words(&join(&ref_parts), &join(&cand_parts));
+    }
+  }
+
+  let without_artists = |title: &WordSet| {
+    let kept: WordSet = title
+      .iter()
+      .filter(|w| !ref_by.contains(*w) && !cand_by.contains(*w))
+      .cloned()
+      .collect();
+    if kept.is_empty() {
+      title.clone()
+    } else {
+      kept
+    }
+  };
+  share_key_words(&without_artists(&ref_all), &without_artists(&cand_all))
+}
+
+/// How a candidate's length compares with the reference track's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LengthGate {
+  /// Within 3 s, or within 45 s for a regular YouTube video.
+  Within,
+  Outside,
+  /// One of the lengths is not known, which is never a pass.
+  Unknown,
+}
+
+pub fn length_gate(
+  ref_duration_ms: Option<u64>,
   cand_duration_ms: Option<u64>,
   is_regular_youtube_video: bool,
-) -> DurationGate {
-  if !versions_compatible(ref_title, cand_title) {
-    return DurationGate::Reject;
-  }
-  match (ref_duration_ms, cand_duration_ms) {
-    (Some(a), Some(b)) => {
-      let diff = a.abs_diff(b);
-      if diff <= DURATION_TOLERANCE_MS {
-        DurationGate::Exact
-      } else if is_regular_youtube_video && diff <= VIDEO_DURATION_TOLERANCE_MS {
-        DurationGate::NeedsFingerprint
-      } else {
-        DurationGate::Reject
-      }
-    }
-    _ if is_regular_youtube_video => DurationGate::NeedsFingerprint,
-    _ => DurationGate::Exact,
+) -> LengthGate {
+  let (Some(a), Some(b)) = (ref_duration_ms, cand_duration_ms) else {
+    return LengthGate::Unknown;
+  };
+  let tolerance = if is_regular_youtube_video {
+    VIDEO_DURATION_TOLERANCE_MS
+  } else {
+    DURATION_TOLERANCE_MS
+  };
+  if a.abs_diff(b) <= tolerance {
+    LengthGate::Within
+  } else {
+    LengthGate::Outside
   }
 }
 
@@ -262,6 +429,8 @@ pub fn compare_fingerprints(
   min_margin: f64,
 ) -> FingerprintComparison {
   let span = max_offset as isize;
+  // A few words at the very end can agree by chance, so an offset needs a real overlap.
+  let min_overlap = (a.len().min(b.len()) * 3 / 5).max(1);
   let mut min_ber = f64::INFINITY;
   let mut best_offset = 0isize;
   let mut sum_ber = 0.0f64;
@@ -278,7 +447,7 @@ pub fn compare_fingerprints(
       bit_errors += u64::from((word_a ^ b[j as usize]).count_ones());
       compared += 1;
     }
-    if compared == 0 {
+    if compared < min_overlap {
       continue;
     }
     let ber = bit_errors as f64 / (compared as f64 * 32.0);
@@ -314,10 +483,16 @@ pub struct EvalPair {
   #[allow(dead_code)]
   pub name: String,
   pub expected_match: bool,
+  #[serde(default)]
+  pub ref_artist: String,
   pub ref_title: String,
+  #[serde(default)]
+  pub cand_artist: String,
   pub cand_title: String,
-  pub ref_duration_ms: u64,
-  pub cand_duration_ms: u64,
+  #[serde(default)]
+  pub ref_duration_ms: Option<u64>,
+  #[serde(default)]
+  pub cand_duration_ms: Option<u64>,
   #[serde(default)]
   pub is_regular_youtube_video: bool,
   pub ref_fp: Vec<u32>,
@@ -347,7 +522,7 @@ pub fn builtin_eval_dataset() -> EvalDataset {
     .expect("built-in cross_eval.json must be valid")
 }
 
-/// Evaluates all pairs in `dataset` using the guardrails and fingerprint thresholds.
+/// Evaluates all pairs in `dataset` using the name, length and audio checks.
 pub fn evaluate_pairs(dataset: &EvalDataset, max_ber: f64, min_margin: f64) -> EvalReport {
   let mut tp = 0usize;
   let mut fp = 0usize;
@@ -355,16 +530,18 @@ pub fn evaluate_pairs(dataset: &EvalDataset, max_ber: f64, min_margin: f64) -> E
   let mut fn_ = 0usize;
 
   for pair in &dataset.pairs {
-    let gate = check_guardrails(
+    let named = names_compatible(
+      &pair.ref_artist,
       &pair.ref_title,
-      Some(pair.ref_duration_ms),
+      &pair.cand_artist,
       &pair.cand_title,
-      Some(pair.cand_duration_ms),
+    );
+    let gate = length_gate(
+      pair.ref_duration_ms,
+      pair.cand_duration_ms,
       pair.is_regular_youtube_video,
     );
-    let predicted = if gate == DurationGate::Reject
-      || !mandatory_versions_compatible(&pair.ref_title, &pair.cand_title)
-    {
+    let predicted = if !named || gate != LengthGate::Within {
       false
     } else {
       let max_offset = if pair.is_regular_youtube_video {
@@ -650,33 +827,97 @@ mod tests {
   use super::*;
 
   #[test]
-  fn version_tokens_reject_remix_and_instrumental_mismatches() {
+  fn a_version_word_must_be_on_both_titles_or_on_neither() {
     assert!(!versions_compatible("Midnight", "Midnight (Remix)"));
     assert!(!versions_compatible("Midnight", "Midnight (Instrumental)"));
+    assert!(!versions_compatible(
+      "Friends And Strangers",
+      "Friends And Strangers (Re-recorded)"
+    ));
     assert!(versions_compatible(
       "Midnight (Radio Edit)",
       "Midnight - Radio Edit"
     ));
-    assert!(!mandatory_versions_compatible(
+    assert!(versions_compatible(
       "Midnight",
-      "Midnight (Acapella)"
+      "Midnight (Original Mix) [2010 Remaster]"
     ));
   }
 
   #[test]
-  fn duration_guardrails_require_fingerprint_for_regular_video_gap() {
-    assert_eq!(
-      check_guardrails("Song", Some(180_000), "Song", Some(182_000), false),
-      DurationGate::Exact
-    );
-    assert_eq!(
-      check_guardrails("Song", Some(180_000), "Song", Some(200_000), true),
-      DurationGate::NeedsFingerprint
-    );
-    assert_eq!(
-      check_guardrails("Song", Some(180_000), "Song", Some(200_000), false),
-      DurationGate::Reject
-    );
+  fn the_wrong_copies_once_linked_are_refused_by_name() {
+    let heron = "Gil Scott-Heron";
+    for (artist, title, cand_artist, cand_title) in [
+      (heron, "Gun", "thecaptain", "Gil Scott-Heron - Angel Dust"),
+      (heron, "Gun", heron, "Angel Dust"),
+      (
+        heron,
+        "Gun",
+        "A-Cee",
+        "Gil Scott-Heron - Gun (1981 45 Bullet Version) A-Cee's Way",
+      ),
+      (
+        "DeeLoveMusic",
+        "Cane - Gil Scott-Heron & Brian Jackson",
+        "Sydney Kessyson of Soul",
+        "We Almost Lost Detroit - Gil Scott-Heron & Brian Jackson",
+      ),
+      (
+        "DeeLoveMusic",
+        "Cane - Gil Scott-Heron & Brian Jackson",
+        heron,
+        "Gil Scott-Heron - We Almost Lost Detroit",
+      ),
+      (
+        "Ronnie Laws",
+        "Friends And Strangers",
+        "Ronnie Laws",
+        "Friends And Strangers (Re-Recorded)",
+      ),
+      ("Lone", "Airglow", "Someone Else", "Airglow"),
+    ] {
+      assert!(
+        !names_compatible(artist, title, cand_artist, cand_title),
+        "{title} / {cand_title}"
+      );
+    }
+  }
+
+  #[test]
+  fn names_may_differ_in_wording_when_they_share_key_words() {
+    for (artist, title, cand_artist, cand_title) in [
+      (
+        "Lone",
+        "Airglow",
+        "Some Uploader",
+        "Lone - Airglow (Official Audio)",
+      ),
+      (
+        "DeeLoveMusic",
+        "Cane - Gil Scott-Heron & Brian Jackson",
+        "Gil Scott-Heron",
+        "Cane",
+      ),
+      ("Björk", "Jóga", "björk", "Jóga (Remastered)"),
+      ("Erykah Badu", "On & On", "Erykah Badu", "On and On"),
+      ("Justice", "Justice", "Justice", "Justice"),
+      ("A", "Don't Stop (X Remix)", "A", "Dont Stop - X Remix"),
+    ] {
+      assert!(
+        names_compatible(artist, title, cand_artist, cand_title),
+        "{title} / {cand_title}"
+      );
+    }
+  }
+
+  #[test]
+  fn an_unknown_length_is_never_a_pass() {
+    let song = Some(180_000);
+    assert_eq!(length_gate(song, Some(182_000), false), LengthGate::Within);
+    assert_eq!(length_gate(song, Some(200_000), false), LengthGate::Outside);
+    assert_eq!(length_gate(song, Some(200_000), true), LengthGate::Within);
+    assert_eq!(length_gate(song, None, true), LengthGate::Unknown);
+    assert_eq!(length_gate(None, song, false), LengthGate::Unknown);
   }
 
   #[test]

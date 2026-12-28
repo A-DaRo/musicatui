@@ -16,7 +16,7 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use super::cross::{complete_entry, queue_track};
+use super::cross::{confident_copy, queue_track};
 use super::dispatch::build_source;
 use super::platform_mix::{self, sapisid_hash, ListedMix, TrackSource};
 use super::site::Site;
@@ -861,19 +861,7 @@ async fn copy_of(
       evidence: None,
     },
   );
-  // A Bandcamp copy has no recommender, so when it is not wanted its search is skipped.
-  if !wanted.contains(&CandidateSite::Bandcamp) && entry.candidates.bandcamp.is_none() {
-    entry.candidates.set(
-      CandidateSite::Bandcamp,
-      Candidate {
-        uri: String::new(),
-        verified: false,
-        streamable: Some(false),
-        evidence: None,
-      },
-    );
-  }
-  complete_entry(app, &mut entry).await;
+  confident_copy(app, &mut entry, wanted).await;
   let found = wanted.iter().find_map(|site| {
     entry
       .candidates

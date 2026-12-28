@@ -97,6 +97,12 @@ pub struct Candidates {
   /// with it. Removing the like then removes the album from the wishlist too.
   #[serde(default, skip_serializing_if = "is_false")]
   pub bandcamp_album_wishlisted: bool,
+  /// The platform the user chose for this track. Its copy plays before the others.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub preferred: Option<CandidateSite>,
+  /// The copies the user unlinked. The automatic lookup never links them again.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub rejected: Vec<String>,
 }
 
 /// One playable copy. `verified` means the user picked this copy, or its
@@ -120,7 +126,8 @@ fn is_false(value: &bool) -> bool {
 }
 
 /// Which platform a candidate belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum CandidateSite {
   Bandcamp,
   YouTube,
@@ -147,14 +154,25 @@ impl Candidates {
     }
   }
 
-  /// Put `candidate` in the slot of `site`, replacing any copy there.
+  /// Put `candidate` in the slot of `site`, replacing any copy there. A copy that was unlinked
+  /// before is no longer refused once it is set.
   pub fn set(&mut self, site: CandidateSite, candidate: Candidate) {
+    self.rejected.retain(|uri| *uri != candidate.uri);
     let slot = match site {
       CandidateSite::Bandcamp => &mut self.bandcamp,
       CandidateSite::YouTube => &mut self.youtube,
       CandidateSite::SoundCloud => &mut self.soundcloud,
     };
     *slot = Some(candidate);
+  }
+
+  /// Empties the slot of `site` and returns the copy that was there.
+  pub fn take(&mut self, site: CandidateSite) -> Option<Candidate> {
+    match site {
+      CandidateSite::Bandcamp => self.bandcamp.take(),
+      CandidateSite::YouTube => self.youtube.take(),
+      CandidateSite::SoundCloud => self.soundcloud.take(),
+    }
   }
 }
 
@@ -918,6 +936,8 @@ mod tests {
       duration_ms: None,
       added: "2026-12-13T12:00:00Z".into(),
       candidates: Candidates {
+        preferred: None,
+        rejected: Vec::new(),
         bandcamp_album_wishlisted: false,
         bandcamp: Some(Candidate {
           uri: "youtube:abc".into(),
