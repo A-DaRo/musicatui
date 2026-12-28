@@ -1,0 +1,1 @@
+- **`n` cancels a confirmation again**: it skipped to the next track and left the question open.

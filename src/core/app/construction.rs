@@ -42,6 +42,8 @@ impl Default for App {
       web_open_waits: Vec::new(),
       player_rematch: None,
       player_find: None,
+      copy_unlink: None,
+      copy_resume: None,
       track_art: std::collections::HashMap::new(),
       track_art_pending: None,
       track_art_generation: 0,

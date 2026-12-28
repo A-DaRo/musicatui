@@ -164,6 +164,25 @@ pub fn local_copy(offline_dir: &Path, playlist: &str, entry: &CrossEntry) -> Opt
   (meta.file_type().is_file() && meta.len() > 0).then_some(path)
 }
 
+/// Deletes the downloaded file of one entry of `playlist` and clears its path, so the entry is
+/// downloaded again. Returns whether there was a file. One that cannot be deleted stays on disk,
+/// but is no longer played.
+pub fn forget_copy(offline_dir: &Path, playlist: &str, entry: &mut CrossEntry) -> bool {
+  let file = local_copy(offline_dir, playlist, entry);
+  entry.local_path = None;
+  let Some(file) = file else {
+    return false;
+  };
+  let folder_is_plain = std::fs::symlink_metadata(offline_dir.join(folder_name(playlist)))
+    .is_ok_and(|meta| meta.file_type().is_dir());
+  if folder_is_plain {
+    if let Err(error) = std::fs::remove_file(&file) {
+      log::warn!("offline: could not remove {}: {error}", file.display());
+    }
+  }
+  true
+}
+
 /// The index of the first entry of `list` with no usable copy and not in `attempted`.
 pub fn next_to_download(
   list: &CrossPlaylist,

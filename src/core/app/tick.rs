@@ -25,6 +25,7 @@ impl App {
     self.last_tick_at = Instant::now();
     self.refresh_cross_file_cache();
     self.drain_web_open_results();
+    self.resume_switched_copy();
     self.tick_home_mixes_refresh(elapsed);
     #[cfg(feature = "youtube")]
     self.sync_sign_ins();

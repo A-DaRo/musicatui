@@ -31,6 +31,9 @@ pub enum DialogContext {
   /// Confirm removing one entry from the open Playlist Detail: `y` removes it, any other key
   /// keeps it.
   RemoveCrossEntryConfirm,
+  /// Confirm unlinking one platform's copy from the track the Player shows: `y` unlinks it, any
+  /// other key keeps it.
+  UnlinkCopyConfirm,
   /// Confirm emptying the user queue on the play queue screen: `y` clears it, any other key
   /// keeps it.
   ClearPlayQueueConfirm,

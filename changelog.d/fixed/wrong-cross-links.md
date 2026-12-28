@@ -1,0 +1,1 @@
+- **Automatic links no longer attach another song or a remix**: a candidate was linked by its length and a few version words alone. Names, length and the audio of two passages now all have to agree, and lookups send far fewer requests to the platforms.

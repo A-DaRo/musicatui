@@ -76,6 +76,7 @@ mod playback_routing;
 pub(crate) use playback_routing::PlaybackOwner;
 #[cfg(test)]
 pub(crate) use playback_routing::NOTHING_PLAYING_STATUS;
+mod player_copies;
 mod player_view;
 mod playlist_import;
 mod playlist_pages;
@@ -114,6 +115,7 @@ pub use lyrics::*;
 pub use models::*;
 pub use multi_search::*;
 pub use offline::*;
+pub use player_copies::{CopyResume, CopyUnlink, COPY_SITES};
 pub use player_view::*;
 pub use playlist_import::*;
 pub use playlists::*;
@@ -283,6 +285,10 @@ pub struct App {
   player_rematch: Option<crate::core::app::PlayerRematch>,
   /// The track the Player's find chooser is open for, while it is up.
   player_find: Option<crate::core::app::PlayerFind>,
+  /// The copy an open unlink confirmation is about.
+  copy_unlink: Option<crate::core::app::CopyUnlink>,
+  /// The position to continue from once another copy of the playing track has loaded.
+  copy_resume: Option<crate::core::app::CopyResume>,
   /// The artwork address of each track the user picked, by URI, for the cover lookup.
   track_art: std::collections::HashMap<String, String>,
   /// The current cover lookup of a Bandcamp or SoundCloud track: its generation and URI.

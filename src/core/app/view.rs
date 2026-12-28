@@ -61,6 +61,8 @@ pub struct ViewState {
   pub import_cursor: usize,
   /// The entry a removal confirmation would remove from the open Playlist Detail.
   pub playlist_entry_removal: Option<usize>,
+  /// The platform under the cursor of the Player's copies row; `None` while it has no focus.
+  pub player_copy_cursor: Option<crate::core::cross_playlists::CandidateSite>,
   /// The play queue screen's row under the highlight: user rows first, then the algo buffer.
   pub play_queue_cursor: usize,
   pub selected_playlist_index: Option<usize>,

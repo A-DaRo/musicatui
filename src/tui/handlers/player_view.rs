@@ -8,17 +8,43 @@ use crate::core::plugin_api::TrackInfo;
 use crate::infra::media_metadata::current_playback_snapshot;
 use crate::tui::event::Key;
 
-/// The keys the Player view takes before the global bindings that share their letters.
-pub fn captures_key_before_globals(key: Key) -> bool {
+/// The keys the Player view takes before the global bindings that share their letters. While the
+/// copies row has the focus, that also covers the keys that move in it, act on it and leave it.
+pub fn captures_key_before_globals(key: Key, app: &App) -> bool {
   matches!(
     key,
-    Key::Char('a' | 'o' | 'P' | 'w' | 'v' | 'r' | 'L' | 'f') | Key::Enter
-  )
+    Key::Char('a' | 'o' | 'P' | 'w' | 'v' | 'r' | 'L' | 'f') | Key::Enter | Key::Tab
+  ) || (app.player_copy_focus().is_some()
+    && matches!(
+      key,
+      Key::Left | Key::Right | Key::Char('h' | 'l' | 'x') | Key::Esc
+    ))
+}
+
+/// The keys of the copies row while it has the focus. Returns whether the key was one of them.
+fn copies_handler(key: Key, app: &mut App) -> bool {
+  match key {
+    Key::Left | Key::Char('h') => app.move_player_copy(false),
+    Key::Right | Key::Char('l') => app.move_player_copy(true),
+    Key::Enter => app.play_player_copy(),
+    Key::Char('o') => app.open_player_copy_page(),
+    Key::Char('x') => app.begin_unlink_player_copy(),
+    Key::Esc => app.toggle_player_copy_focus(),
+    _ => return false,
+  }
+  true
 }
 
 pub fn handler(key: Key, app: &mut App) {
   if app.player_find().is_some() {
     find_chooser_handler(key, app);
+    return;
+  }
+  if key == Key::Tab {
+    app.toggle_player_copy_focus();
+    return;
+  }
+  if app.player_copy_focus().is_some() && copies_handler(key, app) {
     return;
   }
   match app.player_preview().cloned() {

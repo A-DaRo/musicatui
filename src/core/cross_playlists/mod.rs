@@ -461,7 +461,7 @@ pub fn entry_rows(file: &CrossFile, name: &str) -> Option<Vec<TrackInfo>> {
 }
 
 /// Whether `entry` carries one of `uris` as a copy on any platform.
-fn entry_has_copy(entry: &CrossEntry, uris: &[&str]) -> bool {
+pub(crate) fn entry_has_copy(entry: &CrossEntry, uris: &[&str]) -> bool {
   [
     CandidateSite::Bandcamp,
     CandidateSite::YouTube,

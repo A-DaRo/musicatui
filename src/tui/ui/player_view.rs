@@ -3,10 +3,8 @@
 //! mode and the last playback error. Wide terminals put the cover left of the text; narrower ones
 //! stack the text under a strip in the source's colour.
 
-use crate::core::app::{App, ClickTarget, SAMPLE_SECONDS};
-use crate::core::cross_playlists::{
-  candidate_site_for_uri, entry_with_copy, playlists_holding, CandidateSite,
-};
+use crate::core::app::{App, ClickTarget, COPY_SITES, SAMPLE_SECONDS};
+use crate::core::cross_playlists::{candidate_site_for_uri, playlists_holding, CandidateSite};
 use crate::core::engine::Origin;
 use crate::core::format::millis_to_minutes;
 use crate::core::theme::source_accent;
@@ -48,6 +46,8 @@ pub(crate) struct CopyMark {
   pub site: CandidateSite,
   pub present: bool,
   pub playing: bool,
+  /// Whether the copies row's cursor is on it.
+  pub focused: bool,
 }
 
 /// Everything the Player view shows, read from the app in one place.
@@ -109,37 +109,26 @@ pub(crate) fn player_facts(app: &App) -> PlayerFacts {
 
   let cross = app.cross_file();
   let shown_uri = track.as_ref().and_then(|t| t.uri.clone());
-  let copies = match shown_uri
-    .as_deref()
-    .and_then(|uri| entry_with_copy(cross, uri))
-  {
-    Some(entry) => [
-      CandidateSite::Bandcamp,
-      CandidateSite::SoundCloud,
-      CandidateSite::YouTube,
-    ]
-    .into_iter()
-    .map(|site| {
-      let candidate = entry.candidates.get(site);
-      CopyMark {
-        site,
-        present: candidate.is_some(),
-        playing: candidate.is_some_and(|c| playing_uri.as_deref() == Some(c.uri.as_str())),
-      }
-    })
-    .collect(),
-    None => track
-      .as_ref()
-      .and_then(|t| {
-        t.site.map(|site| CopyMark {
-          site,
-          present: true,
-          playing: t.playing,
-        })
-      })
-      .into_iter()
-      .collect(),
+  let own = app.player_copies();
+  let focus = app.player_copy_focus().map(|(site, _)| site);
+  let mark = |site: CandidateSite| {
+    let copy = own.iter().find(|(found, _)| *found == site);
+    CopyMark {
+      site,
+      present: copy.is_some(),
+      playing: copy.is_some_and(|(_, uri)| playing_uri.as_ref() == Some(uri)),
+      focused: focus == Some(site),
+    }
   };
+  let in_library = shown_uri
+    .as_deref()
+    .is_some_and(|uri| app.copy_in_library(uri));
+  // A track in no playlist has only its own copy, so the row does not call the others missing.
+  let copies = COPY_SITES
+    .into_iter()
+    .map(mark)
+    .filter(|mark| in_library || mark.present)
+    .collect();
 
   let uris: Vec<&str> = shown_uri.iter().map(String::as_str).collect();
   let in_playlists = track
@@ -246,7 +235,9 @@ pub(crate) fn render(f: &mut Frame<'_>, app: &App, facts: &PlayerFacts, area: Re
     .unwrap_or_default();
   let keys = format!(
     "{} · {quit_hint}{timer_hint}",
-    if facts.preview {
+    if facts.copies.iter().any(|mark| mark.focused) {
+      strings.player_keys_copies
+    } else if facts.preview {
       strings.player_keys_preview
     } else {
       strings.player_keys_playing
@@ -472,21 +463,27 @@ fn info_lines(
   }
   for mark in &facts.copies {
     let (badge, color) = super::play_queue::site_badge(mark.site);
-    let state = if !mark.present {
-      "──".to_string()
+    let name = badge.trim().trim_matches(['[', ']']);
+    let text = if !mark.present {
+      format!("── {name}")
     } else if mark.playing {
-      format!("✓ {}", strings.player_copy_playing)
+      format!("■ {name}")
     } else {
-      "✓".to_string()
+      format!("□ {name}")
     };
-    copies.push(Span::styled(
-      format!("{} {state}   ", badge.trim_end()),
-      Style::default().fg(if mark.present {
-        color
-      } else {
-        theme.inactive.into()
-      }),
-    ));
+    let mut style = Style::default().fg(if mark.present {
+      color
+    } else {
+      theme.inactive.into()
+    });
+    if mark.focused {
+      style = style.add_modifier(Modifier::REVERSED);
+    }
+    copies.push(Span::styled(format!(" {text} "), style));
+    copies.push(Span::raw(" "));
+  }
+  if facts.copies.len() > 1 && !facts.copies.iter().any(|mark| mark.focused) {
+    copies.push(Span::styled(strings.player_copies_hint, label_style));
   }
   lines.push(Line::from(copies));
 
@@ -632,16 +629,19 @@ mod tests {
           site: CandidateSite::Bandcamp,
           present: true,
           playing: false,
+          focused: false,
         },
         CopyMark {
           site: CandidateSite::SoundCloud,
           present: true,
           playing: true,
+          focused: false,
         },
         CopyMark {
           site: CandidateSite::YouTube,
           present: false,
           playing: false,
+          focused: false,
         },
       ],
       in_playlists: vec!["Late Focus".into(), "Liked".into()],
@@ -678,6 +678,7 @@ mod tests {
         site: CandidateSite::Bandcamp,
         present: true,
         playing: false,
+        focused: false,
       }],
       in_playlists: Vec::new(),
       like: None,
@@ -709,9 +710,9 @@ mod tests {
     let text = screen(&playing(), 140, 40);
     assert!(text.contains("Airglow Fires"), "{text}");
     assert!(text.contains("from Playlist: Late Focus"), "{text}");
-    assert!(text.contains("[SC] ✓ playing"), "{text}");
-    assert!(text.contains("[BC] ✓"), "{text}");
-    assert!(text.contains("[YT] ──"), "{text}");
+    assert!(text.contains("■ SC"), "{text}");
+    assert!(text.contains("□ BC"), "{text}");
+    assert!(text.contains("── YT"), "{text}");
     assert!(text.contains("Late Focus, Liked"), "{text}");
     assert!(text.contains("Mode Partial"), "{text}");
     assert!(text.contains("vol 70%"), "{text}");
@@ -720,10 +721,24 @@ mod tests {
   }
 
   #[test]
+  fn the_focused_copies_row_shows_its_keys_and_marks_the_cursor_at_both_sizes() {
+    let mut facts = playing();
+    facts.copies[0].focused = true;
+    for (width, height) in [(140, 40), (90, 30)] {
+      let text = screen(&facts, width, height);
+      assert!(text.contains("□ BC"), "{text}");
+      assert!(text.contains("■ SC"), "{text}");
+      assert!(text.contains("[x] Unlink"), "{text}");
+      assert!(!text.contains("Tab: choose"), "{text}");
+    }
+    assert!(screen(&playing(), 90, 30).contains("Tab: choose"));
+  }
+
+  #[test]
   fn a_playing_track_stacks_its_details_under_a_strip_narrow() {
     let text = screen(&playing(), 90, 30);
     assert!(text.contains("Airglow Fires"), "{text}");
-    assert!(text.contains("[SC] ✓ playing"), "{text}");
+    assert!(text.contains("■ SC"), "{text}");
     assert!(text.contains("Late Focus, Liked"), "{text}");
     assert!(text.contains("[Space] Pause"), "{text}");
   }

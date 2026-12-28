@@ -623,6 +623,121 @@ fn player_preview_keys_reach_the_preview() {
   );
 }
 
+/// The Player previewing "One", which has a YouTube and a SoundCloud copy in the Inbox.
+#[cfg(feature = "youtube")]
+fn copies_app(dir: &tempfile::TempDir) -> (App, Receiver<IoEvent>) {
+  let (mut app, rx) = search_app(dir);
+  let path = store::default_path().unwrap();
+  store::update(&path, |file| {
+    let entry = &mut file.playlist_or_create("Inbox").entries[0];
+    entry.candidates.youtube.as_mut().unwrap().uri = "youtube:abcdefghijk".into();
+    let page = "https://soundcloud.com/artist/wrong";
+    entry.candidates.soundcloud = Some(crate::core::cross_playlists::Candidate {
+      uri: crate::infra::youtube::site::Site::SoundCloud.page_uri(page)?,
+      verified: false,
+      streamable: None,
+      evidence: None,
+    });
+    Ok(())
+  })
+  .unwrap();
+  app.reload_home_playlists();
+  app.refresh_cross_file_cache();
+  let mut one = track("yt", "One");
+  one.uri = Some("youtube:abcdefghijk".into());
+  one.artists = vec!["Artist".into()];
+  app.open_player_preview(one);
+  while rx.try_recv().is_ok() {}
+  (app, rx)
+}
+
+#[cfg(feature = "youtube")]
+fn inbox_candidates() -> crate::core::cross_playlists::Candidates {
+  let file = store::load(&store::default_path().unwrap()).unwrap();
+  file.playlist("Inbox").unwrap().entries[0]
+    .candidates
+    .clone()
+}
+
+#[cfg(feature = "youtube")]
+#[test]
+fn player_tab_and_arrows_choose_a_copy_and_enter_plays_and_remembers_it() {
+  use crate::core::cross_playlists::CandidateSite;
+  let dir = tempfile::tempdir().unwrap();
+  let (mut app, rx) = copies_app(&dir);
+  let focus = |app: &App| app.player_copy_focus().map(|(site, _)| site);
+  press(&mut app, Key::Tab);
+  assert_eq!(
+    focus(&app),
+    Some(CandidateSite::YouTube),
+    "on the current copy"
+  );
+  press(&mut app, Key::Right);
+  assert_eq!(
+    focus(&app),
+    Some(CandidateSite::YouTube),
+    "stops at the end"
+  );
+  press(&mut app, Key::Left);
+  assert_eq!(focus(&app), Some(CandidateSite::SoundCloud));
+
+  press(&mut app, Key::Char('o'));
+  assert_eq!(app.web_opens_pending(), 1, "o opens: {}", status(&app));
+  assert_eq!(inbox_candidates().preferred, None, "o keeps the choice");
+
+  press(&mut app, Key::Enter);
+  assert_eq!(
+    inbox_candidates().preferred,
+    Some(CandidateSite::SoundCloud)
+  );
+  let now = app.play_queue().now_playing().expect("it plays");
+  assert_eq!(now.site, CandidateSite::SoundCloud);
+  assert!(
+    std::iter::from_fn(|| rx.try_recv().ok()).any(|event| matches!(
+      event,
+      IoEvent::StartPlayback(None, Some(uris), _) if uris[0].starts_with("soundcloud:")
+    )),
+    "{}",
+    status(&app)
+  );
+
+  press(&mut app, Key::Esc);
+  assert_eq!(focus(&app), None, "Esc leaves the row");
+  assert!(app.player_preview().is_some(), "but not the view");
+}
+
+#[cfg(feature = "youtube")]
+#[test]
+fn player_x_unlinks_a_copy_only_after_y() {
+  let dir = tempfile::tempdir().unwrap();
+  let (mut app, _rx) = copies_app(&dir);
+  press(&mut app, Key::Tab);
+  press(&mut app, Key::Left);
+  press(&mut app, Key::Char('x'));
+  assert!(matches!(
+    app.get_current_route().active_block,
+    ActiveBlock::Dialog(_)
+  ));
+  press(&mut app, Key::Char('n'));
+  assert!(inbox_candidates().soundcloud.is_some(), "n keeps it");
+  assert_eq!(app.get_current_route().active_block, ActiveBlock::Player);
+
+  press(&mut app, Key::Char('x'));
+  press(&mut app, Key::Char('y'));
+  let left = inbox_candidates();
+  assert!(left.soundcloud.is_none(), "{}", status(&app));
+  assert_eq!(left.rejected.len(), 1);
+  assert_eq!(app.player_copies().len(), 1);
+
+  press(&mut app, Key::Char('x'));
+  assert_eq!(
+    app.get_current_route().active_block,
+    ActiveBlock::Player,
+    "the only copy cannot go: {}",
+    status(&app)
+  );
+}
+
 // ---- Playlists and the playlist detail ----------------------------------------------------
 
 #[test]

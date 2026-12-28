@@ -595,6 +595,11 @@ pub fn help_entries_for(strings: &crate::core::i18n::Strings) -> Vec<HelpEntry> 
       help.context_general,
     ),
     row(help.keys_help_page, Literal("Ctrl+h"), help.context_general),
+    row(
+      help.player_copies_keys,
+      Literal("Tab / ← → / Enter / o / x"),
+      help.context_player,
+    ),
   ]
 }
 

@@ -777,6 +777,7 @@ pub fn draw_dialog(f: &mut Frame<'_>, app: &App) {
     DialogContext::DeleteCrossPlaylistConfirm => draw_delete_cross_playlist_dialog(f, app),
     DialogContext::OfflineOffConfirm => draw_offline_off_dialog(f, app),
     DialogContext::RemoveCrossEntryConfirm => draw_remove_cross_entry_dialog(f, app),
+    DialogContext::UnlinkCopyConfirm => draw_unlink_copy_dialog(f, app),
     DialogContext::ClearPlayQueueConfirm => draw_clear_play_queue_dialog(f, app),
     DialogContext::SavePlayQueueConfirm => draw_save_play_queue_dialog(f, app),
     DialogContext::YouTubePlaylistWindow => {
@@ -859,6 +860,52 @@ fn draw_remove_cross_entry_dialog(f: &mut Frame<'_>, app: &App) {
   let block = Block::default()
     .title(Span::styled(
       " Remove track ",
+      Style::default()
+        .fg(app.user_config.theme.header.into())
+        .add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD)),
+    ))
+    .borders(Borders::ALL)
+    .style(app.user_config.theme.base_style())
+    .border_style(Style::default().fg(app.user_config.theme.inactive.into()));
+  let inner = block.inner(rect);
+  f.render_widget(block, rect);
+  f.render_widget(
+    Paragraph::new(text)
+      .wrap(Wrap { trim: true })
+      .style(app.user_config.theme.base_style())
+      .alignment(Alignment::Center),
+    inner,
+  );
+}
+
+/// The confirmation for unlinking a copy: the platform, the track and the copy's page.
+fn draw_unlink_copy_dialog(f: &mut Frame<'_>, app: &App) {
+  let Some(unlink) = app.copy_unlink() else {
+    return;
+  };
+  let strings = &app.strings().screens;
+  let site = crate::core::pending_match::site_name(unlink.site);
+  let bold = Style::default().add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD));
+  let mut text = vec![
+    Line::from(Span::styled(
+      crate::core::i18n::format_template(
+        strings.player_unlink_question,
+        &[("site", site), ("title", &unlink.shown.title)],
+      ),
+      bold,
+    )),
+    Line::from(""),
+  ];
+  if let Some(page) = app.copy_unlink_page() {
+    text.push(Line::from(page));
+    text.push(Line::from(""));
+  }
+  text.push(Line::from(strings.player_unlink_keys));
+  let rect = centered_modal_rect(f.area(), 70, 11);
+  f.render_widget(Clear, rect);
+  let block = Block::default()
+    .title(Span::styled(
+      strings.player_unlink_title,
       Style::default()
         .fg(app.user_config.theme.header.into())
         .add_modifier(app.user_config.behavior.emphasis(Modifier::BOLD)),

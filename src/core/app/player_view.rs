@@ -41,7 +41,7 @@ fn sample_copy_ok(_uri: &str) -> bool {
 
 /// The opener's site id of a copy and its web page, when its site has one.
 #[cfg(feature = "youtube")]
-fn page_target(uri: &str) -> Option<(&'static str, String)> {
+pub(super) fn page_target(uri: &str) -> Option<(&'static str, String)> {
   let (site, target) = crate::infra::youtube::site::Site::target_from_uri(uri).ok()?;
   let id = match crate::core::cross_playlists::candidate_site_for_uri(uri)? {
     crate::core::cross_playlists::CandidateSite::YouTube => "youtube",
@@ -52,7 +52,7 @@ fn page_target(uri: &str) -> Option<(&'static str, String)> {
 }
 
 #[cfg(not(feature = "youtube"))]
-fn page_target(_uri: &str) -> Option<(&'static str, String)> {
+pub(super) fn page_target(_uri: &str) -> Option<(&'static str, String)> {
   None
 }
 
@@ -143,6 +143,7 @@ impl App {
 
   /// The preview ends: its sample stops and the Player view shows the playing track again.
   pub(crate) fn close_player_preview(&mut self) {
+    self.view.player_copy_cursor = None;
     self.stop_player_sample();
     self.player_preview = None;
   }

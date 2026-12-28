@@ -1,0 +1,1 @@
+- **Choose which platform a track plays from**: `Tab` in the Player moves to the copies row, the arrow keys choose a copy, and `Enter` plays it from the current position and remembers the platform for the track. `o` opens that copy's web page, and `x` unlinks a wrong copy after a confirmation; an unlinked copy is not linked again automatically.

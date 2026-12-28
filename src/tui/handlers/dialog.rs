@@ -14,6 +14,7 @@ pub fn handler(key: Key, app: &mut App) {
     DialogContext::AddTrackToPlaylistPicker => handle_add_to_playlist_picker(key, app),
     DialogContext::DeleteCrossPlaylistConfirm => handle_delete_cross_playlist(key, app),
     DialogContext::RemoveCrossEntryConfirm => handle_remove_cross_entry(key, app),
+    DialogContext::UnlinkCopyConfirm => handle_unlink_copy(key, app),
     DialogContext::OfflineOffConfirm => handle_offline_off(key, app),
     DialogContext::ClearPlayQueueConfirm => handle_clear_play_queue(key, app),
     DialogContext::SavePlayQueueConfirm => handle_save_play_queue(key, app),
@@ -50,6 +51,15 @@ fn handle_remove_cross_entry(key: Key, app: &mut App) {
   close_dialog(app);
   if let (Key::Char('y'), Some(index)) = (key, index) {
     app.remove_playlist_detail_entry(index);
+  }
+}
+
+/// `y` unlinks the copy the dialog was opened for; any other key keeps it.
+fn handle_unlink_copy(key: Key, app: &mut App) {
+  let unlink = app.take_copy_unlink();
+  close_dialog(app);
+  if let (Key::Char('y'), Some(unlink)) = (key, unlink) {
+    app.unlink_player_copy(unlink);
   }
 }
 
@@ -96,6 +106,7 @@ fn handle_confirmation_dialog(key: Key, app: &mut App, dialog_context: DialogCon
           DialogContext::DeleteCrossPlaylistConfirm => {}
           DialogContext::OfflineOffConfirm => {}
           DialogContext::RemoveCrossEntryConfirm => {}
+          DialogContext::UnlinkCopyConfirm => {}
           DialogContext::ClearPlayQueueConfirm => {}
           DialogContext::SavePlayQueueConfirm => {}
         }
