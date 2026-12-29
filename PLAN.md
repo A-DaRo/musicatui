@@ -195,7 +195,7 @@ history on `main`. Every change below is merged there.
 | Extras | `feat/extras` | Command palette `:`, Not interested `N` (with 5 s artist escalation), sleep timer and stop-after-track with footer/fade, LRCLIB synced lyrics parser |
 | Recap iTunes removal | none | Dropped the iTunes cover lookup from `history.rs`; no Discord app id registered |
 | ListenBrainz view, live 4-stage cross-linking & Playlist find | `feat/listenbrainz-crosslink-playlists-find` | `6 ListenBrainz` view (login gate, stats, activity incl. narrow layout, friends' listens, love sync, HTTPS `origin_url`/`music_service`/`recording_mbid`); live 4-stage matcher (`SiteClient`, MusicBrainz 1 req/s via `governor`, `check_guardrails`, `ffmpeg` + `rusty-chromaprint`, `Candidate.evidence`) spawned off the pump with bottom-row progress; `f` + `[y\|s\|b]` in `PlaylistDetail`; `Ctrl+s`/`s` playlist queue shuffle & `show_queue` collision guard; MCP screen-tool toast suppression; verified live via `musicatui mcp` |
-| Copy choice and strict links | `feat/copy-choice-and-strict-links` | Not merged yet. Every candidate passes a name, length and two-passage audio check (`link_lookup.rs`), paced per site; copies row in the Player (`Tab`, arrows, `Enter`, `o`, `x`); `preferred` and `rejected` in the cross playlists file |
+| Copy choice and strict links | `feat/copy-choice-and-strict-links` | Every candidate passes a name, length and two-passage audio check (`link_lookup.rs`), paced per site; copies row in the Player (`Tab`, arrows, `Enter`, `o`, `x`); `preferred` and `rejected` in the cross playlists file |
 
 Gate on `main`: clippy `-D warnings` clean on both feature sets; 2054 library tests and 14
 end-to-end tests on the default build, 1337 and 14 on the slim build.
