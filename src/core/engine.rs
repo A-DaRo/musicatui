@@ -575,6 +575,33 @@ impl PlayQueue {
     }
   }
 
+  /// Puts the copy `new` on `site` in place of the copy `old` wherever the queue holds it: the
+  /// track playing now, the waiting tracks, a repeated list, and the suggestions kept for it.
+  /// `key` is the track's [`identity_key`]: a wrong link can put one copy on two tracks, and the
+  /// other track keeps it.
+  pub fn replace_copy(&mut self, key: &str, old: &str, new: &str, site: CandidateSite) {
+    let items = self
+      .now
+      .iter_mut()
+      .chain(self.user.iter_mut())
+      .chain(self.algo.iter_mut())
+      .chain(self.origin.iter_mut())
+      .chain(self.spare.iter_mut())
+      .chain(self.pool.values_mut().flatten());
+    for item in
+      items.filter(|item| item.uri == old && identity_key(&item.artist, &item.title) == key)
+    {
+      item.uri = new.to_string();
+      item.site = site;
+    }
+    if self.pending_seed.as_deref() == Some(old) {
+      self.pending_seed = Some(new.to_string());
+    }
+    if let Some(own) = self.pool.remove(old) {
+      self.pool.insert(new.to_string(), own);
+    }
+  }
+
   /// Starts a platform's mix with its own tracks as the user queue: the mode becomes total, so
   /// the recommenders continue the mix after its last track.
   pub fn start_mix_tracks(&mut self, engine: Option<Engine>, tracks: Vec<QueueItem>) {
@@ -1039,6 +1066,30 @@ mod tests {
         sc.iter().map(|(a, t)| cand(a, t)).collect(),
       ),
     ]
+  }
+
+  #[test]
+  fn replacing_a_copy_keeps_the_order_and_leaves_another_track_with_that_copy_alone() {
+    let mut q = PlayQueue::new(AlgoMode::Zero, Engine::Alternate, 5);
+    let gun = item(CandidateSite::SoundCloud, "Gil", "Gun");
+    let mut dust = item(CandidateSite::SoundCloud, "Gil", "Angel Dust");
+    dust.uri = gun.uri.clone();
+    let last = item(CandidateSite::YouTube, "Lone", "Airglow");
+    q.start_playlist(vec![gun.clone(), dust, last.clone()]);
+    q.advance();
+    q.replace_copy(
+      &identity_key("Gil", "Gun"),
+      &gun.uri,
+      "youtube:gun",
+      CandidateSite::YouTube,
+    );
+    let now = q.now_playing().unwrap();
+    assert_eq!(
+      (now.uri.as_str(), now.site),
+      ("youtube:gun", CandidateSite::YouTube)
+    );
+    let waiting: Vec<_> = q.user_queue().map(|i| i.uri.clone()).collect();
+    assert_eq!(waiting, [gun.uri, last.uri]);
   }
 
   #[test]

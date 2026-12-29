@@ -10,7 +10,8 @@ pub struct Planned<'a> {
   pub uri: &'a str,
 }
 
-/// The candidates of `entry` in the order to try them: Bandcamp, then SoundCloud, then
+/// The candidates of `entry` in the order to try them: the platform the user chose for the track,
+/// when there is one, then Bandcamp, then SoundCloud, then
 /// YouTube Music. Each platform holds at most one candidate, so a verified copy has no
 /// unverified sibling to rank against.
 ///
@@ -18,23 +19,26 @@ pub struct Planned<'a> {
 /// recorded there, so the queue moves on to the next platform.
 pub fn play_order(entry: &CrossEntry) -> Vec<Planned<'_>> {
   let usable = |candidate: &Candidate| candidate.streamable != Some(false);
-  [
+  let mut sites = [
     CandidateSite::Bandcamp,
     CandidateSite::SoundCloud,
     CandidateSite::YouTube,
-  ]
-  .into_iter()
-  .filter_map(|site| {
-    entry
-      .candidates
-      .get(site)
-      .filter(|candidate| usable(candidate))
-      .map(|candidate| Planned {
-        site,
-        uri: candidate.uri.as_str(),
-      })
-  })
-  .collect()
+  ];
+  // A stable sort: the chosen platform moves to the front and the rest keep their order.
+  sites.sort_by_key(|site| entry.candidates.preferred != Some(*site));
+  sites
+    .into_iter()
+    .filter_map(|site| {
+      entry
+        .candidates
+        .get(site)
+        .filter(|candidate| usable(candidate))
+        .map(|candidate| Planned {
+          site,
+          uri: candidate.uri.as_str(),
+        })
+    })
+    .collect()
 }
 
 #[cfg(test)]
@@ -72,6 +76,8 @@ mod tests {
   #[test]
   fn bandcamp_then_soundcloud_then_youtube_music() {
     let fixture = entry(Candidates {
+      preferred: None,
+      rejected: Vec::new(),
       bandcamp_album_wishlisted: false,
       bandcamp: Some(candidate("bandcamp:bc", true, None)),
       youtube: Some(candidate("youtube:yt", false, None)),
@@ -90,6 +96,8 @@ mod tests {
   #[test]
   fn an_unverified_bandcamp_copy_keeps_its_place_first() {
     let fixture = entry(Candidates {
+      preferred: None,
+      rejected: Vec::new(),
       bandcamp_album_wishlisted: false,
       bandcamp: Some(candidate("bandcamp:bc", false, None)),
       youtube: Some(candidate("youtube:yt", false, None)),
@@ -100,8 +108,30 @@ mod tests {
   }
 
   #[test]
+  fn the_chosen_platform_plays_first_and_the_others_stay_as_fallback() {
+    let fixture = entry(Candidates {
+      bandcamp: Some(candidate("bandcamp:bc", true, None)),
+      youtube: Some(candidate("youtube:yt", false, None)),
+      soundcloud: Some(candidate("soundcloud:sc", false, None)),
+      preferred: Some(CandidateSite::YouTube),
+      ..Default::default()
+    });
+    let sites: Vec<_> = play_order(&fixture).iter().map(|p| p.site).collect();
+    assert_eq!(
+      sites,
+      [
+        CandidateSite::YouTube,
+        CandidateSite::Bandcamp,
+        CandidateSite::SoundCloud
+      ]
+    );
+  }
+
+  #[test]
   fn a_failed_bandcamp_copy_is_never_planned_even_when_verified() {
     let fixture = entry(Candidates {
+      preferred: None,
+      rejected: Vec::new(),
       bandcamp_album_wishlisted: false,
       bandcamp: Some(candidate("bandcamp:bc", true, Some(false))),
       youtube: Some(candidate("youtube:yt", false, None)),
@@ -116,6 +146,8 @@ mod tests {
   #[test]
   fn a_candidate_marked_not_streamable_is_skipped_on_every_platform() {
     let fixture = entry(Candidates {
+      preferred: None,
+      rejected: Vec::new(),
       bandcamp_album_wishlisted: false,
       bandcamp: None,
       youtube: Some(candidate("youtube:yt", false, Some(false))),
@@ -135,6 +167,8 @@ mod tests {
   #[test]
   fn a_streamable_bandcamp_copy_still_plays_before_the_others() {
     let fixture = entry(Candidates {
+      preferred: None,
+      rejected: Vec::new(),
       bandcamp_album_wishlisted: false,
       bandcamp: Some(candidate("bandcamp:bc", false, Some(true))),
       youtube: None,

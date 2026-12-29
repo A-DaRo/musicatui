@@ -33,6 +33,10 @@ playlists:
 - `verified: true` marks a copy explicitly chosen by the user or matched via the browser add-on.
 - `streamable: false` is recorded after a Bandcamp copy fails to stream so it is skipped until
   removed.
+- `preferred: youtube` (or `bandcamp`, `soundcloud`) is the platform chosen in the Player. Its copy
+  plays first; the others stay as fallback.
+- `rejected` lists the copies that were unlinked. The automatic lookup never links them again;
+  linking one by hand removes it from the list.
 - Bandcamp and SoundCloud URIs encode the page URL as base64url so no character can be interpreted
   as a `yt-dlp` option.
 
@@ -79,11 +83,34 @@ For each entry, musicatui picks the copy to play in this order:
 
 A copy marked `streamable: false` is always skipped.
 
+### Choosing and unlinking a copy
+
+In the Player, `Tab` moves to the copies row. `■` is the copy that plays, `□` another one, `──` a
+missing one. The arrow keys choose, `Enter` plays the copy from the current position and remembers
+the platform for the track, `o` opens its web page, and `x` unlinks it after a confirmation.
+Unlinking applies to every playlist that holds the track. The only copy of a track cannot be
+unlinked.
+
 ### Looking up missing copies
 
-When the preferred copy is missing, musicatui searches YouTube Music first and falls back to
-SoundCloud. Only a confident match (same normalised artist and title, duration within 3 seconds)
-is kept and written back to `cross_playlists.yml`.
+`r` in the Player (and, with `behavior.auto_cross_link`, a like or a save) looks for the copies a
+track lacks. Candidates come from links on the track's page, MusicBrainz and a search on each site.
+Every one has to pass three checks:
+
+1. **Names.** The titles share key words, the artist appears on both sides, and version words
+   (remix, live, edit, cover, instrumental, re-recorded, version and others) are on both titles or
+   on neither.
+2. **Length.** Within 3 seconds, or 45 seconds for a regular YouTube video. An unknown length fails.
+3. **Audio.** Two passages of 25 seconds have to sound the same, at the same time shift. When the
+   audio cannot be compared, nothing is linked.
+
+Lookups are slow on purpose: one runs at a time, each site gets one search and at most two closer
+looks, requests to a site are 2 seconds apart, and a site that refuses one is left alone for 15
+minutes.
+
+A track with no copy that plays has no audio to compare with. When such a track is started, a
+search hit on YouTube Music or SoundCloud with the same normalised artist and title and the same
+length (within 3 seconds) is used.
 
 ## History cross-feed
 

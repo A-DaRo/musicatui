@@ -72,6 +72,7 @@ impl App {
   pub fn clear_dialog_state(&mut self) {
     self.view.dialog = None;
     self.view.confirm = false;
+    self.copy_unlink = None;
     self.pending_keybinding_persist = None;
     self.clear_playlist_track_dialog_state();
   }

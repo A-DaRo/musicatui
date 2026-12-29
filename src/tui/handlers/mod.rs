@@ -35,7 +35,9 @@ mod track_table;
 mod view_mouse;
 
 use crate::core::action::{Action, CopyTarget, NavTarget};
-use crate::core::app::{ActiveBlock, App, InputContext, RouteId, SearchResultBlock, View};
+use crate::core::app::{
+  ActiveBlock, App, DialogContext, InputContext, RouteId, SearchResultBlock, View,
+};
 use crate::core::requirement::{Availability, Capability, Requirement};
 use crate::tui::event::Key;
 
@@ -135,6 +137,25 @@ pub fn handle_app(key: Key, app: &mut App) {
     return;
   }
 
+  // A yes-or-no confirmation reads its answer before the global keys: `n` cancels it and must not
+  // skip the playing track.
+  if key != Key::Esc
+    && matches!(
+      app.get_current_route().active_block,
+      ActiveBlock::Dialog(
+        DialogContext::DeleteCrossPlaylistConfirm
+          | DialogContext::OfflineOffConfirm
+          | DialogContext::RemoveCrossEntryConfirm
+          | DialogContext::UnlinkCopyConfirm
+          | DialogContext::ClearPlayQueueConfirm
+          | DialogContext::SavePlayQueueConfirm
+      )
+    )
+  {
+    dialog::handler(key, app);
+    return;
+  }
+
   // Settings has the same inline modal inputs: an open edit, the unsaved-changes
   // prompt, and the row filter. Each needs the raw key before global bindings
   // claim it, and the search binding is what opens the filter in the first place.
@@ -190,7 +211,7 @@ pub fn handle_app(key: Key, app: &mut App) {
     || (app.get_current_route().active_block == ActiveBlock::Playlists
       && playlists_view::captures_key_before_globals(key))
     || (app.get_current_route().active_block == ActiveBlock::Player
-      && player_view::captures_key_before_globals(key))
+      && player_view::captures_key_before_globals(key, app))
     || (app.get_current_route().active_block == ActiveBlock::ListenBrainz
       && listenbrainz::captures_key_before_globals(key))
   {

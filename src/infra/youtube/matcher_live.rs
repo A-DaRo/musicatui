@@ -1,9 +1,7 @@
-//! Live four-stage cross-link matcher pipeline:
-//! 1. Source links and ISRC from track page metadata.
-//! 2. MusicBrainz `/ws/2/url` and `/ws/2/isrc` relations (strictly 1 req/s via `governor`).
-//! 3. Site search with version-token and duration guardrails (Art Tracks prioritized).
-//! 4. Audio fingerprinting via `ffmpeg` (25 s slice from 25% in, 11025 Hz mono s16le)
-//!    and `rusty-chromaprint` (pure Rust), preserving mandatory `instrumental`/`acapella` parity.
+//! What the cross-link lookup reads from outside: the links and ISRC on a track page, the
+//! MusicBrainz relations (strictly 1 req/s through `governor`), and the audio of two passages,
+//! decoded by `ffmpeg` and fingerprinted by `rusty-chromaprint`. The rules are in
+//! `core::cross_playlists::matcher` and the order of the steps in `link_lookup`.
 
 use std::num::NonZeroU32;
 use std::process::Stdio;
@@ -16,11 +14,9 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 use super::site::Site;
-use super::site_client::{SiteCandidate, SiteClient};
 use crate::core::cross_playlists::matcher::{
-  check_guardrails, compare_fingerprints, extract_isrc, extract_music_links,
-  mandatory_versions_compatible, parse_musicbrainz_urls, DurationGate, MatchEvidence,
-  DEFAULT_MAX_BER, DEFAULT_MIN_MARGIN,
+  compare_fingerprints, extract_isrc, extract_music_links, parse_musicbrainz_urls, DEFAULT_MAX_BER,
+  DEFAULT_MIN_MARGIN,
 };
 use crate::core::cross_playlists::CandidateSite;
 
@@ -64,30 +60,21 @@ pub struct SourceProofs {
 }
 
 /// Fetches a track page (bounded timeout, descriptive UA) and extracts music links & ISRC.
-pub async fn fetch_source_proofs(page_url: &str, cancel: &CancellationToken) -> SourceProofs {
-  let client = match reqwest::Client::builder()
+pub async fn fetch_source_proofs(page_url: &str) -> Result<SourceProofs> {
+  let client = reqwest::Client::builder()
     .user_agent(USER_AGENT)
     .timeout(Duration::from_secs(8))
-    .build()
-  {
-    Ok(c) => c,
-    Err(_) => return SourceProofs::default(),
-  };
-  let html = tokio::select! {
-    _ = cancel.cancelled() => return SourceProofs::default(),
-    res = client.get(page_url).send() => match res {
-      Ok(resp) if resp.status().is_success() => resp.text().await.unwrap_or_default(),
-      _ => return SourceProofs::default(),
-    },
-  };
+    .build()?;
+  let response = client.get(page_url).send().await?.error_for_status()?;
+  let html = response.text().await?;
   let external_links = extract_music_links(&html)
     .into_iter()
     .filter(|link| !same_site_page(link, page_url))
     .collect();
-  SourceProofs {
+  Ok(SourceProofs {
     isrc: extract_isrc(&html),
     external_links,
-  }
+  })
 }
 
 fn same_site_page(a: &str, b: &str) -> bool {
@@ -229,134 +216,137 @@ async fn mb_get_json(
   }
 }
 
-/// Evaluates Stage 3 search candidates using version-token and duration guardrails.
-/// Returns `(candidate, needs_fingerprint)` with Art Tracks checked first.
-pub fn select_guardrail_candidate<'a>(
-  ref_title: &str,
-  ref_duration_ms: Option<u64>,
-  candidates: &'a [SiteCandidate],
-) -> Option<(&'a SiteCandidate, bool)> {
-  let mut ordered: Vec<&SiteCandidate> = candidates.iter().collect();
-  ordered.sort_by_key(|c| !c.art_track);
-
-  let mut fp_fallback: Option<&SiteCandidate> = None;
-  for cand in ordered {
-    let is_regular_video = cand.site == CandidateSite::YouTube && !cand.art_track;
-    match check_guardrails(
-      ref_title,
-      ref_duration_ms,
-      &cand.title,
-      cand.duration_ms,
-      is_regular_video,
-    ) {
-      DurationGate::Exact => return Some((cand, false)),
-      DurationGate::NeedsFingerprint => {
-        if fp_fallback.is_none() && mandatory_versions_compatible(ref_title, &cand.title) {
-          fp_fallback = Some(cand);
-        }
-      }
-      DurationGate::Reject => {}
-    }
-  }
-  fp_fallback.map(|c| (c, true))
+/// One fingerprinted passage of a copy.
+#[derive(Debug, Clone)]
+pub struct AudioSlice {
+  pub items: Vec<u32>,
+  /// Where the passage starts in the copy.
+  pub start_secs: f64,
+  /// The time one fingerprint item covers.
+  pub item_secs: f64,
 }
 
-/// Decodes a 25 s slice (starting 25% into the track) via `ffmpeg` to 11025 Hz mono s16le PCM
-/// and returns its Chromaprint `u32` fingerprint vector.
-pub async fn fingerprint_stream_url(
-  stream_url: &str,
-  duration_ms: Option<u64>,
-) -> Result<Vec<u32>> {
-  let start_secs = duration_ms
-    .map(|ms| ((ms as f64 / 1000.0) * 0.25).max(0.0))
-    .unwrap_or(15.0);
-  let start_arg = format!("{start_secs:.1}");
+/// How two copies compare: each passage's best bit error rate, and how far apart their starts are.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioComparison {
+  pub bit_error_rates: Vec<f64>,
+  pub leads_secs: Vec<f64>,
+  pub accepted: bool,
+}
 
-  let output = Command::new("ffmpeg")
-    .args([
-      "-nostdin",
-      "-loglevel",
-      "error",
-      "-ss",
-      &start_arg,
-      "-t",
-      "25",
-      "-i",
-      stream_url,
-      "-f",
-      "s16le",
-      "-acodec",
-      "pcm_s16le",
-      "-ac",
-      "1",
-      "-ar",
-      "11025",
-      "-",
-    ])
+/// The passages compared, as fractions of the reference's length.
+const SLICE_STARTS: [f64; 2] = [0.25, 0.6];
+
+/// The length of a compared passage, for a track long enough to have it.
+const SLICE_SECS: f64 = 25.0;
+
+/// How far apart the time shifts of two passages may be in one recording.
+const LEAD_TOLERANCE_SECS: f64 = 1.0;
+
+/// Whether every passage of `reference` is found in `candidate`, at the same time shift. An edit
+/// that shares one passage with the original fails on the other, or on the shift.
+pub fn same_audio(
+  reference: &[AudioSlice],
+  candidate: &[AudioSlice],
+  margin_secs: f64,
+) -> AudioComparison {
+  let mut out = AudioComparison {
+    bit_error_rates: Vec::new(),
+    leads_secs: Vec::new(),
+    accepted: !reference.is_empty() && reference.len() == candidate.len(),
+  };
+  for (a, b) in reference.iter().zip(candidate) {
+    let cmp = compare_fingerprints(
+      &a.items,
+      &b.items,
+      a.items.len().max(b.items.len()),
+      DEFAULT_MAX_BER,
+      DEFAULT_MIN_MARGIN,
+    );
+    let lead = b.start_secs - a.start_secs + cmp.best_offset as f64 * a.item_secs;
+    out.accepted &= cmp.accepted && lead.abs() <= margin_secs + LEAD_TOLERANCE_SECS;
+    out.bit_error_rates.push(cmp.min_ber);
+    out.leads_secs.push(lead);
+  }
+  if let [first, rest @ ..] = out.leads_secs.as_slice() {
+    out.accepted &= rest
+      .iter()
+      .all(|lead| (lead - first).abs() <= LEAD_TOLERANCE_SECS);
+  }
+  out
+}
+
+/// Fingerprints the compared passages of a stream. They are placed by the reference's length, so
+/// both copies are read at the same times, and widened by `margin_secs` on both sides.
+pub async fn fingerprint_slices(
+  stream_url: &str,
+  ref_duration_ms: u64,
+  margin_secs: f64,
+) -> Result<Vec<AudioSlice>> {
+  let length = ref_duration_ms as f64 / 1000.0;
+  let passage = SLICE_SECS.min(length * 0.3);
+  let mut slices = Vec::new();
+  for fraction in SLICE_STARTS {
+    let start_secs = (length * fraction - margin_secs).max(0.0);
+    let end_secs = length * fraction + passage + margin_secs;
+    let (items, item_secs) =
+      fingerprint_passage(stream_url, start_secs, end_secs - start_secs).await?;
+    slices.push(AudioSlice {
+      items,
+      start_secs,
+      item_secs,
+    });
+  }
+  Ok(slices)
+}
+
+/// Decodes one passage of a stream with `ffmpeg` to 11025 Hz mono PCM and fingerprints it.
+/// Returns the Chromaprint items and the seconds each covers.
+async fn fingerprint_passage(
+  stream_url: &str,
+  start_secs: f64,
+  length_secs: f64,
+) -> Result<(Vec<u32>, f64)> {
+  let start = format!("{start_secs:.3}");
+  let length = format!("{length_secs:.3}");
+  let run = Command::new("ffmpeg")
+    .args(["-nostdin", "-loglevel", "error", "-ss", &start])
+    .args(["-t", &length, "-i", stream_url, "-vn", "-f", "s16le"])
+    .args(["-acodec", "pcm_s16le", "-ac", "1", "-ar", "11025", "-"])
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::null())
-    .output()
+    .kill_on_drop(true)
+    .output();
+  let output = tokio::time::timeout(Duration::from_secs(90), run)
     .await
+    .context("ffmpeg took too long to read the audio")?
     .context("running ffmpeg for audio fingerprint")?;
 
-  if !output.status.success() || output.stdout.len() < 4410 {
+  // Less than five seconds of audio is not enough to compare.
+  if !output.status.success() || output.stdout.len() < 11025 * 2 * 5 {
     bail!("ffmpeg produced insufficient audio for fingerprinting");
   }
 
-  let samples: Vec<i16> = output
-    .stdout
-    .chunks_exact(2)
-    .map(|b| i16::from_le_bytes([b[0], b[1]]))
-    .collect();
-
-  tokio::task::spawn_blocking(move || -> Result<Vec<u32>> {
+  tokio::task::spawn_blocking(move || -> Result<(Vec<u32>, f64)> {
+    let samples: Vec<i16> = output
+      .stdout
+      .chunks_exact(2)
+      .map(|b| i16::from_le_bytes([b[0], b[1]]))
+      .collect();
     let config = rusty_chromaprint::Configuration::preset_test2();
     let mut fp = rusty_chromaprint::Fingerprinter::new(&config);
     fp.start(11025, 1)
       .map_err(|e| anyhow::anyhow!("chromaprint init failed: {e:?}"))?;
     fp.consume(&samples);
     fp.finish();
-    Ok(fp.fingerprint().to_vec())
+    Ok((
+      fp.fingerprint().to_vec(),
+      f64::from(config.item_duration_in_seconds()),
+    ))
   })
   .await
   .context("chromaprint task failed")?
-}
-
-/// Compares a reference and candidate stream using Stage 4 fingerprint proof.
-pub async fn confirm_by_fingerprint<R: SiteClient, C: SiteClient>(
-  ref_client: &R,
-  ref_target: &str,
-  ref_duration_ms: Option<u64>,
-  cand_client: &C,
-  cand_target: &str,
-  cand_duration_ms: Option<u64>,
-  is_regular_youtube_video: bool,
-) -> Option<MatchEvidence> {
-  let (ref_url, cand_url) = tokio::join!(
-    ref_client.stream_url(ref_target),
-    cand_client.stream_url(cand_target),
-  );
-  let (Ok(ref_url), Ok(cand_url)) = (ref_url, cand_url) else {
-    return None;
-  };
-  let (ref_fp, cand_fp) = tokio::join!(
-    fingerprint_stream_url(&ref_url, ref_duration_ms),
-    fingerprint_stream_url(&cand_url, cand_duration_ms),
-  );
-  let (Ok(ref_fp), Ok(cand_fp)) = (ref_fp, cand_fp) else {
-    return None;
-  };
-  // ±15 s window normally (~120 items at 0.1238 s), ±45 s for regular YouTube videos.
-  let max_offset = if is_regular_youtube_video { 360 } else { 120 };
-  let cmp = compare_fingerprints(
-    &ref_fp,
-    &cand_fp,
-    max_offset,
-    DEFAULT_MAX_BER,
-    DEFAULT_MIN_MARGIN,
-  );
-  cmp.accepted.then_some(MatchEvidence::Fingerprint)
 }
 
 #[cfg(test)]

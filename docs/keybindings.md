@@ -52,6 +52,16 @@ are rejected with a startup warning, and the default wins.
 | `c` | New playlist (Home and Playlists) |
 | `N` | Not interested *(planned — not yet merged)* |
 
+## Player view: copies row
+
+| Key | Action |
+| --- | --- |
+| `Tab` | Move to the copies row, on the current copy; `Tab` or `Esc` leaves it |
+| `←` / `→` | Choose a copy |
+| `Enter` | Play that copy and remember its platform for the track |
+| `o` | Open that copy's web page |
+| `x` | Unlink that copy (asks first) |
+
 ## Queue view
 
 | Key | Action |

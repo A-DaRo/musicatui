@@ -7,7 +7,10 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, Utc};
 
-use super::{entry_with_copy, library, store, CandidateSite, CrossFile, DEFAULT_PLAYLIST};
+use super::{
+  entry_has_copy, entry_with_copy, library, offline, resolver, store, Candidate, CandidateSite,
+  CrossEntry, CrossFile, DEFAULT_PLAYLIST,
+};
 use crate::core::pending_match::{self as pending};
 
 /// The track that plays now, as it is linked: its metadata and the copy it plays, if any.
@@ -198,10 +201,150 @@ pub fn pair_copies(path: &Path, first: &PairSide, second: &PairSide) -> Result<P
   })
 }
 
+/// A track as the Player shows it: the copy it is shown with, and its names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownTrack {
+  pub uri: String,
+  pub artist: String,
+  pub title: String,
+}
+
+/// What changing a track's copies left behind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyChange {
+  /// The copy to play: the chosen one, or the next one after an unlink.
+  pub uri: String,
+  /// Offline playlists whose downloaded file was dropped, so it has to be downloaded again.
+  pub download_again: Vec<String>,
+}
+
+/// The library entry of a shown track: one that holds its copy, the one with its names first,
+/// since a wrong link can put one copy on two tracks.
+pub fn shown_entry<'a>(file: &'a CrossFile, shown: &ShownTrack) -> Option<&'a CrossEntry> {
+  let wanted = crate::core::mix::identity_key(&shown.artist, &shown.title);
+  file
+    .playlists
+    .iter()
+    .flat_map(|list| list.entries.iter())
+    .filter(|entry| entry_has_copy(entry, &[&shown.uri]))
+    .find(|entry| crate::core::mix::identity_key(&entry.artist, &entry.title) == wanted)
+    .or_else(|| entry_with_copy(file, &shown.uri))
+}
+
+/// Makes `site` the platform the shown track plays from, in every playlist that holds it. A copy
+/// that failed to stream before gets a new try. A downloaded file goes when the choice changes
+/// which copy plays first, because the file is of the earlier one.
+pub fn prefer_site(
+  path: &Path,
+  offline_dir: &Path,
+  shown: &ShownTrack,
+  site: CandidateSite,
+) -> Result<CopyChange> {
+  store::update(path, |file: &mut CrossFile| {
+    let entry = shown_entry(file, shown).ok_or_else(|| anyhow!("no playlist holds this track"))?;
+    let uri = entry
+      .candidates
+      .get(site)
+      .map(|copy| copy.uri.clone())
+      .ok_or_else(|| anyhow!("the track has no {} copy", pending::site_name(site)))?;
+    let identity = library::entry_identity(entry);
+    let mut download_again = Vec::new();
+    for list in file.playlists.iter_mut() {
+      for entry in list.entries.iter_mut() {
+        if library::entry_identity(entry) != identity {
+          continue;
+        }
+        let first = |entry: &CrossEntry| resolver::play_order(entry).first().map(|p| p.site);
+        let before = first(entry);
+        entry.candidates.preferred = Some(site);
+        if let Some(copy) = entry.candidates.get(site).cloned() {
+          entry.candidates.set(
+            site,
+            Candidate {
+              streamable: None,
+              ..copy
+            },
+          );
+        }
+        if first(entry) != before && offline::forget_copy(offline_dir, &list.name, entry) {
+          download_again.push(list.name.clone());
+        }
+      }
+    }
+    Ok(CopyChange {
+      uri,
+      download_again,
+    })
+  })
+}
+
+/// Takes the copy on `site` away from the shown track, in every playlist that holds it, and
+/// remembers it so the automatic lookup does not link it again. Downloaded files of the track go
+/// too, since they may be of the wrong copy. The only copy of a track is refused: without it the
+/// track could not play.
+pub fn unlink_copy(
+  path: &Path,
+  offline_dir: &Path,
+  shown: &ShownTrack,
+  site: CandidateSite,
+) -> Result<CopyChange> {
+  store::update(path, |file: &mut CrossFile| {
+    let entry = shown_entry(file, shown).ok_or_else(|| anyhow!("no playlist holds this track"))?;
+    let identity = library::entry_identity(entry);
+    let mut left = entry.clone();
+    let wrong = left
+      .candidates
+      .take(site)
+      .ok_or_else(|| anyhow!("the track has no {} copy", pending::site_name(site)))?;
+    let next = resolver::play_order(&left)
+      .first()
+      .map(|planned| (planned.site, planned.uri.to_string()));
+    let Some((next_site, next_uri)) = next else {
+      bail!("it is the only copy that plays; remove the track from its playlist instead");
+    };
+    let next_copy = left.candidates.get(next_site).cloned();
+
+    let mut download_again = Vec::new();
+    for list in file.playlists.iter_mut() {
+      for entry in list.entries.iter_mut() {
+        if library::entry_identity(entry) != identity {
+          continue;
+        }
+        let holds = entry
+          .candidates
+          .get(site)
+          .is_some_and(|copy| copy.uri == wrong.uri);
+        if holds {
+          entry.candidates.take(site);
+          if entry.candidates.preferred == Some(site) {
+            entry.candidates.preferred = None;
+          }
+          if site == CandidateSite::Bandcamp {
+            entry.candidates.bandcamp_album_wishlisted = false;
+          }
+          if let (true, Some(copy)) = (resolver::play_order(entry).is_empty(), &next_copy) {
+            entry.candidates.set(next_site, copy.clone());
+          }
+          if offline::forget_copy(offline_dir, &list.name, entry) {
+            download_again.push(list.name.clone());
+          }
+        }
+        if !entry.candidates.rejected.contains(&wrong.uri) {
+          entry.candidates.rejected.push(wrong.uri.clone());
+        }
+      }
+    }
+    Ok(CopyChange {
+      uri: next_uri,
+      download_again,
+    })
+  })
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::core::cross_playlists::{candidate_site_for_uri, CrossEntry, CrossPlaylist};
+  use crate::core::cross_playlists::{candidate_site_for_uri, CrossPlaylist};
 
   fn entry_with(artist: &str, title: &str, uri: Option<&str>) -> CrossEntry {
     let mut entry = CrossEntry {
@@ -512,5 +655,121 @@ mod tests {
       copy_on(&path, "Late", 0, CandidateSite::SoundCloud).as_deref(),
       Some("soundcloud:lone/airglow")
     );
+  }
+
+  fn copy(uri: &str) -> Candidate {
+    Candidate {
+      uri: uri.into(),
+      verified: true,
+      streamable: None,
+      evidence: None,
+    }
+  }
+
+  /// "Gun" in two playlists with a wrong SoundCloud copy, which is right for "Angel Dust".
+  fn gun_file(dir: &tempfile::TempDir) -> std::path::PathBuf {
+    let path = dir.path().join("cross.yml");
+    let mut gun = entry_with("Gil Scott-Heron", "Gun", Some("youtube:gun"));
+    gun.candidates.soundcloud = Some(copy("soundcloud:dust"));
+    let mut only_wrong = entry_with("Gil Scott-Heron", "Gun", None);
+    only_wrong.candidates.soundcloud = Some(copy("soundcloud:dust"));
+    let mut file = CrossFile::default();
+    file.playlist_or_create("Dust").entries = vec![entry_with(
+      "Gil Scott-Heron",
+      "Angel Dust",
+      Some("soundcloud:dust"),
+    )];
+    file.playlist_or_create("Liked").entries = vec![gun];
+    file.playlist_or_create("Soul").entries = vec![only_wrong];
+    store::save(&path, &file).unwrap();
+    path
+  }
+
+  fn gun(uri: &str) -> ShownTrack {
+    ShownTrack {
+      uri: uri.into(),
+      artist: "Gil Scott-Heron".into(),
+      title: "Gun".into(),
+    }
+  }
+
+  fn first_uri(file: &CrossFile, list: &str) -> String {
+    let entry = &file.playlist(list).unwrap().entries[0];
+    resolver::play_order(entry)[0].uri.to_string()
+  }
+
+  #[test]
+  fn unlinking_removes_the_copy_everywhere_and_never_from_the_track_it_is_right_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = gun_file(&dir);
+    let change = unlink_copy(
+      &path,
+      dir.path(),
+      &gun("soundcloud:dust"),
+      CandidateSite::SoundCloud,
+    )
+    .unwrap();
+    assert_eq!(change.uri, "youtube:gun");
+    let file = store::load(&path).unwrap();
+    assert_eq!(first_uri(&file, "Liked"), "youtube:gun");
+    assert_eq!(first_uri(&file, "Soul"), "youtube:gun", "never left empty");
+    assert_eq!(first_uri(&file, "Dust"), "soundcloud:dust");
+    for list in ["Liked", "Soul"] {
+      let entry = &file.playlist(list).unwrap().entries[0];
+      assert_eq!(entry.candidates.soundcloud, None);
+      assert_eq!(entry.candidates.rejected, ["soundcloud:dust"]);
+    }
+  }
+
+  #[test]
+  fn the_only_copy_of_a_track_is_not_unlinked() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = gun_file(&dir);
+    let shown = gun("youtube:gun");
+    unlink_copy(&path, dir.path(), &shown, CandidateSite::SoundCloud).unwrap();
+    let before = store::load(&path).unwrap();
+    assert!(unlink_copy(&path, dir.path(), &shown, CandidateSite::YouTube).is_err());
+    assert_eq!(store::load(&path).unwrap(), before);
+  }
+
+  #[test]
+  fn linking_an_unlinked_copy_by_hand_allows_it_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = gun_file(&dir);
+    let shown = gun("youtube:gun");
+    unlink_copy(&path, dir.path(), &shown, CandidateSite::SoundCloud).unwrap();
+    let mut file = store::load(&path).unwrap();
+    let entry = &mut file.playlists[1].entries[0];
+    entry
+      .candidates
+      .set(CandidateSite::SoundCloud, copy("soundcloud:dust"));
+    assert!(entry.candidates.rejected.is_empty());
+  }
+
+  #[test]
+  fn choosing_a_platform_is_kept_and_drops_the_file_of_the_earlier_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = gun_file(&dir);
+    std::fs::create_dir(dir.path().join("Liked")).unwrap();
+    let song = dir.path().join("Liked/01 - Gun.m4a");
+    std::fs::write(&song, b"audio").unwrap();
+    store::update(&path, |file| {
+      let list = file.playlist_or_create("Liked");
+      list.offline = true;
+      list.entries[0].local_path = Some("Liked/01 - Gun.m4a".into());
+      Ok(())
+    })
+    .unwrap();
+    let shown = gun("soundcloud:dust");
+    let change = prefer_site(&path, dir.path(), &shown, CandidateSite::YouTube).unwrap();
+    assert_eq!(change.uri, "youtube:gun");
+    assert_eq!(change.download_again, ["Liked"]);
+    assert!(!song.exists());
+    assert_eq!(
+      first_uri(&store::load(&path).unwrap(), "Liked"),
+      "youtube:gun"
+    );
+    let again = prefer_site(&path, dir.path(), &shown, CandidateSite::YouTube).unwrap();
+    assert!(again.download_again.is_empty());
   }
 }

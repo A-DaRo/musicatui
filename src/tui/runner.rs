@@ -96,6 +96,10 @@ fn key_reaches_handlers_before_back(app: &App, key: Key) -> bool {
   if handlers::playlist_picker_captures_key(app, key) {
     return true;
   }
+  // Esc leaves the Player's copies row before it can leave the view.
+  if key == Key::Esc && app.player_copy_focus().is_some() {
+    return true;
+  }
   help_menu_captures_key_before_back(app, key)
 }
 

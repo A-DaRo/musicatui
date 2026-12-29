@@ -195,6 +195,7 @@ history on `main`. Every change below is merged there.
 | Extras | `feat/extras` | Command palette `:`, Not interested `N` (with 5 s artist escalation), sleep timer and stop-after-track with footer/fade, LRCLIB synced lyrics parser |
 | Recap iTunes removal | none | Dropped the iTunes cover lookup from `history.rs`; no Discord app id registered |
 | ListenBrainz view, live 4-stage cross-linking & Playlist find | `feat/listenbrainz-crosslink-playlists-find` | `6 ListenBrainz` view (login gate, stats, activity incl. narrow layout, friends' listens, love sync, HTTPS `origin_url`/`music_service`/`recording_mbid`); live 4-stage matcher (`SiteClient`, MusicBrainz 1 req/s via `governor`, `check_guardrails`, `ffmpeg` + `rusty-chromaprint`, `Candidate.evidence`) spawned off the pump with bottom-row progress; `f` + `[y\|s\|b]` in `PlaylistDetail`; `Ctrl+s`/`s` playlist queue shuffle & `show_queue` collision guard; MCP screen-tool toast suppression; verified live via `musicatui mcp` |
+| Copy choice and strict links | `feat/copy-choice-and-strict-links` | Not merged yet. Every candidate passes a name, length and two-passage audio check (`link_lookup.rs`), paced per site; copies row in the Player (`Tab`, arrows, `Enter`, `o`, `x`); `preferred` and `rejected` in the cross playlists file |
 
 Gate on `main`: clippy `-D warnings` clean on both feature sets; 2054 library tests and 14
 end-to-end tests on the default build, 1337 and 14 on the slim build.
@@ -269,6 +270,11 @@ web-open settings.
   URL, page URL. The existing per-site code moves behind it; callers stop matching on the site.
 
 ### Automatic cross-link matcher
+
+The first design is below. Since 2026-12-29 a page link, an ISRC or a MusicBrainz relation is only a
+candidate: every link also needs matching names, a known length and the same audio in two passages
+(25 % and 60 % in) at the same time shift. Measured on real tracks, the same recording scores a bit
+error rate of 0.02 to 0.08 and a different version 0.35 or more, so the 0.22 limit stays.
 
 - `behavior.auto_cross_link` (on or off). It runs in the background on like and on
   add-to-playlist: one job per entry, bounded, cancellable.
@@ -445,3 +451,9 @@ web-open settings.
   progress, `f` + `[y|s|b]` inside `PlaylistDetail`, `Ctrl+s`/`s` PlayQueue shuffling, `show_queue`
   collision guard, and fixes caught by live `musicatui mcp` verification (outer Playlists `f` hint,
   Home empty-playlist `c` hint, MCP screen-tool toast suppression).
+- 2026-12-29: `feat/copy-choice-and-strict-links`: automatic links had attached other songs, because
+  the search step compared only lengths and version words and accepted unknown lengths. The lookup
+  now needs names, length and audio, runs one at a time and leaves a refusing site alone for 15
+  minutes. The Player's copies row chooses the platform (remembered per track, continuing at the
+  same position), opens a copy's page and unlinks a wrong copy. `behavior.auto_cross_link` keeps its
+  setting.
